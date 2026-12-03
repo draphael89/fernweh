@@ -10,6 +10,7 @@ import { clamp, lerp, smoothstep, TAU, V } from '../core/math.js';
 const turnTo = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const TAKEN = 1.9;      // seconds from being caught until you wake somewhere else
 const OVER = 4.3;       // and until the dark has lifted
+const NEAR = 80;        // metres above the land from which the bird can set straight down
 
 export function createTraveller({ land, flight, camera, effects, seed }) {
   const walker = createMount(land);
@@ -18,6 +19,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     form: 'bird',                       // 'bird' | 'landing' | 'human'
     look: { yaw: 0, pitch: -0.12 },
     appear: 0, lift: 0, landing: null, caught: null, singing: false, events: [],
+    swoop: null,                        // coming down from high up, still on the wing
     handoff: true,                      // off only to judge what momentum adds
     guide: true,                        // off only to judge what the carved curve does
     seed42: seed === 42,
@@ -36,28 +38,71 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
 
   const ground = (x, z) => land.heightAt(x, z);
 
-  // Somewhere ahead gentle enough to stand, or the reason there is none.
-  function landingSpot() {
+  // Somewhere just ahead gentle enough to stand (not to swim), with nothing in the way of
+  // reaching it. Failing that, findSpot looks wider, and takes water only for want of land.
+  function closeSpot() {
     const s = flight.state;
     const above = s.pos[1] - Math.max(ground(s.pos[0], s.pos[2]), 0);
-    if (above > 80) return { why: 'Come lower to set down' };
+    if (above > NEAR) return null;
     const reach = clamp(s.speed * 0.4, 9, 26) + above * 0.4;
     const fx = Math.sin(s.yaw), fz = -Math.cos(s.yaw);
-    let wet = 0;
     for (const [ahead, side] of [[1, 0], [0.65, 0], [1.45, 0], [1, -0.5], [1, 0.5], [2.1, 0], [0.35, 0], [1.5, -0.9], [1.5, 0.9], [2.8, 0]]) {
       const x = s.pos[0] + (fx * ahead - fz * side) * reach, z = s.pos[2] + (fz * ahead + fx * side) * reach;
       const h = ground(x, z);
-      if (h < -2.6) { wet++; continue; }
+      if (h < -1.3) continue;
       const slope = Math.hypot(ground(x + 1.5, z) - ground(x - 1.5, z), ground(x, z + 1.5) - ground(x, z - 1.5)) / 3;
-      if (slope > 1.05) continue;
+      if (slope > 1.05 || !clearTo({ x, z, h })) continue;
       return { x, z, h };
     }
-    return { why: wet > 5 ? 'Nothing but deep water below' : 'Too steep to set down here' };
+    return null;
+  }
+
+  // Whether the way down to a spot is open air.
+  function clearTo(spot) {
+    const p = flight.state.pos, to = Math.max(spot.h, -1.1) + 1.45;
+    for (let i = 1; i < 8; i++) {
+      const u = i / 8;
+      if (ground(lerp(p[0], spot.x, u), lerp(p[2], spot.z, u)) > lerp(p[1], to, u) + 2) return false;
+    }
+    return true;
+  }
+
+  // The best place to come down within reach, looking outward from where the bird would
+  // naturally arrive. There is always one: gentle ground first, then passable ground, then
+  // the water (the horse swims), and on a bare mountainside the flattest there is.
+  function findSpot(far = null) {
+    const s = flight.state;
+    const above = s.pos[1] - Math.max(ground(s.pos[0], s.pos[2]), 0);
+    const ahead = far ?? clamp(above * 0.8 + s.speed * 1.1, 60, 470);
+    const cx = s.pos[0] + Math.sin(s.yaw) * ahead, cz = s.pos[2] - Math.cos(s.yaw) * ahead;
+    const places = [];
+    for (const r of [0, 16, 34, 56, 85, 125, 180, 260]) {
+      const n = r ? Math.min(14, 6 + Math.round(r / 24)) : 1;
+      for (let i = 0; i < n; i++) {
+        const a = s.yaw + (i / n) * TAU;
+        places.push([cx + Math.sin(a) * r, cz - Math.cos(a) * r, r]);
+      }
+    }
+    const asks = places.flatMap(([x, z]) => [[x, z], [x + 1.5, z], [x - 1.5, z], [x, z + 1.5], [x, z - 1.5]]);
+    const heights = land.query(asks, 2).map((q, i) => q.h - (land.cutAt?.(asks[i][0], asks[i][1]) ?? 0));
+    let best = null;
+    places.forEach(([x, z, r], i) => {
+      const [h, e, w, n, o] = heights.slice(i * 5, i * 5 + 5);
+      const slope = Math.hypot(e - w, n - o) / 3;
+      const dry = h >= -0.6;
+      const rank = dry && slope <= 0.55 ? 0 : dry && slope <= 1.05 ? 1 : !dry ? 2 : 3;
+      const off = Math.abs(turnTo(s.yaw, Math.atan2(x - s.pos[0], -(z - s.pos[2]))));
+      const cost = rank * 100 + r / 90 + off * 1.5 + (rank === 3 ? slope * 4 : rank === 2 ? 0 : slope);
+      if (!best || cost < best.cost) best = { x, z, h, cost, rank };
+    });
+    return best;
   }
 
   // What the traveller means to do on touching down: run on, trot out, or halt.
   const intent = (cmd, was) => (cmd.run ? 'gallop' : cmd.y > 0.3 ? 'canter' : cmd.y < -0.3 ? 'halt' : was);
-  const touching = (L) => (!t.handoff ? 0 : L.intent === 'gallop' ? clamp(L.speed0 * 0.45, 13, PACE.gallop) : L.intent === 'canter' ? PACE.canter : L.intent === 'halt' ? 0 : PACE.trot);
+  const pace = (L) => (L.intent === 'gallop' ? clamp(L.speed0 * 0.45, 13, PACE.gallop) : L.intent === 'canter' ? PACE.canter : L.intent === 'halt' ? 0 : PACE.trot);
+  // Into deep water there is no running on: only a splash and a swim.
+  const touching = (L) => (!t.handoff ? 0 : L.spot.h < -1.3 ? Math.min(pace(L), PACE.swim) : pace(L));
 
   function setDown(spot, cmd) {
     const s = flight.state;
@@ -66,11 +111,62 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     const d = V.dist(p0, p1);
     const L = { t: 0, p0, p1, spot, yaw0: s.yaw, pitch0: s.pitch, speed0: s.speed, intent: intent(cmd, 'trot') };
     const end = Math.max(touching(L), 3);
-    L.T = clamp((2 * d) / (Math.min(s.speed, 38) + end), 0.75, 2.5);
+    // Long enough, too, that the speed comes off no faster than it may.
+    L.T = Math.max(clamp((2 * d) / (Math.min(s.speed, 38) + end), 0.75, 2.5), (s.speed - Math.max(end, 4)) / 125);
     L.yaw = Math.atan2(p1[0] - p0[0], -(p1[2] - p0[2]));
     L.v0 = V.scale(forwardOf(s.yaw, s.pitch), Math.min(s.speed, (d / L.T) * 1.8));
     t.landing = L;
+    t.swoop = null;
     t.form = 'landing';
+  }
+
+  // F: set down. Straight there if a place lies just ahead; otherwise a long swoop to one.
+  function comeDown(cmd) {
+    const spot = closeSpot();
+    if (spot) setDown(spot, cmd);
+    else t.swoop = { spot: findSpot(), t: 0, again: 0, stale: false };
+  }
+
+  // Coming down from high up. It is still flight, with the same air and the same walls: the
+  // bird is only leaned toward the place. Turning swings the approach to somewhere else.
+  function swoop(dt, cmd, obstacles, simTime) {
+    const w = t.swoop, s = flight.state;
+    w.t += dt;
+    w.again -= dt;
+    const hand = !cmd.auto && Math.abs(cmd.x) > 0.25;
+    if (hand) w.stale = true;
+    else if (w.stale) {
+      // The rein let go: look once for a place the way the bird now heads. (Looking reads
+      // heights back from the GPU, so it is not done every tick.)
+      w.spot = findSpot();
+      w.stale = false;
+      w.again = 0.6;
+    }
+    const D = Math.hypot(w.spot.x - s.pos[0], w.spot.z - s.pos[2]);
+    const H = s.pos[1] - (Math.max(w.spot.h, -1.1) + 1.45);
+    const bearing = Math.atan2(w.spot.x - s.pos[0], -(w.spot.z - s.pos[2]));
+    const off = turnTo(s.yaw, bearing);
+    // Close and low: the last few metres. After long enough, from wherever this is.
+    const close = D < 75 && D > 8 && H < 34 && Math.abs(off) < 0.7 && clearTo(w.spot);
+    if (!hand && (close || (w.t > 15 && D > 8 && Math.abs(off) < 0.9))) return setDown(w.spot, cmd);
+    // Over it with height still to lose, or past it: choose again, further on.
+    if (!hand && w.again <= 0 && D < Math.max(32, Math.min(H * 0.5, 200)) && (H >= 34 || Math.abs(off) >= 0.7)) {
+      w.spot = findSpot(w.t > 13 ? 55 : null);
+      w.again = 0.6;
+    }
+    // Down toward it, but no steeper than will clear whatever stands between. While the
+    // player is turning, simply down and along the way the bird points.
+    const tx = hand ? s.pos[0] + Math.sin(s.yaw) * 220 : w.spot.x, tz = hand ? s.pos[2] - Math.cos(s.yaw) * 220 : w.spot.z;
+    const far = hand ? 220 : D, drop = hand ? s.pos[1] - Math.max(ground(tx, tz), 0) - 3 : H;
+    let glidePath = clamp(-Math.atan2(drop - 9, Math.max(far - 28, 12)), -1.15, 0.3);
+    for (const u of [0.12, 0.25, 0.45, 0.7]) {
+      const over = Math.max(ground(lerp(s.pos[0], tx, u), lerp(s.pos[2], tz, u)), 0) + 7;
+      glidePath = Math.max(glidePath, Math.min(0.6, Math.atan2(over - s.pos[1], Math.max(far * u, 12))));
+    }
+    flight.update(dt, {
+      ...cmd, y: 0, flap: false, dive: false, auto: true, x: hand ? cmd.x : clamp(off * 1.2, -1, 1),
+      assist: { yaw: bearing, turn: hand ? 0 : 1.5, pitch: glidePath, speed: clamp(30 + far * 0.09 + Math.max(drop, 0) * 0.1, 32, 88) },
+    }, obstacles, simTime);
   }
 
   function glide(dt, cmd) {
@@ -82,7 +178,10 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     const v1 = [Math.sin(L.yaw) * Math.max(end, 2.5), -1.4, -Math.cos(L.yaw) * Math.max(end, 2.5)];
     const k2 = k * k, k3 = k2 * k;
     const pos = [0, 1, 2].map((i) => (2 * k3 - 3 * k2 + 1) * L.p0[i] + (k3 - 2 * k2 + k) * L.T * L.v0[i] + (-2 * k3 + 3 * k2) * L.p1[i] + (k3 - k2) * L.T * v1[i]);
-    pos[1] = Math.max(pos[1], Math.max(ground(pos[0], pos[2]), -1.1) + 1.2 + (1 - k) * 0.5);
+    // Over the ground, rounding the meeting off so that nothing kinks.
+    const floor = Math.max(ground(pos[0], pos[2]), -1.1) + 1.2 + (1 - k) * 0.5;
+    const round = 3.5 * (1 - k) + 0.3;
+    pos[1] = (pos[1] + floor + Math.hypot(pos[1] - floor, round)) / 2;
     const yaw = L.yaw0 + turnTo(L.yaw0, L.yaw) * smoothstep(0, 0.5, k);
     // A skim stays flat; a halt rears back hard against the air.
     const flare = L.intent === 'halt' ? 0.75 : L.intent === 'gallop' ? 0.12 : 0.42;
@@ -96,6 +195,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     walker.place({ x, z, heading, speed });
     t.form = 'human';
     t.landing = null;
+    t.swoop = null;
     t.lift = 0;
     t.look.yaw = heading;
     t.look.pitch = -0.1;
@@ -116,6 +216,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     const pitch = running && v > 7 ? clamp(0.3 + w.slope * 0.8 + w.vy * 0.025, 0.12, 0.62) : 0.55;
     const speed = running ? Math.max(23, v * 1.55 + 7) : 23;
     flight.place({ x: at[0], y: at[1], z: at[2], yaw, pitch, speed });
+    t.swoop = null;
     t.look.yaw = yaw;
     t.form = 'bird';
     t.lift = 1.8;
@@ -137,6 +238,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   t.seize = (by) => {
     if (t.caught) return false;
     t.caught = { t: 0, by, moved: false };
+    t.swoop = null;
     if (t.form === 'human') walker.hold('hurt', 2.6);
     stopSong();
     t.events.push(['caught', { by }]);
@@ -147,6 +249,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   t.wake = (spot) => {
     t.form = 'bird';
     t.landing = null;
+    t.swoop = null;
     t.lift = 0;
     flight.place(spot);
     camera.snap();
@@ -173,14 +276,13 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
 
     if (cmd.transform && !held) {
       if (t.form === 'human') takeWing();
-      else if (t.form === 'bird' && t.lift < 0.6) {
-        const spot = landingSpot();
-        if (spot.why) t.events.push(['refuse', { why: spot.why }]);
-        else setDown(spot, cmd);
-      }
+      // A second press calls the swoop off.
+      else if (t.swoop) t.swoop = null;
+      else if (t.form === 'bird' && t.lift < 0.6) comeDown(cmd);
     }
 
     if (t.form === 'landing') glide(dt, cmd);
+    else if (t.form === 'bird' && t.swoop) swoop(dt, cmd, obstacles, simTime);
     else if (t.form === 'bird') {
       let wings = held ? { ...flight.autopilot(simTime) } : cmd;
       if (t.lift > 0) {
@@ -216,7 +318,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
         }
       }
       t.appear = Math.min(1, t.appear + dt / 0.75);
-      const legs = held ? {} : { x: strafe, y: cmd.y, run: cmd.run, jump: cmd.jump, crouch: cmd.crouch, sing: cmd.sing };
+      const legs = held ? {} : { x: strafe, y: cmd.y, run: cmd.run, jump: cmd.jump, lift: cmd.flap, crouch: cmd.crouch, sing: cmd.sing };
       walker.update(dt, legs, path === null ? t.look.yaw : t.look.yaw + turnTo(t.look.yaw, path) * smoothstep(0.05, 0.6, within), blockers);
       for (const [name, data] of walker.drain()) t.events.push([name, data]);
       const singing = !held && !!cmd.sing && walker.state.anim === 'sing';
@@ -269,6 +371,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   t.reset = () => {
     t.form = 'bird';
     t.landing = null;
+    t.swoop = null;
     t.caught = null;
     t.lift = 0;
     stopSong();

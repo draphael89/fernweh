@@ -23,6 +23,10 @@ import { createInput } from './core/input.js';
 import { createLoop, STEP } from './core/loop.js';
 import { createUi } from './ui/ui.js';
 import { createAudio } from './audio/audio.js';
+import { createCalls } from './world/calls.js';
+import { Signs } from './render/signs.js';
+import { createFlow } from './sim/flow.js';
+import { createJuice } from './view/juice.js';
 import { clamp, smoothstep, V } from './core/math.js';
 import { createRng, hashInts } from './core/rng.js';
 
@@ -102,6 +106,17 @@ async function boot() {
   const mystery = createMystery({ land: living.habitat, life: living.life, weather: living.weather, seed, spawn, persist: !stepped });
   for (let i = 0; i < 30; i++) mystery.sites.update(spawn.x, spawn.z, 1);
   renderer.solids.push(new StonesView(gl));
+  // Calm: no camera shake or kicks, by the address or the system's reduced-motion setting.
+  const calm = params.get('calm') === '1' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  camera.calm = calm;
+  const juice = createJuice({ calm });
+  const flow = createFlow();
+  const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped });
+  const signs = new Signs(gl, land, seed);
+  renderer.veils.push(signs);
+  renderer.overlays.unshift(signs.overlay());   // crisper moving leaves, birds and motes
+  flight.lifts = (x, y, z) => calls.lift(x, y, z);
+  let happened = [];              // what the sim did this tick, for the tailwind
   const chance = createRng(hashInts(seed, 0xa4a));
   let dangerAt = -99;
   let changedAt = -99;
@@ -158,7 +173,17 @@ async function boot() {
     audio.event('region', { biome, name: region.name });
   }
 
+  // What the places and their signs did.
+  function called(name, data = {}) {
+    juice.event(name, data);
+    happened.push([name, data]);
+    if (mode === 'fly' && !sheet) ui.call?.(name, data);
+    audio.event(name, data);
+  }
+
   function handle(name, data = {}) {
+    juice.event(name, data);
+    happened.push([name, data]);
     if (name === 'whale') {
       // The old singer is where it sounds: left, right, or muffled behind.
       const cam = camera.sample(1), p = traveller.body().pos;
@@ -224,6 +249,8 @@ async function boot() {
 
   // What the traveller did this tick, for the ears and the words.
   function travel(name, data = {}) {
+    juice.event(name, data);
+    happened.push([name, data]);
     if (name === 'refuse') return ui.toast(data.why);
     if (name === 'relocate') return wakeElsewhere(data.by);
     if (name === 'transform') {
@@ -266,6 +293,7 @@ async function boot() {
     const at = [w.x + fx * fore - fz * side, Math.max(w.y, surface === 'water' ? 0 : -9) + 0.05, w.z + fz * fore + fx * side];
     const wet = surface === 'water';
     if (!wet && speed < 5) return;
+    if (juice.enabled && effects.juicy && speed > 12) return;   // juice throws its own at a gallop
     const dust = { sand: [0.62, 0.5, 0.33], snow: [0.9, 0.93, 0.97], rock: [0.36, 0.33, 0.3], forest: [0.14, 0.1, 0.05], grass: [0.2, 0.25, 0.07] }[surface] || [0.8, 0.86, 0.92];
     const many = wet ? 5 + Math.min(14, speed * 0.9) : Math.min(7, speed * 0.4);
     for (let i = 0; i < many; i++) {
@@ -288,6 +316,7 @@ async function boot() {
 
   function prompts(me) {
     if (mode !== 'fly' || sheet || traveller.caught) return ui.prompt(null);
+    if (traveller.swoop) return ui.prompt('F — pull out');
     const hunted = simTime - dangerAt < 10;
     const strange = mystery.prompt(me);
     if (strange) return ui.prompt(strange);
@@ -377,13 +406,27 @@ async function boot() {
     for (const [name, data] of [...flight.drain(), ...wonders.drain()]) handle(name, data);
     for (const [name, data] of traveller.drain()) travel(name, data);
     for (const [name, data] of mystery.drain()) mysterious(name, data);
+    if (mode !== 'title') calls.update(dt, traveller.body(), simTime);
+    for (const [name, data] of calls.drain()) called(name, data);
+    // Tailwind: built from how the body moves and what just happened; the wings read it next tick.
+    const body = traveller.body();
+    flow.update(dt, body, {
+      clearance: (x, y, z) => y - Math.max(land.surfaceAt(x, z), 0),
+      water: (x, z) => land.heightAt(x, z) < 0, solids: wonders.obstacles(body.pos), events: happened,
+      light: calls.light, wake: calls.stars().creature,
+    });
+    happened = [];
+    for (const [name, data] of flow.drain()) { juice.event(name, data); audio.event(name, data); }
+    flight.state.flow = flow.value;
+    juice.update(dt, body, flow.value);
     prompts(me);
   }
 
   function draw(alpha, dt, immediate = loop.paused) {
     const me = traveller.body();
     const walking = traveller.form === 'human';
-    const eye = camera.sample(alpha);
+    // Photographs hold still: no kick or shake in them.
+    const eye = mode === 'photo' ? camera.sample(alpha) : juice.apply(camera.sample(alpha));
     const alive = living.view(alpha, eye, clock.state());
     const sky = mystery.under(alive.sky);
     const strange = mystery.view();
@@ -415,6 +458,9 @@ async function boot() {
       marks: mystery.marks(eye.pos[0], eye.pos[2]),
       stones: mystery.stonesNear(eye.pos[0], eye.pos[2]),
       caught: traveller.dark(),
+      signs: calls.signs(eye.pos),
+      stars: calls.stars(),
+      flow: flow.value,
     });
     if (immediate || loop.paused || stepped) return;
     const heard = living.sounds(me);
@@ -423,7 +469,7 @@ async function boot() {
       overWater: land.heightAt(me.pos[0], me.pos[2]) < 0, skim: me.skim, cloud: clamp((renderer.insideCloud || 0) * 1.6),
       bank: me.roll, timeOfDay: clock.hours, sunElevation: Math.asin(clamp(sky.sun[1], -1, 1)),
       biome: region.biome || 'verdant', title: mode === 'title',
-      form: walking ? 'human' : 'bird', surface: me.surface,
+      form: walking ? 'human' : 'bird', surface: me.surface, flow: flow.value,
       gust: Math.min(1, windAt(me.pos[0], me.pos[1], me.pos[2], simTime, (x, z) => land.surfaceAt(x, z)).strength / 1.3), rain: heard.rain, storm: heard.storm, fire: heard.fire, dread: strange.dread, hush: mystery.hush,
     }, dt);
     if (mode === 'fly') hud();
@@ -517,6 +563,7 @@ async function boot() {
       pos: traveller.body().pos, yaw: traveller.body().yaw, reach: 15000, track: log.track, flown: log.flown, lands: log.lands,
       stories: living.stories.slice(0, 30).map((s) => (s.x === undefined ? s : { ...s, text: `${s.text} ${whereFrom(s)}` })), signs: mystery.journal(),
       entries: Object.values(wonders.found).sort((a, b) => a.at - b.at),
+      stars: calls.stars(),
       marks: marks().filter((m) => m.found || m.distance < 12000),
     } : null);
     if (next) document.exitPointerLock?.();
@@ -657,6 +704,11 @@ async function boot() {
       };
     },
     step: (n = 1) => loop.step(n),
+    // Ticks without drawing, for judges that only watch the simulation.
+    tick(n = 1) {
+      loop.pause(true);
+      for (let i = 0; i < n; i++) update(STEP);
+    },
     // One frame as live play draws it (two ticks, then a draw that waits for nothing), for timing.
     frame() {
       loop.pause(true);
@@ -718,7 +770,7 @@ async function boot() {
     begin,
     openSheet,
     input: input.script,
-    debug: { land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery },
+    debug: { land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects },
     // Cost of one 60 Hz frame (two ticks and a draw), waiting for the GPU each time.
     bench(frames = 90) {
       loop.pause(true);

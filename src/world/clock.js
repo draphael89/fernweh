@@ -33,8 +33,9 @@ export function createClock(startHours = 17.9) {
   c.advance = (dt, { hurry = false, climate = null } = {}) => {
     c.elapsed += dt;
     const el = bodyDirection(((c.hours - 12) / 24) * TAU, 0.24)[1];
-    // Linger through the golden hours, hurry through the dead of night.
-    let rate = 1 / 75;
+    // Linger through the golden hours, hurry through the dead of night. A whole journey
+    // should fit between the late afternoon it wakes in and dusk.
+    let rate = 1 / 210;
     rate *= lerp(0.42, 1, smoothstep(0.08, 0.34, Math.abs(el - 0.06)));
     if (el < -0.2) rate *= 3.2;
     if (hurry) rate = 1.25;

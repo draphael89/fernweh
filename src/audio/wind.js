@@ -125,10 +125,11 @@ export function createWind(ctx, dest, noise, rng) {
   let phase = rng() * 100;
   let duck = 1, duckTarget = 1, duckUntil = 0;
   // smoothed inputs
-  let sSpeed = 30, sDive = 0, sFlap = 0, sBank = 0;
+  let sSpeed = 30, sDive = 0, sFlap = 0, sBank = 0, sFlow = 0;
 
   function update(S, dt, now) {
     const title = S.title;
+    sFlow += ((title ? 0 : clamp01(S.flow || 0)) - sFlow) * (1 - Math.exp(-dt / 0.9));
     const speedIn = title ? 20 : S.speed;
     const k = 1 - Math.exp(-dt / 0.25);
     sSpeed += (speedIn - sSpeed) * k;
@@ -161,11 +162,12 @@ export function createWind(ctx, dest, noise, rng) {
     // Cruise is mostly body and soft air; speed and dive open the top.
     c.body.set(L * (0.42 + 0.18 * sFlap) * (0.9 + 0.2 * g), now, 0.12);
     c.bodyLp.set(320 + 260 * fast + 120 * g, now, 0.15);
-    c.air.set(L * (0.52 + 0.22 * fast) * (0.7 + 0.55 * g), now, 0.1);
-    c.airF.set((420 + 1500 * fast + 500 * dive) * (0.85 + 0.35 * g), now, 0.15);
+    // With the tailwind the rush opens up: a little louder, a good deal brighter.
+    c.air.set(L * (0.52 + 0.22 * fast) * (0.7 + 0.55 * g) * (1 + 0.2 * sFlow), now, 0.1);
+    c.airF.set((420 + 1500 * fast + 500 * dive + 650 * sFlow) * (0.85 + 0.35 * g), now, 0.15);
     const bankN = clamp(sBank / 1.4, -1, 1);
     c.airPan.set(clamp(bankN * 0.55 + (g - 0.4) * 0.12, -0.9, 0.9), now, 0.12);
-    c.edge.set(L * (0.05 + 0.28 * fast * fast + 0.12 * dive) * (0.8 + 0.4 * g), now, 0.1);
+    c.edge.set(L * (0.05 + 0.28 * fast * fast + 0.12 * dive + 0.07 * sFlow) * (0.8 + 0.4 * g), now, 0.1);
     c.edgeHp.set(3600 - 1200 * fast, now, 0.2);
     c.edgePan.set(-bankN * 0.35, now, 0.15);
     c.pan.set(bankN * 0.4, now, 0.2);
