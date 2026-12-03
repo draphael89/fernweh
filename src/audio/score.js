@@ -5,6 +5,9 @@
 // their tonic and instrument colour from the biome. Swells with altitude,
 // speed and breaking out above the clouds. Also owns the musical one-shots:
 // discover (a real swell), region (a tender motif), gate chimes.
+//
+// While a recorded piece plays (songs.js) the pads and phrases rest, and every
+// one-shot takes that piece's key.
 
 import {
   Ctl, clamp, clamp01, lerp, mtof, smoothstep, weighted,
@@ -154,6 +157,8 @@ export function createScore(ctx, out, rng, voices, noise) {
   let lastEmerge = -100;
   let lastDiscover = -100;
   let title = false;
+  let tune = null;       // the key of the recorded piece being heard
+  let holding = false;   // pads and phrases rest for it
   const activePads = [];
   // Pads play into a "group" gain. To clear the stage (a discovery, a new
   // land) the whole group fades with one setTargetAtTime and a fresh group
@@ -186,6 +191,7 @@ export function createScore(ctx, out, rng, voices, noise) {
   }
 
   function keyFor(b, phase) {
+    if (tune) return makeKey(tune.tonic, tune.mode);
     const B = BIOMES[b] || BIOMES.verdant;
     const pent = B.day.endsWith('Pent');
     if (phase === 'day') return makeKey(B.root, B.day);
@@ -592,7 +598,8 @@ export function createScore(ctx, out, rng, voices, noise) {
     padVoice(t + 0.7, snap(k, 7) - 12, 0.026, 1.8, 3, 5, padIn, waves.warm, 5);
     const tender = [0, 7, 9, 4];
     const times = [0, 0.6, 1.2, 2.3];
-    const lift = BIOMES[b].lift;
+    // The per-land transposition would step outside a recorded piece's key.
+    const lift = tune ? 0 : BIOMES[b].lift;
     for (let j = 0; j < tender.length; j++) {
       note(inst, t + 0.8 + times[j], snap(k, tender[j]) + lift, j === 2 ? 0.6 : 0.5, near, (j - 1.5) * 0.25);
     }
@@ -604,7 +611,8 @@ export function createScore(ctx, out, rng, voices, noise) {
 
   function gateMidi(index) {
     const k = key;
-    const pentIdx = k.N === 7 ? [0, 1, 2, 4, 5] : [0, 1, 2, 3, 4];
+    // Over a recorded minor piece the rising chain keeps to the minor pentatonic.
+    const pentIdx = k.N !== 7 ? [0, 1, 2, 3, 4] : tune && k.mode === 'aeolian' ? [0, 2, 3, 4, 6] : [0, 1, 2, 4, 5];
     const i = clamp(Math.floor(index), 0, 10);
     const deg = pentIdx[i % 5] + k.N * Math.floor(i / 5);
     return midiOf(k, deg) + (k.tonic < 55 ? 12 : 0);
@@ -694,6 +702,16 @@ export function createScore(ctx, out, rng, voices, noise) {
   }
   function num0(v) { return typeof v === 'number' && Number.isFinite(v) ? v : 0; }
 
+  // Told every tick what the recordings are doing.
+  function setSong(t, hold, now) {
+    if (hold && !holding) fadePads(now, 5);
+    holding = hold;
+    if (t !== tune) {
+      tune = t;
+      key = keyFor(biome, phaseName);
+    }
+  }
+
   // ------------------------------------------------------------ tick
   const LOOKAHEAD = 0.4;
 
@@ -729,10 +747,12 @@ export function createScore(ctx, out, rng, voices, noise) {
     c.pad.set((650 + 1700 * swellV + 1500 * brightBoost + 1100 * flowV) * bright, now, 0.6);
     c.shimmer.set(clamp01(shimmerAmt * 1.2 + 0.5 * boost + 0.45 * flowV), now, 0.8);
 
-    if (paused) {
+    if (paused || holding) {
       // keep time anchors fresh so nothing bursts out on resume
       if (nextChordAt < now + 1) nextChordAt = now + 1;
       if (nextGestureAt < now + 1) nextGestureAt = now + 1;
+      // after a recorded piece, begin a new phrase rather than finish an old one
+      if (holding) { phraseEnd = 0; restNoteAt = Infinity; }
       return;
     }
     // catch-up guard (tab was hidden or frames were dropped)
@@ -756,7 +776,7 @@ export function createScore(ctx, out, rng, voices, noise) {
   }
 
   return {
-    update, discover, region, gateMidi, emerge, ornament,
+    update, discover, region, gateMidi, emerge, ornament, setSong,
     keyMidi: (i) => midiOf(key, Math.round(i)),
     tonic: () => key.tonic,
     nodes: persistent,

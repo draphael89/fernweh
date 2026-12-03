@@ -70,7 +70,7 @@ async function boot() {
   flight.place(spawn);
   const camera = createCamera(land);
   const input = createInput(canvas);
-  const audio = createAudio({ seed });
+  const audio = createAudio({ seed, music: params.get('music') });
   const bird = await Bird.load(gl);
   const horse = await HorseView.load(gl);
   const effects = new Effects(gl, bird, land, seed);

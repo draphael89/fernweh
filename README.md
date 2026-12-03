@@ -61,11 +61,31 @@ happens between them is written down in your journal when you are near enough to
 Standing stones, figures cut into the hills (read them from the air) and the sky itself keep
 a secret with rules. See `docs/living-world.md` for how it is built and what it was judged on.
 
+## Music
+
+Five recorded pieces, made with Suno, one for each kind of land:
+
+| Piece | Where it is heard |
+|---|---|
+| First Light Horizon | meadows, forests and blossom country |
+| Wide Steppe Gallop | the steppe |
+| Green Patient | stone pillars and lagoons |
+| Heat Leaving the Sand | the desert |
+| Aurora Below | the ice, and wherever you come near the sky whale |
+
+A piece comes in out of the wind a little after you arrive, plays through once and then leaves a
+long quiet to the wind, the animals and the generated score. Cross into another land and it
+gives way, though not in its first 45 seconds; only the sky whale, or being taken, cuts in sooner. Each is split into layers that follow you: the lead
+comes forward as you climb or settle, and the drums arrive when you gallop or ride the tailwind.
+While a piece plays, everything else that makes notes (rings, discoveries, your own call) takes
+its key.
+
 ## Link options
 
 `?compass=0` find your way by the land · `?seed=7` another world (the default is 42) · `?time=6.3` start hour · `?quality=1` fix the
 picture scale instead of adapting it · `?calm=1` no camera shake or sudden zooms (also on when the
-system asks for reduced motion).
+system asks for reduced motion) · `?music=sand` play one piece wherever you are (`fjord`, `steppe`,
+`green`, `sand`, `aurora`) · `?music=off` the generated score only.
 
 ## How it is made
 
@@ -76,7 +96,9 @@ system asks for reduced motion).
   reflections, valley mist, stars, moon and aurora.
 - Trees and grass are planted on the GPU once per patch, then drawn from cached records.
 - Sound is synthesized in `src/audio/`: wind that follows your speed and a generative score
-  that follows the time of day.
+  that follows the time of day. The recorded pieces in `assets/music/` are played by
+  `src/audio/songs.js`, 30 seconds at a time; if they cannot be loaded, the rest carries on.
+  `node tools/music.mjs <stems-dir>` rebuilds them from Suno stem exports (needs ffmpeg).
 
 ## Checks
 
@@ -92,7 +114,9 @@ npm run bench
 and verifies repeatable runs, error-free boot, no graphics errors in live flight, never flying
 under the ground, discovery, the wind rings and island collision, each against a control that
 must fail. `bench` times frames on this GPU.
-`npm run capture -- --out out/captures` saves screenshots.
+`npm run capture -- --out out/captures` saves screenshots. `npm run check:music` renders the
+audio offline and verifies that the parts join, that the music follows the land and the gallop,
+that the keys agree and that the game plays on without the recordings.
 
 ## Known limits
 
