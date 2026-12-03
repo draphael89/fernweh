@@ -258,7 +258,7 @@ void main() {
 
   vec2 sh = shadeAt(origin.xz);
   float ground = terrainAt(origin.xz, 4.0).x;
-  sun = horizonLight(world.y, max(ground, 0.0), sh.r) * cloudShadow(world) * birdShadow(world);
+  sun = horizonLight(world.y, max(ground, 0.0), sh.r) * cloudShadow(world);
 
   // Colour from the coat's palette.
   int coat = int(i1.z + 0.5) & 3;
@@ -284,6 +284,7 @@ void main() {
 
 export const CREATURE_FS = `
 ${SHARED}
+uniform float uFrame;
 uniform float uNight;
 uniform vec3 uGlowCol;
 uniform float uSheen;        // iridescence (raven, serpent)
@@ -308,8 +309,10 @@ void main() {
     float g = gnoise(vLocal.xy * 3.0 + vLocal.z * 1.7) * 0.5 + gnoise(vLocal.zy * 7.0) * 0.3;
     albedo *= 1.0 + g * 0.22 * near * (0.4 + vFur * 0.6);
   }
-  float shadow = vLight.x;
-  vec3 col = litSurface(albedo, n, wp.y, shadow, 1.0);
+  float shadow = vLight.x * (uSunReach.w > 0.001 ? keyShadow(wp, n, 0.09, ign(gl_FragCoord.xy, uFrame) * TAU) : birdMark(wp));
+  // The ground close under a belly is half the world: less sky reaches it.
+  vec3 col = litSurface(albedo, n, wp.y, shadow, 0.72 + 0.28 * smoothstep(-0.8, 0.5, n.y));
+  col += albedo * vec3(0.62, 0.58, 0.32) * sunLight(wp.y) * max(0.4 - n.y * 0.6, 0.0) * max(uSunDir.y, 0.0) * 0.07;
   vec3 sun = sunLight(wp.y) * shadow;
   // Soft light through fur and feathers at the rim, brighter against the sun.
   float rim = pow(1.0 - max(-dot(view, n), 0.0), 3.0);
@@ -392,8 +395,10 @@ void main() {
   vUv.x = vUv.x;
   vCast = vec2(vCast.x, vCast.y);
   vStrength *= 1.0;
-  // lit is how much sun reaches here: no sun, no cast shadow.
-  vCastLit = lit;
+  // lit is how much sun reaches here: no sun, no cast shadow. Where the sun maps draw the
+  // body's own shadow, only the contact patch is kept.
+  float mapped = smoothstep(0.0, 0.25, uSunReach.w) * (1.0 - smoothstep(110.0, 175.0, distance(vec3(c.x, under, c.y), uCamPos)));
+  vCastLit = lit * (1.0 - mapped);
 }`.replace('out float vStrength;', 'out float vStrength;\nout float vCastLit;');
 
 export const SHADOW_FS = `

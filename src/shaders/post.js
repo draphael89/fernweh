@@ -216,6 +216,13 @@ void main() {
   col *= uExposure * adapt;
   col *= 1.0 - edge * mix(0.34, 0.75, uRush);
   vec3 out_ = display(col);
+  // A little more life in the quieter colours, and a touch more bite between light and shade.
+  float dull = 1.0 - (max(out_.r, max(out_.g, out_.b)) - min(out_.r, min(out_.g, out_.b)));
+  out_ = clamp(mix(vec3(dot(out_, vec3(0.2126, 0.7152, 0.0722))), out_, 1.0 + 0.2 * dull * dull * (1.0 - 0.6 * uNight)), 0.0, 1.0);
+  out_ = mix(out_, out_ * out_ * (3.0 - 2.0 * out_), 0.11 * (1.0 - uNight));
+  // The deepest shade opens a little, so that an understory is not one black mass.
+  float murk = 1.0 - smoothstep(0.03, 0.3, dot(out_, vec3(0.2126, 0.7152, 0.0722)));
+  out_ = pow(out_, vec3(1.0 - 0.11 * murk * (1.0 - uNight)));
   // Shadows lean cool, highlights warm.
   float l = dot(out_, vec3(0.2126, 0.7152, 0.0722));
   out_ += vec3(-0.012, 0.002, 0.022) * (1.0 - smoothstep(0.0, 0.5, l)) * (1.0 - uNight * 0.5);

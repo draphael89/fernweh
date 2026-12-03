@@ -3,11 +3,14 @@
 // floor(u) on a card is a small random id for colour variation.
 import { V, TAU } from '../core/math.js';
 import { createRng, noise3 } from '../core/rng.js';
+import { BREEZE, shelterAt } from '../world/gust.js';
+import { GROVE_STONE, GROVE_TREES, GROVE_PATH, pathDistance, gapMiss } from '../shaders/grove.js';
+import { FORD_STONES, FORD_CENTRE } from '../shaders/ford.js';
 
-// Materials; the shaders in vegetation.js use the same numbers.
+// Materials; shaders/plants.js uses the same numbers.
 export const MAT = {
   BARK: 0, BLOB: 1, PETAL: 2, BROAD: 3, NEEDLE: 4, FROND: 5, ROCK: 6, CAP: 7,
-  FERN: 8, BLADE: 9, STEM: 10, SEED: 11, CENTRE: 12, PALE: 13, WOOD: 14,
+  FERN: 8, BLADE: 9, STEM: 10, SEED: 11, CENTRE: 12, PALE: 13, WOOD: 14, LOG: 15,
 };
 export const FLOATS = 10;
 
@@ -134,51 +137,69 @@ function branch(b, from, dir, len, r0, rise, sides, rng) {
   return pts[3][0];
 }
 
+// Roots flaring out of a trunk and diving into the ground (the ground is 0.35 above the foot).
+function buttress(b, count, r, reach, rng) {
+  const turn = rng() * TAU;
+  for (let i = 0; i < count; i++) {
+    const a = turn + (i / count) * TAU + rng.range(-0.3, 0.3);
+    const d = [Math.cos(a), Math.sin(a)];
+    const l = reach * rng.range(0.7, 1.35), bend = rng.range(-0.22, 0.22);
+    b.tube([
+      [[d[0] * r * 0.35, 1.02, d[1] * r * 0.35], r * 0.5],
+      [[d[0] * l * 0.52, 0.55, d[1] * l * 0.52], r * 0.33],
+      [[(d[0] - d[1] * bend) * l * 0.92, 0.38, (d[1] + d[0] * bend) * l * 0.92], r * 0.19],
+      [[(d[0] - d[1] * bend * 1.6) * l * 1.35, 0.16, (d[1] + d[0] * bend * 1.6) * l * 1.35], 0.025],
+    ], 5, 0.42, MAT.BARK, 0.62);
+  }
+}
+
 function conifer(level) {
   const b = builder();
   const rng = createRng(11);
   if (level === 'near') {
-    // Trunk all the way up, so a burnt tree stands as a spire.
-    b.tube([[[0, -0.8, 0], 0.4], [[0, 1.5, 0], 0.3], [[0.03, 5, 0], 0.2], [[0, 8.5, 0], 0.1], [[0, 11.6, 0], 0.02]], 7, 0.45, MAT.BARK, 0.6);
+    // Trunk all the way up, so a burnt tree stands as a spire; roots gripping the turf.
+    b.tube([[[0, -0.8, 0], 0.43], [[0, 0.55, 0], 0.37], [[0, 1.5, 0], 0.3], [[0.03, 5, 0], 0.2], [[0, 8.5, 0], 0.1], [[0, 11.6, 0], 0.02]], 9, 0.45, MAT.BARK, 0.6);
+    buttress(b, 5, 0.34, 1.15, rng);
     const tiers = 11;
     for (let t = 0; t < tiers; t++) {
       const k = t / (tiers - 1);
-      const y = 1.6 + k * 9.4;
-      const len = 3.1 * (1 - k * 0.84) + 0.35;
+      const y = 1.7 + k * 9.2;
+      const len = 3.15 * (1 - k * 0.83) + 0.34;
       const arms = t < 3 ? 7 : t < 7 ? 6 : 5;
       const turn = rng() * TAU;
       for (let a = 0; a < arms; a++) {
-        const ang = turn + (a / arms) * TAU + rng.range(-0.2, 0.2);
+        const ang = turn + (a / arms) * TAU + rng.range(-0.24, 0.24);
         const dir = [Math.cos(ang), 0, Math.sin(ang)], side = [-dir[2], 0, dir[0]];
-        const l = len * rng.range(0.85, 1.12);
-        // Bare inner limb, then a drooping needle spray in two pieces.
-        if (t < 6) b.tube([[[0, y - 0.12, 0], 0.045 * (1 - k * 0.6)], [[dir[0] * l * 0.4, y - 0.1, dir[2] * l * 0.4], 0.015]], 3, 0.4, MAT.BARK, 0.5);
-        const w = l * 0.36;
-        const up = V.norm([dir[0] * 0.25, 1, dir[2] * 0.25]);
-        const mid = [dir[0] * l * 0.5, y + l * 0.05, dir[2] * l * 0.5];
-        const sh = 0.38 + k * 0.32;
-        b.card([dir[0] * 0.15, y + 0.02, dir[2] * 0.15], V.sub(mid, [dir[0] * 0.15, y + 0.02, dir[2] * 0.15]), V.scale(side, w * 0.8), up, sh * 0.8, MAT.NEEDLE, rng.int(8) * 2, sh);
-        const tip = [dir[0] * l, y - l * 0.24, dir[2] * l];
-        const upTip = V.norm([dir[0] * 0.55, 1, dir[2] * 0.55]);
-        // The outer half: its uv continues at 2*id+1 so the pattern knows which half it is.
-        const a0 = V.mad(mid, side, -w), b0 = V.mad(mid, side, w), c0 = V.mad(tip, side, -w * 0.55), d0 = V.mad(tip, side, w * 0.55);
-        const id = rng.int(8) * 2 + 1;
-        b.tri(a0, b0, c0, up, up, upTip, sh, sh, sh + 0.25, MAT.NEEDLE, [id, 0], [id + 1, 0], [id, 1]);
-        b.tri(c0, b0, d0, upTip, up, upTip, sh + 0.25, sh, sh + 0.25, MAT.NEEDLE, [id, 1], [id + 1, 0], [id + 1, 1]);
-        // A second, steeper spray across it, so the bough has body from the side.
-        const lift = [0, w * 0.75, 0];
-        const id2 = rng.int(8) * 2 + 1;
-        const m2 = V.add(mid, [0, -0.05, 0]), t2 = V.add(tip, [0, 0.05, 0]);
-        const a1 = V.sub(m2, lift), b1 = V.add(m2, lift), c1 = V.mad(t2, lift, -0.6), d1 = V.mad(t2, lift, 0.6);
-        b.tri(a1, b1, c1, upTip, upTip, upTip, sh * 0.9, sh * 0.9, sh + 0.15, MAT.NEEDLE, [id2, 0], [id2 + 1, 0], [id2, 1]);
-        b.tri(c1, b1, d1, upTip, upTip, upTip, sh + 0.15, sh * 0.9, sh + 0.15, MAT.NEEDLE, [id2, 1], [id2 + 1, 0], [id2 + 1, 1]);
+        const l = len * rng.range(0.82, 1.14);
+        const lift = rng.range(-0.18, 0.18);
+        // Each bough droops under its own weight and turns up at the tip.
+        const spine = (u) => [dir[0] * l * u, y + lift + l * (0.06 * u - 0.42 * u * u + 0.26 * u * u * u), dir[2] * l * u];
+        if (t < 7) b.tube([[[0, y + lift - 0.05, 0], 0.052 * (1 - k * 0.6)], [spine(0.45), 0.024], [spine(0.72), 0.01]], 3, 0.4, MAT.BARK, 0.55);
+        const sh = 0.34 + k * 0.34;
+        // Sprigs hung either side along it, each its own tilt, so no two catch light alike.
+        for (const u of k > 0.72 ? [0.2, 0.55] : [0.14, 0.4, 0.66]) {
+          for (const hand of [-1, 1]) {
+            const at = spine(u + rng.range(-0.05, 0.05));
+            const d = V.norm([dir[0] * 0.72 + side[0] * hand * 0.74, rng.range(-0.34, 0.02), dir[2] * 0.72 + side[2] * hand * 0.74]);
+            const L = l * 0.5 * (1 - u * 0.42) * rng.range(0.82, 1.2);
+            const flat = V.norm(V.cross(d, [0, 1, 0]));
+            const across = V.scale(V.norm(V.add(flat, [0, hand * rng.range(0.1, 0.55), 0])), L * 0.31);
+            const normal = V.norm([dir[0] * 0.35 + side[0] * hand * rng.range(0.15, 0.7), 1, dir[2] * 0.35 + side[2] * hand * rng.range(0.15, 0.7)]);
+            b.card(at, V.scale(d, L), across, normal, sh * (0.72 + u * 0.3), MAT.NEEDLE, rng.int(16), Math.min(1, sh + 0.12 + u * 0.28));
+          }
+        }
+        // The leading spray at the end, and one hung on edge so the bough has body from the side.
+        const tip0 = spine(0.6), tip = V.sub(spine(1.06), tip0);
+        b.card(tip0, tip, V.scale(side, l * 0.15), V.norm([dir[0] * 0.55, 1, dir[2] * 0.55]), sh, MAT.NEEDLE, rng.int(16), Math.min(1, sh + 0.34));
+        const hung = spine(0.18);
+        b.card(V.add(hung, [0, -l * 0.04, 0]), V.sub(spine(0.88), hung), [0, l * 0.14, 0], V.norm([side[0], 0.7, side[2]]), sh * 0.72, MAT.NEEDLE, rng.int(16), sh);
       }
     }
     // The leader.
-    for (let i = 0; i < 3; i++) {
-      const ang = (i / 3) * Math.PI;
-      const side = [Math.cos(ang) * 0.32, 0, Math.sin(ang) * 0.32];
-      b.card([0, 10.4, 0], [0, 1.5, 0], side, V.norm([side[2], 0.4, -side[0]]), 0.9, MAT.NEEDLE, rng.int(8) * 2 + 1, 1);
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI;
+      const side = [Math.cos(ang) * 0.27, 0, Math.sin(ang) * 0.27];
+      b.card([0, 10.3, 0], [rng.range(-0.04, 0.04), 1.65, rng.range(-0.04, 0.04)], side, V.norm([side[2], 0.5, -side[0]]), 0.85, MAT.NEEDLE, rng.int(16), 1);
     }
     return b.data;
   }
@@ -216,7 +237,8 @@ function broadleaf(level) {
   const rng = createRng(23);
   const heart = [0, 5.4, 0];
   if (level === 'near') {
-    b.tube([[[0, -0.8, 0], 0.46], [[0.04, 0.6, 0.02], 0.36], [[0.12, 2.4, 0.05], 0.28], [[0.08, 3.6, 0], 0.22], [[0.02, 4.6, 0], 0.13]], 8, 0.45, MAT.BARK, 0.6);
+    b.tube([[[0, -0.8, 0], 0.5], [[0.02, 0.5, 0.01], 0.43], [[0.05, 1.1, 0.02], 0.34], [[0.12, 2.4, 0.05], 0.28], [[0.08, 3.6, 0], 0.22], [[0.02, 4.6, 0], 0.13]], 10, 0.45, MAT.BARK, 0.6);
+    buttress(b, 6, 0.4, 1.3, rng);
     const clumps = [[0, 6.9, 0, 2.2], [2.0, 5.4, 0.5, 1.7], [-1.8, 5.7, -0.7, 1.75], [0.4, 5.0, 2.0, 1.6], [-0.5, 4.8, -2.0, 1.55], [-1.2, 7.3, 1.1, 1.4], [1.2, 7.2, -1.0, 1.45]];
     clumps.forEach(([x, y, z, r], i) => {
       const from = [0.06 * (i % 3), 2.6 + (i % 4) * 0.5, 0.03 * (i % 2)];
@@ -225,8 +247,9 @@ function broadleaf(level) {
       if (i) branch(b, from, [d[0] / dl, 0, d[2] / dl], Math.max(dl, 0.6) * 0.95, 0.14, (y - from[1]) / Math.max(dl, 0.6) * 0.8, 5, rng);
       else b.tube([[from, 0.15], [[0.05, 5.6, 0], 0.09], [[0, 6.6, 0], 0.04]], 5, 0.5, MAT.BARK, 0.7);
       // A dark inner mass so gaps read as depth, not sky.
-      b.clump([x, y - 0.1, z], r * 0.62, 0.8, 0, heart, i * 7 + 3, MAT.BLOB, 0.35);
-      b.leafCrown([x, y, z], [r * 1.05, r * 0.85, r * 1.05], Math.round(16 + r * 9), 1.25, heart, rng, MAT.BROAD, 0.55);
+      b.clump([x, y - 0.1, z], r * 0.46, 0.8, 0, heart, i * 7 + 3, MAT.BLOB, 0.4);
+      b.leafCrown([x, y, z], [r * 0.7, r * 0.55, r * 0.7], Math.round(5 + r * 3), 1.05, heart, rng, MAT.BROAD, 0.4);
+      b.leafCrown([x, y, z], [r * 1.08, r * 0.86, r * 1.08], Math.round(17 + r * 10), 1.14, heart, rng, MAT.BROAD, 0.6);
       void len;
     });
     return b.data;
@@ -331,7 +354,7 @@ function shrub(level) {
 // A boulder half sunk in the turf.
 function boulder(level) {
   const b = builder();
-  const detail = level === 'near' ? 2 : level === 'close' ? 1 : level === 'mid' ? 1 : 0;
+  const detail = level === 'near' ? 3 : level === 'close' ? 1 : level === 'mid' ? 1 : 0;
   b.clump([0, 0.15, 0], 1.0, 0.72, detail, [0, -0.6, 0], 71, MAT.ROCK, 0.42, true);
   if (level === 'near' || level === 'close') b.clump([0.85, -0.05, 0.4], 0.42, 0.7, detail - 1, [0.8, -0.5, 0.4], 73, MAT.ROCK, 0.4, true);
   return b.data;
@@ -349,23 +372,42 @@ function stones() {
   return b.data;
 }
 
+// A rosette of arching fronds, the young ones standing up in the middle. Each frond is two
+// half-blades raised from its midrib, their leaflets raked toward the tip.
 function fern() {
   const b = builder();
   const rng = createRng(83);
   const fronds = 11;
   for (let f = 0; f < fronds; f++) {
-    const a = (f / fronds) * TAU + rng.range(-0.2, 0.2);
+    const young = f >= 8;
+    const a = (young ? rng() : f / 8) * TAU + rng.range(-0.3, 0.3);
     const dir = [Math.cos(a), 0, Math.sin(a)], side = [-dir[2], 0, dir[0]];
-    const len = rng.range(0.7, 1.05), rise = rng.range(0.55, 0.95);
-    const pts = [], ws = [], ns = [], sh = [];
-    for (let s = 0; s <= 5; s++) {
-      const u = s / 5;
-      pts.push([dir[0] * len * u, len * (rise * u * 1.5 - u * u * (rise * 1.2)), dir[2] * len * u]);
-      ws.push(len * 0.2 * Math.sin(Math.min(u * 1.05 + 0.04, 1) * Math.PI) + 0.01);
-      ns.push(V.norm([dir[0] * (0.2 + u * 0.6), 1, dir[2] * (0.2 + u * 0.6)]));
-      sh.push(0.4 + u * 0.6);
+    const len = young ? rng.range(0.42, 0.62) : rng.range(0.78, 1.18);
+    const rise = young ? rng.range(1.25, 1.55) : rng.range(0.5, 0.98);
+    const reach = young ? 0.6 : 1;
+    const lean = rng.range(-0.16, 0.16);
+    const SEGS = 6;
+    const spine = (u) => [
+      dir[0] * len * u * reach + side[0] * lean * u * u,
+      len * (rise * u * 1.62 - u * u * rise * (young ? 0.72 : 1.18) - u * u * u * 0.16) + 0.03,
+      dir[2] * len * u * reach + side[2] * lean * u * u,
+    ];
+    const width = (u) => len * 0.245 * Math.sin(Math.min(u * 0.9 + 0.11, 1) * Math.PI) * (1 - u * 0.24) + 0.008;
+    const id = rng.int(8);
+    for (const hand of [-1, 1]) {
+      const edge = (u) => {
+        const w = width(u), p = spine(u);
+        return [p[0] + side[0] * hand * w + dir[0] * w * 0.42, p[1] + w * (0.22 + 0.1 * Math.sin(u * 9 + f)), p[2] + side[2] * hand * w + dir[2] * w * 0.42];
+      };
+      const n = V.norm([-side[0] * hand * 0.4 + dir[0] * 0.18, 1, -side[2] * hand * 0.4 + dir[2] * 0.18]);
+      for (let s = 0; s < SEGS; s++) {
+        const u0 = s / SEGS, u1 = (s + 1) / SEGS;
+        const sh0 = 0.28 + u0 * 0.72, sh1 = 0.28 + u1 * 0.72;
+        const mid = id + 0.5, out = id + 0.5 + hand * 0.499;
+        b.tri(spine(u0), edge(u0), spine(u1), n, n, n, sh0, sh0, sh1, MAT.FERN, [mid, u0], [out, u0], [mid, u1]);
+        b.tri(spine(u1), edge(u0), edge(u1), n, n, n, sh1, sh0, sh1, MAT.FERN, [mid, u1], [out, u0], [out, u1]);
+      }
     }
-    b.strip(pts, ws, side, ns, sh, MAT.FERN, rng.int(8));
   }
   return b.data;
 }
@@ -438,31 +480,66 @@ const up3 = [0, 1, 0], down3 = [0, -1, 0];
 function fallenLog() {
   const b = builder();
   const rng = createRng(89);
-  const pts = [];
-  for (let i = 0; i <= 6; i++) {
-    const u = i / 6;
-    pts.push([[-1.8 + u * 3.6, 0.12 + Math.sin(u * 3) * 0.04, Math.sin(u * 2.2) * 0.12], 0.24 - u * 0.06 + (i % 2 ? 0.01 : 0)]);
+  const SIDES = 13, SEGS = 12;
+  // Splintered at both ends, never sawn.
+  const jag = [0, 1].map((e) => Array.from({ length: SIDES }, (_, j) => (e ? 1 : -1) * (rng.range(-0.05, 0.09) + (j % 5 === e ? rng.range(0.06, 0.2) : 0))));
+  const rings = [];
+  for (let i = 0; i <= SEGS; i++) {
+    const u = i / SEGS;
+    const c = [-1.85 + u * 3.7, 0.14 + Math.sin(u * 3.1) * 0.035, Math.sin(u * 2.2) * 0.15];
+    const r = 0.28 - u * 0.08;
+    const ring = [];
+    for (let j = 0; j <= SIDES; j++) {
+      const k = j % SIDES, a = (k / SIDES) * TAU, ca = Math.cos(a), sa = Math.sin(a);
+      const lump = 1 + noise3(c[0] * 1.7, ca * 1.6, sa * 1.6, 7) * 0.24 + noise3(c[0] * 4.6, ca * 4.1, sa * 4.1, 9) * 0.11;
+      const x = c[0] + (i === 0 ? jag[0][k] : i === SEGS ? jag[1][k] : 0);
+      ring.push({ p: [x, c[1] + ca * r * lump, c[2] + sa * r * lump], n: V.norm([0, ca, sa]), uv: [j / SIDES, u * 3.7], sh: 0.55 + ca * 0.22, ring: [ca, sa] });
+    }
+    rings.push({ c, r, ring });
   }
-  b.tube(pts, 9, 0.5, MAT.BARK, 0.6);
-  // Cut ends showing the rings.
-  for (const [k, sg] of [[0, -1], [6, 1]]) {
-    const [c, r] = pts[k];
-    for (let s = 0; s < 9; s++) {
-      const p0 = (s / 9) * TAU, p1 = ((s + 1) / 9) * TAU;
-      const a = V.add(c, [0, Math.cos(p0) * r, Math.sin(p0) * r]), bb = V.add(c, [0, Math.cos(p1) * r, Math.sin(p1) * r]);
-      const n = [sg, 0, 0];
-      if (sg > 0) b.tri(c, a, bb, n, n, n, 0.8, 0.8, 0.8, MAT.WOOD, [0, 0], [Math.cos(p0), Math.sin(p0)], [Math.cos(p1), Math.sin(p1)]);
-      else b.tri(c, bb, a, n, n, n, 0.8, 0.8, 0.8, MAT.WOOD, [0, 0], [Math.cos(p1), Math.sin(p1)], [Math.cos(p0), Math.sin(p0)]);
+  for (let i = 0; i < SEGS; i++) {
+    for (let j = 0; j < SIDES; j++) {
+      const A = rings[i].ring[j], B = rings[i].ring[j + 1], C = rings[i + 1].ring[j], D = rings[i + 1].ring[j + 1];
+      b.tri(A.p, C.p, B.p, A.n, C.n, B.n, A.sh, C.sh, B.sh, MAT.LOG, A.uv, C.uv, B.uv);
+      b.tri(B.p, C.p, D.p, B.n, C.n, D.n, B.sh, C.sh, D.sh, MAT.LOG, B.uv, C.uv, D.uv);
+    }
+  }
+  for (const [i, sg] of [[0, -1], [SEGS, 1]]) {
+    const { c, ring } = rings[i];
+    const heart = [c[0] - sg * 0.035, c[1], c[2]], n = V.norm([sg, 0.25, 0]);
+    for (let j = 0; j < SIDES; j++) {
+      const A = ring[j], B = ring[j + 1];
+      b.tri(heart, A.p, B.p, n, n, n, 0.6, 0.85, 0.85, MAT.WOOD, [0, 0], A.ring, B.ring);
+      // Long splinters left standing where it tore.
+      if ((j + i) % 4 === 1) {
+        const tip = [(A.p[0] + B.p[0]) / 2 + sg * rng.range(0.1, 0.28), (A.p[1] + B.p[1]) / 2, (A.p[2] + B.p[2]) / 2];
+        b.tri(A.p, tip, B.p, n, n, n, 0.75, 1, 0.75, MAT.WOOD, A.ring, [A.ring[0] * 0.7, A.ring[1] * 0.7], B.ring);
+      }
     }
   }
   // Broken stubs of branches.
-  for (let i = 0; i < 3; i++) {
-    const at = pts[1 + i * 2][0];
-    const a = rng.range(0.3, 2.6);
-    b.tube([[at, 0.06], [V.add(at, [rng.range(-0.2, 0.2), Math.sin(a) * 0.45, Math.cos(a) * 0.45]), 0.025]], 4, 0.5, MAT.BARK, 0.65);
+  for (let i = 0; i < 4; i++) {
+    const { c, r } = rings[2 + i * 3];
+    const a = rng.range(-1.3, 1.3) + (i === 3 ? 1.6 : 0);
+    const out = [rng.range(-0.35, 0.35), Math.cos(a), Math.sin(a)];
+    const root = V.mad(c, [0, out[1], out[2]], r * 0.6), end = V.mad(c, out, r + rng.range(0.16, 0.42));
+    b.tube([[root, 0.085], [V.lerp(root, end, 0.5), 0.058], [end, 0.036]], 5, 0.55, MAT.LOG, 0.75);
+    b.clump(end, 0.04, 1, 0, root, 140 + i, MAT.WOOD, 0.5);
   }
-  // Moss and a fern or two growing from it.
-  b.clump([0.3, 0.3, 0], 0.22, 0.4, 1, [0.3, 0, 0], 131, MAT.BLOB, 0.3);
+  // Shelf fungus along the damp side.
+  for (let i = 0; i < 6; i++) {
+    const u = 0.52 + i * 0.045 + rng.range(-0.02, 0.02);
+    const x = -1.85 + u * 3.7, r = 0.28 - u * 0.08, z = Math.sin(u * 2.2) * 0.15;
+    const at = [x, 0.12 + rng.range(-0.07, 0.11), z + r * 0.94];
+    const s = rng.range(0.045, 0.105);
+    for (let k = 0; k < 6; k++) {
+      const p0 = (k / 6) * Math.PI, p1 = ((k + 1) / 6) * Math.PI;
+      const e0 = [at[0] + Math.cos(p0) * s, at[1] - 0.012, at[2] + Math.sin(p0) * s], e1 = [at[0] + Math.cos(p1) * s, at[1] - 0.012, at[2] + Math.sin(p1) * s];
+      const top = [at[0], at[1] + s * 0.3, at[2]];
+      b.tri(top, e0, e1, [0, 1, 0], [0, 0.8, 0.6], [0, 0.8, 0.6], 1, 0.85, 0.85, MAT.CAP, [0, 1], [0, 0], [0, 0]);
+      b.tri([at[0], at[1] - 0.02, at[2]], e1, e0, down3, down3, down3, 0.7, 0.8, 0.8, MAT.PALE);
+    }
+  }
   return b.data;
 }
 
@@ -550,3 +627,149 @@ export const SPECIES = [conifer, broadleaf, palm, shrub, boulder].map(levels);
 export const CLUTTER = [stones, fern, flowers, mushrooms, fallenLog, bush];
 // Trunk radius at scale 1 for walking collision, by SPECIES index (0 = walk through).
 export const TRUNK_RADIUS = [0.4, 0.46, 0.3, 0, 0.9];
+
+// The journey's grove, set by hand: its trees, the undergrowth gathered where the shade is,
+// and roots running down to the edges of the path. Heights are read from the land itself.
+// Returns tree and clutter records ready to join the planted tiles, and the root mesh.
+export function layGrove(land) {
+  const rng = createRng(0x6720);
+  const [sx, sz] = GROVE_STONE;
+  const toStone = (x, z) => Math.hypot(x - sx, z - sz);
+  const clear = (x, z, path = 1.6) => pathDistance(x, z) > path && toStone(x, z) > 3.4 && !(gapMiss(x, z) < 0 && toStone(x, z) < 26);
+  const trees = GROVE_TREES.map(([e, s, kind, scale, hue]) => {
+    const col = kind === 0 ? V.lerp([0.018, 0.060, 0.030], [0.060, 0.108, 0.030], hue)
+      : kind === 1 ? V.lerp([0.052, 0.126, 0.020], [0.168, 0.198, 0.024], hue)
+        : V.lerp([0.060, 0.112, 0.032], [0.150, 0.180, 0.045], hue);
+    return { x: sx + e, z: sz + s, kind, scale, col, sink: 0.35, up: 5, turn: rng() * TAU, aspect: 0.9 + 0.22 * rng(), rand: rng() };
+  });
+
+  const clutter = [];
+  const add = (x, z, kind, scale, col, sink = 0, turn = rng() * TAU) => clutter.push({ x, z, kind, scale, col, sink, up: 0.5, turn, aspect: 0.88 + 0.26 * rng(), rand: rng() });
+  const green = () => V.lerp([0.046, 0.122, 0.020], [0.150, 0.230, 0.030], rng());
+  // Ferns crowd the feet of the trees.
+  for (const t of trees) {
+    if (t.kind > 1) continue;
+    for (let i = 3 + rng.int(6); i > 0; i--) {
+      const a = rng() * TAU, r = (0.8 + rng() * 3.1) * Math.max(t.scale, 1) * 0.85;
+      const x = t.x + Math.cos(a) * r, z = t.z + Math.sin(a) * r;
+      if (clear(x, z, 2.0)) add(x, z, 1, rng.range(0.75, 1.5), green());
+    }
+    if (rng() < 0.55) {
+      const a = rng() * TAU, r = (0.62 + rng() * 0.5) * t.scale;
+      const x = t.x + Math.cos(a) * r, z = t.z + Math.sin(a) * r;
+      if (clear(x, z, 1.4)) add(x, z, 3, rng.range(1.0, 1.9), rng() < 0.4 ? [0.46, 0.075, 0.03] : [0.34, 0.2, 0.09]);
+    }
+  }
+  // And lean in over both edges of the path.
+  let walked = 0;
+  for (let i = 0; i + 1 < GROVE_PATH.length && walked < 74; i++) {
+    const [ax, az] = GROVE_PATH[i], [bx, bz] = GROVE_PATH[i + 1];
+    const L = Math.hypot(bx - ax, bz - az), nx = -(bz - az) / L, nz = (bx - ax) / L;
+    for (let d = 0; d < L; d += 0.85, walked += 0.85) {
+      for (const hand of [-1, 1]) {
+        if (rng() > 0.52) continue;
+        const off = hand * (1.65 + rng() * 2.1);
+        const x = ax + ((bx - ax) * d) / L + nx * off, z = az + ((bz - az) * d) / L + nz * off;
+        if (toStone(x, z) > 7.5 && clear(x, z, 1.5)) add(x, z, 1, rng.range(0.52, 1.0) * (Math.abs(off) > 2.6 ? 1.2 : 0.85), green());
+      }
+    }
+  }
+  // A rim round the opening, left low toward the face of the stone and toward the arch.
+  for (let a = 0; a < TAU; a += 0.21) {
+    const r = 6.6 + rng() * 2.8;
+    const x = sx + Math.cos(a) * r, z = sz + Math.sin(a) * r;
+    const facing = Math.cos(a) * 0.717 + Math.sin(a) * 0.697;
+    if (facing < 0.7 && gapMiss(x, z) > 0.5 && clear(x, z, 2.1) && rng() < 0.72) add(x, z, 1, rng.range(0.55, 1.05), green());
+  }
+  // Mossy boulders, fallen trunks, a few flowers where the sun gets in.
+  for (const [e, s, k] of [[4.9, -6.4, 2.4], [-6.3, 6.1, 1.8], [19.8, -3.7, 1.6], [33.6, 9.9, 2.8], [11.4, 6.2, 1.2], [47.0, 1.6, 1.5], [2.6, 8.4, 1.3], [24.8, -6.9, 2.1], [-3.4, -7.9, 1.1]]) {
+    add(sx + e, sz + s, 0, k, V.lerp([0.15, 0.148, 0.118], [0.27, 0.25, 0.2], rng()), 0.06 * k);
+  }
+  for (const [e, s, turn, k] of [[13.6, -11.8, 0.45, 1.2], [-12.4, 14.2, 2.25, 1.05], [35.5, 20.5, 1.2, 0.95], [27.2, -9.6, -0.25, 0.9]]) {
+    add(sx + e, sz + s, 4, k, [0.115, 0.072, 0.042], 0.05, turn);
+  }
+  for (let i = 0; i < 26; i++) {
+    const a = rng() * TAU, r = 2.2 + rng() * 5.6;
+    const x = sx + Math.cos(a) * r, z = sz + Math.sin(a) * r;
+    if (pathDistance(x, z) > 1.3 && toStone(x, z) > 1.8) add(x, z, 2, rng.range(0.7, 1.15), rng() < 0.55 ? [0.86, 0.85, 0.8] : rng() < 0.5 ? [0.85, 0.62, 0.05] : [0.38, 0.2, 0.7]);
+  }
+
+  // Roots: from the trunks near the way, humping over the ground and down to the path's edge.
+  const paths = [];
+  for (const t of trees) {
+    const near = pathDistance(t.x, t.z) < 13.5 || toStone(t.x, t.z) < 22;
+    if (!near || t.kind > 1) continue;
+    const R = (t.kind === 0 ? 0.36 : 0.46) * t.scale;
+    let best = null;
+    for (let i = 0; i + 1 < GROVE_PATH.length; i++) {
+      const [ax, az] = GROVE_PATH[i], [bx, bz] = GROVE_PATH[i + 1];
+      const u = Math.min(1, Math.max(0, ((t.x - ax) * (bx - ax) + (t.z - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2)));
+      const px = ax + (bx - ax) * u, pz = az + (bz - az) * u, d = Math.hypot(px - t.x, pz - t.z);
+      if (!best || d < best.d) best = { px, pz, d };
+    }
+    const heads = Array.from({ length: 6 }, (_, i) => ({ a: (i / 6) * TAU + rng.range(-0.4, 0.4), L: (1.1 + rng() * 1.5) * t.scale * 0.8, w: 1 }));
+    if (best.d < 13) {
+      const a = Math.atan2(best.pz - t.z, best.px - t.x);
+      for (const off of [-0.34, 0.2]) heads.push({ a: a + off + rng.range(-0.08, 0.08), L: Math.min(6.8, Math.max(2, best.d - 0.3 + rng.range(-0.6, 0.5))), w: off > 0 ? 1.0 : 0.75 });
+    }
+    for (const h of heads) {
+      const ph = rng() * TAU, steps = Math.max(6, Math.round(h.L / 0.3));
+      const pts = [];
+      for (let k = 0; k <= steps; k++) {
+        const u = k / steps;
+        const a = h.a + Math.sin(u * 5.1 + ph) * 0.24 * u + Math.sin(u * 11.3 + ph * 2) * 0.07;
+        const x = t.x + Math.cos(a) * (R * 0.45 + h.L * u), z = t.z + Math.sin(a) * (R * 0.45 + h.L * u);
+        const r = R * 0.185 * h.w * (1 - u) ** 1.25 * (1 + 0.22 * Math.sin(u * 23 + ph * 3)) + 0.016;
+        const hump = Math.max(0, Math.sin(u * 12 + ph)) * 0.075 * (1 - u);
+        const lift = R * 0.72 * (1 - u) ** 4.5 + r * 0.16 + hump - 0.05 * u - Math.max(0, -Math.sin(u * 12 + ph)) * r * 0.75;
+        pts.push([[x - sx, lift, z - sz], r]);
+        // A side root forking off now and then.
+        if (k === Math.floor(steps * 0.4) && rng() < 0.6) {
+          const fork = a + (rng() < 0.5 ? -1 : 1) * rng.range(0.6, 1.1), len = h.L * rng.range(0.25, 0.45);
+          const side = [0, 1, 2, 3, 4].map((j) => {
+            const v = j / 4;
+            return [[x - sx + Math.cos(fork + v * 0.3) * len * v, lift * (1 - v) - 0.05 * v, z - sz + Math.sin(fork + v * 0.3) * len * v], r * 0.62 * (1 - v) + 0.012];
+          });
+          paths.push(side);
+        }
+      }
+      paths.push(pts);
+    }
+  }
+  const b = builder();
+  for (const pts of paths) b.tube(pts, 6, 0.62, MAT.LOG, 0.75);
+
+  // Heights, and how much each spot is sheltered from the wind, read in one go.
+  const spots = [...trees, ...clutter, { x: sx, z: sz, up: 1 }];
+  const ask = [];
+  for (const s of spots) {
+    ask.push([s.x, s.z]);
+    for (const d of [35, 90, 190]) ask.push([s.x - BREEZE[0] * d, s.z - BREEZE[1] * d]);
+  }
+  const got = land.query(ask, 2);
+  spots.forEach((s, i) => {
+    s.h = got[i * 4].h;
+    let k = 1;
+    // In the thick of the wood the trunks break the wind as well as the hill does.
+    s.shelter = Math.max(shelterAt(s.x, s.h + s.up, s.z, () => got[i * 4 + k++].h), toStone(s.x, s.z) > 9 ? 0.45 : 0.1);
+  });
+  const record = (s) => new Float32Array([
+    s.x, s.h - s.sink, s.z, s.scale,
+    s.col[0], s.col[1], s.col[2], s.kind + 1 + s.shelter * 0.49,
+    s.turn, s.aspect, 0, s.rand,
+  ]);
+  const stone = spots.at(-1);
+  // The stones of the ford: dark, wet at the waterline, standing clear of the shallows.
+  const ford = new Float32Array(FORD_STONES.length * 12);
+  FORD_STONES.forEach((s, i) => {
+    const t = rng();
+    ford.set([s.x, 0.16 - s.size * 0.5 + rng.range(-0.08, 0.12), s.z, s.size, ...V.lerp([0.085, 0.08, 0.068], [0.2, 0.165, 0.115], t), 5, rng() * TAU, 0.8 + rng() * 0.45, 0, rng()], i * 12);
+  });
+  return {
+    ford: { records: ford, count: FORD_STONES.length, centre: FORD_CENTRE },
+    centre: [sx + 20, sz + 4],
+    trees: trees.map((s) => ({ x: s.x, z: s.z, kind: s.kind, record: record(s) })),
+    clutter: clutter.map((s) => ({ x: s.x, z: s.z, kind: s.kind, record: record(s) })),
+    roots: { mesh: b.data, record: new Float32Array([sx, stone.h, sz, 1, 0.062, 0.041, 0.025, 8 + 0.2, 0, 1, 0, 0.37]) },
+  };
+}

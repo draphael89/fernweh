@@ -1,7 +1,31 @@
 // Draws the land as a quadtree of identical patches, finer near the traveller.
-import { program, mesh } from '../gl/gl.js';
+import { program, mesh, texture, target, destroyTarget, bindTarget, fullscreen, generateMips } from '../gl/gl.js';
 import { TERRAIN_VS, TERRAIN_FS } from '../shaders/terrain.js';
+import { DETAIL_BAKE_FS } from '../shaders/detail.js';
 import { boxVisible } from '../core/math.js';
+import { nearCut } from '../world/carving.js';
+
+const DETAIL = 512;
+
+// The close-up pictures of rock, earth and sward, baked once.
+function bakeDetail(gl, seed) {
+  const bake = program(gl, 'detail-bake', null, DETAIL_BAKE_FS);
+  const tex = texture(gl, { w: DETAIL, h: DETAIL, d: 3, array: true, wrap: 'repeat', mips: true });
+  for (let layer = 0; layer < 3; layer++) {
+    const t = target(gl, [[tex, layer]]);
+    bindTarget(gl, t);
+    bake.use({ uSeed: seed >>> 0, uLayer: layer, uSize: DETAIL });
+    fullscreen(gl);
+    destroyTarget(gl, t);
+  }
+  generateMips(gl, tex);
+  const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+  if (aniso) {
+    gl.bindTexture(tex.target, tex.tex);
+    gl.texParameterf(tex.target, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+  }
+  return tex;
+}
 
 const GRID = 32;
 const LEAF = 64;
@@ -10,8 +34,9 @@ const REACH = 4.5;
 const MAX_NODES = 2048;
 
 export class Ground {
-  constructor(gl) {
+  constructor(gl, seed) {
     this.gl = gl;
+    this.detail = bakeDetail(gl, seed);
     this.program = program(gl, 'terrain', TERRAIN_VS, TERRAIN_FS);
     const grid = new Float32Array((GRID + 1) * (GRID + 1) * 2);
     for (let j = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) grid.set([i, j], (j * (GRID + 1) + i) * 2);
@@ -56,7 +81,9 @@ export class Ground {
     const d = Math.hypot(dx, dz);
     if (d > 72000) return;
     if (!boxVisible(planes, x - cam[0], -320 - cam[1], z - cam[2], x + size - cam[0], 2900 - cam[1], z + size - cam[2])) return;
-    if (level > 0 && d <= LEAF * REACH * 2 ** (level - 1)) {
+    // Round the carved trench the ground is meshed down to half a metre.
+    const finer = level > 0 || (level > -2 && this.carved && nearCut(x, z, size));
+    if (finer && d <= LEAF * REACH * 2 ** (level - 1)) {
       const h = size / 2;
       this.visit(x, z, level - 1, cam, planes);
       this.visit(x + h, z, level - 1, cam, planes);

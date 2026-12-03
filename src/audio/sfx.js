@@ -212,15 +212,16 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('thud', end + 0.05, [n, lp, g, o, og]);
   }
 
-  function whale(distance, now) {
+  // pan and behind say where the singer really is, so that it can be found by ear.
+  function whale(distance, now, bearing = 0, behind = 0) {
     if (voices.count('whale') >= 2) return;
     const dist = clamp(distance, 0, 20000);
     const atten = 1 / (1 + dist / 700);
-    const lpF = lerp(2600, 500, smoothstep(150, 4000, dist));
+    const lpF = lerp(2600, 500, smoothstep(150, 4000, dist)) * (1 - 0.55 * behind);
     const out = ctx.createGain();
     out.gain.value = clamp(0.9 * atten, 0.08, 0.9);
     const lp = filt('lowpass', lpF, 0.5);
-    const p = pan((rng() * 2 - 1) * 0.6);
+    const p = pan(clamp(bearing, -1, 1) * 0.85);
     out.connect(lp).connect(p).connect(buses.whale);
     const nodes = [out, lp, p];
     let t = now + 0.1;

@@ -221,7 +221,7 @@ export class Wonders {
     w.song -= dt;
     if (w.song <= 0) {
       w.song = 24 + ((w.angle * 97) % 13);
-      if (dist < 6500) this.events.push(['whale', { distance: dist }]);
+      if (dist < 6500) this.events.push(['whale', { distance: dist, x: w.pos[0], z: w.pos[2] }]);
     }
     if (dist < 190) this.discover(w);
     // Left far behind, it turns up again somewhere ahead.

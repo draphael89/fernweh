@@ -60,42 +60,74 @@ export function createCamera(land) {
     prev = before || snap();
   }
 
-  // On foot: over the shoulder, or through your own eyes, looking wherever you look.
-  function follow(dt, who, { yaw, pitch }) {
+  // With the horse: behind and a little above, drawing back and opening up as it runs; or
+  // from the saddle between its ears. Near something worth reading, it steps aside.
+  let aside = 0;
+  function follow(dt, who, { yaw, pitch }, { focus = null, solids = null } = {}) {
     walking = true;
     const before = c.ready ? snap() : null;
     c.time += dt;
     c.ready = true;
     c.yaw = yaw;
     c.pitch = pitch;
-    c.roll = damp(c.roll, 0, 6, dt);
+    c.roll = damp(c.roll, (who.lean || 0) * 0.24, 5, dt);
+    const quick = smoothstep(3, 17, Math.abs(who.speed));
+    const beat = who.gait === 'trot' ? 2 : 1;
+    const bounce = { walk: 0.018, trot: 0.045, canter: 0.085, gallop: 0.07 }[who.gait] || 0;
+    const bob = who.anim === 'move' ? Math.sin(who.phase * Math.PI * 2 * beat) * bounce : 0;
     const swim = who.anim === 'swim';
-    const bob = who.anim === 'run' || who.anim === 'walk' ? Math.sin(who.phase * Math.PI * 4) * (who.anim === 'run' ? 0.055 : 0.025) : 0;
-    const head = [who.x, Math.max(who.y + 1.55, swim ? 0.55 : -1e9) + bob, who.z];
+    const head = [who.x, Math.max(who.y + 2.05, swim ? 0.75 : -1e9) + bob, who.z];
     const dir = forwardOf(yaw, pitch);
     const right = [Math.cos(yaw), 0, Math.sin(yaw)];
+    const near = focus ? 1 - smoothstep(4, 10, Math.hypot(focus.x - who.x, focus.z - who.z)) : 0;
+    aside = damp(aside, near, 3, dt);
     if (c.mode === 'eyes') {
-      c.pos = head;
-      aim(head, V.add(head, dir), c.roll);
-      c.fov = damp(c.fov, who.anim === 'run' ? 1.2 : 1.08, 4, dt);
+      const saddle = V.add(head, [Math.sin(who.heading) * 0.25, 0.38, -Math.cos(who.heading) * 0.25]);
+      c.pos = saddle;
+      aim(saddle, V.add(saddle, dir), c.roll);
+      c.fov = damp(c.fov, 1.08 + quick * 0.2, 4, dt);
     } else {
-      const far = c.mode === 'wide' ? 12 : 4.3;
-      c.dist = damp(c.dist > 20 ? far : c.dist, far + (who.anim === 'run' ? 0.7 : 0), 3.5, dt);
-      const shoulder = c.mode === 'wide' ? 0 : 0.62;
+      const far = c.mode === 'wide' ? 15 : 5.7;
+      c.dist = damp(c.dist > 22 ? far : c.dist, far + quick * 2.1 + aside * 0.7, 3.2, dt);
+      const shoulder = c.mode === 'wide' ? 0 : 0.72 * (1 - quick * 0.7) + aside * 1.5;
       const anchor = V.add(head, V.scale(right, shoulder));
-      const eye = V.add(V.mad(anchor, dir, -c.dist), [0, 0.2 + (c.mode === 'wide' ? 1.6 : 0), 0]);
+      let eye = V.add(V.mad(anchor, dir, -c.dist), [0, 0.28 + (c.mode === 'wide' ? 2 : 0) - quick * 0.22, 0]);
+      eye = clearOf(solids, head, eye);
       // Never under the grass.
-      const floor = land.surfaceAt(eye[0], eye[2]) + 0.55;
+      const floor = land.surfaceAt(eye[0], eye[2]) + 0.6;
       if (eye[1] < floor) eye[1] = floor;
       c.pos = eye;
-      aim(eye, V.add(V.mad(anchor, dir, 12), [0, 0.1, 0]), c.roll);
-      c.fov = damp(c.fov, who.anim === 'run' ? 1.08 : 0.99, 4, dt);
+      let at = V.add(V.mad(anchor, dir, 12), [0, 0.1 - quick * 0.5, 0]);
+      if (aside > 0.01 && focus) at = V.lerp(at, [focus.x, (focus.y ?? who.y) + 1.5, focus.z], aside * 0.34);
+      aim(eye, at, c.roll);
+      c.fov = damp(c.fov, 0.98 + quick * 0.27, 3.2, dt);
+    }
+    // Hooves jar the view at a gallop.
+    const jolt = quick * quick * (who.anim === 'move' ? 0.0026 : 0);
+    if (jolt > 0.0001) {
+      c.forward = V.norm(V.add(c.forward, V.scale(c.up, noise3(c.time * 23, 0, 0, 5) * jolt)));
+      c.up = V.cross(c.right, c.forward);
     }
     ease(dt);
     prev = before || snap();
   }
 
-  function move(dt, pose, bird, { title = false, sunYaw = null } = {}) {
+  // Keeps the eye outside the standing wonders: drawn back along the line from the subject.
+  function clearOf(solids, from, eye) {
+    if (!solids?.length) return eye;
+    const inside = (p) => solids.some((o) => {
+      const squash = o.r / (o.ry || o.r);
+      return Math.hypot(p[0] - o.c[0], (p[1] - o.c[1]) * squash, p[2] - o.c[2]) < o.r + 0.5;
+    });
+    if (!inside(eye)) return eye;
+    for (let k = 0.85; k > 0.1; k -= 0.12) {
+      const p = V.lerp(from, eye, k);
+      if (!inside(p)) return p;
+    }
+    return V.lerp(from, eye, 0.12);
+  }
+
+  function move(dt, pose, bird, { title = false, sunYaw = null, solids = null } = {}) {
     c.time += dt;
     const speed = bird.speed;
     const rush = smoothstep(45, 160, speed);
@@ -136,7 +168,8 @@ export function createCamera(land) {
       c.dist = damp(c.dist, wantDist, 2.4, dt);
       const dir = forwardOf(c.yaw + c.look[0], clamp(c.pitch + c.look[1], -1.4, 1.4));
       const lift = (wide ? 11 : 3.9) - rush * 0.7;
-      const eye = V.add(V.mad(pose.pos, dir, -c.dist), [0, lift, 0]);
+      let eye = V.add(V.mad(pose.pos, dir, -c.dist), [0, lift, 0]);
+      eye = clearOf(solids, pose.pos, eye);
       // Never let the ground swallow the view.
       const floor = land.surfaceAt(eye[0], eye[2]) + 1.7;
       if (eye[1] < floor) eye[1] = floor;

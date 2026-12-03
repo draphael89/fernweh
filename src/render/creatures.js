@@ -12,6 +12,7 @@ import { Wanderer } from './creature-wanderer.js';
 const FAR = 2100;          // metres: beyond this nothing is drawn
 const NEAR_PX = 70;        // on-screen length above which the detailed body is used
 const SHADOW_FAR = 1200;
+const CAST_REACH = [28, 80, 170];   // how far out creatures are drawn into each sun map
 
 // Coats: temperate, frost, desert, autumn; each base, belly, dark, accent (linear albedo).
 const PALETTES = {
@@ -112,13 +113,16 @@ export class CreatureView {
     this.gl = gl;
     this.program = program(gl, 'creature', CREATURE_VS, CREATURE_FS);
     this.shadowProgram = program(gl, 'creature-shadow', SHADOW_VS, SHADOW_FS);
+    this.depth = program(gl, 'creature-depth', CREATURE_VS, 'void main() {}');
     this.species = {};
     for (const sp of SPECIES_NAMES) {
       const cap = sp === 'fish' ? 1024 : 512;
       const pal = new Float32Array(48);
       PALETTES[sp].forEach((coat, i) => coat.forEach((c, j) => pal.set(c, (i * 4 + j) * 3)));
+      const meshes = [buildSpecies(sp, 0), buildSpecies(sp, 1)];
       this.species[sp] = {
-        lods: [makeBody(gl, buildSpecies(sp, 0), cap), makeBody(gl, buildSpecies(sp, 1), cap)],
+        lods: meshes.map((m) => makeBody(gl, m, cap)),
+        cast: meshes.map((m) => makeBody(gl, m, 160)),
         uniforms: { uSk: skeletonUniform(sp), uPal: pal, uGlowCol: GLOW[sp] || [0.5, 0.5, 0.4], uSheen: SHEEN[sp] || 0 },
         grounded: SPECIES[sp].realm === 'land' || SPECIES[sp].realm === 'wade',
       };
@@ -155,10 +159,19 @@ export class CreatureView {
     gl.bindVertexArray(null);
     this.shadowVao = vao;
     this.wanderer = new Wanderer(gl);
+    // Keep count of the figure's mesh as it is built, so the sun can draw it again.
+    const build = this.wanderer.build.bind(this.wanderer);
+    this.wanderer.build = (a, B) => {
+      const n = build(a, B);
+      this.walker = { n: Math.min(n, this.wanderer.capacity), sing: a.sing };
+      return n;
+    };
     this.stats = { drawn: 0, near: 0, shadows: 0 };
   }
 
-  draw(frame, view, planes) {
+  // Once a frame, before anything is drawn: pose whatever will be seen, and whatever is near
+  // enough to throw a shadow into view, each of them once.
+  makeReady(frame, view, planes) {
     const { gl } = this;
     const cam = view.camera;
     const time = view.time ?? 0;
@@ -166,10 +179,14 @@ export class CreatureView {
     this.lastTime = time;
     const list = view.creatures || [];
     const pix = frame.uPixelAngle || 0.001;
-    for (const sp in this.species) for (const b of this.species[sp].lods) b.n = 0;
+    for (const sp in this.species) {
+      for (const b of this.species[sp].lods) b.n = 0;
+      for (const b of this.species[sp].cast) { b.n = 0; b.upTo = [0, 0, 0]; }
+    }
     let ns = 0;
     const sd = this.shadowData;
     let near = 0;
+    const casters = [];
     for (const c of list) {
       const S = SPECIES[c.sp];
       const entry = this.species[c.sp];
@@ -181,8 +198,12 @@ export class CreatureView {
       const r = Math.max(S.length, S.span || 0, S.height) * size * 0.75 + 2;
       const y = (c.y ?? 0) - cam.pos[1];
       const grounded = entry.grounded || c.grounded;
-      if (!boxVisible(planes, dx - r, grounded ? -4000 : y - r, dz - r, dx + r, grounded ? y + 400 + r : y + r + (c.sp === 'serpent' ? 14 : 0), dz + r)) continue;
+      const flat = Math.sqrt(d2);
+      const casts = flat < CAST_REACH[2] && S.realm !== 'water' && (grounded || Math.abs(y) < 90);
+      const seen = boxVisible(planes, dx - r, grounded ? -4000 : y - r, dz - r, dx + r, grounded ? y + 400 + r : y + r + (c.sp === 'serpent' ? 14 : 0), dz + r);
+      if (!seen && !casts) continue;
       const st = this.state.get(c, time);
+      if (!seen) { casters.push({ c, st, flat, entry, at: null }); continue; }
       const dist = Math.sqrt(d2 + y * y);
       const px = (S.length * size) / (Math.max(dist, 0.5) * pix);
       const lod = px > NEAR_PX ? 0 : 1;
@@ -192,7 +213,8 @@ export class CreatureView {
       poseCreature(c, st, dt, time, body.data, body.n * STRIDE);
       const o = body.n * STRIDE;
       body.n++;
-      // Shadows for those on the ground, and low fliers.
+      if (casts) casters.push({ c, st, flat, entry, at: body.data.subarray(o, o + STRIDE) });
+      // Contact patches for those on the ground, and shadows draped beneath low fliers.
       if (ns < this.shadowCap && dist < SHADOW_FAR && S.realm !== 'water') {
         const onGround = body.data[o + 28] > 0.5;
         const sk = QUADRUPEDS[c.sp] ? skeleton(c.sp) : null;
@@ -210,14 +232,69 @@ export class CreatureView {
       sd.set([w.x, w.z, w.heading, 0.55, 0.55, 1.7, 0.9 * (w.appear ?? 1), w.y], ns * 8);
       ns++;
     }
+    // Casters in order of distance, so each shadow map draws only the first so many.
+    casters.sort((a, b) => a.flat - b.flat);
+    for (const k of casters) {
+      const body = k.entry.cast[k.flat < 26 ? 0 : 1];
+      if (body.n >= body.capacity) continue;
+      if (k.at) body.data.set(k.at, body.n * STRIDE);
+      else poseCreature(k.c, k.st, dt, time, body.data, body.n * STRIDE);
+      body.n++;
+      for (let m = 0; m < 3; m++) if (k.flat < CAST_REACH[m]) body.upTo[m] = body.n;
+    }
+    for (const sp in this.species) {
+      for (const body of [...this.species[sp].lods, ...this.species[sp].cast]) {
+        if (!body.n) continue;
+        gl.bindBuffer(gl.ARRAY_BUFFER, body.inst);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, body.data, 0, body.n * STRIDE);
+      }
+    }
     this.state.sweep();
     this.stats.near = near;
     this.stats.shadows = ns;
+    this.drapes = ns;
+    this.frameTime = [dt, time];
+  }
 
-    // Shadows first, multiplied into the colour target only.
+  // Bodies seen from the sun: the creatures, and the walker as it was last drawn.
+  drawShadow(frame, view, planes, cascade) {
+    const { gl } = this;
+    for (const sp in this.species) {
+      const entry = this.species[sp];
+      for (const body of entry.cast) {
+        const n = body.upTo?.[cascade];
+        if (!n) continue;
+        this.depth.use(frame, entry.uniforms, { uLodMin: 0 });
+        gl.bindVertexArray(body.vao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, body.count, n);
+      }
+    }
+    const w = view.wanderer;
+    if (w && this.walker && cascade < 2 && view.camera.mode !== 'eyes' && (w.appear ?? 1) > 0.3) {
+      const cam = view.camera.pos;
+      const fwd = [Math.sin(w.heading), 0, -Math.cos(w.heading)], right = [Math.cos(w.heading), 0, Math.sin(w.heading)];
+      this.wanderer.program.use(frame, {
+        uOffset: [w.x - cam[0], w.y - cam[1], w.z - cam[2]],
+        uBasis: [...right, 0, 1, 0, ...fwd],
+        uAppear: w.appear ?? 1, uSing: this.walker.sing,
+      });
+      gl.bindVertexArray(this.wanderer.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, this.walker.n);
+    }
+    gl.bindVertexArray(null);
+  }
+
+  draw(frame, view, planes) {
+    const { gl } = this;
+    const cam = view.camera;
+    if (!this.frameTime) this.makeReady(frame, view, planes);
+    const [dt, time] = this.frameTime;
+    const ns = this.drapes;
+
+    // Contact shadows first, multiplied into the colour target only.
     if (ns > 0) {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.shadowInst);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, sd, 0, ns * 8);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.shadowData, 0, ns * 8);
       gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.NONE]);
       gl.enable(gl.BLEND);
       gl.blendFuncSeparate(gl.ZERO, gl.SRC_COLOR, gl.ZERO, gl.ONE);
@@ -243,8 +320,6 @@ export class CreatureView {
           this.program.use(frame, entry.uniforms, { uLodMin: 6 });
           used = true;
         }
-        gl.bindBuffer(gl.ARRAY_BUFFER, body.inst);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, body.data, 0, body.n * STRIDE);
         gl.bindVertexArray(body.vao);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, body.count, body.n);
         drawn += body.n;

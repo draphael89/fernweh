@@ -92,6 +92,10 @@ export function createSites(land, seed, spawn) {
     }
   }
 
+  // The journey's stone, in a grove on the crest of the headland between the bay and the
+  // gorge: you come up to it from the ford, and past it the arch shows the way home.
+  if (seed === 42) stones.push({ id: 'sjourney', x: 1548, z: 5352, yaw: 0.8, scale: 1.18, seed: 0.37 });
+
   let homed = false;
   return {
     stones,

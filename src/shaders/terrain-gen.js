@@ -182,6 +182,22 @@ vec4 land(vec2 p, float texel) {
     wl *= 0.5;
     amp *= 0.54;
   }
+
+  // One authored place in the home world: a sill of sand and gravel across the mouth of
+  // the gorge past the arch, shallow enough to run through.
+  if (uSeed == 42u) {
+    vec2 a = vec2(1606.0, 5890.0), ab = vec2(180.0, -17.0);
+    float s = clamp(dot(p - a, ab) / dot(ab, ab), -0.2, 1.2);
+    float across = length(p - a - ab * s) + gnoise(p / 23.0) * 9.0 + gnoise(p / 61.0 + 7.0) * 18.0;
+    float bar = 1.0 - smoothstep(62.0, 116.0, across);
+    // The river braids over it: channels drawn out along the flow, gravel banks between them,
+    // some of them dry. Never deep enough to set a horse swimming.
+    vec2 run = vec2(dot(p - a, normalize(ab)), dot(p - a, normalize(vec2(ab.y, -ab.x))));
+    float braid = gnoise(vec2(run.x / 15.0 + gnoise(run / 40.0) * 0.9, run.y / 58.0)) + 0.45 * gnoise(vec2(run.x / 6.5 + 3.1, run.y / 21.0));
+    float bed = -0.6 + gnoise(p / 11.0) * 0.13 + gnoise(p / 3.7) * 0.06
+              - 0.52 * smoothstep(0.08, 0.46, braid) + 0.66 * smoothstep(0.14, 0.52, -braid);
+    h = mix(h, max(h, clamp(bed, -1.18, 0.14)), bar);
+  }
   return vec4(h, ridge, clim);
 }
 

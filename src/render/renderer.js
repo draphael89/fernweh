@@ -8,6 +8,7 @@ import { Post } from './post.js';
 import { bakeNoise } from './noise-textures.js';
 import { COMPOSITE_FS } from '../shaders/composite.js';
 import { Clouds } from './clouds.js';
+import { Shadows } from './shadows.js';
 
 const BLANK = new Float32Array(16);
 const FAR = 260000;
@@ -25,13 +26,16 @@ const halton = (i, b) => {
   return r;
 };
 
+const NO_HOOVES = new Float32Array(16);
+
 export class Renderer {
   constructor(gl, seed) {
     this.gl = gl;
     this.seed = seed >>> 0;
     this.land = new TerrainMap(gl, seed);
     this.sky = new SkyTables(gl);
-    this.ground = new Ground(gl);
+    this.ground = new Ground(gl, this.seed);
+    this.ground.carved = this.seed === 42;
     this.post = new Post(gl);
     this.noise = bakeNoise(gl, this.seed);
     this.unburnt = texture(gl, { w: 1, h: 1, data: new Uint8Array(4) });
@@ -40,6 +44,7 @@ export class Renderer {
     this.veils = [];      // drawn over the finished scene, then filtered with it
     this.overlays = [];   // drawn after filtering: small fast things
     this.clouds = new Clouds(gl);
+    this.shadows = new Shadows(gl);
     this.frameCount = 0;
     this.prevViewProj = null;
     this.prevCam = null;
@@ -76,6 +81,7 @@ export class Renderer {
     this.steadyViewProj = steady;
     return {
       uSeed: this.seed,
+      uCutPlain: this.cutPlain ? 1 : 0,
       uCamPos: cam.pos,
       uCamRight: cam.right, uCamUp: cam.up, uCamFwd: cam.forward,
       uTan: [tan * aspect, tan],
@@ -90,13 +96,17 @@ export class Renderer {
       uHeight: this.land.height, uShade: this.land.shade, uClip: this.land.clip,
       uWeather: this.noise.weather,
       uCloudBody: this.noise.body, uCloudDetail: this.noise.detail,
+      uDetail: this.ground.detail,
       uCloud: [sky.coverage, CLOUD_BASE, CLOUD_TOP, 1],
       uWind: sky.wind,
       uTime: view.time,
       uFrame: this.frameCount % 1024,
       uTreeFade: 2300,
       uBirdPos: view.playerPos || (view.pose && !view.hideBird ? view.pose.pos : [0, -1e5, 0]),
-      uBirdShade: view.hideBird ? 0 : 1,
+      // The soft mark is only for heights the maps do not reach.
+      uBirdShade: view.hideBird || (view.bird?.agl ?? 999) < 30 ? 0 : 1,
+      uOrtho: 0,
+      uHooves: NO_HOOVES, uBelly: [0, 0, 0, 0], uBellyOn: 0,     // the horse sets these when it stands
       uScorch: view.ground?.scorch || this.unburnt,
       uScorchMap: view.ground?.scorchMap || [0, 0, 0, 0],
       uWet: view.ground?.wet || 0,
@@ -120,9 +130,13 @@ export class Renderer {
     const frame = this.uniforms(view);
     frame.uCamDelta = this.prevCam ? [cam.pos[0] - this.prevCam[0], cam.pos[1] - this.prevCam[1], cam.pos[2] - this.prevCam[2]] : [0, 0, 0];
     frame.uPrevViewProj = this.prevViewProj || this.steadyViewProj;
+    Object.assign(frame, this.shadows.uniforms(cam.pos, 0));
     this.sky.update(frame);
-    this.insideCloud = this.clouds.measure(frame, view.pose.pos, view.immediate);
     const planes = frustumPlanes(this.steadyViewProj);
+    // Whatever has to be planted or posed is made ready once, before anything is drawn.
+    for (const s of this.solids) s.makeReady?.(frame, view, planes);
+    Object.assign(frame, this.shadows.render(frame, view, this.solids, { enabled: !this.skip.shadows, immediate: view.immediate }));
+    this.insideCloud = this.clouds.measure(frame, view.pose.pos, view.immediate);
 
     bindTarget(gl, post.opaque.target);
     gl.enable(gl.DEPTH_TEST);
@@ -135,6 +149,8 @@ export class Renderer {
     this.ground.draw(frame);
     this.stats.nodes = this.ground.count;
     this.solids.forEach((s, i) => { if (!this.skip[`solid${i}`]) s.draw(frame, view, planes); });
+    // Small glows that add to what is there, once everything solid is down.
+    for (const s of this.solids) s.drawGlow?.(frame, view);
     gl.disable(gl.DEPTH_TEST);
 
     bindTarget(gl, post.world.target);

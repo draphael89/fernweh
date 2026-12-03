@@ -39,7 +39,7 @@ export function createLiving({ gl, seed, spawn, audio, onStory, onCaught, onDang
   let ticks = 0;
   let clock = 0;
   let lastStory = -99;
-  const listener = { x: spawn.x, z: spawn.z, right: [1, 0, 0] };
+  const listener = { x: spawn.x, y: spawn.y, z: spawn.z, right: [1, 0, 0], forward: [0, 0, -1] };
   const heard = {};
   const records = [];
   const stories = [];
@@ -55,15 +55,31 @@ export function createLiving({ gl, seed, spawn, audio, onStory, onCaught, onDang
   for (let i = 0; i < 360; i++) life.step(SIM_DT);
   life.mercy = life.time + 40;
 
+  // Could the traveller have seen a thing at (x, z)? In front, near enough, no hill between.
+  function sighted(x, z) {
+    const dx = x - listener.x, dz = z - listener.z, d = Math.hypot(dx, dz);
+    if (d > 520) return false;
+    if (d < 45) return true;
+    if ((dx * listener.forward[0] + dz * listener.forward[2]) / d < 0.45) return false;
+    const y = Math.max(habitat.height(x, z), 0) + 1.5;
+    for (let k = 1; k < 12; k++) {
+      const t = k / 12;
+      if (habitat.covers(listener.x + dx * t, listener.z + dz * t) && habitat.height(listener.x + dx * t, listener.z + dz * t) > listener.y + (y - listener.y) * t + 1) return false;
+    }
+    return true;
+  }
+
   const sifter = new Sifter(life, {
     onStory: (s) => {
       const d = Math.hypot(s.x - listener.x, s.z - listener.z);
-      if (d > 520 && !s.involvesPlayer) return;
-      stories.unshift({ title: s.title, text: s.text, at: clock });
+      const saw = s.involvesPlayer || sighted(s.x, s.z);
+      // What was only close enough to hear is written down as heard.
+      if (!saw && d > 140) return;
+      stories.unshift({ title: s.title, text: s.text, at: clock, x: Math.round(s.x), z: Math.round(s.z), saw });
       if (stories.length > 60) stories.pop();
       if (clock - lastStory > 22) {
         lastStory = clock;
-        onStory?.(s);
+        onStory?.({ ...s, saw });
       }
     },
   });
@@ -89,7 +105,9 @@ export function createLiving({ gl, seed, spawn, audio, onStory, onCaught, onDang
     clock += dt;
     ticks++;
     listener.x = body.x;
+    listener.y = body.y;
     listener.z = body.z;
+    if (ticks % 90 === 0) fire.follow(body.x, body.z);
     // Standing in the flames is a way to be taken too.
     const flames = present && body.form === 'human' && life.time > life.mercy ? fire.near(body.x, body.z, 7) : null;
     burning = flames ? burning + dt : Math.max(0, burning - dt * 2);
@@ -139,6 +157,7 @@ export function createLiving({ gl, seed, spawn, audio, onStory, onCaught, onDang
 
   function view(alpha, camera, sky) {
     listener.right = camera.right;
+    listener.forward = camera.forward;
     if (fire.version !== uploaded) {
       uploaded = fire.version;
       gl.activeTexture(gl.TEXTURE0);

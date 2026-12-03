@@ -6,6 +6,7 @@ import { BIOME_GLSL } from '../shaders/biome.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
 import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL } from '../shaders/world.js';
 import { Q, V, boxVisible, clamp } from '../core/math.js';
+import { gustAt, BREEZE } from '../world/gust.js';
 import { createRng } from '../core/rng.js';
 import { BUILDERS, buildRing, buildWhale } from './landmark-meshes.js';
 
@@ -61,16 +62,30 @@ const PROP_FS = `
 ${SHARED}
 uniform sampler3D uCloudBody;
 uniform sampler3D uCloudDetail;
-uniform float uTime, uGlow;
+uniform sampler2DArray uDetail;
+uniform mat3 uBasis;
+uniform float uTime, uGlow, uFrame, uWhale;
 in vec3 vRel, vNormal, vColor, vLocal;
 in float vMaterial;
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out float oDist;
+// The land's own broken rock, laid onto a shape from three sides: slope, height, tint.
+vec4 stoneFaces(vec3 q, vec3 w, vec3 dx, vec3 dy, float size, out vec3 tilt) {
+  float k = 1.0 / size;
+  vec4 a = textureGrad(uDetail, vec3(q.zy * k, 0.0), dx.zy * k, dy.zy * k);
+  vec4 b = textureGrad(uDetail, vec3(q.xy * k + 0.31, 0.0), dx.xy * k, dy.xy * k);
+  vec4 c = textureGrad(uDetail, vec3(q.xz * k + 0.63, 0.0), dx.xz * k, dy.xz * k);
+  tilt = vec3(0.0, (a.g - 0.5), (a.r - 0.5)) * w.x + vec3((b.r - 0.5), (b.g - 0.5), 0.0) * w.z + vec3((c.r - 0.5), 0.0, (c.g - 0.5)) * w.y;
+  tilt *= 2.0;
+  return a * w.x + b * w.z + c * w.y;
+}
 void main() {
   float dist = length(vRel);
   vec3 view = vRel / dist;
   vec3 wp = uCamPos + vRel;
   vec3 n = normalize(vNormal);
+  vec3 plain = n;
+  vec3 dx = dFdx(vLocal), dy = dFdy(vLocal);
   int m = int(vMaterial + 0.5);
   vec3 albedo = vColor;
   if (m == 2) {
@@ -101,11 +116,35 @@ void main() {
     if (m == 5) {
       float course = smoothstep(0.0, 0.09, abs(fract(vLocal.y / 2.7) - 0.5) - 0.41);
       albedo *= 1.0 - 0.32 * course * (1.0 - smoothstep(300.0, 1100.0, dist));
+    } else if ((m == 0 || m == 3) && uWhale < 0.5) {
+      // Rock for the stones; for the great tree the same broken faces drawn out into furrows.
+      float bark = m == 3 ? 1.0 : 0.0;
+      vec3 squeeze = vec3(1.0, 1.0 - 0.72 * bark, 1.0);
+      vec3 own = transpose(uBasis) * plain;
+      vec3 w = pow(abs(own), vec3(4.0));
+      w /= w.x + w.y + w.z;
+      vec3 q = vLocal * squeeze, qx = dx * squeeze, qy = dy * squeeze;
+      vec3 tilt, small;
+      vec4 big = stoneFaces(q, w, qx, qy, 37.0 - 18.0 * bark, tilt);
+      vec4 fine = stoneFaces(q.yzx, w.yzx, qx.yzx, qy.yzx, 8.3 - 3.5 * bark, small);
+      fine = mix(fine, vec4(0.5, 0.5, 0.48, 0.5), smoothstep(250.0, 700.0, dist));
+      albedo *= 0.3 + 0.95 * big.z + 0.5 * fine.z;
+      albedo *= mix(vec3(1.0), mix(vec3(0.88, 0.95, 1.07), vec3(1.2, 1.04, 0.82), smoothstep(0.3, 0.72, big.w)), 1.0 - 0.7 * bark);
+      vec3 bumpW = uBasis * (tilt * 1.9 + small.zxy * 1.1 * (1.0 - smoothstep(250.0, 700.0, dist)));
+      n = normalize(n - (bumpW - plain * dot(bumpW, plain)));
+      // Turf and moss wherever a ledge will hold them.
+      float held = smoothstep(0.55, 0.85, n.y + (fine.w - 0.5) * 0.5) * smoothstep(1.5, 7.0, wp.y);
+      albedo = mix(albedo, mix(vec3(0.045, 0.095, 0.018), vec3(0.13, 0.19, 0.035), fine.w) * (0.6 + 0.8 * fine.z), held * (0.85 - 0.35 * bark));
+      ao *= 0.6 + 0.8 * min(big.z, 0.6);
     }
   }
   vec4 land = terrainAt(wp.xz, finestLod(wp.xz));
-  float shadow = horizonLight(wp.y, max(land.x, 0.0), shadeAt(wp.xz).r) * cloudShadow(wp) * birdShadow(wp);
+  float shadow = horizonLight(wp.y, max(land.x, 0.0), shadeAt(wp.xz).r) * cloudShadow(wp)
+    * (uSunReach.w > 0.001 ? keyShadow(wp, plain * sign(dot(plain, uSunDir) + 0.2), 0.45, ign(gl_FragCoord.xy, uFrame) * TAU) : birdMark(wp));
+  // Wet and dark where the sea washes it.
+  albedo *= mix(1.0, 0.55, (1.0 - smoothstep(0.4, 4.5, wp.y)) * step(float(m == 1), 0.5));
   vec3 col = litSurface(albedo, n, wp.y, shadow, ao);
+  col += albedo * vec3(0.7, 0.66, 0.45) * sunLight(wp.y) * max(uSunDir.y, 0.0) * (0.035 - 0.015 * n.y) * ao;
   vec3 sun = sunLight(wp.y) * shadow;
   col += leafy * albedo * vec3(1.6, 1.25, 0.45) * sun * pow(max(dot(view, uSunDir), 0.0), 3.0) * 0.2 * ao;
   if (m == 4) {
@@ -115,6 +154,21 @@ void main() {
   col += albedo * vec3(0.012, 0.022, 0.044) * uNight;
   oColor = vec4(col, 1.0);
   oDist = dist;
+}`;
+
+// What the shapes look like to the sun: leafy crowns keep their gaps, lamps throw nothing.
+const PROP_DEPTH_FS = `
+uniform sampler3D uCloudDetail;
+in vec3 vLocal;
+in float vMaterial;
+void main() {
+  int m = int(vMaterial + 0.5);
+  if (m == 2) discard;
+  if (m == 1) {
+    vec3 leaf = texture(uCloudDetail, vLocal / 21.0).rgb;
+    vec3 fine = texture(uCloudDetail, vLocal / 6.3 + 0.37).rgb;
+    if (leaf.g * 0.55 + fine.r * 0.45 < 0.33) discard;
+  }
 }`;
 
 const FALL_VS = `
@@ -224,6 +278,7 @@ export class WonderView {
     Object.assign(this, { gl, wonders, land });
     this.programs = {
       prop: program(gl, 'prop', PROP_VS, PROP_FS),
+      cast: program(gl, 'prop-shadow', PROP_VS, PROP_DEPTH_FS),
       fall: program(gl, 'falls', FALL_VS, FALL_FS),
       beam: program(gl, 'beacon', BEAM_VS, BEAM_FS),
       flock: program(gl, 'flock', FLOCK_VS, FLOCK_FS),
@@ -298,10 +353,31 @@ export class WonderView {
     return [...Q.rotate(q, [1, 0, 0]), ...Q.rotate(q, [0, 1, 0]), ...Q.rotate(q, [0, 0, 1])];
   }
 
+  makeReady(frame, view) {
+    this.stream(view.camera.pos, view.immediate);
+  }
+
+  // The arch, the great tree, the isles and the old singer all throw shadows.
+  drawShadow(frame, view, planes) {
+    const cam = view.camera.pos;
+    const p = this.programs.cast;
+    for (const { solid, w } of this.built.values()) {
+      const o = V.sub(w.pos, cam);
+      if (Math.hypot(o[0], o[2]) > 1100 || !boxVisible(planes, o[0] - 420, o[1] - 480, o[2] - 420, o[0] + 420, o[1] + 420, o[2] + 420)) continue;
+      p.use(frame, { uOffset: o, uBasis: this.basis(w.yaw), uWhale: 0 });
+      solid.draw();
+    }
+    const wh = this.wonders.whale;
+    const o = V.sub(wh.pos, cam);
+    if (Math.hypot(o[0], o[2]) < 900 && boxVisible(planes, o[0] - 70, o[1] - 40, o[2] - 70, o[0] + 70, o[1] + 40, o[2] + 70)) {
+      p.use(frame, { uOffset: o, uBasis: this.basis(-wh.yaw, wh.pitch), uWhale: 1 });
+      this.whale.draw();
+    }
+  }
+
   // The whale's shape runs head to tail along +z, so it faces -z like the bird.
   draw(frame, view, planes) {
     const cam = view.camera.pos;
-    this.stream(cam, view.immediate);
     const p = this.programs.prop;
     for (const { solid, w } of this.built.values()) {
       const o = V.sub(w.pos, cam);
@@ -412,10 +488,15 @@ export class WonderView {
       }
       const c = Math.cos(f.heading), s = Math.sin(f.heading);
       const spread = f.joined ? 1 : 1.7;
+      // How much the land under the flock throws the wind upward.
+      const here = f.anchor;
+      const rise = clamp((land.surfaceAt(here[0] + BREEZE[0] * 60, here[2] + BREEZE[1] * 60) - land.surfaceAt(here[0] - BREEZE[0] * 60, here[2] - BREEZE[1] * 60)) / 90);
       f.members.forEach((m, i) => {
         const w = m.wobble + time;
         const ox = (m.off[0] + Math.sin(w * 0.83) * 2.4) * spread, oz = (m.off[2] + Math.cos(w * 0.61) * 2.4) * spread;
-        const want = [f.anchor[0] + ox * c - oz * s, f.anchor[1] + m.off[1] + Math.sin(w * 1.27) * 1.6, f.anchor[2] + ox * s + oz * c];
+        const x = f.anchor[0] + ox * c - oz * s, z = f.anchor[2] + ox * s + oz * c;
+        // Each bird is lifted as the front reaches it, so a gust is seen crossing the flock.
+        const want = [x, f.anchor[1] + m.off[1] + Math.sin(w * 1.27) * 1.6 + gustAt(x, z, time) * (5 + rise * 26), z];
         m.pos = m.pos ? V.lerp(m.pos, want, 1 - Math.exp(-dt * (f.joined ? m.lag * 3 : m.lag))) : want;
         this.place.set([m.pos[0], m.pos[1], m.pos[2], f.heading], (k * EACH + i) * 4);
       });

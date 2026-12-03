@@ -9,13 +9,13 @@ const MARKUP = `
     <h1>Fernweh</h1>
     <p class="def"><i>noun.</i> An ache for places you have never been.</p>
     <button type="button" id="begin">Take wing</button>
-    <p class="small">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and walk</p>
+    <p class="small">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and run</p>
   </div>
 </section>
 <div id="hud" hidden>
   <canvas id="compass" width="560" height="54"></canvas>
   <div id="gauge"><span id="height"></span><span id="pace"></span></div>
-  <div id="clue">F to set down and walk &middot; H for all the ways &middot; J for your journal</div>
+  <div id="clue">F to set down and run &middot; H for all the ways &middot; J for your journal</div>
 </div>
 <div id="region"><span></span></div>
 <div id="found"><small></small><strong></strong><em></em></div>
@@ -25,23 +25,24 @@ const MARKUP = `
 <div id="wake"></div>
 <div id="witness"><small></small><strong></strong><em></em></div>
 <div id="prompt"></div>
+<div id="breath"><i></i></div>
 <div id="keys" class="sheet" hidden>
-  <h2>Ways to fly, ways to walk</h2>
+  <h2>Ways to fly, ways to run</h2>
   <dl>
     <dt>Mouse, W A S D, arrows</dt><dd>Steer. Push toward S to sink, W to climb.</dd>
-    <dt>Space or left button</dt><dd>Beat your wings.</dd>
+    <dt>Space or left button</dt><dd>Beat your wings. Keep beating to sprint, while your breath lasts.</dd>
     <dt>Shift or right button</dt><dd>Fold and dive. Pull up to turn speed back into height.</dd>
     <dt>Q &middot; E</dt><dd>Roll aside.</dd>
-    <dt>F</dt><dd>Set down and take human shape. Press again to take wing, from anywhere.</dd>
-    <dt>On foot</dt><dd>W A S D walk where you look (mouse; without it A and D turn). Shift runs, Space leaps, C creeps.</dd>
-    <dt>E &middot; R (hold)</dt><dd>On foot: read what is written &middot; sing.</dd>
+    <dt>F</dt><dd>Set down as a horse. Hold W to run on with your speed, Shift to gallop in, S to halt. Press F again to take wing.</dd>
+    <dt>On hooves</dt><dd>W A S D run where you look (mouse; without it A and D turn). Shift gallops while your wind lasts, Space leaps, C creeps.</dd>
+    <dt>E &middot; R (hold)</dt><dd>On hooves: read what is written &middot; call.</dd>
     <dt>T (hold)</dt><dd>Hurry the sun.</dd>
     <dt>V</dt><dd>Change the view.</dd>
     <dt>P</dt><dd>Hold the moment and photograph it.</dd>
     <dt>J</dt><dd>Journal and chart.</dd>
-    <dt>I &middot; M</dt><dd>Invert pitch &middot; silence.</dd>
+    <dt>I &middot; M &middot; N</dt><dd>Invert pitch &middot; silence &middot; hide the compass.</dd>
     <dt>&minus; &middot; =</dt><dd>Lighter or sharper picture.</dd>
-    <dt>Gamepad</dt><dd>Left stick steers, right trigger beats, left trigger dives. B changes shape; on foot the right stick looks, A leaps, X reads.</dd>
+    <dt>Gamepad</dt><dd>Left stick steers, right trigger beats, left trigger dives. B changes shape; on hooves the right stick looks, A leaps, X reads, the right trigger gallops.</dd>
   </dl>
   <p>The land is alive and does not wait for you. Animals see, hear and smell: creep, and come from downwind. What hunts you on foot cannot follow you into the air. Fly through the golden rings for a gust. Leave the controls alone on the wing and the wind will carry you. H to close.</p>
 </div>
@@ -180,10 +181,11 @@ export function createUi() {
     },
     onBegin(fn) { $('#begin').addEventListener('click', fn); },
     hud(show) { hud.hidden = !show; },
+    compass(show) { compass.style.visibility = show ? '' : 'hidden'; },
     clue(ms = 16000) { flash($('#clue'), ms); },
-    frame({ yaw, marks, height, speed, quiet, walking = false }) {
+    frame({ yaw, marks, height, speed, quiet, walking = false, pace = null }) {
       drawCompass(yaw, marks);
-      const h = `${Math.round(height)} m`, p = walking ? 'on foot' : `${Math.round(speed * 3.6)} km/h`;
+      const h = `${Math.round(height)} m`, p = walking ? `${pace || 'on foot'}  ${Math.round(speed * 3.6)} km/h` : `${Math.round(speed * 3.6)} km/h`;
       if (h !== shownHeight) $('#height').textContent = shownHeight = h;
       if (p !== shownPace) $('#pace').textContent = shownPace = p;
       hud.classList.toggle('quiet', quiet);
@@ -205,6 +207,13 @@ export function createUi() {
     toast(text) {
       $('#toast').textContent = text;
       flash($('#toast'), 2400);
+    },
+    // The wind left in the horse's chest, shown only while some is spent.
+    breath(v, blown = false) {
+      const el = $('#breath');
+      el.classList.toggle('show', v !== null);
+      el.classList.toggle('blown', blown);
+      if (v !== null) el.firstElementChild.style.width = `${Math.round(v * 100)}%`;
     },
     // A line that stays as long as there is something to do. Null takes it away.
     prompt(text) {

@@ -4,6 +4,8 @@ import { BIOME_GLSL } from './biome.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from './atmosphere.js';
 import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL } from './world.js';
 import { SKY_GLSL } from './sky.js';
+import { GUST_GLSL } from '../world/gust.js';
+import { FORD_GLSL } from './ford.js';
 
 export const AIR_GLSL = `
 uniform float uMist;      // valley mist density
@@ -79,6 +81,8 @@ ${WEATHER_GLSL}
 ${LIGHT_GLSL}
 ${SKY_GLSL}
 ${AIR_GLSL}
+${GUST_GLSL}
+${FORD_GLSL}
 
 uniform sampler2D uColor;
 uniform sampler2D uDist;
@@ -169,13 +173,38 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   Biome b = biomeAt(land.zw);
   float bedDepth = max(-land.x, 0.0);
   float footprint = tw * uPixelAngle / max(sqrt(abs(rd.y)), 0.12);
-  float gusts = clamp(gnoise(p.xz / 870.0 + uTime * 0.006) * 1.4 + gnoise(p.xz / 260.0 - uTime * 0.013) * 0.8 + 0.72, 0.12, 1.45);
-  float rough0 = gusts * mix(0.25, 1.0, smoothstep(0.5, 42.0, bedDepth)) * (1.0 - 0.55 * max(b.karst, b.lagoon)) * (1.0 + uStorm * 0.9) * (1.0 - uCalm * 0.96);
+  float ford = fordAt(p.xz) * (1.0 - smoothstep(1.7, 3.4, bedDepth));
+  // The shared wind: where a gust front is running, the water darkens and ruffles in a cat's
+  // paw that travels with it; in the lee of the hills it stays smooth.
+  float paw = tw < 4200.0 ? gustAt(p.xz, uTime) : 0.0;
+  if (paw > 0.004) {
+    // A front touches the water in patches, not along a ruled line; the patches travel with it.
+    vec2 drift = p.xz - BREEZE * uTime * 15.0;
+    vec2 warp = vec2(gnoise(drift / 47.0 + 11.0), gnoise(drift / 47.0 + 27.0)) * 26.0;
+    float patchy = gnoise((drift + warp) / 96.0) + 0.55 * gnoise((drift + warp) / 37.0 + 5.0);
+    float ragged = gnoise(drift / 8.5 + 3.0) * (1.0 - smoothstep(0.7, 3.5, footprint));
+    // Broader than the front's core, so from high up it reads as a ruffled field, not a stroke.
+    paw = smoothstep(0.0, 1.0, pow(paw, 0.6) * 1.45 * smoothstep(-0.54, 0.74, patchy + ragged * 0.24));
+    if (paw > 0.004) paw *= (1.0 - shelterAt(vec3(p.x, 0.6, p.z))) * (1.0 - uCalm) * (1.0 - 0.62 * smoothstep(350.0, 2600.0, tw));
+  }
+  float breadth = clamp(gnoise(p.xz / 870.0 + uTime * 0.006) * 1.0 + gnoise(p.xz / 260.0 - uTime * 0.013) * 0.5 + 0.68, 0.16, 1.25);
+  float rough0 = (breadth * mix(0.25, 1.0, smoothstep(0.5, 42.0, bedDepth)) * (1.0 - 0.55 * max(b.karst, b.lagoon)) + paw * 0.95 + ford * 0.3) * (1.0 + uStorm * 0.9) * (1.0 - uCalm * 0.96);
   float roughness;
   vec3 n = waveNormal(p.xz, footprint, rough0, roughness);
+  if (ford > 0.001 && tw < 600.0) {
+    vec2 g = fordRipple(p.xz, uTime, 1.0 - smoothstep(0.04, 0.35, footprint)) * ford * (1.0 - uCalm) * (1.0 - smoothstep(180.0, 600.0, tw));
+    n = normalize(n - vec3(g.x, 0.0, g.y));
+  }
+  if (paw > 0.01 && footprint < 0.7) {
+    // Close to, a cat's paw is a skin of quick small ripples.
+    vec3 a = noised((p.xz - BREEZE * uTime * 3.1) * 2.4), c = noised((p.xz - BREEZE * uTime * 4.0) * 5.3 + 9.0);
+    n = normalize(n - vec3(a.y * 2.4 + c.y * 2.6, 0.0, a.z * 2.4 + c.z * 2.6) * 0.017 * paw * (1.0 - smoothstep(0.12, 0.7, footprint)));
+  }
+  roughness = clamp(roughness + paw * 0.16, 0.035, 0.5);
   float ndv = max(dot(n, -rd), 0.001);
   vec3 r = reflect(rd, n);
-  r.y = abs(r.y) + 0.004;
+  // Ruffled water throws back sky from higher up, which is darker.
+  r.y = abs(r.y) + 0.004 + paw * 0.14;
   r = normalize(r);
 
   vec3 refl = skyColor(r, false);
@@ -183,18 +212,30 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   if (r.y > 0.025) {
     float c = coverageAt(p.xz + r.xz * rise / r.y);
     vec3 cloudCol = sunLight(2200.0) * 0.12 + skyLight(vec3(0.0, 1.0, 0.0)) / PI * 0.9;
-    refl = mix(refl, cloudCol, smoothstep(0.04, 0.6, c) * smoothstep(0.025, 0.12, r.y) * 0.82);
+    // A ruffled skin holds no sharp picture of a cloud: left sharp, its edges tear into holes.
+    refl = mix(refl, cloudCol, smoothstep(0.04, 0.6 + 0.5 * paw, c) * smoothstep(0.025, 0.12, r.y) * 0.82 * (1.0 - 0.45 * paw));
   }
   vec4 mirrored = reflectedLand(p, r, footprint, mix(jitter, 0.5, smoothstep(900.0, 4000.0, tw)));
+  mirrored.a *= 1.0 - paw * 0.75;
   refl = mix(refl, mirrored.rgb, mirrored.a);
 
-  float shadow = horizonLight(0.5, land.x, shadeAt(p.xz).r) * cloudShadow(p) * birdShadow(p);
+  float shadow = horizonLight(0.5, land.x, shadeAt(p.xz).r) * cloudShadow(p) * keyShadow(p, vec3(0.0), 0.0, jitter * TAU);
 
   // Looking down through the water to the bed.
   float path = clamp(tScene - tw, 0.0, 900.0);
   vec2 off = n.xz * 0.035 * clamp(path / 7.0, 0.0, 1.0) / (1.0 + tw * 0.003);
   float behind = abs(textureLod(uDist, vUv + off, 0.0).r);
   vec3 bed = behind > tw ? textureLod(uColor, vUv + off, 0.0).rgb : textureLod(uColor, vUv, 0.0).rgb;
+  // Sunlight focused by the ripples into a moving net on the bed of the shallows.
+  float shallows = exp(-bedDepth / 2.2) * (1.0 - smoothstep(45.0, 170.0, tw));
+  if (shallows > 0.03 && uSunDir.y > 0.05) {
+    vec3 hit = p + rd * min(path, bedDepth / max(-rd.y, 0.16));
+    vec2 c = hit.xz + n.xz * 1.6;
+    float a = gnoise(c * 1.3 + vec2(uTime * 0.55, uTime * 0.4) + gnoise(c * 0.7 - uTime * 0.25) * 0.9);
+    float a2_ = gnoise(c * 1.8 - vec2(uTime * 0.42, -uTime * 0.52) + 17.0);
+    float net = pow(max(1.0 - abs(a) * 2.5, 0.0), 3.0) + pow(max(1.0 - abs(a2_) * 2.5, 0.0), 3.0);
+    bed *= 1.0 + (net * 1.05 - 0.22) * shallows * shadow * smoothstep(0.05, 0.4, uSunDir.y);
+  }
   float thick = max(min(path, bedDepth * 2.6 + 0.4), 0.0);
   vec3 clear = exp(-thick * mix(vec3(0.27, 0.078, 0.055), vec3(0.21, 0.038, 0.034), max(b.lagoon, b.karst * 0.6)));
   vec3 deep = vec3(0.004, 0.026, 0.044);
@@ -202,6 +243,11 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   deep = mix(deep, vec3(0.006, 0.050, 0.040), b.karst);
   deep = mix(deep, vec3(0.006, 0.024, 0.048), b.frost);
   vec3 shallow = deep + vec3(0.002, 0.065, 0.062) * exp(-bedDepth / 9.0);
+  shallow = mix(shallow, vec3(0.018, 0.082, 0.048), ford * 0.8);
+  // Its channels run darker and bluer than the banks between them, and so read from the air.
+  float channel = ford * smoothstep(0.7, 1.1, bedDepth);
+  shallow = mix(shallow, vec3(0.003, 0.043, 0.062), channel);
+  clear *= 1.0 - 0.55 * channel;
   vec3 lightIn = sunLight(0.0) * max(uSunDir.y, 0.0) * shadow + skyLight(vec3(0.0, 1.0, 0.0)) + uMoonLight * 0.4;
   vec3 body = bed * clear + shallow * lightIn * (1.0 - clear) * 0.95;
   // Sunlight glowing through the backs of waves.
@@ -209,7 +255,10 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   body += vec3(0.01, 0.09, 0.075) * sunLight(0.0) * 0.12 * through * clamp(length(n.xz) * 9.0, 0.0, 1.0) * shadow;
 
   float F = 0.02 + 0.98 * pow(1.0 - ndv, 5.0) * (1.0 - roughness * 0.8);
+  F *= (1.0 - paw * 0.3) * (1.0 - ford * 0.28);
   vec3 col = mix(body, refl, F);
+  // Looked down into, ruffled water is plainly darker; along it, only a little.
+  col = mix(col, col * vec3(0.4, 0.57, 0.76), paw * mix(0.5, 0.9, smoothstep(0.14, 0.55, -rd.y)));
 
   // The glitter path.
   vec3 key = uSunDir.y > -0.02 ? uSunDir : uMoonDir;
@@ -221,6 +270,17 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   float D = a2 / (PI * dd * dd);
   float Fh = 0.02 + 0.98 * pow(1.0 - max(dot(hv, -rd), 0.0), 5.0);
   col += keyLight * min(D * Fh / (4.0 * max(ndv, 0.12)), 38.0) * shadow * (1.0 - mirrored.a);
+  // Single facets flashing, scattered about the sun's road across the water.
+  float road = max(dot(normalize(vec3(rd.x, 0.0, rd.z)), normalize(vec3(key.x, 0.0, key.z) + 1e-5)), 0.0);
+  if (road > 0.2 && tw < 1500.0 && uSunDir.y > 0.02) {
+    float cell = max(0.28, footprint * 1.35);
+    vec2 g = (p.xz - BREEZE * uTime * 1.7) / cell + n.xz * 5.0;
+    vec2 f = fract(g) - 0.5;
+    ivec2 c = ivec2(floor(g));
+    float lot = hash12(c, 9u);
+    float flash = step(0.955 - paw * 0.05, lot) * max(sin(uTime * (3.0 + fract(lot * 97.0) * 5.0) + lot * 220.0), 0.0) * (1.0 - smoothstep(0.08, 0.42, length(f)));
+    col += keyLight * flash * pow(road, 5.0) * shadow * (1.0 - mirrored.a) * (1.0 - smoothstep(600.0, 1500.0, tw)) * 2.4 * (1.0 - smoothstep(0.45, 0.9, uSunDir.y) * 0.5);
+  }
 
   // Surf along the shores, and ice in the north.
   float edge = 1.0 - smoothstep(0.0, 5.5, bedDepth);
@@ -242,6 +302,17 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
     wake = max(wake, ring * w.w * exp(-w.z * 0.85));
   }
   if (wake > 0.001) wake *= smoothstep(-0.45, 0.35, gnoise(p.xz / 1.15) + gnoise(p.xz / 3.7) * 0.7);
+  // Over the sill the water breaks white round the stones and fusses in the shallowest runs.
+  if (ford > 0.001) {
+    foam *= 1.0 - ford * 0.85;
+    if (tw < 420.0) {
+      vec2 side = vec2(-FORD_FLOW.y, FORD_FLOW.x);
+      vec2 q = vec2(dot(p.xz, side), dot(p.xz, FORD_FLOW));
+      float run = smoothstep(0.46, 0.72, gnoise(vec2(q.x * 1.25, q.y * 0.42 - uTime * 0.62)) + gnoise(vec2(q.x * 3.9, q.y * 2.4 - uTime * 3.4)) * 0.42 + gnoise(p.xz / 7.0) * 0.28);
+      run *= ford * (1.0 - smoothstep(0.42, 0.9, bedDepth)) * (1.0 - smoothstep(60.0, 250.0, tw));
+      foam = max(foam, max(run * 0.8, fordFoam(p.xz, uTime)) * (1.0 - smoothstep(250.0, 420.0, tw)));
+    }
+  }
   foam = clamp(foam + wake * 1.35, 0.0, 1.0);
   vec3 foamLit = litSurface(vec3(0.82), vec3(0.0, 1.0, 0.0), 0.0, shadow, 1.0);
   col = mix(col, foamLit, foam * 0.88);

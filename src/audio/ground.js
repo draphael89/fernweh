@@ -224,6 +224,23 @@ export function createFoot(ctx, buses, noise, rng, voices) {
     voices.add('step', end + 0.05, nodes);
   }
 
+  // A hoof: the weight of the horse, then whatever it struck. Faster strikes harder, and
+  // the gait is heard because each foot lands when it lands.
+  function hoof(surface, speed, now) {
+    if (voices.count('hoof') >= 7) return;
+    const sp = clamp(typeof speed === 'number' ? speed : 4, 0, 24);
+    const amp = clamp(0.42 + sp / 20, 0.42, 1.35) * (0.82 + rng() * 0.36);
+    const p = ctx.createStereoPanner();
+    p.pan.value = (rng() * 2 - 1) * 0.16;
+    p.connect(buses.near);
+    const nodes = [p];
+    const t = now + 0.004 + rng() * 0.006;
+    let end = thump(t, 64 + rng() * 20, 0.2 * amp, 0.028, p, nodes);
+    end = Math.max(end, (SURF[surface] || SURF.grass)(t + 0.006, amp * 0.34, p, nodes));
+    if (surface === 'rock') end = Math.max(end, burst(t, noise.white, 'bandpass', 3300, 3, 0.13 * amp, 0.001, 0.012, p, nodes));
+    voices.add('hoof', end + 0.05, nodes);
+  }
+
   function jump(now) {
     if (voices.count('step') >= 4) return;
     const nodes = [];
@@ -296,6 +313,6 @@ export function createFoot(ctx, buses, noise, rng, voices) {
     voices.add('transform', t + dur + 0.6, nodes);
   }
 
-  return { update, step, jump, land, transform, nodes: persistent };
+  return { update, step, jump, land, transform, nodes: persistent, hoof };
 }
 

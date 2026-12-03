@@ -113,10 +113,86 @@ uniform vec3 uMoonDir;
 uniform vec3 uMoonLight;
 uniform vec3 uNightAmbient;
 
+uniform highp sampler2DArrayShadow uSunMap;   // three nested depth maps seen from the key light
+uniform mat4 uSunMat0;
+uniform mat4 uSunMat1;
+uniform mat4 uSunMat2;
+uniform vec4 uSunReach;       // widest half-width, depth half-range, map size, strength
+// How much of the key light reaches a point past trees, bodies and stones. Safe in vertex shaders.
+float sunShadow(vec3 wp) {
+  if (uSunReach.w <= 0.001) return 1.0;
+  vec3 rel = wp - uCamPos;
+  float k = 0.0;
+  vec3 q = (uSunMat0 * vec4(rel, 1.0)).xyz;
+  if (max(abs(q.x), abs(q.y)) > 0.96) {
+    k = 1.0;
+    q = (uSunMat1 * vec4(rel, 1.0)).xyz;
+    if (max(abs(q.x), abs(q.y)) > 0.96) {
+      k = 2.0;
+      q = (uSunMat2 * vec4(rel, 1.0)).xyz;
+      if (max(abs(q.x), abs(q.y)) > 0.98) return 1.0;
+    }
+  }
+  if (abs(q.z) > 1.0) return 1.0;
+  float bias = (k < 0.5 ? 0.045 : k < 1.5 ? 0.13 : 0.5) / uSunReach.y;
+  vec2 uv = q.xy * 0.5 + 0.5;
+  float z = q.z * 0.5 + 0.5 - bias * 0.5;
+  float step_ = 1.35 / uSunReach.z;
+  float s = texture(uSunMap, vec4(uv + vec2(-0.94, -0.34) * step_, k, z))
+          + texture(uSunMap, vec4(uv + vec2(0.34, -0.94) * step_, k, z))
+          + texture(uSunMap, vec4(uv + vec2(0.94, 0.34) * step_, k, z))
+          + texture(uSunMap, vec4(uv + vec2(-0.34, 0.94) * step_, k, z));
+  s *= 0.25;
+  if (k > 1.5) s = mix(s, 1.0, smoothstep(0.75, 0.98, max(abs(q.x), abs(q.y))));
+  return mix(1.0, s, uSunReach.w);
+}
+
+// One map's reading with a penumbra of about the same width in metres in every map. n and lift
+// hold casters off themselves (zero n for the ground, which casts nothing).
+float shadowCascade(mat4 m, float k, vec3 rel, vec3 n, vec3 key, float lift, float spin, out float edge) {
+  float inv = length(vec3(m[0][0], m[1][0], m[2][0]));          // one over the half width
+  float texel = 2.0 / max(inv * uSunReach.z, 1e-9);
+  vec3 q = (m * vec4(rel + n * texel * 1.5 + key * (lift + texel * 0.6), 1.0)).xyz;
+  edge = max(abs(q.x), abs(q.y));
+  if (edge > 0.985 || abs(q.z) > 1.0) { edge = 2.0; return 1.0; }
+  float z = q.z * 0.5 + 0.5 - (0.016 + texel * 0.5) / uSunReach.y * 0.5;
+  vec2 uv = q.xy * 0.5 + 0.5;
+  float radius = max(0.05, texel * 1.1) * inv * 0.5;
+  float s = 0.0;
+  for (int i = 0; i < 5; i++) {
+    float a = float(i) * 2.39996 + spin;
+    s += texture(uSunMap, vec4(uv + vec2(cos(a), sin(a)) * radius * sqrt((float(i) + 0.5) / 5.0), k, z));
+  }
+  return s / 5.0;
+}
+// For fragment shaders: soft edges, the maps blended where they meet. spin turns the samples
+// from pixel to pixel and frame to frame, and the temporal filter averages them.
+float sunShadowSoft(vec3 wp, vec3 n, float lift, float spin) {
+  if (uSunReach.w <= 0.001) return 1.0;
+  vec3 rel = wp - uCamPos;
+  vec3 key = uSunDir.y > -0.04 ? uSunDir : uMoonDir;
+  float edge;
+  float s = shadowCascade(uSunMat0, 0.0, rel, n, key, lift, spin, edge);
+  float held = 1.0 - smoothstep(0.83, 0.97, edge);
+  float lit = s * held;
+  if (held < 0.995) {
+    s = shadowCascade(uSunMat1, 1.0, rel, n, key, lift, spin, edge);
+    float w = (1.0 - held) * (1.0 - smoothstep(0.86, 0.97, edge));
+    lit += s * w;
+    held += w;
+    if (held < 0.995) {
+      s = shadowCascade(uSunMat2, 2.0, rel, n, key, lift, spin, edge);
+      w = (1.0 - held) * (1.0 - smoothstep(0.72, 0.97, edge));
+      lit += s * w;
+      held += w;
+    }
+  }
+  return mix(1.0, lit + (1.0 - held), uSunReach.w);
+}
+
 uniform vec3 uBirdPos;
-uniform float uBirdShade;     // 1 on the wing; 0 on foot, where the walker casts their own
-// The traveller's own shadow, racing along below.
-float birdShadow(vec3 wp) {
+uniform float uBirdShade;     // 1 for the high-flying bird's soft mark; 0 once the maps draw it
+float birdMark(vec3 wp) {
   if (uBirdShade < 0.5) return 1.0;
   vec3 key = uSunDir.y > -0.04 ? uSunDir : uMoonDir;
   vec3 d = uBirdPos - wp;
@@ -127,6 +203,30 @@ float birdShadow(vec3 wp) {
   float r = length(off * vec3(1.0, 1.35, 1.0));
   return 1.0 - 0.7 * (1.0 - smoothstep(1.1, 3.0 + soft, r)) * (1.0 - smoothstep(60.0, 420.0, t)) * smoothstep(1.6, 3.4, t);
 }
+uniform vec4 uHooves[4];       // a horse's hooves: x, ground y, z, how firmly down (0: none)
+uniform vec4 uBelly;           // beneath its middle: x, ground y, z, heading
+uniform float uBellyOn;        // how much it stands over the ground there
+// The dark where a horse meets the ground. Its thin leg shadows are lost among the grass, and
+// without this its body's shadow seems to float off on its own.
+float footShade(vec3 wp) {
+  float s = 0.0;
+  for (int i = 0; i < 4; i++) {
+    vec3 d = wp - uHooves[i].xyz;
+    if (uHooves[i].w > 0.0 && dot(d.xz, d.xz) < 0.5) s = max(s, uHooves[i].w * exp(-dot(d.xz, d.xz) / 0.075) * (1.0 - smoothstep(0.14, 0.5, d.y)));
+  }
+  vec3 d = wp - uBelly.xyz;
+  if (uBellyOn > 0.0 && dot(d.xz, d.xz) < 6.0) {
+    vec2 f = vec2(sin(uBelly.w), -cos(uBelly.w));
+    vec2 l = vec2(dot(d.xz, f) / 1.25, dot(d.xz, vec2(-f.y, f.x)) / 0.62);
+    s = max(s, 0.82 * uBellyOn * exp(-dot(l, l) * dot(l, l) * 0.9) * (1.0 - smoothstep(0.15, 0.75, d.y)));
+  }
+  return 1.0 - 0.82 * s;
+}
+// Everything that comes between a point and the key light, near at hand: the maps, the
+// traveller's own shadow racing along far below, and the horse's contact with the ground.
+float birdShadow(vec3 wp) { return sunShadow(wp) * birdMark(wp) * footShade(wp); }
+// The same, softly, for fragment shaders.
+float keyShadow(vec3 wp, vec3 n, float lift, float spin) { return sunShadowSoft(wp, n, lift, spin) * birdMark(wp) * footShade(wp); }
 vec3 sunLight(float y) {
   return uSunE * lightTransmittance(RG + max(y, 0.0) * 0.001 + 0.12, uSunDir.y);
 }
@@ -159,8 +259,11 @@ vec3 litSurface(vec3 albedo, vec3 n, float y, float shadow, float ao) {
 export const PROJECT_GLSL = `
 uniform mat4 uViewProj;       // camera at the origin
 uniform float uLogDepth;
+uniform float uOrtho;         // 1 while drawing a shadow map: the light's flat, straight view
 vec4 project(vec3 rel) {
   vec4 c = uViewProj * vec4(rel, 1.0);
+  // In a shadow map, casters far up toward the sun are pressed onto the near face, not clipped.
+  if (uOrtho > 0.5) { c.z = max(c.z, -0.9999 * c.w); return c; }
   c.z = (log2(max(1e-6, 1.0 + c.w)) * uLogDepth - 1.0) * c.w;
   return c;
 }

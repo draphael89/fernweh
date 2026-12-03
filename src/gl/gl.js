@@ -22,6 +22,7 @@ precision highp int;
 precision highp sampler2D;
 precision highp sampler3D;
 precision highp sampler2DArray;
+precision highp sampler2DArrayShadow;
 `;
 
 function compile(gl, type, source, name) {
@@ -61,6 +62,7 @@ export function program(gl, name, vs, fs) {
     [gl.SAMPLER_2D]: gl.TEXTURE_2D,
     [gl.SAMPLER_3D]: gl.TEXTURE_3D,
     [gl.SAMPLER_2D_ARRAY]: gl.TEXTURE_2D_ARRAY,
+    [gl.SAMPLER_2D_ARRAY_SHADOW]: gl.TEXTURE_2D_ARRAY,
   };
   const count = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
   for (let i = 0; i < count; i++) {
@@ -115,6 +117,7 @@ const FORMATS = (gl) => ({
   rg32f: [gl.RG32F, gl.RG, gl.FLOAT],
   rgba16f: [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT],
   rgba32f: [gl.RGBA32F, gl.RGBA, gl.FLOAT],
+  depth32f: [gl.DEPTH_COMPONENT32F, gl.DEPTH_COMPONENT, gl.FLOAT],
 });
 
 export function texture(gl, { w, h, d = 0, format = 'rgba8', array = false, filter = 'linear', wrap = 'clamp', mips = false, data = null }) {
@@ -139,6 +142,11 @@ export function texture(gl, { w, h, d = 0, format = 'rgba8', array = false, filt
   gl.texParameteri(target, gl.TEXTURE_WRAP_S, wm);
   gl.texParameteri(target, gl.TEXTURE_WRAP_T, wm);
   if (d && !array) gl.texParameteri(target, gl.TEXTURE_WRAP_R, wm);
+  // Depth maps are read by comparing, four texels at a time.
+  if (format === 'depth32f') {
+    gl.texParameteri(target, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+    gl.texParameteri(target, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+  }
   return { tex, target, w, h, d, format, mips };
 }
 

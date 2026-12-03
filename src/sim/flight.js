@@ -1,5 +1,6 @@
 // Gliding flight: height buys speed, speed buys height, and the air near the land helps.
 import { clamp, lerp, damp, smoothstep, TAU, Q } from '../core/math.js';
+import { windAt, BREEZE } from '../world/gust.js';
 
 const GRAVITY = 15.5;
 const CRUISE = 43;
@@ -14,13 +15,13 @@ export function createFlight(land) {
   const s = {
     pos: [0, 120, 0], yaw: 0, pitch: 0, roll: 0, speed: CRUISE,
     spin: 0, spinDir: 0, tuck: 0, flapPhase: 0, flapAmp: 0.1, flapEffort: 0,
-    agl: 120, skim: 0, updraft: 0, boost: 0, wall: 0, glideTimer: 3,
+    agl: 120, skim: 0, updraft: 0, boost: 0, wall: 0, glideTimer: 3, sprint: 0, breath: 1, blown: false, beating: 0,
     events: [],
     prev: null,
   };
 
   const snapshot = () => ({ pos: [...s.pos], yaw: s.yaw, pitch: s.pitch, roll: s.roll + s.spin, flapPhase: s.flapPhase, flapAmp: s.flapAmp, tuck: s.tuck });
-  const wind = [0.83, 0.56];
+  const wind = BREEZE;
 
   function place({ x, y, z, yaw = s.yaw, pitch = 0, speed = CRUISE }) {
     s.pos = [x, y, z];
@@ -32,7 +33,7 @@ export function createFlight(land) {
     return (land.surfaceAt(s.pos[0] + dirX * d, s.pos[2] + dirZ * d) - land.surfaceAt(s.pos[0] - dirX * d, s.pos[2] - dirZ * d)) / (2 * d);
   }
 
-  function update(dt, cmd, obstacles = []) {
+  function update(dt, cmd, obstacles = [], now = 0) {
     s.prev = snapshot();
     const surface = land.surfaceAt(s.pos[0], s.pos[2]);
     s.agl = s.pos[1] - surface;
@@ -75,6 +76,13 @@ export function createFlight(land) {
     let accel = -GRAVITY * Math.sin(s.pitch) - drag * s.speed * s.speed;
     accel += Math.max(CRUISE - s.speed, 0) * 0.62 + 1.1;
     if (cmd.flap) accel += 15 * (1 - smoothstep(55, 92, s.speed));
+    // Keep beating and the stroke deepens into a sprint, for as long as the breath lasts.
+    s.beating = cmd.flap && !cmd.auto ? s.beating + dt : 0;
+    if (s.breath <= 0.02) s.blown = true;
+    else if (s.breath > 0.35) s.blown = false;
+    s.sprint = damp(s.sprint, s.beating > 0.55 && !s.blown ? 1 : 0, 5.5, dt);
+    s.breath = clamp(s.breath + (s.sprint > 0.5 ? -dt / 8.5 : cmd.flap ? dt / 30 : dt / 11));
+    accel += s.sprint * 25 * (1 - smoothstep(92, 116, s.speed));
     if (Math.abs(s.roll) > 0.5) accel -= (Math.abs(s.roll) - 0.5) * 2.2;
     s.skim = smoothstep(17, 2.5, s.agl) * smoothstep(32, 62, s.speed);
     accel += s.skim * 5.5;
@@ -82,10 +90,13 @@ export function createFlight(land) {
     s.boost = Math.max(0, s.boost - dt);
     if (s.speed < 27) s.pitch -= (27 - s.speed) * 0.055 * dt;
 
-    // Air rising against slopes.
+    // Air rising against slopes: gently in the breeze, hard when a gust comes through,
+    // hardly at all in the lee of higher ground.
+    s.air = windAt(s.pos[0], s.pos[1], s.pos[2], now, (x, z) => land.surfaceAt(x, z));
     const rise = slopeAlong(wind[0], wind[1], 55);
-    const lift = smoothstep(0.1, 0.85, rise) * smoothstep(260, 20, s.agl) * 13;
-    s.updraft = damp(s.updraft, lift, 2, dt);
+    const lift = smoothstep(0.1, 0.85, rise) * smoothstep(380, 30, s.agl) * 15 * s.air.strength;
+    s.updraft = damp(s.updraft, lift + s.air.gust * smoothstep(90, 10, s.agl) * 2.2, 2.4, dt);
+    if (s.air.gust > 0.05) s.speed += s.air.gust * 3.2 * dt;
 
     // Look ahead and ease the nose up before the ground arrives.
     const f = forwardOf(s.yaw, s.pitch);
@@ -170,7 +181,7 @@ export function createFlight(land) {
     s.flapAmp = damp(s.flapAmp, amp * (1 - s.tuck), cmd.flap ? 9 : 3, dt);
     s.flapEffort = damp(s.flapEffort, cmd.flap ? 1 : 0, 6, dt);
     const before = s.flapPhase;
-    s.flapPhase += dt * TAU * (cmd.flap ? 2.15 : 1.15);
+    s.flapPhase += dt * TAU * (cmd.flap ? 2.15 + s.sprint * 0.75 : 1.15);
     if (Math.floor(before / TAU) !== Math.floor(s.flapPhase / TAU) && s.flapAmp > 0.3) {
       s.events.push(['flap', { strength: s.flapAmp }]);
     }
@@ -204,7 +215,7 @@ export function createFlight(land) {
       pos: [0, 1, 2].map((i) => a.pos[i] + (b.pos[i] - a.pos[i]) * alpha),
       yaw, pitch, roll,
       quat: Q.euler(yaw, pitch, roll),
-      flapPhase: mix('flapPhase'), flapAmp: mix('flapAmp'), tuck: mix('tuck'),
+      flapPhase: mix('flapPhase'), flapAmp: mix('flapAmp'), tuck: mix('tuck'), sprint: s.sprint,
     };
   }
 
@@ -221,7 +232,7 @@ export function createFlight(land) {
     const mid = probe(0);
     if (mid > s.pos[1] - 30) turn += probe(0.7) < probe(-0.7) ? 0.6 : -0.6;
     const climb = clamp((want - s.pos[1]) / 130, -0.5, 0.7);
-    return { x: clamp(turn, -0.75, 0.75), y: clamp((climb - s.pitch) * 2, -0.7, 0.8), flap: s.speed < 36 || climb > 0.4, dive: false };
+    return { x: clamp(turn, -0.75, 0.75), y: clamp((climb - s.pitch) * 2, -0.7, 0.8), flap: s.speed < 36 || climb > 0.4, dive: false, auto: true };
   }
 
   place({ x: 0, y: 120, z: 0 });

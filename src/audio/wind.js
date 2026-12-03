@@ -137,12 +137,15 @@ export function createWind(ctx, dest, noise, rng) {
     sBank += ((title ? 0 : S.bank) - sBank) * (1 - Math.exp(-dt / 0.2));
 
     gustTimer -= dt;
-    if (gustTimer <= 0) {
+    if (S.gust >= 0 && !title) {
+      // The world's own wind: heard as it arrives.
+      gustTarget = 0.12 + S.gust * 0.95;
+    } else if (gustTimer <= 0) {
       gustTimer = 1.4 + rng() * 4.5;
       const r = rng();
       gustTarget = r * r * (title ? 0.6 : 0.45 + 0.55 * clamp01(sSpeed / 120));
     }
-    gust += (gustTarget - gust) * (1 - Math.exp(-dt / (gustTarget > gust ? 0.9 : 2.4)));
+    gust += (gustTarget - gust) * (1 - Math.exp(-dt / (gustTarget > gust ? (S.gust >= 0 ? 0.3 : 0.9) : S.gust >= 0 ? 1.2 : 2.4)));
     phase += dt;
     const flutter = 0.5 + 0.5 * Math.sin(phase * 1.31) * Math.sin(phase * 0.47 + 1.7);
 

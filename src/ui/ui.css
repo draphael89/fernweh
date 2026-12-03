@@ -52,6 +52,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 #witness strong { font-weight: 400; font-size: 23px; font-style: italic; }
 #witness em { font-style: normal; font-size: 13px; line-height: 1.5; opacity: 0.92; }
 #witness.show { opacity: 1; }
+#breath { position: absolute; left: 50%; bottom: 34px; width: 150px; height: 3px; transform: translateX(-50%); background: rgba(255, 244, 224, 0.18); opacity: 0; transition: opacity 0.5s; box-shadow: 0 0 8px rgba(0, 0, 0, 0.5); }
+#breath i { display: block; height: 100%; margin: 0 auto; background: #ffe2a8; }
+#breath.blown i { background: #ff9d86; }
+#breath.show { opacity: 0.9; }
 
 .sheet { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); box-sizing: border-box; width: min(940px, 92vw); max-height: 88vh; overflow: auto; padding: 34px 42px; background: rgba(13, 20, 33, 0.76); backdrop-filter: blur(22px) saturate(1.2); border: 1px solid rgba(255, 244, 224, 0.18); pointer-events: auto; }
 .sheet h2 { margin: 0 0 16px; font-weight: 400; font-size: 30px; font-style: italic; }

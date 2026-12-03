@@ -154,19 +154,53 @@ vec3 theEye(vec3 d, vec3 base) {
   vec2 q = vec2(dot(d, r), dot(d, u)) / facing / 0.23;
   float open = uOmenSky.w;
   float reach = max(1.0 - q.x * q.x, 0.0);
-  float lidAt = reach * 0.5 * open + gnoise(vec2(q.x * 3.0, uTime * 0.07)) * 0.03;
-  float inside = (1.0 - smoothstep(-0.025, 0.025, abs(q.y) - lidAt)) * step(abs(q.x), 1.0);
-  base *= 1.0 - 0.8 * open * exp(-dot(q * vec2(0.62, 1.1), q * vec2(0.62, 1.1)));
-  float ri = length(q);
-  float around = atan(q.y, q.x);
-  float fibres = fbm(vec2(around * 5.0 + sin(uTime * 0.11), ri * 11.0 - uTime * 0.22), 4);
-  vec3 iris = mix(vec3(0.02, 0.09, 0.06), vec3(0.55, 0.34, 0.07), smoothstep(-0.25, 0.4, fibres)) * (1.0 - smoothstep(0.36, 0.52, ri));
-  float slit = 1.0 - smoothstep(0.0, 0.025, abs(q.x) - (0.035 + 0.025 * sin(uTime * 0.53)) * (1.0 - smoothstep(0.1, 0.4, abs(q.y))));
-  iris *= 1.0 - slit * (1.0 - smoothstep(0.3, 0.45, abs(q.y)));
-  vec3 white = vec3(0.012, 0.016, 0.022) * (1.0 + fbm(q * 7.0, 3));
-  vec3 eye = (mix(white, iris, 1.0 - smoothstep(0.44, 0.55, ri)) + vec3(0.9, 0.95, 1.0) * exp(-dot(q - vec2(0.13, 0.12), q - vec2(0.13, 0.12)) * 900.0) * 0.5) * 0.22;
-  float rim = exp(-abs(abs(q.y) - lidAt) * 22.0) * reach * open;
-  return mix(base, eye, inside) + vec3(0.25, 0.8, 0.62) * rim * 0.016;
+  float stir = gnoise(vec2(q.x * 3.0, uTime * 0.07)) * 0.025;
+  float upper = pow(reach, 0.86) * (0.58 - 0.07 * q.x) * open + stir;
+  float lower = -pow(reach, 1.15) * (0.44 + 0.04 * q.x) * open + stir * 0.6;
+  float inside = smoothstep(-0.012, 0.012, upper - q.y) * smoothstep(-0.012, 0.012, q.y - lower) * step(abs(q.x), 1.0);
+  // The dark it makes round itself.
+  base *= 1.0 - 0.85 * open * exp(-dot(q * vec2(0.6, 1.05), q * vec2(0.6, 1.05)));
+  // It looks about, slowly, with small quick starts.
+  vec2 gaze = vec2(sin(uTime * 0.21) * 0.05 + sin(uTime * 1.7) * 0.004, cos(uTime * 0.17) * 0.022 - 0.012);
+  vec2 iq = q - gaze;
+  float ri = length(iq);
+  float around = atan(iq.y, iq.x);
+  float fib = fbm(vec2(cos(around) * 7.0 + sin(around * 3.0) * 2.0, sin(around) * 7.0 + ri * 5.0 - uTime * 0.1), 4);
+  float strand = gnoise(vec2(around * 31.0, ri * 7.0 + uTime * 0.2));
+  vec3 outer = mix(vec3(0.008, 0.055, 0.045), vec3(0.05, 0.34, 0.22), smoothstep(-0.3, 0.35, fib + strand * 0.35));
+  vec3 inner = mix(vec3(0.34, 0.10, 0.006), vec3(1.75, 0.98, 0.14), smoothstep(-0.25, 0.45, fib * 0.6 + strand * 0.6));
+  vec3 iris = mix(inner, outer, smoothstep(0.16, 0.4, ri + fib * 0.1 + strand * 0.025));
+  iris += vec3(2.0, 1.3, 0.35) * exp(-pow((ri - 0.19 - strand * 0.028 - fib * 0.03) * 26.0, 2.0)) * 0.5;
+  iris *= 1.0 - 0.88 * smoothstep(0.37, 0.5, ri);
+  float tall = sqrt(max(1.0 - pow(iq.y / 0.42, 2.0), 0.0));
+  float slitW = (0.044 + 0.028 * sin(uTime * 0.53)) * tall;
+  float off_ = abs(iq.x) - slitW + strand * 0.004;
+  float pupil = (1.0 - smoothstep(-0.007, 0.014, off_)) * step(abs(iq.y), 0.42);
+  iris += vec3(1.9, 0.72, 0.08) * exp(-max(off_, 0.0) * 48.0) * step(abs(iq.y), 0.42) * tall * 0.55;
+  iris = mix(iris, vec3(0.0006), pupil);
+  // Round it, not white but a dark wet jelly threaded with red.
+  float vein = pow(max(1.0 - abs(fbm(q * vec2(2.6, 5.2) + 2.0, 4)) * 4.2, 0.0), 5.0) * smoothstep(0.46, 0.92, abs(q.x) + abs(q.y) * 0.5);
+  vec3 jelly = vec3(0.018, 0.026, 0.036) * (1.0 + fbm(q * 7.0, 3) * 1.2) + vec3(0.2, 0.026, 0.01) * vein;
+  vec3 ball = mix(iris, jelly, smoothstep(0.47, 0.52, ri));
+  ball *= 0.28 + 0.82 * sqrt(max(1.0 - dot(q * vec2(0.86, 1.35), q * vec2(0.86, 1.35)), 0.0));
+  // Under the heavy upper lid, shadow; along the lower, a bead of wet light.
+  ball *= mix(0.16, 1.0, smoothstep(0.0, 0.22, upper - q.y));
+  ball += vec3(0.2, 0.34, 0.36) * exp(-pow((q.y - lower - 0.022) * 75.0, 2.0)) * reach * 0.3;
+  vec2 g1 = (q - vec2(0.15, 0.13)) * vec2(1.0, 1.7), g2 = q - vec2(-0.19, -0.11);
+  ball += vec3(0.8, 0.92, 1.0) * (exp(-dot(g1, g1) * 800.0) * 1.5 + exp(-dot(g2, g2) * 3200.0) * 0.6 + exp(-dot(g1, g1) * 40.0) * 0.045);
+  vec3 eye = ball * 0.27;
+  // Lids like folds drawn in the sky, edged with cold light, and a breath of it all round.
+  float lidU = exp(-pow((q.y - upper - 0.05) * 17.0, 2.0));
+  float lidL = exp(-pow((q.y - lower + 0.038) * 23.0, 2.0));
+  float held = smoothstep(0.0, 0.2, reach) * open * step(abs(q.x), 1.0);
+  base = mix(base, base * 0.28 + vec3(0.0015, 0.003, 0.0045), max(lidU, lidL * 0.75) * held);
+  float rim = (exp(-abs(q.y - upper) * 38.0) + exp(-abs(q.y - lower) * 44.0) * 0.75) * held;
+  float crease = exp(-abs(q.y - upper - 0.13 - 0.02 * stir) * 40.0) * held * reach;
+  float halo = exp(-abs(length(q * vec2(0.74, 1.3)) - 0.98) * 5.5) * open;
+  float rays = 0.45 + 0.55 * gnoise(vec2(atan(q.y, q.x) * 15.0, uTime * 0.25 + ri));
+  vec3 glow = vec3(0.22, 0.82, 0.62) * (rim * 0.024 + crease * 0.007 + halo * rays * 0.0055);
+  glow += vec3(1.0, 0.6, 0.14) * exp(-ri * ri * 6.0) * open * 0.0035;
+  return mix(base, eye, inside) + glow;
 }
 
 vec3 moonDisc(vec3 d) {

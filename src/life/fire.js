@@ -14,6 +14,7 @@ export class Fire {
     this.burning = [];
     this.clock = 0;
     this.version = 0;
+    this.scars = new Set();     // every burnt cell of the world, "i,j", kept for good
   }
 
   get map() {
@@ -25,7 +26,32 @@ export class Fire {
     this.state.fill(0);
     this.bytes.fill(0);
     this.burning.length = 0;
+    // Old burns that fall inside the new window come back black.
+    for (const key of this.scars) {
+      const [i, j] = key.split(',').map(Number);
+      const k = this.index((i + 0.5) * FIRE_CELL, (j + 0.5) * FIRE_CELL);
+      if (k >= 0) {
+        this.state[k] = 2;
+        this.bytes[k * 4] = 255;
+      }
+    }
     this.version++;
+  }
+
+  // With nothing alight, the map goes where the traveller is, if there is old black ground there.
+  follow(x, z) {
+    if (this.burning.length || !this.scars.size) return;
+    if (this.origin && Math.hypot(x - this.origin[0] - 768, z - this.origin[1] - 768) < 380) return;
+    for (const key of this.scars) {
+      const [i, j] = key.split(',').map(Number);
+      if (Math.abs(i * FIRE_CELL - x) < 700 && Math.abs(j * FIRE_CELL - z) < 700) return this.recentre(x, z);
+    }
+  }
+
+  remember(k) {
+    const [x, z] = this.cellCentre(k);
+    this.scars.add(`${Math.floor(x / FIRE_CELL)},${Math.floor(z / FIRE_CELL)}`);
+    if (this.scars.size > 6000) this.scars.delete(this.scars.values().next().value);
   }
 
   index(x, z) {
@@ -65,6 +91,7 @@ export class Fire {
 
   light(k, ev, fuel) {
     this.state[k] = 1;
+    this.remember(k);
     this.left[k] = 9 + fuel * 18 + this.rng() * 6;
     this.cause[k] = ev;
     this.burning.push(k);

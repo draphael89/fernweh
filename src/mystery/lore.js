@@ -5,7 +5,7 @@ export const FRAGMENTS = [
   { title: 'Stillness', text: 'It has one eye and no patience. It sees what moves. Be a stone among stones.' },
   { title: 'The winged', text: 'The winged are never still. Come down before it opens.' },
   { title: 'Rain', text: 'When the sky weeps its eye is full of water. Walk then. Walk home.' },
-  { title: 'The song', text: 'The first stone remembers. Sing to it and it will come. Keep singing while it looks, and it will answer.' },
+  { title: 'The song', text: 'The first stone remembers. Call to it and it will come. Keep calling while it looks, and it will answer.' },
   { title: 'Below', text: 'The other eye is under the deep water. It sleeps more lightly than this one.' },
   { title: 'No malice', text: 'It does not hate us. That is the worst of it. It only looks.' },
   { title: 'Names', text: 'We gave it no name. A name is how a thing learns that it is wanted.' },
@@ -19,7 +19,7 @@ export const FIGURES = [
 ];
 
 export const DEEDS = {
-  answered: { title: 'The answer', text: 'You sang to the first stone while it looked at you, and something vast sang it back, slower. Then the eye closed, and where the stars had gone out they came back.' },
+  answered: { title: 'The answer', text: 'You called to the first stone while it looked at you, and something vast called back, slower. Then the eye closed, and where the stars had gone out they came back.' },
   passed: { title: 'It passed over', text: 'You were still beneath it until it looked elsewhere.' },
   rained: { title: 'Blinded', text: 'It opened into the rain and could not find you.' },
   deep: { title: 'Something below', text: 'Out over the deep water a shape longer than any island passed beneath you, with lights where no lights should be.' },

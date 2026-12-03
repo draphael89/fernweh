@@ -102,7 +102,7 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
       life.omen = null;
       m.attention = 0;
       push('answer');
-      push('wake', { text: 'It answered, in your own song.' });
+      push('wake', { text: 'It answered, in your own voice.' });
     } else if (phase === 'quiet') {
       life.omen = null;
       m.next = rng.range(430, 700) * (m.deeds.includes('answered') ? 1.7 : 1);
@@ -237,7 +237,14 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
     // A figure is understood only from above, and only if you look for a moment.
     let under = null;
     if (active && body.form === 'bird' && body.agl > 55 && body.agl < 800) {
-      under = sites.figures.find((f) => !m.understood.some((u) => u.id === f.id) && Math.hypot(f.x - body.x, f.z - body.z) < 150 + body.agl * 0.9);
+      // It must lie where you could be looking: ahead and below, or very nearly beneath.
+      const fx = Math.sin(body.yaw), fz = -Math.cos(body.yaw);
+      under = sites.figures.find((f) => {
+        if (m.understood.some((u) => u.id === f.id)) return false;
+        const dx = f.x - body.x, dz = f.z - body.z, d = Math.hypot(dx, dz);
+        if (d > 150 + body.agl * 0.9) return false;
+        return d < 30 + body.agl * 0.3 || (dx * fx + dz * fz) / d > 0.55;
+      });
     }
     studying = under ? studying + dt : 0;
     if (studying > 1.6) {
@@ -322,6 +329,8 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
   };
 
   m.blockers = (x, z) => sites.near(sites.stones, x, z, 6).map((s) => ({ x: s.x, z: s.z, r: 0.55 * s.scale }));
+  // A stone close enough that the eye should make room for it.
+  m.focus = (body) => nearest(body, 11);
 
   // Reading what is cut into a stone.
   m.reading = (body) => {
@@ -362,7 +371,7 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
     if (body.form !== 'human') return null;
     const s = nearest(body, REACH);
     if (!s) return null;
-    if (m.read[0] === s.id) return m.phase === 'watching' ? 'R (hold) — sing to the first stone' : 'E — read  ·  R (hold) — sing';
+    if (m.read[0] === s.id) return m.phase === 'watching' ? 'R (hold) — call to the first stone' : 'E — read  ·  R (hold) — call';
     return 'E — read the stone';
   };
 

@@ -39,7 +39,8 @@ float carvedOne(vec2 q) {
 }
 float carvedHerd(vec2 q) {
   float r = length(q), a = atan(q.y, q.x);
-  float d = r < 0.4 && r > 0.04 ? abs(fract(r * 5.2 - a / 6.2831853) - 0.5) / 5.2 : 1.0;
+  // The coil thins to nothing at its outer end rather than being sliced off.
+  float d = r < 0.41 && r > 0.04 ? abs(fract(r * 5.2 - a / 6.2831853) - 0.5) / 5.2 + smoothstep(0.372, 0.405, r) * 0.1 : 1.0;
   float sector = floor((a + 3.1415927) / 0.7853982);
   float mid = (sector + 0.5) * 0.7853982 - 3.1415927;
   vec2 out_ = vec2(cos(mid), sin(mid));

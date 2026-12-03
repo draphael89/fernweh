@@ -48,6 +48,7 @@ export function createAudio(options = {}) {
     skim: 0, cloud: 0, rain: 0, bank: 0, timeOfDay: 9, sunElevation: 0.5,
     biome: 'verdant', title: false,
     form: 'bird', storm: 0, fire: 0, dread: 0, hush: 0, surface: 'grass',
+    gust: -1,
     musicDuck: 0, // internal
   };
 
@@ -68,6 +69,7 @@ export function createAudio(options = {}) {
     S.sunElevation = clamp(num(s.sunElevation, S.sunElevation), -1.6, 1.6);
     if (typeof s.biome === 'string' && BIOMES[s.biome]) S.biome = s.biome;
     S.title = !!s.title;
+    S.gust = s.gust === undefined ? -1 : clamp01(num(s.gust, 0));
     if (typeof s.form === 'string' && FORMS[s.form]) S.form = s.form;
     S.storm = clamp01(num(s.storm, S.storm));
     S.fire = clamp01(num(s.fire, S.fire));
@@ -290,7 +292,7 @@ export function createAudio(options = {}) {
           graph.sfx.roll(now);
           break;
         case 'whale':
-          graph.sfx.whale(Math.max(0, num(d.distance, 1500)), now);
+          graph.sfx.whale(Math.max(0, num(d.distance, 1500)), now, clamp(num(d.pan, 0), -1, 1), clamp01(num(d.behind, 0)));
           break;
         case 'shutter':
           graph.sfx.shutter(now);
@@ -312,6 +314,9 @@ export function createAudio(options = {}) {
           graph.score.ornament(to === 'human' ? 'down' : 'up', now);
           break;
         }
+        case 'hoof':
+          graph.foot.hoof(SURFACES[d.surface] ? d.surface : S.surface, num(d.speed, 4), now);
+          break;
         case 'step':
           graph.foot.step(SURFACES[d.surface] ? d.surface : S.surface, num(d.speed, 2), now);
           break;

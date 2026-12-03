@@ -2,9 +2,9 @@
 
 *noun. An ache for places you have never been.*
 
-A world to fly through and walk in: you are a large pale bird over an endless procedural
-land of fjords, meadows, forests, deserts, stone pillar seas and ice. Set down and the land is
-alive: herds graze, wolves hunt them, storms start fires, and something looks down from the
+A world to fly through and run across: you are a large pale bird over an endless procedural
+land of fjords, meadows, forests, deserts, stone pillar seas and ice. Set down as a horse and
+the land is alive: herds graze, wolves hunt them, storms start fires, and something looks down from the
 sky. Nothing is lost when you are taken; you wake on the wing somewhere else.
 
 ## Fly
@@ -23,8 +23,9 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | Shift or right button | Fold and dive; pull up to turn speed back into height |
 | Q, E | Roll aside |
 | T (hold) | Hurry the sun |
-| F | Set down and walk; press again to take wing |
-| On foot | W A S D walk, Shift runs, Space leaps, C creeps, E reads a stone, R (hold) sings |
+| F | Set down as a horse (hold W to run on with your speed, Shift to gallop in, S to halt); press again to take wing |
+| On hooves | W A S D run where you look, Shift gallops while your wind lasts, Space leaps, C creeps, E reads a stone, R (hold) calls |
+| N | Hide the compass (or open with `?compass=0`) |
 | V | Following, through your own eyes, or from afar |
 | P | Photo mode: drag, scroll, `[` `]` for time, Enter saves a PNG |
 | J | Journal and chart |
@@ -50,7 +51,7 @@ a secret with rules. See `docs/living-world.md` for how it is built and what it 
 
 ## Link options
 
-`?seed=7` another world (the default is 42) · `?time=6.3` start hour · `?quality=1` fix the
+`?compass=0` find your way by the land · `?seed=7` another world (the default is 42) · `?time=6.3` start hour · `?quality=1` fix the
 picture scale instead of adapting it.
 
 ## How it is made

@@ -1,5 +1,6 @@
 // The land lives in GPU textures: nested squares around the traveller, each twice the
 // size of the last. Collision and placement read the same texels back.
+import { cutDrop } from './carving.js';
 import { program, texture, target, bindTarget, fullscreen } from '../gl/gl.js';
 import { TERRAIN_GEN_FS } from '../shaders/terrain-gen.js';
 import { COMMON } from '../shaders/common.js';
@@ -122,6 +123,7 @@ export class TerrainMap {
   constructor(gl, seed) {
     this.gl = gl;
     this.seed = seed >>> 0;
+    this.carved = this.seed === 42;     // off only to judge what the cut does
     this.gen = program(gl, 'terrain-gen', null, TERRAIN_GEN_FS);
     this.bake = program(gl, 'terrain-shade', null, SHADE_FS);
     this.height = texture(gl, { w: SIZE, h: SIZE, d: LEVELS, array: true, format: 'rgba32f' });
@@ -186,6 +188,7 @@ export class TerrainMap {
     }
     const first = this.centers.some((c) => !c);
     const doing = all || first ? stale : stale.slice(-1); // finest first when rationed
+    this.regens = (this.regens || 0) + doing.length;
     for (const l of doing) {
       const texel = TEXEL0 * 2 ** l;
       const snap = texel * SNAP;
@@ -221,7 +224,12 @@ export class TerrainMap {
   // Land height under a point (may be below sea level).
   heightAt(x, z) {
     const s = this.fine.sample(x, z) || this.wide.sample(x, z);
-    return s ? s[0] : -50;
+    return s ? s[0] - this.cutAt(x, z) : -50;
+  }
+
+  // How deep the carved trench is under a point (src/world/carving.js).
+  cutAt(x, z) {
+    return this.carved ? cutDrop(x, z) : 0;
   }
 
   // The surface a bird can hit: land or sea.
