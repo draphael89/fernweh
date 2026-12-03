@@ -124,6 +124,7 @@ export class Post {
       uExposure: opts.exposure, uRush: opts.rush, uFade: opts.fade, uFlash: opts.flash,
       uNight: opts.night, uFrame: opts.frame, uDroplets: opts.droplets, uTime: opts.time,
       uResolution: [gl.drawingBufferWidth, gl.drawingBufferHeight],
+      uDread: opts.dread || 0, uCaught: opts.caught || 0,
     });
   }
 }

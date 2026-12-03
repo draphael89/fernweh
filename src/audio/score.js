@@ -604,6 +604,60 @@ export function createScore(ctx, out, rng, voices, noise) {
     }
   }
 
+  // Small key-aware musical moments for the living world.
+  const ORN_GAP = { glyph: 0.8, figure: 3, meteor: 2, up: 1, down: 1, wake: 4 };
+  const lastOrn = Object.create(null);
+  function ornament(kind, now, data) {
+    // rate-limit each kind so a burst of events cannot pile up voices
+    if (now - (lastOrn[kind] ?? -1e9) < (ORN_GAP[kind] || 1)) return;
+    lastOrn[kind] = now;
+    const t = now + 0.05;
+    const k = key;
+    const N = k.N;
+    const third = N === 7 ? 2 : 2;
+    const fifth = N === 7 ? 4 : 3;
+    if (kind === 'glyph') {
+      // understanding: a rising answer that climbs with each stone read
+      const i = clamp(Math.floor(num0(data && data.index)), 0, 9);
+      const d0 = i % N + (i >= N ? N : 0);
+      note('bell', t, midiOf(k, d0), 0.55, near, -0.3);
+      note('bell', t + 0.35, midiOf(k, d0 + third), 0.5, near, 0);
+      note('bell', t + 0.7, midiOf(k, d0 + fifth), 0.6, near, 0.3);
+      note('glass', t + 1.2, midiOf(k, d0 + N), 0.45, far, 0);
+      padVoice(t + 0.2, midiOf(k, 0) - 12, 0.025, 1.2, 1.5, 4, padIn, waves.warm, 5);
+      holdNotesUntil = Math.max(holdNotesUntil, t + 4);
+    } else if (kind === 'figure') {
+      // a figure understood from the air: a wide, open arpeggio
+      const ds = [0, fifth, N, N + third, N + fifth, 2 * N];
+      ds.forEach((d, j) => note(j < 3 ? 'piano' : 'glass', t + j * 0.28, midiOf(k, d), 0.55 + j * 0.03, j < 3 ? near : far, (j / 5) * 1.4 - 0.7));
+      for (const m of [midiOf(k, 0) - 12, midiOf(k, fifth) - 12, midiOf(k, N + third) - 12]) {
+        padVoice(t + 0.3, m, 0.03, 1.5, 3, 6, padIn, waves.warm, 5);
+      }
+      brightBoost = Math.max(brightBoost, 0.7);
+      holdNotesUntil = Math.max(holdNotesUntil, t + 6);
+    } else if (kind === 'meteor') {
+      inhale(t, 1.2, 0.07);
+      for (let j = 0; j < 7; j++) {
+        note('glass', t + 0.6 + j * 0.11, midiOf(k, 2 * N + 2 - j), 0.3 - j * 0.02, far, 0.8 - j * 0.25);
+      }
+    } else if (kind === 'up') {
+      for (let j = 0; j < 4; j++) note('glass', t + 0.3 + j * 0.16, midiOf(k, N + j * third), 0.35, far, -0.4 + j * 0.27);
+    } else if (kind === 'down') {
+      for (let j = 0; j < 3; j++) note('kalimba', t + 0.2 + j * 0.22, midiOf(k, N + fifth - j * third), 0.45, near, 0.3 - j * 0.3);
+    } else if (kind === 'wake') {
+      // relief: a warm chord, slowly
+      for (const m of [midiOf(k, 0) - 12, midiOf(k, fifth) - 12, midiOf(k, N + third) - 12, midiOf(k, N + 1) - 12]) {
+        padVoice(t + 1 + rng() * 0.8, m, 0.03, 3, 3, 7, padIn, waves.warm, 5);
+      }
+      note('piano', t + 3.2, midiOf(k, N + third), 0.45, near, 0.1);
+      note('piano', t + 4.0, midiOf(k, N + 1), 0.4, near, -0.1);
+      holdNotesUntil = Math.max(holdNotesUntil, t + 9);
+      phraseEnd = 0;
+      nextChordAt = Math.max(nextChordAt, t + 14);
+    }
+  }
+  function num0(v) { return typeof v === 'number' && Number.isFinite(v) ? v : 0; }
+
   // ------------------------------------------------------------ tick
   const LOOKAHEAD = 0.4;
 
@@ -625,7 +679,8 @@ export function createScore(ctx, out, rng, voices, noise) {
 
     const pNow = phaseOf(S);
     const P = PHASE[pNow];
-    const lvl = (title ? 0.95 : P.level) * (0.72 + 0.4 * swellV);
+    const duck = clamp01(S.musicDuck || 0);
+    const lvl = (title ? 0.95 : P.level) * (0.72 + 0.4 * swellV) * (1 - duck);
     c.dry.set(lvl * 0.75, now, 0.5);
     c.wet.set(lvl * (0.72 + 0.3 * S.cloud), now, 0.5);
     c.tone.set(lerp(18000, 2600, S.cloud), now, 0.4);
@@ -660,7 +715,9 @@ export function createScore(ctx, out, rng, voices, noise) {
   }
 
   return {
-    update, discover, region, gateMidi, emerge,
+    update, discover, region, gateMidi, emerge, ornament,
+    keyMidi: (i) => midiOf(key, Math.round(i)),
+    tonic: () => key.tonic,
     nodes: persistent,
     get biome() { return biome; },
     get phase() { return phaseName; },

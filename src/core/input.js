@@ -6,12 +6,14 @@ const KEYS = {
   ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
   Space: 'flap', ShiftLeft: 'dive', ShiftRight: 'dive',
   KeyQ: 'rollLeft', KeyE: 'rollRight', KeyT: 'hurry',
+  KeyF: 'transform', KeyC: 'crouch', KeyR: 'sing',
 };
 
 export function createInput(canvas) {
   const held = new Set();
   const scripted = new Map();   // action -> ticks left
   const taps = new Set();
+  const padWas = new Set();
   const stick = { x: 0, y: 0 };
   const mouse = { buttons: new Set(), dx: 0, dy: 0 };
   const listeners = [];
@@ -87,6 +89,13 @@ export function createInput(canvas) {
       let dive = down('dive') || mouse.buttons.has(2);
       let hurry = down('hurry');
       let rollLeft = taps.has('rollLeft'), rollRight = taps.has('rollRight');
+      // On foot.
+      let transform = taps.has('transform');
+      let jump = taps.has('flap');
+      let run = down('dive');
+      let crouch = down('crouch');
+      let sing = down('sing');
+      let lookX = 0, lookY = 0;
       const pad = navigator.getGamepads?.().find((p) => p && p.connected);
       if (pad) {
         const dead = (v) => (Math.abs(v) < 0.14 ? 0 : v);
@@ -98,7 +107,19 @@ export function createInput(canvas) {
         rollLeft ||= !!pad.buttons[4]?.pressed;
         rollRight ||= !!pad.buttons[5]?.pressed;
         hurry ||= !!pad.buttons[3]?.pressed;
-        if (ax || ay || flap || dive) idle = 0;
+        const pressed = (i) => !!pad.buttons[i]?.pressed;
+        const fresh = (i) => pressed(i) && !padWas.has(i);
+        transform ||= fresh(1);
+        jump ||= fresh(0);
+        rollRight ||= fresh(2);
+        run ||= pressed(10) || pad.buttons[7]?.value > 0.3;
+        crouch ||= pressed(11);
+        sing ||= pressed(8);
+        lookX = dead(pad.axes[2] || 0);
+        lookY = dead(pad.axes[3] || 0);
+        padWas.clear();
+        pad.buttons.forEach((b, i) => { if (b.pressed) padWas.add(i); });
+        if (ax || ay || flap || dive || lookX || lookY || transform) idle = 0;
       }
       if (held.size || mouse.buttons.size || scripted.size) idle = 0;
       for (const [a, n] of scripted) {
@@ -106,7 +127,7 @@ export function createInput(canvas) {
         else scripted.set(a, n - 1);
       }
       taps.clear();
-      return { x: clamp(x, -1, 1), y: clamp(y, -1, 1), flap, dive, hurry, rollLeft, rollRight };
+      return { x: clamp(x, -1, 1), y: clamp(y, -1, 1), flap, dive, hurry, rollLeft, rollRight, transform, jump, run, crouch, sing, lookX, lookY };
     },
     script: {
       hold: (a, ticks = Infinity) => {

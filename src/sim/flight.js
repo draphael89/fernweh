@@ -176,6 +176,17 @@ export function createFlight(land) {
     }
   }
 
+  // The bird being carried along a path (setting down), with its wings working as asked.
+  function guide(dt, { pos, yaw, pitch, speed, flap }) {
+    s.prev = snapshot();
+    s.pos = pos;
+    Object.assign(s, { yaw, pitch, speed, roll: damp(s.roll, 0, 5, dt), spin: 0, spinDir: 0, tuck: damp(s.tuck, 0, 8, dt), skim: 0 });
+    s.agl = pos[1] - land.surfaceAt(pos[0], pos[2]);
+    s.flapAmp = damp(s.flapAmp, flap, 7, dt);
+    s.flapEffort = damp(s.flapEffort, flap, 6, dt);
+    s.flapPhase += dt * TAU * 2.4;
+  }
+
   // A burst of wind, from flying through one of the old rings.
   function surge() {
     s.speed = Math.min(TOP_SPEED, s.speed + 46);
@@ -214,5 +225,5 @@ export function createFlight(land) {
   }
 
   place({ x: 0, y: 120, z: 0 });
-  return { state: s, update, pose, place, surge, autopilot, drain: () => s.events.splice(0) };
+  return { state: s, update, pose, place, guide, surge, autopilot, drain: () => s.events.splice(0) };
 }

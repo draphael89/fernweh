@@ -17,6 +17,12 @@ import { createWind, createSurface } from './wind.js';
 import { createAmbience } from './ambience.js';
 import { createScore, BIOMES } from './score.js';
 import { createSfx } from './sfx.js';
+import { createCreatures } from './creatures.js';
+import { createWeather, createFoot } from './ground.js';
+import { createMystery } from './mystery.js';
+
+const FORMS = { bird: 1, human: 1 };
+const SURFACES = { grass: 1, rock: 1, sand: 1, water: 1, snow: 1, forest: 1 };
 
 const TICK = 1 / 33; // control-rate updates, seconds
 
@@ -41,6 +47,8 @@ export function createAudio(options = {}) {
     speed: 30, dive: 0, flapping: 0, agl: 200, height: 400, overWater: false,
     skim: 0, cloud: 0, rain: 0, bank: 0, timeOfDay: 9, sunElevation: 0.5,
     biome: 'verdant', title: false,
+    form: 'bird', storm: 0, fire: 0, dread: 0, hush: 0, surface: 'grass',
+    musicDuck: 0, // internal
   };
 
   function readState(s) {
@@ -60,6 +68,12 @@ export function createAudio(options = {}) {
     S.sunElevation = clamp(num(s.sunElevation, S.sunElevation), -1.6, 1.6);
     if (typeof s.biome === 'string' && BIOMES[s.biome]) S.biome = s.biome;
     S.title = !!s.title;
+    if (typeof s.form === 'string' && FORMS[s.form]) S.form = s.form;
+    S.storm = clamp01(num(s.storm, S.storm));
+    S.fire = clamp01(num(s.fire, S.fire));
+    S.dread = clamp01(num(s.dread, S.dread));
+    S.hush = clamp01(num(s.hush, S.hush));
+    if (typeof s.surface === 'string' && SURFACES[s.surface]) S.surface = s.surface;
   }
 
   function build() {
@@ -109,10 +123,16 @@ export function createAudio(options = {}) {
     const revOut = G(0.9);
     reverbIn.connect(preDelay).connect(conv).connect(revOut).connect(pre);
 
-    function send(dry, wet) {
+    // The world (everything but the unearthly) passes a duck stage that
+    // 'caught', 'arrival' and 'answer' pull down.
+    const duckDry = G(1);
+    const duckWet = G(1);
+    duckDry.connect(pre);
+    duckWet.connect(reverbIn);
+    function send(dry, wet, ducked = true) {
       const b = G(1);
-      b.connect(G(dry)).connect(pre);
-      b.connect(G(wet)).connect(reverbIn);
+      b.connect(G(dry)).connect(ducked ? duckDry : pre);
+      b.connect(G(wet)).connect(ducked ? duckWet : reverbIn);
       return b;
     }
     const world = send(1, 0.1);
@@ -122,13 +142,22 @@ export function createAudio(options = {}) {
     const whaleBus = send(0.14, 1.1);
     const musicDry = G(1);
     const musicWet = G(1);
-    musicDry.connect(pre);
-    musicWet.connect(reverbIn);
+    musicDry.connect(duckDry);
+    musicWet.connect(duckWet);
+    const lifeNear = send(1, 0.2);
+    const lifeFar = send(0.35, 0.9);
+    const mysNear = send(1, 0.1, false);
+    const mysFar = send(0.3, 1.0, false);
+    const mysDeep = send(0.8, 0.5, false);
+    const mysVoice = send(0.7, 0.6, false);
 
     // Test-only stem solo: { solo: 'env' | 'music' | 'sfx' }.
     const solo = options && options.solo;
     if (solo) {
-      const groups = { env: [world, worldFar], music: [musicDry, musicWet], sfx: [sfxNear, sfxFar, whaleBus, ui] };
+      const groups = {
+        env: [world, worldFar], music: [musicDry, musicWet], sfx: [sfxNear, sfxFar, whaleBus, ui],
+        life: [lifeNear, lifeFar], mystery: [mysNear, mysFar, mysDeep, mysVoice],
+      };
       for (const [name, nodes] of Object.entries(groups)) {
         if (name !== solo) for (const n of nodes) n.gain.value = 0;
       }
@@ -140,14 +169,25 @@ export function createAudio(options = {}) {
     const ambience = createAmbience(ctx, worldFar, noise, rng, voices);
     const score = createScore(ctx, { dry: musicDry, wet: musicWet }, rng, voices, noise);
     const sfx = createSfx(ctx, { near: sfxNear, far: sfxFar, whale: whaleBus, ui }, noise, rng, voices);
+    const creatures = createCreatures(ctx, { near: lifeNear, far: lifeFar }, noise, rng, voices);
+    const weather = createWeather(ctx, world, noise, rng);
+    const foot = createFoot(ctx, { near: sfxNear, env: world }, noise, rng, voices);
+    const mystery = createMystery(ctx, { near: mysNear, far: mysFar, deep: mysDeep, voice: mysVoice },
+      noise, rng, voices, { midi: (i) => score.keyMidi(i), tonic: () => score.tonic() });
 
     const now = ctx.currentTime;
     fadeG.gain.setValueAtTime(0, now);
     fadeG.gain.linearRampToValueAtTime(1, now + 2.5);
 
     graph = {
-      persistent: persistent.concat(wind.nodes, surface.nodes, ambience.nodes, score.nodes),
-      voices, wind, surface, ambience, score, sfx,
+      // live arrays: modules may add persistent nodes later (the song voice)
+      persistentLists: [persistent, wind.nodes, surface.nodes, ambience.nodes, score.nodes,
+        weather.nodes, foot.nodes, mystery.nodes],
+      voices, wind, surface, ambience, score, sfx, creatures, weather, foot, mystery,
+      duckDry: new Ctl(duckDry.gain, 1),
+      duckWet: new Ctl(duckWet.gain, 1),
+      duckLevel: 1,
+      duckUntil: 0,
       mute: new Ctl(muteG.gain, muted ? 0 : 1),
       pause: new Ctl(pauseG.gain, 1),
       pauseLp: new Ctl(pauseLp.frequency, 20000),
@@ -201,7 +241,16 @@ export function createAudio(options = {}) {
       graph.wind.update(S, tdt, now);
       graph.surface.update(S, tdt, now);
       graph.ambience.update(S, tdt, now, paused);
+      graph.weather.update(S, tdt, now);
+      graph.foot.update(S, tdt, now);
+      graph.mystery.update(S, tdt, now, paused);
+      S.musicDuck = Math.max(S.hush, graph.mystery.singing ? 0.8 : 0, 0.5 * S.dread,
+        now < graph.duckUntil ? 1 - graph.duckLevel : 0);
       graph.score.update(S, tdt, now, paused);
+      const dl = now < graph.duckUntil ? graph.duckLevel : 1;
+      const tau = dl < graph.duckDry.v ? 0.12 : 1.2;
+      graph.duckDry.set(dl, now, tau);
+      graph.duckWet.set(dl, now, tau);
     } catch (err) {
       // never let audio take the frame loop down
       if (!update.warned) { console.warn('[audio] update failed', err); update.warned = true; }
@@ -246,12 +295,78 @@ export function createAudio(options = {}) {
         case 'shutter':
           graph.sfx.shutter(now);
           break;
+        // ---- living world
+        case 'howl': case 'growl': case 'roar': case 'alarm': case 'caw': case 'cry':
+        case 'stampede': case 'kill': case 'chitter': case 'serpent': case 'breach': case 'thunder': {
+          const cd = {
+            distance: clamp(num(d.distance, name === 'thunder' ? 2000 : 300), 0, 20000),
+            pan: clamp(num(d.pan, 0), -1, 1),
+            pack: d.pack, sp: d.sp, size: clamp01(num(d.size, 0.5)),
+          };
+          graph.creatures[name](cd, now);
+          break;
+        }
+        case 'transform': {
+          const to = d.to === 'human' ? 'human' : 'bird';
+          graph.foot.transform(to, now);
+          graph.score.ornament(to === 'human' ? 'down' : 'up', now);
+          break;
+        }
+        case 'step':
+          graph.foot.step(SURFACES[d.surface] ? d.surface : S.surface, num(d.speed, 2), now);
+          break;
+        case 'jump':
+          graph.foot.jump(now);
+          break;
+        case 'land':
+          graph.foot.land(SURFACES[d.surface] ? d.surface : S.surface, num(d.strength, 0.6), now);
+          break;
+        case 'glyph':
+          graph.score.ornament('glyph', now, { index: num(d.index, 0) });
+          break;
+        case 'figure':
+          graph.score.ornament('figure', now);
+          break;
+        case 'meteor':
+          graph.score.ornament('meteor', now);
+          break;
+        case 'omen':
+          graph.mystery.omen(num(d.stage, 0), now);
+          break;
+        case 'arrival':
+          graph.mystery.arrival(now);
+          duck(now, 0.45, 16);
+          break;
+        case 'gaze':
+          graph.mystery.gaze(now);
+          break;
+        case 'caught':
+          graph.mystery.caught(now);
+          duck(now + 0.4, 0.08, 9);
+          break;
+        case 'wake':
+          graph.duckUntil = 0; // the world comes back, gently
+          graph.mystery.wake(now);
+          graph.score.ornament('wake', now);
+          break;
+        case 'song':
+          graph.mystery.song(!!d.on, now);
+          break;
+        case 'answer':
+          graph.mystery.answer(now);
+          duck(now + 0.5, 0.55, 10);
+          break;
         default:
           break;
       }
     } catch (err) {
       if (!event.warned) { console.warn('[audio] event failed', name, err); event.warned = true; }
     }
+  }
+
+  function duck(from, level, seconds) {
+    graph.duckLevel = graph.duckUntil > from ? Math.min(graph.duckLevel, level) : level;
+    graph.duckUntil = Math.max(graph.duckUntil, from + seconds);
   }
 
   function setMuted(m) {
@@ -301,9 +416,11 @@ export function createAudio(options = {}) {
     if (suspendTimer) { clearTimeout(suspendTimer); suspendTimer = null; }
     if (graph) {
       graph.voices.clear();
-      for (const n of graph.persistent) {
-        try { if (n.stop) n.stop(); } catch (e) { /* ignore */ }
-        try { n.disconnect(); } catch (e) { /* ignore */ }
+      for (const list of graph.persistentLists) {
+        for (const n of list) {
+          try { if (n.stop) n.stop(); } catch (e) { /* ignore */ }
+          try { n.disconnect(); } catch (e) { /* ignore */ }
+        }
       }
       graph = null;
     }
@@ -328,7 +445,8 @@ export function createAudio(options = {}) {
         contextState: ctx.state,
         voices: graph.voices.list.length,
         transientNodes: graph.voices.nodes,
-        persistentNodes: graph.persistent.length,
+        persistentNodes: graph.persistentLists.reduce((a, l) => a + l.length, 0),
+        singing: graph.mystery.singing,
         categories: { ...graph.voices.cats },
         phase: graph.score.phase,
         biome: graph.score.biome,

@@ -2,17 +2,8 @@
 import { COMMON } from './common.js';
 import { BIOME_GLSL } from './biome.js';
 
-export const TERRAIN_GEN_FS = `
-${COMMON}
-${BIOME_GLSL}
-
-uniform int uMode;            // 0: grid, 1: list of points
-uniform vec2 uOrigin;
-uniform float uTexel;
-uniform sampler2D uPoints;
-out vec4 oData;               // height, gully/ridge, temperature, moisture
-
-// Octaves damped where the slope has already built up: sharp crests, calm valley floors.
+// The land itself, as functions; the clipmap pass and the habitat map both use them.
+export const LAND_GLSL = `// Octaves damped where the slope has already built up: sharp crests, calm valley floors.
 float erodedFbm(vec2 x, int octaves) {
   float a = 0.0, b = 1.0;
   vec2 d = vec2(0.0);
@@ -194,6 +185,19 @@ vec4 land(vec2 p, float texel) {
   return vec4(h, ridge, clim);
 }
 
+`;
+
+export const TERRAIN_GEN_FS = `
+${COMMON}
+${BIOME_GLSL}
+
+uniform int uMode;            // 0: grid, 1: list of points
+uniform vec2 uOrigin;
+uniform float uTexel;
+uniform sampler2D uPoints;
+out vec4 oData;               // height, gully/ridge, temperature, moisture
+
+${LAND_GLSL}
 void main() {
   vec2 p;
   float texel = uTexel;

@@ -99,7 +99,8 @@ export function createAmbience(ctx, dest, noise, rng, voices) {
     const nearGround = 1 - smoothstep(25, 260, S.agl);
     const night = 1 - smoothstep(-0.18, -0.03, S.sunElevation);
     const clear = 1 - S.cloud;
-    const ins = night * nearGround * land * (INSECT_BIOME[S.biome] ?? 0.8) * clear;
+    const hush = 1 - S.hush;
+    const ins = night * nearGround * land * (INSECT_BIOME[S.biome] ?? 0.8) * clear * hush * (1 - 0.7 * S.rain);
     cIns.set(ins * 0.08 * (S.title ? 0.7 : 1), now, 0.6);
     cInsLp.set(4000 + 6000 * nearGround, now, 0.5);
 
@@ -107,7 +108,8 @@ export function createAmbience(ctx, dest, noise, rng, voices) {
     const h = S.timeOfDay;
     const dawn = smoothstep(4.5, 6.2, h) * (1 - smoothstep(8.5, 10.5, h));
     const day = smoothstep(-0.02, 0.15, S.sunElevation);
-    const rate = (dawn * 0.45 + day * 0.07) * nearGround * land * (BIRD_BIOME[S.biome] ?? 0.5) * clear;
+    const rate = (dawn * 0.45 + day * 0.07) * nearGround * land * (BIRD_BIOME[S.biome] ?? 0.5) * clear
+      * (S.hush > 0.25 ? 0 : 1) * (1 - S.rain) * (1 - S.dread);
     if (quiet) { nextBird = Math.max(nextBird, now + 1); return; }
     if (now >= nextBird) {
       if (rate > 0.005) {

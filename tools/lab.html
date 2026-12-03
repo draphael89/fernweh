@@ -1,0 +1,159 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Fernweh life lab</title>
+<canvas width="4" height="4"></canvas>
+<script type="module">
+// Runs the living world with nothing drawn, for judging it. The land still comes from the GPU.
+import { createContext } from '../src/gl/gl.js';
+import { Habitat } from '../src/world/habitat.js';
+import { Life, SIM_DT, GRAZERS, HUNTERS } from '../src/life/sim.js';
+import { Fire } from '../src/life/fire.js';
+import { Sifter } from '../src/life/sifter.js';
+import { createWeather } from '../src/world/weather.js';
+import { createRng, hashInts } from '../src/core/rng.js';
+
+const gl = createContext(document.querySelector('canvas'));
+const habitats = new Map();
+
+function habitat(seed) {
+  if (!habitats.has(seed)) {
+    const h = new Habitat(gl, seed);
+    h.update(0, 0, true);
+    habitats.set(seed, h);
+  }
+  return habitats.get(seed);
+}
+
+// A disc on the shore of the home bay with room for walkers, waders and swimmers.
+const sites = new Map();
+function site(seed, r = 800) {
+  const h = habitat(seed);
+  if (sites.has(seed)) {
+    const s = sites.get(seed);
+    h.update(s.x, s.z, true);
+    return s;
+  }
+  let best = null;
+  for (let a = 0; a < 8; a++) {
+    const ox = Math.cos(a * Math.PI / 4) * 3300, oz = Math.sin(a * Math.PI / 4) * 3300;
+    h.update(ox, oz, true);
+  for (let z = oz - 1040; z <= oz + 1040; z += 260) {
+    for (let x = ox - 1040; x <= ox + 1040; x += 260) {
+      let land = 0, shallow = 0, deep = 0, n = 0;
+      for (let j = -r; j <= r; j += 85) {
+        for (let i = -r; i <= r; i += 85) {
+          if (i * i + j * j > r * r) continue;
+          const y = h.height(x + i, z + j);
+          n++;
+          if (y > 3 && h.slope(x + i, z + j) < 0.45 && y < 900) land++;
+          else if (y > -1.5 && y < 0.8) shallow++;
+          else if (y < -30) deep++;
+        }
+      }
+      const score = -Math.abs(land / n - 0.5) + Math.min((shallow / n) * 9, 0.4) + Math.min((deep / n) * 2, 0.3);
+      if (!best || score > best.score) best = { x, z, r, score, land: land / n, shallow: shallow / n, deep: deep / n };
+    }
+  }
+  }
+  h.update(best.x, best.z, true);
+  sites.set(seed, best);
+  return best;
+}
+
+// Daylight over a run: day, a dusk, a night, a dawn.
+const daylight = (t) => { const k = (t % 1200) / 1200; return k < 0.4 ? 1 : k < 0.48 ? 1 - (k - 0.4) / 0.08 : k < 0.68 ? 0 : k < 0.76 ? (k - 0.68) / 0.08 : 1; };
+
+function run(seed, { minutes = 20, removed = [], interactions = true, light = true, hooks = null } = {}) {
+  const arena = site(seed);
+  const land = habitat(seed);
+  const life = new Life({ seed, land, arena, removed, interactions });
+  life.populate(arena.x, arena.z, arena.r);
+  const world = hooks ? hooks(life, arena) : null;
+  const first = life.census();
+  const series = [first];
+  const steps = Math.round((minutes * 60) / SIM_DT);
+  const every = Math.round(10 / SIM_DT);
+  const t0 = performance.now();
+  for (let i = 1; i <= steps; i++) {
+    if (light) life.light = daylight(life.time);
+    world?.step(SIM_DT);
+    life.step(SIM_DT);
+    if (i % every === 0) series.push(life.census());
+  }
+  return { seed, arena, first, last: life.census(), series, tally: life.tally, ms: Math.round(performance.now() - t0), events: life.events.length, life };
+}
+
+function judge(r) {
+  const pool = Object.keys(r.first).filter((sp) => r.first[sp] < 6);
+  const groups = Object.keys(r.first).filter((sp) => r.first[sp] >= 6).map((sp) => [sp, [sp]]);
+  if (pool.length) groups.push(['great hunters (' + pool.join('+') + ')', pool]);
+  const rows = groups.map(([name, sps]) => {
+    const total = (c) => sps.reduce((s, sp) => s + (c[sp] || 0), 0);
+    const n0 = total(r.first);
+    const all = r.series.map(total);
+    const lo = Math.min(...all), hi = Math.max(...all);
+    return { name, n0, lo, hi, end: all.at(-1), ok: lo > 0 && lo >= 0.4 * n0 && hi <= 2.5 * n0 };
+  });
+  const sum = (c, sps) => sps.reduce((s, sp) => s + (c[sp] || 0), 0);
+  return {
+    rows, kills: r.tally.kills, births: r.tally.births, deaths: r.tally.deaths, pairs: r.tally.pairs, starved: r.tally.starved,
+    grazers: [sum(r.first, GRAZERS), sum(r.last, GRAZERS)],
+    hunters: [sum(r.first, HUNTERS), sum(r.last, HUNTERS)],
+    ok: rows.every((x) => x.ok) && r.tally.kills >= 25 && r.tally.births >= 25,
+    ms: r.ms,
+  };
+}
+
+// The world with its weather, its fires, one visit from the unearthly, and a bot that
+// walks about in it; the sifter listens. Nothing here scripts any creature.
+function stories(seed, { minutes = 20, interactions = true } = {}) {
+  let sifter;
+  const r = run(seed, { minutes, interactions, hooks: (life, arena) => {
+    const rng = createRng(hashInts(seed, 0xb07));
+    const fire = new Fire(rng, life.land);
+    const weather = createWeather(seed);
+    life.fire = fire;
+    sifter = new Sifter(life);
+    const bot = { x: arena.x, z: arena.z, heading: 0 };
+    let goal = null, omen = 0;
+    const pick = () => life.spot(arena.x, arena.z, arena.r * 0.8, (h) => h > 2) || [arena.x, arena.z];
+    [bot.x, bot.z] = pick();
+    life.on((e) => { if (e.type === 'caught' && e.sp.includes('human')) { [bot.x, bot.z] = pick(); goal = null; life.mercy = life.time + 60; } });
+    return { step(dt) {
+      weather.update(dt, { x: arena.x, z: arena.z });
+      for (const [name, b] of weather.drain()) {
+        if (name !== 'lightning') continue;
+        const ev = life.emit('lightning', [], { x: b.x, z: b.z, by: 'weather' });
+        life.lightning(b.x, b.z, ev);
+        if (fire.fuel(b.x, b.z) > 0.15 && rng() < 0.75) fire.ignite(b.x, b.z, life.emit('ignite', [], { cause: ev, x: b.x, z: b.z }), 1);
+      }
+      fire.update(dt, { wind: life.wind, rain: weather.rain, gust: weather.storm });
+      life.rain = weather.rain;
+      life.fog = weather.rain * 0.5;
+      // Once, after dark, something comes.
+      if (!omen && life.time > 660) {
+        const x = arena.x + 900, z = arena.z;
+        life.omen = { x, z, stage: 1, ev: life.emit('omen', [], { x, z, by: 'unearthly' }) };
+        omen = life.time;
+      }
+      if (life.omen && life.time - omen > 9) life.omen.stage = 2;
+      if (life.omen && life.time - omen > 30) life.omen = null;
+      if (!goal || Math.hypot(goal[0] - bot.x, goal[1] - bot.z) < 4) goal = pick();
+      const a = Math.atan2(goal[1] - bot.z, goal[0] - bot.x);
+      const run_ = Math.floor(life.time / 40) % 3 === 0;
+      const v = run_ ? 6.5 : 2.8;
+      const nx = bot.x + Math.cos(a) * v * dt, nz = bot.z + Math.sin(a) * v * dt;
+      if (life.land.height(nx, nz) > 0) { bot.x = nx; bot.z = nz; } else goal = pick();
+      life.setPlayer({ form: 'human', x: bot.x, z: bot.z, y: life.land.height(bot.x, bot.z), heading: Math.atan2(Math.cos(a), -Math.sin(a)), speed: v });
+    } };
+  } });
+  return { seed, kinds: Object.fromEntries(sifter.kinds), told: sifter.found.length, samples: sifter.found.slice(0, 400), fires: r.life.events.filter((e) => e.type === 'ignite').length, ms: r.ms };
+}
+
+window.lab = { habitat, site, run, judge, stories, gl };
+window.ready = true;
+</script>
+<script type="module">
+// Event counts, for tuning.
+window.eventTypes = (seed, opts) => { const r = lab.run(seed, opts); const n = {}; for (const e of r.life.events) n[e.type] = (n[e.type] || 0) + 1; return n; };
+</script>

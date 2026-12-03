@@ -2,8 +2,10 @@
 
 *noun. An ache for places you have never been.*
 
-A world to fly through: you are a large pale bird over an endless procedural land of
-fjords, meadows, forests, deserts, stone pillar seas and ice. No goals, no failure.
+A world to fly through and walk in: you are a large pale bird over an endless procedural
+land of fjords, meadows, forests, deserts, stone pillar seas and ice. Set down and the land is
+alive: herds graze, wolves hunt them, storms start fires, and something looks down from the
+sky. Nothing is lost when you are taken; you wake on the wing somewhere else.
 
 ## Fly
 
@@ -21,13 +23,15 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | Shift or right button | Fold and dive; pull up to turn speed back into height |
 | Q, E | Roll aside |
 | T (hold) | Hurry the sun |
+| F | Set down and walk; press again to take wing |
+| On foot | W A S D walk, Shift runs, Space leaps, C creeps, E reads a stone, R (hold) sings |
 | V | Following, through your own eyes, or from afar |
 | P | Photo mode: drag, scroll, `[` `]` for time, Enter saves a PNG |
 | J | Journal and chart |
 | H | Help |
 | M | Silence |
 | `-` `=` | Lighter or sharper picture |
-| Gamepad | Left stick steers, right trigger beats, left trigger dives |
+| Gamepad | Left stick steers, right trigger beats, left trigger dives, B changes shape |
 
 ## Things to find
 
@@ -35,6 +39,14 @@ Colossal stone arches, world trees, floating islands with waterfalls, beacon tow
 singing sky whale. Faint shafts of light mark the ones you have not found. Golden rings
 give a gust of speed. Skim water or meadows. Leave the controls alone for 45 seconds and
 the wind carries you.
+
+## A living world
+
+Hares, deer, great horned beasts, wolves, bears, eagles, ravens, flamingos, fish, dolphins and
+one thing in the deep, each hungry, wary, and able to see, hear and smell the others. What
+happens between them is written down in your journal when you are near enough to see it.
+Standing stones, figures cut into the hills (read them from the air) and the sky itself keep
+a secret with rules. See `docs/living-world.md` for how it is built and what it was judged on.
 
 ## Link options
 

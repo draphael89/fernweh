@@ -4,6 +4,13 @@ import { Bird } from './render/bird.js';
 import { Effects } from './render/effects.js';
 import { Vegetation } from './render/vegetation.js';
 import { WonderView } from './render/wonders.js';
+import { CreatureView } from './render/creatures.js';
+import { Elements } from './render/elements.js';
+import { createLiving } from './life/living.js';
+import { createTraveller } from './sim/traveller.js';
+import { createMystery } from './mystery/mystery.js';
+import { StonesView } from './mystery/stones-view.js';
+import { makeZoo } from './life/zoo.js';
 import { createClock } from './world/clock.js';
 import { findSpawn } from './world/spawn.js';
 import { dominantBiome } from './world/biomes.js';
@@ -15,6 +22,11 @@ import { createLoop, STEP } from './core/loop.js';
 import { createUi } from './ui/ui.js';
 import { createAudio } from './audio/audio.js';
 import { clamp, smoothstep, V } from './core/math.js';
+import { createRng, hashInts } from './core/rng.js';
+
+// What the journal calls the things that can take you.
+const TAKERS = { wolf: 'The wolves', bear: 'A bear', eagle: 'An eagle', serpent: 'The thing in the deep', eye: 'The eye', fire: 'The fire', aurochs: 'The thundering herd', deer: 'The running herd' };
+const THREATS = { wolf: 'Wolves have your scent', bear: 'The bear has seen you', eagle: 'An eagle is falling toward you', serpent: 'Something is rising beneath you' };
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('world');
@@ -57,10 +69,34 @@ async function boot() {
   // Survey the lands around the waking place now, so nothing stalls the first flight.
   for (let i = 0; i < 25; i++) wonders.explore(spawn.x, spawn.z);
   const wonderView = new WonderView(gl, wonders, land, seed);
-  renderer.solids.push(plants, wonderView, bird);
+  const creatureView = new CreatureView(gl);
+  renderer.solids.push(plants, wonderView, creatureView, bird);
+  const zoo = params.has('zoo') ? makeZoo(spawn, (x, z) => land.surfaceAt(x, z)) : null;
   renderer.veils.push(wonderView.veil());
-  renderer.overlays.push(effects);
+  renderer.overlays.push(effects, new Elements(gl));
   wonderView.stream([spawn.x, spawn.y, spawn.z], true);
+
+  ui.loading('Waking the creatures');
+  await breathe();
+  const traveller = createTraveller({ land, flight, camera, effects, seed });
+  const living = createLiving({
+    gl, seed, spawn, audio,
+    onStory: (s) => witness(s),
+    onCaught: (by) => traveller.seize(by),
+    onDanger: (by) => danger(by),
+    onMoment: (text) => { if (mode === 'fly' && !sheet) ui.toast(text); },
+  });
+  const talesKey = `fernweh:${seed}:tales`;
+  if (!stepped) {
+    try { living.stories.push(...JSON.parse(localStorage.getItem(talesKey) || '[]')); } catch { /* a fresh page */ }
+  }
+  const mystery = createMystery({ land: living.habitat, life: living.life, weather: living.weather, seed, spawn, persist: !stepped });
+  for (let i = 0; i < 30; i++) mystery.sites.update(spawn.x, spawn.z, 1);
+  renderer.solids.push(new StonesView(gl));
+  const chance = createRng(hashInts(seed, 0xa4a));
+  let dangerAt = -99;
+  let changedAt = -99;
+  let changes = 0;
 
   let mode = params.get('mode') || (stepped ? 'fly' : 'title');
   let sheet = null;               // 'journal' | 'help'
@@ -77,7 +113,7 @@ async function boot() {
   let wakeTimer = 0;
 
   // What the journal remembers about this flight.
-  const log = { flown: 0, track: [], lands: [], trackTimer: 0 };
+  const log = { flown: 0, walked: 0, track: [], lands: [], trackTimer: 0 };
   const region = { biome: null, name: '', candidate: null, held: 0, timer: 0 };
   const gates = { count: 0, since: 99 };
 
@@ -105,7 +141,7 @@ async function boot() {
     }
     region.held += 0.5;
     if (region.held < (region.biome ? 4 : 6.5)) return;
-    const p = flight.state.pos;
+    const p = traveller.body().pos;
     region.biome = biome;
     region.name = landName(biome, p[0], p[2], seed);
     if (!log.lands.includes(region.name)) log.lands.push(region.name);
@@ -130,31 +166,141 @@ async function boot() {
     audio.event(name, data);
   }
 
+  function keepTales() {
+    if (stepped) return;
+    try { localStorage.setItem(talesKey, JSON.stringify(living.stories.slice(0, 40))); } catch { /* private window */ }
+  }
+
+  // Something that happened on its own, close enough to have been seen.
+  function witness(s) {
+    keepTales();
+    if (mode === 'fly' && !sheet && !traveller.caught) ui.witness(s, s.involvesPlayer ? 'Because of you' : 'You witnessed');
+  }
+
+  function danger(by) {
+    if (mode !== 'fly' || traveller.caught) return;
+    dangerAt = simTime;
+    ui.warn(THREATS[by] || 'Something is hunting you');
+  }
+
+  // Taken. You wake on the wing a long way off, and the hours have moved.
+  function wakeElsewhere(by) {
+    const from = traveller.body().pos;
+    const where = region.name || 'the open country';
+    const a = chance() * Math.PI * 2, d = 2900 + chance() * 1700;
+    const x = from[0] + Math.cos(a) * d, z = from[2] + Math.sin(a) * d;
+    clock.hours = (clock.hours + 1.5 + chance() * 2) % 24;
+    const sky = clock.state();
+    land.update(x, z, sky.key, { all: true, immediate: true });
+    traveller.wake({ x, y: land.surfaceAt(x, z) + 380, z, yaw: Math.atan2(sky.sun[0], -sky.sun[2]), pitch: -0.05, speed: 43 });
+    effects.clear();
+    trail.length = 0;
+    wonderView.stream(flight.state.pos, true);
+    living.relocate(x, z);
+    renderer.resetHistory();
+    audio.event('wake', {});
+    ui.wake('You wake on the wing, somewhere else.');
+    living.stories.unshift({ title: 'Taken', text: `${TAKERS[by] || 'Something'} had you, near ${where}. You woke on the wing, far from there.` });
+    keepTales();
+  }
+
+  // What the traveller did this tick, for the ears and the words.
+  function travel(name, data = {}) {
+    if (name === 'refuse') return ui.toast(data.why);
+    if (name === 'relocate') return wakeElsewhere(data.by);
+    if (name === 'transform') {
+      changedAt = simTime;
+      changes++;
+      flash = Math.max(flash, 0.22);
+    }
+    if (name === 'splash') return audio.event('splash', { strength: data.strength ?? 0.5 });
+    if (name === 'read') return mystery.reading(traveller.body());
+    if (name === 'caught') mystery.dismiss();
+    audio.event(name, data);
+  }
+
+  // What the other thing did.
+  function mysterious(name, data) {
+    const seen = mode === 'fly' && !sheet;
+    if (name === 'taken') return traveller.seize('eye');
+    if (name === 'note') return seen ? ui.toast(data.text) : null;
+    if (name === 'wake') return ui.wake(data.text);
+    if (name === 'sign') return seen ? ui.witness(data, data.label) : null;
+    if (name === 'gaze') ui.warn('It is looking for you');
+    if (name === 'glyph') {
+      traveller.walker.hold('read', 2.4);
+      ui.witness(data, data.label);
+    }
+    if (name === 'figure') {
+      flash = Math.max(flash, 0.18);
+      ui.witness(data, data.label);
+    }
+    audio.event(name, data);
+  }
+
+  // What stands in the way of feet.
+  function solidsAround(me) {
+    const list = plants.trunksNear(me.x, me.z, 4);
+    for (const o of wonders.obstacles(me.pos)) list.push({ x: o.c[0], z: o.c[2], r: o.r, y: o.c[1], ry: o.ry });
+    list.push(...mystery.blockers(me.x, me.z));
+    living.life.near(me.x, me.z, 7, (c) => {
+      if (c.alive && c.S.realm === 'land' && c.S.length > 1) list.push({ x: c.x, z: c.z, r: c.S.length * 0.28 * c.size });
+    });
+    return list;
+  }
+
+  function prompts(me) {
+    if (mode !== 'fly' || sheet || traveller.caught) return ui.prompt(null);
+    const hunted = simTime - dangerAt < 10;
+    const strange = mystery.prompt(me);
+    if (strange) return ui.prompt(strange);
+    if (traveller.form === 'human') {
+      if (hunted) return ui.prompt('F — take wing');
+      return ui.prompt(simTime - changedAt < 10 && changes < 4 ? 'F take wing  ·  Shift run  ·  C creep  ·  R sing' : null);
+    }
+    const low = traveller.form === 'bird' && changes < 2 && !drifting && me.agl < 40 && me.speed < 80 && land.heightAt(me.x, me.z) > 0.4;
+    ui.prompt(low ? 'F — set down and walk' : null);
+  }
+
   function update(dt) {
     if (mode === 'photo') return;
     simTime += dt;
     fade = Math.min(1, fade + dt / 2.6);
-    let cmd = input.sample(dt);
-    const drift = mode === 'title' || sheet !== null || (!stepped && input.idle > 45);
+    const walking = traveller.form === 'human';
+    let cmd = input.sample(dt, { freeLook: walking });
+    let look = walking ? input.takeLook() : [0, 0];
+    if (mode !== 'fly' || sheet) {
+      cmd = { ...cmd, x: 0, y: 0, jump: false, run: false, transform: false, rollRight: false, sing: false, lookX: 0, lookY: 0 };
+      look = [0, 0];
+    }
+    const drift = !walking && traveller.form === 'bird' && (mode === 'title' || sheet !== null || (!stepped && input.idle > 45));
     if (drift && !drifting && mode === 'fly' && !sheet) ui.toast('The wind takes you');
     drifting = drift;
-    if (drift) cmd = { ...flight.autopilot(simTime), hurry: cmd.hurry };
+    if (drift) cmd = { ...flight.autopilot(simTime), hurry: cmd.hurry, transform: cmd.transform };
 
-    const previous = [...flight.state.pos];
+    const was = traveller.body();
+    const previous = [...was.pos];
     // When stepping, the collision texels are refreshed every tick so runs repeat exactly.
     if (loop.paused) {
       land.fine.update(previous[0], previous[2], true);
       land.wide.update(previous[0], previous[2], true);
     }
-    flight.update(dt, cmd, wonders.obstacles(previous));
-    const me = flight.state;
+    traveller.update(dt, cmd, {
+      look, simTime,
+      locked: document.pointerLockElement === canvas,
+      blockers: walking ? solidsAround(was) : [],
+      obstacles: walking ? [] : wonders.obstacles(previous),
+    });
+    const me = traveller.body();
+    const human = traveller.form === 'human';
     const climate = land.infoAt(me.pos[0], me.pos[2]);
     clock.advance(dt, { hurry: cmd.hurry, climate });
     const sky = clock.state();
+    const moved = V.dist(previous, me.pos);
     if (mode !== 'title') {
       wonders.update(dt, me, previous);
       watchRegion(dt, climate);
-      log.flown += V.dist(previous, me.pos);
+      if (moved < 20) log[human ? 'walked' : 'flown'] += moved;
       log.trackTimer -= dt;
       if (log.trackTimer <= 0) {
         log.trackTimer = 2.5;
@@ -164,15 +310,21 @@ async function boot() {
     } else {
       wonders.moveWhale(dt);
     }
+    const active = mode === 'fly' && !traveller.caught;
+    living.update(dt, { body: me, sky, immediate: loop.paused, present: active });
+    mystery.update(dt, { body: me, sky, active });
+    if (active) mystery.sing(dt, me);
     wonderView.updateFlocks(dt, me, simTime);
-    effects.update(dt, flight.pose(1), me, climate, sky.night);
+    effects.update(dt, traveller.pose(1), human ? { pos: me.pos, yaw: me.yaw, speed: me.speed, roll: 0, skim: 0, boost: 0, agl: me.agl } : flight.state, climate, sky.night);
     gates.since += dt;
 
+    // Rings spreading on the water behind a low pass, or a swimmer.
     wakeTimer -= dt;
-    if (me.skim > 0.06 && wakeTimer <= 0 && land.heightAt(me.pos[0], me.pos[2]) < -0.4) {
-      trail.unshift({ x: me.pos[0], z: me.pos[2], age: 0, strength: me.skim });
+    const stir = human ? (me.swimming && me.speed > 0.5 ? 0.35 : 0) : me.skim > 0.06 ? me.skim : 0;
+    if (stir && wakeTimer <= 0 && land.heightAt(me.pos[0], me.pos[2]) < -0.4) {
+      trail.unshift({ x: me.pos[0], z: me.pos[2], age: 0, strength: stir });
       trail.length = Math.min(trail.length, 24);
-      wakeTimer = 0.085;
+      wakeTimer = human ? 0.3 : 0.085;
     }
     wake.fill(0);
     trail.forEach((p, i) => {
@@ -180,40 +332,63 @@ async function boot() {
       wake.set([p.x, p.z, p.age, p.strength * Math.max(0, 1 - p.age / 2.6)], i * 4);
     });
 
-    camera.update(dt, flight.pose(1), me, { title: mode === 'title', sunYaw: Math.atan2(sky.sun[0], -sky.sun[2]) });
+    traveller.aim(dt, { title: mode === 'title', sunYaw: Math.atan2(sky.sun[0], -sky.sun[2]) });
     flash = Math.max(0, flash - dt * 0.9);
     for (const [name, data] of [...flight.drain(), ...wonders.drain()]) handle(name, data);
+    for (const [name, data] of traveller.drain()) travel(name, data);
+    for (const [name, data] of mystery.drain()) mysterious(name, data);
+    prompts(me);
   }
 
   function draw(alpha, dt, immediate = loop.paused) {
-    const me = flight.state;
-    const sky = clock.state();
+    const me = traveller.body();
+    const walking = traveller.form === 'human';
+    const eye = camera.sample(alpha);
+    const alive = living.view(alpha, eye, clock.state());
+    const sky = mystery.under(alive.sky);
+    const strange = mystery.view();
+    strange.meteor = Math.max(strange.meteor, alive.meteors);
+    const shown = zoo ? zoo(simTime) : null;
+    const wanderer = shown ? shown.wanderer : camera.mode === 'eyes' ? null : traveller.figure(alpha, living.life.wind);
+    const feet = walking ? [traveller.walker.state.x, traveller.walker.state.y, traveller.walker.state.z] : null;
     renderer.render({
-      camera: camera.sample(alpha),
-      pose: flight.pose(mode === 'photo' ? 1 : alpha),
-      bird: me,
+      camera: eye,
+      pose: traveller.pose(mode === 'photo' ? 1 : alpha),
+      bird: walking ? me : flight.state,
       sky,
       time: simTime,
       wake,
       immediate,
       fade: smoothstep(0, 1, fade),
-      flash,
-      rush: mode === 'fly' ? smoothstep(80, 172, me.speed) : 0,
+      flash: Math.max(flash, alive.flash),
+      rush: mode === 'fly' && !walking ? smoothstep(80, 172, me.speed) : 0,
+      creatures: shown ? shown.creatures : alive.creatures,
+      wanderer,
+      hideBird: walking,
+      playerPos: feet,
+      ground: alive.ground,
+      elements: alive.elements,
+      omen: strange,
+      marks: mystery.marks(eye.pos[0], eye.pos[2]),
+      stones: mystery.stonesNear(eye.pos[0], eye.pos[2]),
+      caught: traveller.dark(),
     });
     if (immediate || loop.paused || stepped) return;
+    const heard = living.sounds(me);
     audio.update({
       speed: me.speed, dive: me.tuck, flapping: me.flapEffort, agl: me.agl, height: me.pos[1],
       overWater: land.heightAt(me.pos[0], me.pos[2]) < 0, skim: me.skim, cloud: clamp((renderer.insideCloud || 0) * 1.6),
-      rain: 0, bank: me.roll, timeOfDay: clock.hours, sunElevation: Math.asin(clamp(sky.sun[1], -1, 1)),
+      bank: me.roll, timeOfDay: clock.hours, sunElevation: Math.asin(clamp(sky.sun[1], -1, 1)),
       biome: region.biome || 'verdant', title: mode === 'title',
+      form: walking ? 'human' : 'bird', surface: me.surface, rain: heard.rain, storm: heard.storm, fire: heard.fire, dread: strange.dread, hush: mystery.hush,
     }, dt);
     if (mode === 'fly') hud();
     adapt(dt);
   }
 
   function marks() {
-    const p = flight.state.pos;
-    return [...wonders.list, wonders.whale]
+    const p = traveller.body().pos;
+    return [...wonders.list, wonders.whale, ...mystery.places(p[0], p[2]).map((s) => ({ ...s, pos: [s.x, 0, s.z] }))]
       .map((w) => {
         const dx = w.pos[0] - p[0], dz = w.pos[2] - p[2];
         return { x: w.pos[0], z: w.pos[2], kind: w.kind, name: w.name, found: w.found, distance: Math.hypot(dx, dz), bearing: Math.atan2(dx, -dz) };
@@ -222,8 +397,10 @@ async function boot() {
   }
 
   function hud() {
-    const me = flight.state;
-    ui.frame({ yaw: me.yaw, marks: marks(), height: me.pos[1], speed: me.speed, quiet: drifting || input.idle > 12 });
+    const me = traveller.body();
+    // The needle will not settle while the thing is about.
+    const waver = (Math.sin(simTime * 2.1) + Math.sin(simTime * 5.3) * 0.5) * 0.22 * mystery.presence;
+    ui.frame({ yaw: me.yaw + waver, marks: marks(), height: me.pos[1], speed: me.speed, quiet: drifting || input.idle > 12, walking: traveller.form === 'human' });
   }
 
   // Trade resolution for smoothness when the frame rate sags.
@@ -271,6 +448,7 @@ async function boot() {
     ui.title(false);
     ui.hud(true);
     ui.clue();
+    living.life.mercy = living.life.time + 60;
     input.wake();
     input.script.releaseAll();
     camera.snap();
@@ -281,7 +459,8 @@ async function boot() {
     sheet = next;
     ui.help(next === 'help');
     ui.journal(next === 'journal' ? {
-      pos: flight.state.pos, yaw: flight.state.yaw, reach: 15000, track: log.track, flown: log.flown, lands: log.lands,
+      pos: traveller.body().pos, yaw: traveller.body().yaw, reach: 15000, track: log.track, flown: log.flown, lands: log.lands,
+      stories: living.stories.slice(0, 30), signs: mystery.journal(),
       entries: Object.values(wonders.found).sort((a, b) => a.at - b.at),
       marks: marks().filter((m) => m.found || m.distance < 12000),
     } : null);
@@ -292,15 +471,16 @@ async function boot() {
   // Photographs: the world holds still and the eye moves freely around the bird.
   const orbit = { yaw: 0, pitch: 0, distance: 14 };
   function repose() {
-    camera.hold(flight.pose(1), orbit);
+    camera.hold(traveller.pose(1), orbit);
   }
   function setPhoto(on) {
     if (on) {
       openSheet(null);
       mode = 'photo';
-      orbit.yaw = flight.state.yaw;
-      orbit.pitch = clamp(flight.state.pitch - 0.12, -1.2, 1.2);
-      orbit.distance = 14;
+      const me = traveller.body();
+      orbit.yaw = me.yaw;
+      orbit.pitch = clamp(me.pitch - 0.12, -1.2, 1.2);
+      orbit.distance = me.form === 'human' ? 6 : 14;
       document.exitPointerLock?.();
       repose();
     } else {
@@ -365,6 +545,12 @@ async function boot() {
   let dragging = null;
   canvas.addEventListener('pointerdown', (e) => { if (mode === 'photo') dragging = [e.clientX, e.clientY]; });
   addEventListener('pointerup', () => { dragging = null; });
+  // Without a locked pointer, dragging still turns your head on foot.
+  canvas.addEventListener('pointermove', (e) => {
+    if (mode !== 'fly' || traveller.form !== 'human' || document.pointerLockElement === canvas || !(e.buttons & 1)) return;
+    traveller.look.yaw += e.movementX * 0.004;
+    traveller.look.pitch = clamp(traveller.look.pitch - e.movementY * 0.003, -1.2, 1.05);
+  });
   addEventListener('pointermove', (e) => {
     if (mode !== 'photo' || !dragging) return;
     orbit.yaw += (e.clientX - dragging[0]) * 0.005;
@@ -375,7 +561,7 @@ async function boot() {
   canvas.addEventListener('wheel', (e) => {
     if (mode !== 'photo') return;
     e.preventDefault();
-    orbit.distance = clamp(orbit.distance * Math.exp(e.deltaY * 0.0012), 4, 220);
+    orbit.distance = clamp(orbit.distance * Math.exp(e.deltaY * 0.0012), 2.5, 220);
     repose();
   }, { passive: false });
   addEventListener('resize', () => {
@@ -396,8 +582,14 @@ async function boot() {
     ready: false,
     info() {
       const b = flight.state;
-      const here = land.infoAt(b.pos[0], b.pos[2]);
+      const me = traveller.body();
+      const here = land.infoAt(me.pos[0], me.pos[2]);
+      let near = 0;
+      living.life.near(me.x, me.z, 400, (c) => { if (c.alive) near++; });
       return {
+        visit: mystery.phase, attention: Number(mystery.attention.toFixed(2)), read: mystery.read.length,
+        form: traveller.form, body: me.pos.map((v) => Math.round(v)), creatures: living.life.creatures.length, near,
+        counts: { ...living.life.counts }, weather: living.weather.phase, fires: living.fire.burning.length, tales: living.stories.length,
         mode, seed, tick: loop.tick, hours: Number(clock.hours.toFixed(3)),
         pos: b.pos.map((v) => Math.round(v)), yaw: Number(b.yaw.toFixed(2)), pitch: Number(b.pitch.toFixed(2)),
         speed: Math.round(b.speed), agl: Math.round(b.agl), biome: dominantBiome(here.temp, here.moist),
@@ -419,6 +611,7 @@ async function boot() {
       renderer.resetHistory();
     },
     teleport(to) {
+      traveller.reset();
       const p = flight.state.pos;
       flight.place({ x: p[0], y: p[1], z: p[2], ...to });
       effects.clear();
@@ -426,6 +619,7 @@ async function boot() {
       const q = flight.state.pos;
       land.update(q[0], q[2], clock.state().key, { all: true, immediate: true });
       wonderView.stream(q, true);
+      living.relocate(q[0], q[2]);
       camera.snap();
       for (let i = 0; i < 90; i++) camera.update(STEP * 4, flight.pose(1), flight.state, { title: mode === 'title', sunYaw: Math.atan2(clock.state().sun[0], -clock.state().sun[2]) });
       renderer.resetHistory();
@@ -436,10 +630,29 @@ async function boot() {
       ui.title(next === 'title');
       ui.hud(next === 'fly');
     },
+    // Bring on a visitation, up to the given phase.
+    visit: (phase = 'watching') => mystery.begin(traveller.body(), phase),
+    // Stand somewhere at once, for pictures and tests.
+    walk(at = {}) {
+      const me = traveller.body();
+      const x = at.x ?? me.x, z = at.z ?? me.z;
+      if (Math.hypot(x - me.x, z - me.z) > 60) {
+        traveller.wake({ x, y: me.y, z, yaw: at.heading ?? me.yaw, pitch: 0, speed: 43 });
+        land.update(x, z, clock.state().key, { all: true, immediate: true });
+        wonderView.stream([x, me.y, z], true);
+        living.relocate(x, z);
+      }
+      traveller.reset();
+      traveller.arrive(x, z, at.heading ?? me.yaw, { quiet: true });
+      if (at.pitch !== undefined) traveller.look.pitch = at.pitch;
+      camera.snap();
+      for (let i = 0; i < 40; i++) traveller.aim(STEP * 4);
+      renderer.resetHistory();
+    },
     begin,
     openSheet,
     input: input.script,
-    debug: { land, renderer, flight, clock, camera, wonders, audio, ui, plants },
+    debug: { land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery },
     // Cost of one 60 Hz frame (two ticks and a draw), waiting for the GPU each time.
     bench(frames = 90) {
       loop.pause(true);

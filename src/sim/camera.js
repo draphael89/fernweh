@@ -33,13 +33,65 @@ export function createCamera(land) {
     const right = V.norm(V.cross(forward, V.lerp(a.up, c.up, alpha)));
     return {
       pos: V.lerp(a.pos, c.pos, alpha), forward, right, up: V.cross(right, forward),
-      fov: a.fov + (c.fov - a.fov) * alpha, mode: c.mode,
+      fov: a.fov + (c.fov - a.fov) * alpha, mode: walking && c.mode === 'eyes' ? 'foot' : c.mode,
     };
   }
 
+  let walking = false;
+  let mix = null;     // easing from one way of seeing to another
+
+  function ease(dt) {
+    if (!mix) return;
+    mix.t += dt;
+    const k = smoothstep(0, mix.seconds, mix.t);
+    if (k >= 1) { mix = null; return; }
+    const from = mix.from;
+    c.pos = V.lerp(from.pos, c.pos, k);
+    const forward = V.norm(V.lerp(from.forward, c.forward, k));
+    const right = V.norm(V.cross(forward, V.lerp(from.up, c.up, k)));
+    Object.assign(c, { forward, right, up: V.cross(right, forward), fov: from.fov + (c.fov - from.fov) * k });
+  }
+
   function update(dt, pose, bird, opts) {
+    walking = false;
     const before = c.ready ? snap() : null;
     move(dt, pose, bird, opts);
+    ease(dt);
+    prev = before || snap();
+  }
+
+  // On foot: over the shoulder, or through your own eyes, looking wherever you look.
+  function follow(dt, who, { yaw, pitch }) {
+    walking = true;
+    const before = c.ready ? snap() : null;
+    c.time += dt;
+    c.ready = true;
+    c.yaw = yaw;
+    c.pitch = pitch;
+    c.roll = damp(c.roll, 0, 6, dt);
+    const swim = who.anim === 'swim';
+    const bob = who.anim === 'run' || who.anim === 'walk' ? Math.sin(who.phase * Math.PI * 4) * (who.anim === 'run' ? 0.055 : 0.025) : 0;
+    const head = [who.x, Math.max(who.y + 1.55, swim ? 0.55 : -1e9) + bob, who.z];
+    const dir = forwardOf(yaw, pitch);
+    const right = [Math.cos(yaw), 0, Math.sin(yaw)];
+    if (c.mode === 'eyes') {
+      c.pos = head;
+      aim(head, V.add(head, dir), c.roll);
+      c.fov = damp(c.fov, who.anim === 'run' ? 1.2 : 1.08, 4, dt);
+    } else {
+      const far = c.mode === 'wide' ? 12 : 4.3;
+      c.dist = damp(c.dist > 20 ? far : c.dist, far + (who.anim === 'run' ? 0.7 : 0), 3.5, dt);
+      const shoulder = c.mode === 'wide' ? 0 : 0.62;
+      const anchor = V.add(head, V.scale(right, shoulder));
+      const eye = V.add(V.mad(anchor, dir, -c.dist), [0, 0.2 + (c.mode === 'wide' ? 1.6 : 0), 0]);
+      // Never under the grass.
+      const floor = land.surfaceAt(eye[0], eye[2]) + 0.55;
+      if (eye[1] < floor) eye[1] = floor;
+      c.pos = eye;
+      aim(eye, V.add(V.mad(anchor, dir, 12), [0, 0.1, 0]), c.roll);
+      c.fov = damp(c.fov, who.anim === 'run' ? 1.08 : 0.99, 4, dt);
+    }
+    ease(dt);
     prev = before || snap();
   }
 
@@ -116,11 +168,14 @@ export function createCamera(land) {
     prev = snap();
   };
   c.update = update;
+  c.follow = follow;
   c.sample = sample;
+  c.blend = (seconds) => { mix = { from: snap(), t: 0, seconds }; };
   c.cycle = () => {
     c.mode = CAMERA_MODES[(CAMERA_MODES.indexOf(c.mode) + 1) % CAMERA_MODES.length];
+    c.blend(0.45);
     return c.mode;
   };
-  c.snap = () => { c.ready = false; c.dist = 13.2; c.roll = 0; };
+  c.snap = () => { c.ready = false; c.dist = 13.2; c.roll = 0; mix = null; };
   return c;
 }

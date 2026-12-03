@@ -61,6 +61,114 @@ vec3 auroraLight(vec3 d) {
   return sum * uAurora * smoothstep(0.02, 0.16, d.y) * (1.0 - smoothstep(0.75, 0.98, d.y)) * 0.027;
 }
 
+uniform float uMeteor;
+uniform vec4 uOmenSky;     // where the unearthly stands in the sky, and how far its eye is open
+uniform float uVoid;       // how completely the stars around it have gone out
+
+vec3 meteors(vec3 d) {
+  if (uMeteor <= 0.001 || d.y < 0.04) return vec3(0.0);
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < 7; i++) {
+    float period = 1.9 + float(i) * 0.37;
+    float k = floor(uTime / period);
+    float t = fract(uTime / period);
+    vec4 h = hash42(ivec2(int(mod(k, 4096.0)), i), 211u);
+    if (h.w > 0.7) continue;
+    vec3 start = normalize(vec3(h.x * 2.0 - 1.0, 0.3 + h.y * 0.7, h.z * 2.0 - 1.0));
+    vec3 go = normalize(cross(start, normalize(vec3(0.3, 1.0, 0.2))));
+    vec3 head = normalize(start + go * t * 0.6 - vec3(0.0, t * 0.14, 0.0));
+    float back = max(t - 0.3, 0.0);
+    vec3 tail = normalize(start + go * back * 0.6 - vec3(0.0, back * 0.14, 0.0));
+    vec3 ab = head - tail;
+    float s = clamp(dot(d - tail, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    vec3 off = d - (tail + ab * s);
+    sum += mix(vec3(1.0, 0.82, 0.6), vec3(0.75, 0.9, 1.0), s) * exp(-dot(off, off) * 1.4e6) * s * s * sin(t * 3.14159) * 1.6;
+  }
+  return sum * uMeteor;
+}
+
+uniform vec4 uWalker;      // where the tall one stands (bearing), how plainly, how long it has walked
+
+float tallLimb(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a, ba = b - a;
+  return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+// Past the furthest mountains, something on legs like river reeds takes a step. It is
+// drawn the way haze draws a far thing: no edge quite holds still, and its feet are lost.
+vec3 theTall(vec3 d, vec3 base) {
+  if (uWalker.y <= 0.002 || d.y > 0.5) return base;
+  float az = atan(d.x, -d.z) - uWalker.x;
+  az = atan(sin(az), cos(az));
+  if (abs(az) > 0.27) return base;
+  vec2 q = vec2(az, asin(clamp(d.y, -1.0, 1.0)));
+  float t = uWalker.z * 0.062;
+  vec2 w = q + vec2(gnoise(q * 74.0 + vec2(0.0, uTime * 0.09)), gnoise(q * 74.0 + vec2(9.0, -uTime * 0.07))) * 0.0034;
+  vec2 hip = vec2(sin(t * 6.2831853) * 0.005, 0.238 + sin(t * 12.566) * 0.0025);
+  // A hunched mass, heavier behind.
+  float f = (length((w - hip - vec2(-0.018, 0.02)) / vec2(0.034, 0.027)) - 1.0) * 0.027;
+  f = min(f, (length((w - hip - vec2(0.019, 0.012)) / vec2(0.037, 0.016)) - 1.0) * 0.016);
+  f += gnoise(w * 190.0) * 0.0021;
+  for (int i = 0; i < 5; i++) {
+    float fi = float(i);
+    float ph = (t + fi * 0.213) * 6.2831853;
+    float side = (fi - 2.0) * 0.027 + (i == 4 ? 0.014 : 0.0);
+    vec2 foot = vec2(side * 2.25 + sin(ph) * 0.022, -0.016 + max(cos(ph), 0.0) * 0.02);
+    vec2 from = hip + vec2(side * 0.72, 0.012);
+    vec2 knee = mix(from, foot, 0.36 + 0.09 * fract(fi * 0.618)) + vec2(side * 0.95, 0.034 - 0.012 * fract(fi * 0.37));
+    float thin = i == 4 ? 0.65 : 1.0;
+    f = min(f, tallLimb(w, from, knee) - 0.0031 * thin);
+    f = min(f, tallLimb(w, knee, foot) - mix(0.0011, 0.0023, clamp(w.y / 0.2, 0.0, 1.0)) * thin);
+  }
+  // The neck rises, arches over, and hangs the long head down to look at the ground.
+  vec2 n0 = hip + vec2(0.032, 0.026), n1 = hip + vec2(0.056, 0.074), n2 = hip + vec2(0.089, 0.08);
+  vec2 head = hip + vec2(0.108, 0.052 + sin(t * 4.1) * 0.006);
+  f = min(f, tallLimb(w, n0, n1) - 0.0044);
+  f = min(f, tallLimb(w, n1, n2) - 0.0033);
+  f = min(f, tallLimb(w, n2, head) - 0.0027);
+  f = min(f, tallLimb(w, head, head + vec2(0.006, -0.022)) - mix(0.0058, 0.0012, clamp((head.y - w.y) / 0.025, 0.0, 1.0)));
+  for (int j = 0; j < 9; j++) {
+    float fj = float(j);
+    float x = hip.x + (fj - 4.0) * 0.0115 + (fract(fj * 0.618) - 0.5) * 0.006;
+    float low = 0.07 + 0.11 * fract(fj * 0.381);
+    if (w.y < hip.y + 0.012 && w.y > low) {
+      float drift = sin(w.y * 62.0 + uTime * 0.45 + fj * 2.1) * 0.0045 * (hip.y - w.y) * 9.0;
+      f = min(f, abs(w.x - x - drift) - 0.00055 * smoothstep(low, low + 0.05, w.y));
+    }
+  }
+  float sunk = smoothstep(-0.015, 0.15, q.y);
+  float body = (1.0 - smoothstep(-0.0024, 0.0026, f)) * uWalker.y * mix(0.4, 1.0, sunk);
+  vec3 dark = base * mix(0.68, 0.3, sunk) + vec3(0.003, 0.006, 0.008) * uNight;
+  vec3 col = mix(base, dark, body * 0.94);
+  vec2 face = q - head - vec2(0.003, -0.008);
+  return col + vec3(0.5, 0.96, 0.8) * (exp(-dot(face, face) * 190000.0) * (0.035 + 0.08 * uNight) + exp(-abs(f) * 520.0) * (0.0011 + 0.0028 * uNight)) * uWalker.y;
+}
+
+// An eye that has no business being that large.
+vec3 theEye(vec3 d, vec3 base) {
+  if (uOmenSky.w <= 0.001) return base;
+  vec3 e = normalize(uOmenSky.xyz);
+  float facing = dot(d, e);
+  if (facing < 0.7) return base;
+  vec3 r = normalize(cross(vec3(0.0, 1.0, 0.0), e));
+  vec3 u = cross(e, r);
+  vec2 q = vec2(dot(d, r), dot(d, u)) / facing / 0.23;
+  float open = uOmenSky.w;
+  float reach = max(1.0 - q.x * q.x, 0.0);
+  float lidAt = reach * 0.5 * open + gnoise(vec2(q.x * 3.0, uTime * 0.07)) * 0.03;
+  float inside = (1.0 - smoothstep(-0.025, 0.025, abs(q.y) - lidAt)) * step(abs(q.x), 1.0);
+  base *= 1.0 - 0.8 * open * exp(-dot(q * vec2(0.62, 1.1), q * vec2(0.62, 1.1)));
+  float ri = length(q);
+  float around = atan(q.y, q.x);
+  float fibres = fbm(vec2(around * 5.0 + sin(uTime * 0.11), ri * 11.0 - uTime * 0.22), 4);
+  vec3 iris = mix(vec3(0.02, 0.09, 0.06), vec3(0.55, 0.34, 0.07), smoothstep(-0.25, 0.4, fibres)) * (1.0 - smoothstep(0.36, 0.52, ri));
+  float slit = 1.0 - smoothstep(0.0, 0.025, abs(q.x) - (0.035 + 0.025 * sin(uTime * 0.53)) * (1.0 - smoothstep(0.1, 0.4, abs(q.y))));
+  iris *= 1.0 - slit * (1.0 - smoothstep(0.3, 0.45, abs(q.y)));
+  vec3 white = vec3(0.012, 0.016, 0.022) * (1.0 + fbm(q * 7.0, 3));
+  vec3 eye = (mix(white, iris, 1.0 - smoothstep(0.44, 0.55, ri)) + vec3(0.9, 0.95, 1.0) * exp(-dot(q - vec2(0.13, 0.12), q - vec2(0.13, 0.12)) * 900.0) * 0.5) * 0.22;
+  float rim = exp(-abs(abs(q.y) - lidAt) * 22.0) * reach * open;
+  return mix(base, eye, inside) + vec3(0.25, 0.8, 0.62) * rim * 0.016;
+}
+
 vec3 moonDisc(vec3 d) {
   float cosA = dot(d, uMoonDir);
   vec3 glow = vec3(0.30, 0.42, 0.66) * (pow(max(cosA, 0.0), 900.0) * 0.045 + pow(max(cosA, 0.0), 40.0) * 0.006);
@@ -85,10 +193,14 @@ vec3 skyColor(vec3 d, bool discs) {
     vec3 base = mix(vec3(0.0105, 0.0165, 0.032), vec3(0.0016, 0.0032, 0.0105), pow(up, 0.45));
     vec3 s = uStarRot * d;
     float clear = smoothstep(-0.01, 0.2, d.y);
-    col += (base + (starField(s) * 0.075 + milkyWay(s) * 0.019) * clear) * uNight;
+    float swallowed = 1.0 - uVoid * smoothstep(0.55, 0.93, dot(d, normalize(uOmenSky.xyz + vec3(1e-4))));
+    col += (base + (starField(s) * 0.075 + milkyWay(s) * 0.019) * clear * swallowed) * uNight;
+    if (discs) col += meteors(d) * 0.09 * uNight;
     col += auroraLight(d) * uNight;
     if (discs) col += moonDisc(d) * uNight;
   }
+  col = theEye(d, col);
+  col = theTall(d, col);
   if (discs) {
     float cosS = dot(d, uSunDir);
     const float R = 0.0105;

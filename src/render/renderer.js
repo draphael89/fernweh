@@ -1,5 +1,5 @@
 // One frame, start to finish.
-import { program, bindTarget, fullscreen } from '../gl/gl.js';
+import { program, texture, bindTarget, fullscreen } from '../gl/gl.js';
 import { M, frustumPlanes, clamp } from '../core/math.js';
 import { TerrainMap } from '../world/terrain-map.js';
 import { SkyTables } from './sky-luts.js';
@@ -9,6 +9,7 @@ import { bakeNoise } from './noise-textures.js';
 import { COMPOSITE_FS } from '../shaders/composite.js';
 import { Clouds } from './clouds.js';
 
+const BLANK = new Float32Array(16);
 const FAR = 260000;
 const NEAR = 0.6;
 export const CLOUD_BASE = 1500;
@@ -33,6 +34,7 @@ export class Renderer {
     this.ground = new Ground(gl);
     this.post = new Post(gl);
     this.noise = bakeNoise(gl, this.seed);
+    this.unburnt = texture(gl, { w: 1, h: 1, data: new Uint8Array(4) });
     this.composite = program(gl, 'composite', null, COMPOSITE_FS);
     this.solids = [];     // drawn into the opaque pass
     this.veils = [];      // drawn over the finished scene, then filtered with it
@@ -93,7 +95,20 @@ export class Renderer {
       uTime: view.time,
       uFrame: this.frameCount % 1024,
       uTreeFade: 2300,
-      uBirdPos: view.pose && !view.hideBird ? view.pose.pos : [0, -1e5, 0],
+      uBirdPos: view.playerPos || (view.pose && !view.hideBird ? view.pose.pos : [0, -1e5, 0]),
+      uBirdShade: view.hideBird ? 0 : 1,
+      uScorch: view.ground?.scorch || this.unburnt,
+      uScorchMap: view.ground?.scorchMap || [0, 0, 0, 0],
+      uWet: view.ground?.wet || 0,
+      uStorm: view.ground?.storm || 0,
+      uMeteor: view.omen?.meteor || 0,
+      uOmenSky: view.omen?.sky || [0, 1, 0, 0],
+      uVoid: view.omen?.void || 0,
+      uCalm: view.omen?.calm || 0,
+      uDeep: view.omen?.deep || [0, 0, 0, 0],
+      uRainbow: view.sky.rainbow || 0,
+      uWalker: view.omen?.walker || [0, 0, 0, 0],
+      uMarks: view.marks?.at || BLANK, uMarkSize: view.marks?.size || BLANK,
       ...this.sky.uniforms,
     };
   }
@@ -162,6 +177,7 @@ export class Renderer {
       exposure: view.sky.exposure * (view.exposureBias ?? 1),
       rush: view.rush ?? 0, fade: view.fade ?? 1, flash: view.flash ?? 0,
       night: view.sky.night, frame: this.frameCount % 1024, droplets: view.droplets ?? 0, time: view.time,
+      dread: view.omen?.dread || 0, caught: view.caught || 0,
     });
 
     this.prevViewProj = this.steadyViewProj;

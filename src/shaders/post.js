@@ -154,6 +154,8 @@ uniform float uFlash;
 uniform float uNight;
 uniform float uFrame;
 uniform float uDroplets;    // moisture on the eye inside cloud
+uniform float uDread;       // something is wrong
+uniform float uCaught;      // the moment of being taken
 uniform float uTime;
 uniform vec2 uResolution;
 in vec2 vUv;
@@ -218,6 +220,16 @@ void main() {
   float l = dot(out_, vec3(0.2126, 0.7152, 0.0722));
   out_ += vec3(-0.012, 0.002, 0.022) * (1.0 - smoothstep(0.0, 0.5, l)) * (1.0 - uNight * 0.5);
   out_ += vec3(0.020, 0.008, -0.014) * smoothstep(0.45, 0.95, l);
+  if (uDread > 0.001) {
+    float grey = dot(out_, vec3(0.2126, 0.7152, 0.0722));
+    out_ = mix(out_, vec3(grey) * vec3(0.9, 1.02, 1.04), uDread * 0.68);
+    out_ *= 1.0 - edge * uDread * (1.25 + 0.2 * sin(uTime * 2.1));
+  }
+  if (uCaught > 0.001) {
+    float close = smoothstep(0.95 - uCaught * 1.05, 1.05 - uCaught * 0.8, length(center) * 1.5 + gnoise(center * 9.0 + uTime) * 0.12);
+    out_ = mix(out_, vec3(0.09, 0.0, 0.008) * (1.0 - uCaught), close * min(uCaught * 1.6, 1.0));
+    out_ *= 1.0 - smoothstep(0.62, 1.0, uCaught);
+  }
   out_ = mix(out_, vec3(1.0, 0.96, 0.88), uFlash);
   out_ *= uFade;
   float grain = ign(gl_FragCoord.xy, uFrame) - 0.5;

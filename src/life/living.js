@@ -1,0 +1,166 @@
+// The living layer of the game: the web of creatures, the weather and fire over it, the
+// director and the sifter, and how all of it reaches the eyes and ears.
+import { texture } from '../gl/gl.js';
+import { Habitat } from '../world/habitat.js';
+import { createWeather, underWeather } from '../world/weather.js';
+import { Life, SIM_DT } from './sim.js';
+import { createPopulation } from './world.js';
+import { Fire, FIRE_SIZE } from './fire.js';
+import { Sifter } from './sifter.js';
+import { createDirector } from './director.js';
+import { createRng, hashInts } from '../core/rng.js';
+import { clamp, smoothstep, V } from '../core/math.js';
+
+const TICKS = 8;     // game ticks (120 Hz) per step of the living world (15 Hz)
+
+// What each happening sounds like, how far it carries, and how often it may be heard.
+const VOICES = {
+  howl: ['howl', 1700, 3], charge: ['roar', 300, 2], clash: ['growl', 220, 2], stand: ['roar', 200, 4],
+  alarm: ['alarm', 240, 1.2], flush: ['alarm', 450, 3], ravens: ['caw', 450, 4], mob: ['caw', 450, 3], follow: ['caw', 300, 5],
+  stoop: ['cry', 450, 3], stampede: ['stampede', 700, 5], migration: ['stampede', 1100, 8], kill: ['kill', 130, 1.5],
+  baitball: ['chitter', 350, 5], frenzy: ['chitter', 450, 5], scatter: ['chitter', 260, 8], rise: ['serpent', 1700, 8],
+};
+
+const HUNTING = new Set(['hunt', 'charge', 'stoop', 'rise']);
+
+export function createLiving({ gl, seed, spawn, audio, onStory, onCaught, onDanger, onMoment }) {
+  const habitat = new Habitat(gl, seed);
+  habitat.update(spawn.x, spawn.z, true);
+  const life = new Life({ seed, land: habitat });
+  const population = createPopulation(life, habitat, seed);
+  population.update(spawn.x, spawn.z, 99);
+  const rng = createRng(hashInts(seed, 0xf17e));
+  const fire = new Fire(rng, habitat);
+  life.fire = fire;
+  const weather = createWeather(seed);
+  const director = createDirector({ life, weather, seed });
+  const scorch = texture(gl, { w: FIRE_SIZE, h: FIRE_SIZE });
+  let uploaded = -1;
+  let ticks = 0;
+  let clock = 0;
+  let lastStory = -99;
+  const listener = { x: spawn.x, z: spawn.z, right: [1, 0, 0] };
+  const heard = {};
+  const records = [];
+  const stories = [];
+
+  const sound = (name, x, z, extra = {}) => {
+    const dx = x - listener.x, dz = z - listener.z;
+    const distance = Math.hypot(dx, dz);
+    const pan = distance > 1 ? clamp((dx * listener.right[0] + dz * listener.right[2]) / distance, -1, 1) : 0;
+    audio.event(name, { distance, pan, ...extra });
+  };
+
+  // A little warm-up so that nobody is standing about when the traveller first looks.
+  for (let i = 0; i < 360; i++) life.step(SIM_DT);
+  life.mercy = life.time + 40;
+
+  const sifter = new Sifter(life, {
+    onStory: (s) => {
+      const d = Math.hypot(s.x - listener.x, s.z - listener.z);
+      if (d > 520 && !s.involvesPlayer) return;
+      stories.unshift({ title: s.title, text: s.text, at: clock });
+      if (stories.length > 60) stories.pop();
+      if (clock - lastStory > 22) {
+        lastStory = clock;
+        onStory?.(s);
+      }
+    },
+  });
+
+  life.on((e) => {
+    if (e.type === 'caught') {
+      if (e.who[1] === 0) onCaught?.(e.sp[0]);
+      return;
+    }
+    if (e.who.length > 1 && e.who[1] === 0 && HUNTING.has(e.type)) onDanger?.(e.sp[0]);
+    const v = VOICES[e.type];
+    if (!v) return;
+    const [name, range, gap] = v;
+    if (Math.hypot(e.x - listener.x, e.z - listener.z) > range || clock - (heard[name] ?? -99) < gap) return;
+    heard[name] = clock;
+    sound(name, e.x, e.z, { sp: e.sp.at(-1) === 'human' ? e.sp[0] : e.sp[0], pack: 3, size: clamp((e.data?.n || 16) / 30) });
+  });
+
+  let burning = 0;
+
+  // `present`: whether the creatures can see, hear and hunt the traveller just now.
+  function update(dt, { body, sky, immediate, present = true }) {
+    clock += dt;
+    ticks++;
+    listener.x = body.x;
+    listener.z = body.z;
+    // Standing in the flames is a way to be taken too.
+    const flames = present && body.form === 'human' && life.time > life.mercy ? fire.near(body.x, body.z, 7) : null;
+    burning = flames ? burning + dt : Math.max(0, burning - dt * 2);
+    if (burning > 1.6) {
+      burning = 0;
+      life.mercy = life.time + 150;
+      onCaught?.('fire');
+    }
+    weather.update(dt, body);
+    for (const [name, bolt] of weather.drain()) {
+      if (name !== 'lightning') continue;
+      const ev = life.emit('lightning', [], { x: bolt.x, z: bolt.z, by: weather.by === 'director' ? 'director' : 'weather' });
+      life.lightning(bolt.x, bolt.z, ev);
+      if (habitat.covers(bolt.x, bolt.z) && fire.fuel(bolt.x, bolt.z) > 0.15 && rng() < 0.55) {
+        fire.ignite(bolt.x, bolt.z, life.emit('ignite', [], { cause: ev, x: bolt.x, z: bolt.z }), 1);
+      }
+      sound('thunder', bolt.x, bolt.z);
+    }
+    fire.update(dt, { wind: life.wind, rain: weather.rain, gust: weather.storm });
+    director.update(dt, { x: body.x, z: body.z, night: sky.night });
+    for (const [name] of director.drain()) {
+      if (name === 'meteor') {
+        audio.event('meteor', {});
+        onMoment?.('Stars are falling');
+      }
+    }
+    life.light = clamp((sky.sun[1] + 0.06) / 0.22);
+    life.rain = weather.rain;
+    life.fog = weather.rain * 0.45;
+    life.setPlayer(present ? body : null);
+    if (ticks % 120 === 0) habitat.update(body.x, body.z, immediate);
+    if (ticks % 60 === 30) population.update(body.x, body.z, 1);
+    if (immediate) habitat.update(body.x, body.z, true);
+    else if (habitat.pending) habitat.update(body.x, body.z, false);
+    if (ticks % TICKS === 0) life.step(SIM_DT);
+  }
+
+  // Move the whole living world to a far place (waking elsewhere).
+  function relocate(x, z) {
+    habitat.update(x, z, true);
+    habitat.update(x, z, true);
+    population.update(x, z, 99);
+    listener.x = x;
+    listener.z = z;
+    for (let i = 0; i < 90; i++) life.step(SIM_DT);
+  }
+
+  function view(alpha, camera, sky) {
+    listener.right = camera.right;
+    if (fire.version !== uploaded) {
+      uploaded = fire.version;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, scorch.tex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, FIRE_SIZE, FIRE_SIZE, gl.RGBA, gl.UNSIGNED_BYTE, fire.bytes);
+    }
+    const under = underWeather(sky, weather);
+    under.rainbow = weather.rainbow * smoothstep(0.0, 0.06, sky.sun[1]) * (1 - smoothstep(0.45, 0.68, sky.sun[1]));
+    return {
+      sky: under,
+      creatures: life.records(((ticks % TICKS) + alpha) / TICKS, camera.pos[0], camera.pos[2], 2100, records),
+      ground: { scorch, scorchMap: fire.map, wet: weather.wet, storm: weather.storm },
+      elements: { fire, bolts: weather.bolts, rain: weather.rain, ground: (x, z) => habitat.height(x, z) },
+      flash: weather.flash * 0.3,
+      meteors: clamp(director.meteors / 5),
+    };
+  }
+
+  function sounds(body) {
+    const f = fire.near(body.x, body.z, 240);
+    return { rain: weather.rain, storm: weather.gloom, fire: f ? clamp(1 - f.d / 240) : 0 };
+  }
+
+  return { life, habitat, weather, fire, director, sifter, population, stories, update, relocate, view, sounds, sound };
+}

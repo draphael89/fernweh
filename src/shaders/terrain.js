@@ -3,6 +3,8 @@ import { COMMON } from './common.js';
 import { BIOME_GLSL } from './biome.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from './atmosphere.js';
 import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL } from './world.js';
+import { MARKS_GLSL } from './marks.js';
+import { GROUND_DETAIL_GLSL } from './ground-detail.js';
 
 export const TERRAIN_VS = `
 ${COMMON}
@@ -63,9 +65,12 @@ ${WORLD_GLSL}
 ${WEATHER_GLSL}
 ${LIGHT_GLSL}
 ${GROUND_GLSL}
+${GROUND_DETAIL_GLSL}
+${MARKS_GLSL}
 uniform float uPixelAngle;
 uniform float uNight;
 uniform float uTreeFade;
+uniform float uTime;
 in vec3 vWorld;
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out float oDist;
@@ -150,7 +155,8 @@ void main() {
 
   float flowers = flowerPatch(p, b) * soil * smoothstep(3.0, 8.0, h) * (1.0 - smoothstep(350.0, 700.0, h));
   if (flowers > 0.001) {
-    float speck = mix(smoothstep(0.1, 0.45, gnoise(p * 1.4)), 0.35, smoothstep(30.0, 200.0, dist));
+    // Near the feet the blooms themselves are planted, so the earth only carries a fine dusting.
+    float speck = mix(smoothstep(0.3, 0.62, gnoise(p * 5.3) + gnoise(p * 1.4) * 0.35) * 0.5, 0.13, smoothstep(7.0, 40.0, dist));
     albedo = mix(albedo, flowerColor(p, b), flowers * speck * 0.65 * (1.0 - smoothstep(900.0, 2600.0, dist) * 0.6));
   }
 
@@ -209,15 +215,51 @@ void main() {
     float ripple = cos((p.x * 0.8 + p.y * 0.6) * 4.2 + gnoise(p / 5.0) * 4.0);
     bump += vec2(0.8, 0.6) * ripple * 0.16 * sandy * close;
   }
+  // What lies at your feet, by biome.
+  float gloss = 1.0 - soil;
+  if (dist < 34.0 && h > -0.5) {
+    float conifer = clamp(smoothstep(0.64, 0.38, clim.x) + smoothstep(170.0, 620.0, h) * 0.65, 0.0, 1.0);
+    conifer *= (1.0 - b.blossom * 0.92) * (1.0 - b.steppe * 0.7) * (1.0 - b.karst * 0.85);
+    conifer = clamp(conifer + gnoise(p / 260.0 + 2.0) * 0.45, 0.0, 1.0);
+    groundDetail(albedo, bump, gloss, p, dist, b, soil, forest * (1.0 - canopyAmount), beach, snow, steep, conifer);
+  }
+  // Fire: blackened earth, grey ash, embers where it still burns.
+  vec2 scorch = scorchAt(p);
+  if (scorch.x > 0.001) {
+    float ash = smoothstep(-0.2, 0.7, gnoise(p / 2.3 + 3.0) + gnoise(p / 0.7) * 0.3);
+    vec3 burnt = mix(vec3(0.018, 0.016, 0.015), vec3(0.15, 0.145, 0.14), ash * 0.7);
+    albedo = mix(albedo, burnt, scorch.x * mix(0.6, 1.0, soil) * (1.0 - snow * 0.7));
+  }
+  // Rain: darker, glossier ground, and water standing in the hollows.
+  float puddle = 0.0;
+  if (uWet > 0.001) {
+    float porous = 1.0 - snow;
+    albedo *= mix(1.0, 0.58, uWet * porous);
+    puddle = uWet * smoothstep(0.35, 0.7, gnoise(p / 3.1 + 17.0) * 0.6 + max(-ridge, 0.0) * 0.8 + 0.25 * uWet) * (1.0 - smoothstep(0.04, 0.12, steep)) * porous * smoothstep(0.5, 2.0, h);
+    albedo *= 1.0 - puddle * 0.45;
+    gloss = max(gloss, 0.45) * uWet + puddle;
+    bump *= 1.0 - puddle;
+  } else gloss = 0.0;
+  albedo = applyGroundMarks(albedo, p, dist);
   n = normalize(n + vec3(-bump.x, 0.0, -bump.y) + faceBump * (1.0 - snow * 0.6));
 
   vec2 sh = shadeAt(p);
   float shadow = horizonLight(h, h, sh.r) * cloudShadow(vWorld) * birdShadow(vWorld);
   float ao = sh.g * (1.0 - 0.34 * clamp(-ridge * 1.4, 0.0, 1.0)) * (1.0 - 0.25 * canopyAmount);
   vec3 col = litSurface(albedo, n, h, shadow, ao);
+  if (gloss > 0.001) {
+    vec3 rv = reflect(view, n);
+    float fres = 0.04 + 0.96 * pow(1.0 - max(-dot(view, n), 0.0), 5.0);
+    col += sunLight(h) * shadow * pow(max(dot(rv, uSunDir), 0.0), mix(24.0, 400.0, puddle)) * gloss * mix(0.35, 3.0, puddle);
+    col += skyLight(rv) * ao * fres * gloss * 0.08 / PI * (1.0 + puddle * 4.0);
+  }
+  if (scorch.y > 0.001) {
+    float e = max(gnoise(p * 1.3 + vec2(0.0, uTime * 0.3)) * 0.6 + gnoise(p * 4.1 - uTime * 0.7) * 0.4 - 0.15, 0.0);
+    col += vec3(3.2, 0.95, 0.18) * e * e * e * scorch.y * scorch.x * (0.75 + 0.25 * sin(uTime * 9.0 + p.x * 2.0 + p.y)) * 4.0;
+  }
 
   // Backlit grass burns gold when you look into a low sun.
-  float rim = pow(max(dot(view, uSunDir), 0.0), 5.0) * soil * (1.0 - snow) * (1.0 - b.desert) * (1.0 - beach);
+  float rim = pow(max(dot(view, uSunDir), 0.0), 5.0) * soil * (1.0 - snow) * (1.0 - b.desert) * (1.0 - beach) * (1.0 - scorch.x);
   col += albedo * vec3(1.5, 1.15, 0.45) * sunLight(h) * rim * shadow * 0.23;
   // Snow glints.
   if (snow > 0.2 && close > 0.0) {

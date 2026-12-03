@@ -176,8 +176,9 @@ export function createWind(ctx, dest, noise, rng) {
 
     // Cloud: wrap the wind in cotton.
     const cloud = S.cloud;
-    c.muffle.set(lerp(16000, 850, Math.pow(cloud, 0.6)), now, 0.25);
-    c.level.set((1 - 0.5 * cloud) * duck * 0.55, now, 0.2);
+    const human = S.form === 'human';
+    c.muffle.set(Math.min(human ? 4500 : 16000, lerp(16000, 850, Math.pow(cloud, 0.6))), now, 0.25);
+    c.level.set((1 - 0.5 * cloud) * duck * 0.55 * (human ? 0.4 : 1) * (1 - 0.6 * S.hush), now, 0.2);
   }
 
   function duckFor(now, amount, seconds) {

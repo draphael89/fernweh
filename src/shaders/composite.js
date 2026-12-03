@@ -88,6 +88,9 @@ uniform vec2 uJitter;
 uniform float uPixelAngle;
 uniform float uFrame;
 uniform vec4 uWake[24];     // x, z, age, strength of the bird's trail on the water
+uniform float uCalm;        // water that has stopped moving
+uniform vec4 uDeep;         // something vast under the sea: x, z, heading, presence
+uniform float uRainbow;
 in vec2 vUv;
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out float oDist;
@@ -167,7 +170,7 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   float bedDepth = max(-land.x, 0.0);
   float footprint = tw * uPixelAngle / max(sqrt(abs(rd.y)), 0.12);
   float gusts = clamp(gnoise(p.xz / 870.0 + uTime * 0.006) * 1.4 + gnoise(p.xz / 260.0 - uTime * 0.013) * 0.8 + 0.72, 0.12, 1.45);
-  float rough0 = gusts * mix(0.25, 1.0, smoothstep(0.5, 42.0, bedDepth)) * (1.0 - 0.55 * max(b.karst, b.lagoon));
+  float rough0 = gusts * mix(0.25, 1.0, smoothstep(0.5, 42.0, bedDepth)) * (1.0 - 0.55 * max(b.karst, b.lagoon)) * (1.0 + uStorm * 0.9) * (1.0 - uCalm * 0.96);
   float roughness;
   vec3 n = waveNormal(p.xz, footprint, rough0, roughness);
   float ndv = max(dot(n, -rd), 0.001);
@@ -245,6 +248,33 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   // On summer nights disturbed water glows.
   col += vec3(0.04, 0.62, 0.72) * (wake * 0.65 + foam * 0.05) * uNight * (1.0 - b.frost);
 
+  if (uDeep.w > 0.001 && bedDepth > 6.0) {
+    vec2 q = p.xz - uDeep.xy;
+    float cs = cos(uDeep.z), sn = sin(uDeep.z);
+    q = vec2(cs * q.x + sn * q.y, sn * q.x - cs * q.y);       // x across, y along toward the head
+    float sway = sin(q.y * 0.011 - uTime * 0.42) * 46.0 * (1.0 - smoothstep(-420.0, 250.0, q.y));
+    q.x -= sway;
+    float wob = gnoise(q / 55.0 + vec2(0.0, uTime * 0.08)) * 0.16;
+    float body = length(q / vec2(78.0 * (0.3 + 0.7 * smoothstep(-470.0, -60.0, q.y)), 450.0)) - 1.0 + wob;
+    float fins = length((q - vec2(0.0, 90.0 - abs(q.x) * 0.55)) / vec2(250.0, 34.0)) - 1.0 + wob;
+    float arms = 9.0;
+    if (q.y < -330.0 && q.y > -660.0) {
+      float reach = clamp((-q.y - 330.0) / 330.0, 0.0, 1.0);
+      for (int i = 0; i < 4; i++) {
+        float side = float(i) - 1.5;
+        float ax = side * 60.0 * reach + sin(q.y * 0.021 + side * 2.0 + uTime * 0.7) * 28.0 * reach;
+        arms = min(arms, abs(q.x - ax) / (12.0 * (1.0 - reach) + 1.0) - 1.0);
+      }
+    }
+    float dark = (1.0 - smoothstep(-0.35, 0.3, min(min(body, fins), arms))) * uDeep.w;
+    col = mix(col, col * vec3(0.10, 0.16, 0.19), dark * 0.92 * (1.0 - F * 0.5));
+    for (int i = 0; i < 6; i++) {
+      float side = i % 2 == 0 ? -1.0 : 1.0;
+      vec2 at = vec2(side * (22.0 + float(i / 2) * 7.0), 330.0 - float(i / 2) * 46.0);
+      float blink = smoothstep(-0.2, 0.4, sin(uTime * 0.31 + float(i / 2) * 1.7));
+      col += vec3(0.25, 1.0, 0.72) * exp(-dot(q - at, q - at) / 46.0) * uDeep.w * blink * 0.55 * (0.12 + uNight);
+    }
+  }
   if (b.frost > 0.02) {
     vec2 g = p.xz / 46.0 + vec2(gnoise(p.xz / 80.0), gnoise(p.xz / 80.0 + 9.0)) * 0.8;
     ivec2 c = ivec2(floor(g));
@@ -271,6 +301,19 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   return col;
 }
 
+// Sunlight bent back out of falling water, forty-two degrees from the point opposite the sun.
+vec3 rainbow(vec3 rd) {
+  if (uRainbow <= 0.002 || rd.y < -0.02) return vec3(0.0);
+  float angle = degrees(acos(clamp(dot(rd, -uSunDir), -1.0, 1.0)));
+  float k = (angle - 40.0) / 2.6;
+  float k2 = (53.6 - angle) / 3.6;
+  vec3 col = vec3(0.0);
+  if (k > 0.0 && k < 1.0) col = vec3(smoothstep(0.45, 0.8, k) + 0.25 * (1.0 - smoothstep(0.0, 0.2, k)), exp(-pow((k - 0.52) * 4.2, 2.0)), exp(-pow((k - 0.24) * 4.4, 2.0))) * sin(k * 3.14159);
+  if (k2 > 0.0 && k2 < 1.0) col += vec3(smoothstep(0.45, 0.8, k2), exp(-pow((k2 - 0.52) * 4.2, 2.0)), exp(-pow((k2 - 0.24) * 4.4, 2.0))) * sin(k2 * 3.14159) * 0.28;
+  col += vec3(0.1) * (1.0 - smoothstep(36.0, 40.5, angle)) * smoothstep(24.0, 38.0, angle) * 0.35;
+  return col * sunLight(900.0) * uRainbow * 0.05 * smoothstep(-0.02, 0.06, rd.y);
+}
+
 void main() {
   vec3 rd = viewRay(vUv);
   float tSigned = texture(uDist, vUv).r;     // negative marks the traveller
@@ -290,12 +333,14 @@ void main() {
     vec3 d = rd.y < 0.0 && tw < 1e8 ? normalize(vec3(rd.x, 0.002, rd.z)) : rd;
     col = skyColor(d, true);
     col = valleyMist(col, rd, 60000.0);
+    col += rainbow(rd);
     oColor = vec4(col, 1.0);
     oDist = 200000.0;
     return;
   }
   col = aerial(col, rd, dist, jitter);
   col = valleyMist(col, rd, dist);
+  col += rainbow(rd) * smoothstep(250.0, 1800.0, dist);
   // Melt the far edge of the world into the horizon sky.
   float far = smoothstep(46000.0, 72000.0, dist);
   if (far > 0.0) col = mix(col, skyColor(normalize(vec3(rd.x, 0.004, rd.z)), false), far);

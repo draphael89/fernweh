@@ -1,6 +1,6 @@
 // The thin layer of words over the world: title, compass, discoveries, journal, photographs.
-const KIND = { arch: 'Stone arch', tree: 'World tree', isles: 'Floating isles', spire: 'Beacon tower', whale: 'Sky singer' };
-const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff' };
+const KIND = { arch: 'Stone arch', tree: 'World tree', isles: 'Floating isles', spire: 'Beacon tower', whale: 'Sky singer', stone: 'Standing stone', heart: 'The first stone' };
+const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff', stone: '#8ff0cf', heart: '#ffd27a' };
 
 const MARKUP = `
 <div id="loading"><p></p></div>
@@ -9,34 +9,41 @@ const MARKUP = `
     <h1>Fernweh</h1>
     <p class="def"><i>noun.</i> An ache for places you have never been.</p>
     <button type="button" id="begin">Take wing</button>
-    <p class="small">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive</p>
+    <p class="small">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and walk</p>
   </div>
 </section>
 <div id="hud" hidden>
   <canvas id="compass" width="560" height="54"></canvas>
   <div id="gauge"><span id="height"></span><span id="pace"></span></div>
-  <div id="clue">H for all the ways to fly &middot; J for your journal</div>
+  <div id="clue">F to set down and walk &middot; H for all the ways &middot; J for your journal</div>
 </div>
 <div id="region"><span></span></div>
 <div id="found"><small></small><strong></strong><em></em></div>
 <div id="chime"></div>
 <div id="toast"></div>
+<div id="warn"></div>
+<div id="wake"></div>
+<div id="witness"><small></small><strong></strong><em></em></div>
+<div id="prompt"></div>
 <div id="keys" class="sheet" hidden>
-  <h2>Ways to fly</h2>
+  <h2>Ways to fly, ways to walk</h2>
   <dl>
     <dt>Mouse, W A S D, arrows</dt><dd>Steer. Push toward S to sink, W to climb.</dd>
     <dt>Space or left button</dt><dd>Beat your wings.</dd>
     <dt>Shift or right button</dt><dd>Fold and dive. Pull up to turn speed back into height.</dd>
     <dt>Q &middot; E</dt><dd>Roll aside.</dd>
+    <dt>F</dt><dd>Set down and take human shape. Press again to take wing, from anywhere.</dd>
+    <dt>On foot</dt><dd>W A S D walk where you look (mouse; without it A and D turn). Shift runs, Space leaps, C creeps.</dd>
+    <dt>E &middot; R (hold)</dt><dd>On foot: read what is written &middot; sing.</dd>
     <dt>T (hold)</dt><dd>Hurry the sun.</dd>
     <dt>V</dt><dd>Change the view.</dd>
     <dt>P</dt><dd>Hold the moment and photograph it.</dd>
     <dt>J</dt><dd>Journal and chart.</dd>
     <dt>I &middot; M</dt><dd>Invert pitch &middot; silence.</dd>
     <dt>&minus; &middot; =</dt><dd>Lighter or sharper picture.</dd>
-    <dt>Gamepad</dt><dd>Left stick steers, right trigger beats, left trigger dives.</dd>
+    <dt>Gamepad</dt><dd>Left stick steers, right trigger beats, left trigger dives. B changes shape; on foot the right stick looks, A leaps, X reads.</dd>
   </dl>
-  <p>Fly through the golden rings for a gust. Skim the water or the meadows. Leave the controls alone for a while and the wind will carry you. H to close.</p>
+  <p>The land is alive and does not wait for you. Animals see, hear and smell: creep, and come from downwind. What hunts you on foot cannot follow you into the air. Fly through the golden rings for a gust. Leave the controls alone on the wing and the wind will carry you. H to close.</p>
 </div>
 <div id="journal" class="sheet" hidden>
   <h2>Journal</h2>
@@ -44,6 +51,10 @@ const MARKUP = `
   <div class="spread">
     <canvas id="chart" width="720" height="720"></canvas>
     <ol></ol>
+  </div>
+  <div class="spread lower">
+    <section class="tales" hidden><h3>Witnessed</h3><ol></ol></section>
+    <section class="signs" hidden><h3>Signs</h3><ol></ol></section>
   </div>
   <p class="lands"></p>
   <p class="small">J to close</p>
@@ -170,9 +181,9 @@ export function createUi() {
     onBegin(fn) { $('#begin').addEventListener('click', fn); },
     hud(show) { hud.hidden = !show; },
     clue(ms = 16000) { flash($('#clue'), ms); },
-    frame({ yaw, marks, height, speed, quiet }) {
+    frame({ yaw, marks, height, speed, quiet, walking = false }) {
       drawCompass(yaw, marks);
-      const h = `${Math.round(height)} m`, p = `${Math.round(speed * 3.6)} km/h`;
+      const h = `${Math.round(height)} m`, p = walking ? 'on foot' : `${Math.round(speed * 3.6)} km/h`;
       if (h !== shownHeight) $('#height').textContent = shownHeight = h;
       if (p !== shownPace) $('#pace').textContent = shownPace = p;
       hud.classList.toggle('quiet', quiet);
@@ -195,20 +206,56 @@ export function createUi() {
       $('#toast').textContent = text;
       flash($('#toast'), 2400);
     },
+    // A line that stays as long as there is something to do. Null takes it away.
+    prompt(text) {
+      const el = $('#prompt');
+      if ((text || '') === el.dataset.text) return;
+      el.dataset.text = text || '';
+      if (text) el.textContent = text;
+      el.classList.toggle('show', !!text);
+    },
+    witness({ title, text }, label = 'You witnessed') {
+      $('#witness small').textContent = label;
+      $('#witness strong').textContent = title;
+      $('#witness em').textContent = text;
+      flash($('#witness'), 9000);
+    },
+    warn(text) {
+      $('#warn').textContent = text;
+      flash($('#warn'), 3400);
+    },
+    wake(text) {
+      $('#wake').textContent = text;
+      flash($('#wake'), 6500);
+    },
     help(show) {
       $('#keys').hidden = !show;
-      if (show) for (const id of ['#found', '#region', '#chime']) $(id).classList.remove('show');
+      if (show) for (const id of ['#found', '#region', '#chime', '#witness', '#wake']) $(id).classList.remove('show');
     },
     journal(data) {
       const el = $('#journal');
       el.hidden = !data;
       if (!data) return;
-      for (const id of ['#found', '#region', '#chime']) $(id).classList.remove('show');
+      for (const id of ['#found', '#region', '#chime', '#witness', '#wake']) $(id).classList.remove('show');
+      const entry = (title, text, tint) => {
+        const li = document.createElement('li');
+        const strong = document.createElement('strong'), em = document.createElement('em');
+        strong.textContent = title;
+        if (tint) strong.style.color = tint;
+        em.textContent = text;
+        li.append(strong, em);
+        return li;
+      };
+      for (const [name, items, tint] of [['.tales', data.stories || [], null], ['.signs', data.signs || [], '#b9d6cf']]) {
+        const box = el.querySelector(name);
+        box.hidden = !items.length;
+        box.querySelector('ol').replaceChildren(...items.map((i) => entry(i.title, i.text, tint)));
+      }
       const found = data.entries;
       el.querySelector('.tally').textContent = found.length
         ? `${found.length} wonder${found.length === 1 ? '' : 's'} found · ${(data.flown / 1000).toFixed(1)} km on the wing`
         : `Nothing written yet. Follow a shaft of light on the horizon. ${(data.flown / 1000).toFixed(1)} km on the wing.`;
-      const list = el.querySelector('ol');
+      const list = el.querySelector('.spread > ol');
       list.replaceChildren(...found.map((f) => {
         const li = document.createElement('li');
         const strong = document.createElement('strong'), small = document.createElement('small'), em = document.createElement('em');

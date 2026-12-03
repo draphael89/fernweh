@@ -1,6 +1,16 @@
 // Reading the land, and the light that falls on everything standing on it.
 
 export const WORLD_GLSL = `
+uniform sampler2D uScorch;        // r: burnt ground, g: burning now
+uniform vec4 uScorchMap;          // origin x, origin z, 1 / extent, unused
+uniform float uWet;               // rain wetness
+uniform float uStorm;             // wind and storm strength
+vec2 scorchAt(vec2 p) {
+  vec2 uv = (p - uScorchMap.xy) * uScorchMap.z;
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec2(0.0);
+  return textureLod(uScorch, uv, 0.0).rg;
+}
+
 uniform sampler2DArray uHeight;
 uniform sampler2DArray uShade;    // r: how far below the light line, g: sky visibility
 uniform vec4 uClip[7];            // origin x, origin z, 1 / extent, texel
@@ -104,8 +114,10 @@ uniform vec3 uMoonLight;
 uniform vec3 uNightAmbient;
 
 uniform vec3 uBirdPos;
+uniform float uBirdShade;     // 1 on the wing; 0 on foot, where the walker casts their own
 // The traveller's own shadow, racing along below.
 float birdShadow(vec3 wp) {
+  if (uBirdShade < 0.5) return 1.0;
   vec3 key = uSunDir.y > -0.04 ? uSunDir : uMoonDir;
   vec3 d = uBirdPos - wp;
   float t = dot(d, key);
@@ -113,7 +125,7 @@ float birdShadow(vec3 wp) {
   vec3 off = d - key * t;
   float soft = 0.7 + t * 0.012;
   float r = length(off * vec3(1.0, 1.35, 1.0));
-  return 1.0 - 0.7 * (1.0 - smoothstep(1.1, 3.0 + soft, r)) * (1.0 - smoothstep(60.0, 420.0, t));
+  return 1.0 - 0.7 * (1.0 - smoothstep(1.1, 3.0 + soft, r)) * (1.0 - smoothstep(60.0, 420.0, t)) * smoothstep(1.6, 3.4, t);
 }
 vec3 sunLight(float y) {
   return uSunE * lightTransmittance(RG + max(y, 0.0) * 0.001 + 0.12, uSunDir.y);
