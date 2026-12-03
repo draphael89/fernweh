@@ -1,0 +1,226 @@
+// From scene light to the screen: steadying, bloom, shafts of light and the final grade.
+import { COMMON } from './common.js';
+
+export const TAA_FS = `
+${COMMON}
+uniform sampler2D uCurrent;
+uniform sampler2D uDist;
+uniform sampler2D uHistory;
+uniform vec3 uCamRight, uCamUp, uCamFwd;
+uniform vec2 uTan, uJitter;
+uniform vec3 uCamDelta;        // camera motion since the last frame
+uniform mat4 uPrevViewProj;
+uniform float uReset;
+in vec2 vUv;
+out vec4 oColor;
+
+vec3 toYCoCg(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
+vec3 fromYCoCg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+vec3 squash(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
+vec3 unsquash(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-4); }
+
+// Sharp history lookup (Catmull-Rom with five taps).
+vec3 history(vec2 uv) {
+  vec2 size = vec2(textureSize(uHistory, 0));
+  vec2 p = uv * size, c = floor(p - 0.5) + 0.5, f = p - c;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = w1 + w2, t0 = (c - 1.0) / size, t3 = (c + 2.0) / size, t12 = (c + w2 / w12) / size;
+  vec3 s = texture(uHistory, vec2(t12.x, t0.y)).rgb * (w12.x * w0.y)
+         + texture(uHistory, vec2(t0.x, t12.y)).rgb * (w0.x * w12.y)
+         + texture(uHistory, vec2(t12.x, t12.y)).rgb * (w12.x * w12.y)
+         + texture(uHistory, vec2(t3.x, t12.y)).rgb * (w3.x * w12.y)
+         + texture(uHistory, vec2(t12.x, t3.y)).rgb * (w12.x * w3.y);
+  float w = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+  return max(s / w, 0.0);
+}
+
+void main() {
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  vec2 texel = 1.0 / vec2(textureSize(uCurrent, 0));
+  vec3 cur = toYCoCg(squash(texelFetch(uCurrent, px, 0).rgb));
+  vec3 m1 = vec3(0.0), m2 = vec3(0.0);
+  float nearest = 1e9, signedNearest = 1e9;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      ivec2 q = clamp(px + ivec2(i, j), ivec2(0), textureSize(uCurrent, 0) - 1);
+      vec3 s = toYCoCg(squash(texelFetch(uCurrent, q, 0).rgb));
+      m1 += s; m2 += s * s;
+      float d = texelFetch(uDist, q, 0).r;
+      if (abs(d) < nearest) { nearest = abs(d); signedNearest = d; }
+    }
+  }
+  vec2 ndc = vUv * 2.0 - 1.0 - uJitter;
+  vec3 rd = normalize(uCamFwd + uCamRight * ndc.x * uTan.x + uCamUp * ndc.y * uTan.y);
+  // A negative distance marks the traveller, who moves with the camera.
+  vec3 rel = rd * nearest + (signedNearest < 0.0 ? vec3(0.0) : uCamDelta);
+  vec4 clip = uPrevViewProj * vec4(rel, 1.0);
+  vec2 prevUv = vUv + (clip.xy / clip.w * 0.5 + 0.5) - (vUv - uJitter * 0.5);
+  if (uReset > 0.5 || clip.w <= 0.0 || any(lessThan(prevUv, texel)) || any(greaterThan(prevUv, 1.0 - texel))) {
+    oColor = vec4(unsquash(fromYCoCg(cur)), 1.0);
+    return;
+  }
+  vec3 mean = m1 / 9.0, dev = sqrt(max(m2 / 9.0 - mean * mean, 0.0));
+  float motion = length((prevUv - vUv) / texel);
+  float width = mix(1.5, 0.9, clamp(motion / 20.0, 0.0, 1.0));
+  vec3 hist = toYCoCg(squash(history(prevUv)));
+  vec3 d = hist - mean;
+  vec3 extent = dev * width + 0.002;
+  vec3 over = abs(d) / extent;
+  float k = max(over.x, max(over.y, over.z));
+  if (k > 1.0) hist = mean + d / k;
+  float blend = mix(0.075, 0.22, clamp(motion / 40.0, 0.0, 1.0));
+  if (signedNearest < 0.0) blend = 0.3;
+  oColor = vec4(unsquash(fromYCoCg(mix(hist, cur, blend))), 1.0);
+}`;
+
+export const BLOOM_DOWN_FS = `
+uniform sampler2D uSource;
+uniform float uFirst;
+in vec2 vUv;
+out vec4 oColor;
+vec3 tap(vec2 uv) {
+  vec3 c = texture(uSource, uv).rgb;
+  if (uFirst > 0.5) c = min(c, vec3(260.0)) / (1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722)) * 0.06);
+  return c;
+}
+void main() {
+  vec2 t = 1.0 / vec2(textureSize(uSource, 0));
+  vec3 s = tap(vUv) * 0.125;
+  s += (tap(vUv + t * vec2(-1.0, -1.0)) + tap(vUv + t * vec2(1.0, -1.0)) + tap(vUv + t * vec2(-1.0, 1.0)) + tap(vUv + t * vec2(1.0, 1.0))) * 0.125;
+  s += (tap(vUv + t * vec2(-2.0, 0.0)) + tap(vUv + t * vec2(2.0, 0.0)) + tap(vUv + t * vec2(0.0, -2.0)) + tap(vUv + t * vec2(0.0, 2.0))) * 0.0625;
+  s += (tap(vUv + t * vec2(-2.0, -2.0)) + tap(vUv + t * vec2(2.0, -2.0)) + tap(vUv + t * vec2(-2.0, 2.0)) + tap(vUv + t * vec2(2.0, 2.0))) * 0.03125;
+  oColor = vec4(s, 1.0);
+}`;
+
+export const BLOOM_UP_FS = `
+uniform sampler2D uSource;
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+  vec2 t = 1.0 / vec2(textureSize(uSource, 0));
+  vec3 s = texture(uSource, vUv).rgb * 4.0;
+  s += (texture(uSource, vUv + vec2(t.x, 0.0)).rgb + texture(uSource, vUv - vec2(t.x, 0.0)).rgb + texture(uSource, vUv + vec2(0.0, t.y)).rgb + texture(uSource, vUv - vec2(0.0, t.y)).rgb) * 2.0;
+  s += texture(uSource, vUv + t).rgb + texture(uSource, vUv - t).rgb + texture(uSource, vUv + vec2(t.x, -t.y)).rgb + texture(uSource, vUv + vec2(-t.x, t.y)).rgb;
+  oColor = vec4(s / 16.0, 1.0);
+}`;
+
+export const SHAFT_MASK_FS = `
+uniform sampler2D uColor;
+uniform sampler2D uDist;
+uniform vec2 uSunUv;
+uniform float uAspect;
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+  float sky = step(60000.0, abs(texture(uDist, vUv).r));
+  vec2 d = (vUv - uSunUv) * vec2(uAspect, 1.0);
+  float near = exp(-dot(d, d) * 7.0);
+  vec3 c = min(texture(uColor, vUv).rgb, vec3(34.0));
+  oColor = vec4(c * sky * near, 1.0);
+}`;
+
+export const SHAFT_BLUR_FS = `
+uniform sampler2D uSource;
+uniform vec2 uSunUv;
+uniform float uSpread;
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+  vec2 step_ = (uSunUv - vUv) * uSpread / 18.0;
+  vec3 s = vec3(0.0);
+  vec2 uv = vUv;
+  float w = 1.0, total = 0.0;
+  for (int i = 0; i < 18; i++) {
+    s += texture(uSource, uv).rgb * w;
+    total += w;
+    w *= 0.93;
+    uv += step_;
+  }
+  oColor = vec4(s / total, 1.0);
+}`;
+
+export const FINAL_FS = `
+${COMMON}
+uniform sampler2D uColor;
+uniform sampler2D uBloom;
+uniform sampler2D uShafts;
+uniform float uExposure;
+uniform sampler2D uGlance;
+uniform float uShaftAmount;
+uniform float uRush;        // 0..1 sense of speed
+uniform float uFade;        // 0 black, 1 clear
+uniform float uFlash;
+uniform float uNight;
+uniform float uFrame;
+uniform float uDroplets;    // moisture on the eye inside cloud
+uniform float uTime;
+uniform vec2 uResolution;
+in vec2 vUv;
+out vec4 oColor;
+
+vec3 contrast(vec3 x) {
+  vec3 x2 = x * x, x4 = x2 * x2;
+  return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+// AgX display transform, with a warmer and fuller look.
+vec3 display(vec3 c) {
+  const mat3 inset = mat3(0.842479, 0.0423282, 0.0423757, 0.0784336, 0.878469, 0.0784336, 0.0792237, 0.0791661, 0.879143);
+  const mat3 outset = mat3(1.19688, -0.052897, -0.052972, -0.098021, 1.15190, -0.098043, -0.099030, -0.098961, 1.15107);
+  c = inset * max(c, 0.0);
+  c = clamp((log2(max(c, 1e-10)) + 12.47393) / (4.026069 + 12.47393), 0.0, 1.0);
+  c = contrast(c);
+  float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = pow(max(c, 0.0), vec3(1.22));
+  float l2 = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = l2 + (c - l2) * 1.30;
+  return clamp(outset * c, 0.0, 1.0);
+}
+
+void main() {
+  vec2 uv = vUv;
+  vec2 center = uv - 0.5;
+  float edge = dot(center, center);
+  vec3 col;
+  if (uRush > 0.01) {
+    float amount = uRush * smoothstep(0.03, 0.42, edge) * 0.085;
+    vec3 s = vec3(0.0);
+    float j = ign(gl_FragCoord.xy, uFrame);
+    for (int i = 0; i < 8; i++) {
+      float k = (float(i) + j) / 8.0;
+      vec2 q = 0.5 + center * (1.0 - amount * k);
+      s.r += texture(uColor, 0.5 + center * (1.0 - amount * k * 1.12)).r;
+      s.g += texture(uColor, q).g;
+      s.b += texture(uColor, 0.5 + center * (1.0 - amount * k * 0.88)).b;
+    }
+    col = s / 8.0;
+  } else {
+    // A gentle sharpen to win back what the steadying filter softens.
+    vec2 t = 1.0 / vec2(textureSize(uColor, 0));
+    vec3 c = texture(uColor, uv).rgb;
+    vec3 around = (texture(uColor, uv + vec2(t.x, 0.0)).rgb + texture(uColor, uv - vec2(t.x, 0.0)).rgb
+                 + texture(uColor, uv + vec2(0.0, t.y)).rgb + texture(uColor, uv - vec2(0.0, t.y)).rgb) * 0.25;
+    col = max(c + clamp(c - around, -c * 0.22, c * 0.22) * 0.65, 0.0);
+  }
+  vec3 bloom = texture(uBloom, uv).rgb;
+  col = mix(col, bloom, 0.045);
+  col += texture(uShafts, uv).rgb * uShaftAmount;
+  float seen = 0.0;
+  for (int j = 0; j < 3; j++) for (int i = 0; i < 5; i++) {
+    vec3 s = texture(uGlance, (vec2(float(i), float(j)) + 0.5) / vec2(5.0, 3.0)).rgb;
+    seen += log(dot(s, vec3(0.2126, 0.7152, 0.0722)) + 0.002);
+  }
+  float adapt = clamp(pow(0.2 / max(exp(seen / 15.0) * uExposure, 0.001), 0.42), 0.78, mix(1.9, 1.15, uNight));
+  col *= uExposure * adapt;
+  col *= 1.0 - edge * mix(0.34, 0.75, uRush);
+  vec3 out_ = display(col);
+  // Shadows lean cool, highlights warm.
+  float l = dot(out_, vec3(0.2126, 0.7152, 0.0722));
+  out_ += vec3(-0.012, 0.002, 0.022) * (1.0 - smoothstep(0.0, 0.5, l)) * (1.0 - uNight * 0.5);
+  out_ += vec3(0.020, 0.008, -0.014) * smoothstep(0.45, 0.95, l);
+  out_ = mix(out_, vec3(1.0, 0.96, 0.88), uFlash);
+  out_ *= uFade;
+  float grain = ign(gl_FragCoord.xy, uFrame) - 0.5;
+  out_ += grain * (1.4 / 255.0 + 0.012 * (1.0 - l) * l);
+  oColor = vec4(out_, 1.0);
+}`;

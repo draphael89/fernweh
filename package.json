@@ -1,0 +1,11 @@
+{
+  "name": "fernweh",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "play": "node tools/serve.mjs",
+    "check": "node tools/check.mjs",
+    "capture": "node tools/capture.mjs",
+    "bench": "node tools/bench.mjs"
+  }
+}

@@ -1,0 +1,207 @@
+// The one definition of the land. Rendering, shadows, trees and collision all read its output.
+import { COMMON } from './common.js';
+import { BIOME_GLSL } from './biome.js';
+
+export const TERRAIN_GEN_FS = `
+${COMMON}
+${BIOME_GLSL}
+
+uniform int uMode;            // 0: grid, 1: list of points
+uniform vec2 uOrigin;
+uniform float uTexel;
+uniform sampler2D uPoints;
+out vec4 oData;               // height, gully/ridge, temperature, moisture
+
+// Octaves damped where the slope has already built up: sharp crests, calm valley floors.
+float erodedFbm(vec2 x, int octaves) {
+  float a = 0.0, b = 1.0;
+  vec2 d = vec2(0.0);
+  for (int i = 0; i < octaves; i++) {
+    vec3 n = noised(x);
+    d += n.yz;
+    a += b * n.x / (1.0 + dot(d, d));
+    b *= 0.5;
+    x = OCT * x + vec2(5.31, 1.97);
+  }
+  return a;
+}
+
+float ridged(vec2 p, int octaves) {
+  float a = 0.5, s = 0.0, prev = 1.0;
+  for (int i = 0; i < octaves; i++) {
+    float n = 1.0 - abs(gnoise(p));
+    n *= n;
+    s += n * a * prev;
+    prev = saturate1(n * 1.5);
+    p = OCT * p + vec2(1.7, 9.2);
+    a *= 0.52;
+  }
+  return s;
+}
+
+float broadShape(vec2 p, int octaves) {
+  vec2 wp = p + vec2(fbm(p / 4300.0, 3), fbm(p / 4300.0 + 7.7, 3)) * 1250.0;
+  float cont = fbm(wp / 14000.0 + vec2(0.37, 1.91), 4);
+  // Home: a broad bay ringed by peaks, with gaps that lead out into the world.
+  float homeDist = length(wp);
+  float bay = exp(-dot(wp, wp) / (2.0 * 2500.0 * 2500.0));
+  float ring = exp(-pow((homeDist - 5600.0) / 2100.0, 2.0)) * smoothstep(-0.2, 0.34, gnoise(wp / 3100.0 + 4.4) + 0.4 * gnoise(wp / 1500.0 + 1.0));
+  cont = mix(cont, -0.27, smoothstep(0.08, 0.72, bay)) + ring * 0.2;
+  float land = smoothstep(-0.20, 0.14, cont);
+  float h = mix(-210.0, 48.0, land) + cont * 150.0;
+  float range = smoothstep(-0.14, 0.30, fbm(wp / 7600.0 + vec2(17.1, 5.3), 3));
+  range = max(range * (1.0 - bay), ring * 0.8) * smoothstep(-0.24, 0.02, cont);
+  h += erodedFbm(wp / 1650.0 + 3.0, min(octaves, 4)) * 105.0 * mix(0.35, 1.0, land) * (1.0 - 0.7 * smoothstep(0.2, 0.8, bay));
+  if (range > 0.001) {
+    float r = ridged(wp / 4700.0 + 2.3, octaves);
+    float m = erodedFbm(wp / 3200.0 + 9.0, octaves);
+    h += range * (r * r * 1560.0 + r * 300.0 + m * 400.0);
+  }
+  // Long inlets cut the land into fjords and passes.
+  float channel = 1.0 - smoothstep(0.015, 0.26, abs(gnoise(wp / 5600.0 + 8.3) + 0.3 * gnoise(wp / 1900.0 + 2.2)));
+  h = mix(h, min(h, -34.0), channel * channel * (1.0 - 0.35 * smoothstep(0.2, 0.6, gnoise(wp / 7400.0 + 3.0))));
+  return h;
+}
+
+vec3 gullyCells(vec2 p, vec2 dir) {
+  vec2 ip = floor(p), fp = p - ip;
+  vec3 acc = vec3(0.0);
+  float total = 0.0;
+  for (int j = -2; j <= 1; j++) {
+    for (int i = -2; i <= 1; i++) {
+      vec2 o = vec2(float(i), float(j));
+      vec2 jitter = hash22(ivec2(ip - o), 91u) * 0.5;
+      vec2 pp = fp + o - jitter;
+      float w = exp(-dot(pp, pp) * 2.0);
+      float mag = dot(pp, dir) * TAU;
+      acc += vec3(cos(mag), -sin(mag) * dir) * w;
+      total += w;
+    }
+  }
+  return acc / total;
+}
+
+// Branching drainage carved along the slope of the broad shape.
+float gullies(vec2 p, vec2 grad, float texel) {
+  vec2 dir = vec2(grad.y, -grad.x) * 2.1;
+  float len = length(dir);
+  if (len > 2.0) dir *= 2.0 / len;
+  vec3 h = vec3(0.0);
+  float a = 0.5, f = 1.0;
+  for (int i = 0; i < 5; i++) {
+    float fade = smoothstep(texel * 2.4, texel * 6.0, 900.0 / f);
+    if (fade <= 0.0) break;
+    h += gullyCells(p / 900.0 * f, dir + vec2(h.z, -h.y) * 0.55) * vec3(1.0, f, f) * a * fade;
+    a *= 0.5;
+    f *= 2.0;
+  }
+  return h.x;
+}
+
+float karstPillars(vec2 p) {
+  vec2 g = p / 240.0;
+  ivec2 base = ivec2(floor(g));
+  vec2 f = fract(g);
+  float wobble = gnoise(p / 61.0) * 0.085 + gnoise(p / 21.0) * 0.032;
+  float h = 0.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      ivec2 c = base + ivec2(x, y);
+      vec4 r = hash42(c, 31u);
+      if (r.w < 0.3) continue;
+      vec2 center = vec2(float(x), float(y)) + 0.2 + 0.6 * r.xy;
+      float radius = 0.15 + 0.27 * r.z * r.z;
+      float d = length(f - center) + wobble;
+      float tall = 80.0 + 400.0 * pow(hash12(c, 57u), 1.7);
+      float side = smoothstep(radius * 1.12, radius * 0.76, d);
+      float crown = 1.0 - 0.16 * smoothstep(0.0, radius, d);
+      h = max(h, side * crown * tall);
+    }
+  }
+  return h;
+}
+
+float terrace(float h, float stepH, float soft) {
+  float k = h / stepH;
+  return (floor(k) + smoothstep(0.5 - soft, 0.5 + soft, fract(k))) * stepH;
+}
+
+vec4 land(vec2 p, float texel) {
+  vec2 clim = climateAt(p);
+  Biome b = biomeAt(clim);
+  int octaves = int(clamp(floor(log2(2900.0 / (texel * 2.0))) + 1.0, 3.0, 9.0));
+
+  float h = broadShape(p, octaves);
+  float e = 70.0;
+  float h0 = broadShape(p, 4);
+  vec2 grad = vec2(broadShape(p + vec2(e, 0.0), 4) - h0, broadShape(p + vec2(0.0, e), 4) - h0) / e;
+  float slope = length(grad);
+
+  float ridge = 0.0;
+  float carve = smoothstep(0.03, 0.40, slope) * smoothstep(8.0, 260.0, h) * (1.0 - b.lagoon) * (1.0 - b.karst);
+  if (carve > 0.001) {
+    float g = gullies(p, grad, texel);
+    ridge = g * carve;
+    h += (g - 0.38) * 108.0 * carve * (1.0 - 0.45 * b.desert);
+  }
+
+  if (b.lagoon > 0.001) {
+    float isle = fbm(p / 760.0 + 4.0, 5);
+    float atoll = 1.0 - abs(gnoise(p / 1900.0 + 8.0));
+    float low = h * 0.13 - 17.0 + max(isle, 0.0) * 120.0 + pow(atoll, 6.0) * 24.0;
+    h = mix(h, low, b.lagoon);
+  }
+  if (b.desert > 0.001) {
+    float mesaBase = h * 0.72 + 45.0 + max(fbm(p / 1300.0 + 31.0, 4), 0.0) * 380.0;
+    float mesa = terrace(mesaBase, 135.0, 0.11);
+    mesa += (terrace(mesaBase + 30.0 * gnoise(p / 300.0), 34.0, 0.2) - mesaBase) * 0.45;
+    vec2 q = vec2(p.x * 0.86 + p.y * 0.5, p.y * 0.86 - p.x * 0.5) + fbm(p / 600.0, 3) * 220.0;
+    float dune = 1.0 - abs(gnoise(vec2(q.x / 150.0, q.y / 520.0)));
+    mesa += dune * dune * dune * 17.0 * (1.0 - smoothstep(90.0, 220.0, mesaBase));
+    h = mix(h, h < -30.0 ? h : mesa, b.desert);
+  }
+  if (b.karst > 0.001) {
+    float cluster = smoothstep(-0.22, 0.12, fbm(p / 1500.0 + 61.0, 3));
+    float sea = min(h * 0.22, 40.0) - 20.0 + fbm(p / 420.0, 3) * 22.0;
+    float peaks = karstPillars(p) * cluster;
+    h = mix(h, sea + peaks, b.karst);
+  }
+  if (b.frost > 0.001) h = mix(h, h * 1.12 + 14.0, b.frost);
+
+  // Steep faces break into buttresses and ledges that catch light, grass and snow.
+  float wall = smoothstep(0.45, 1.05, slope) * smoothstep(12.0, 90.0, h) * (1.0 - b.karst) * (1.0 - b.lagoon);
+  if (wall > 0.001) {
+    float rib = 1.0 - abs(gnoise(p / 165.0 + 4.0) + 0.35 * gnoise(p / 61.0));
+    h += (rib * rib - 0.45) * 74.0 * wall;
+    float k = h + gnoise(p / 240.0) * 80.0 + gnoise(p / 97.0 + 3.0) * 31.0;
+    h += (terrace(k, 92.0, 0.34) - k) * 0.34 * wall * smoothstep(-0.2, 0.35, gnoise(p / 520.0 + 9.0));
+  }
+
+  // Broad, soft shores.
+  float shore = abs(h) / 26.0;
+  if (shore < 1.0) h = sign(h) * pow(shore, 1.55) * 26.0;
+
+  // Fine relief down to the sampling limit.
+  float wl = 230.0, amp = 9.0;
+  float rough = 0.35 + saturate1(slope * 1.8);
+  for (int i = 0; i < 7; i++) {
+    float fade = smoothstep(texel * 2.2, texel * 5.0, wl);
+    if (fade <= 0.0) break;
+    h += gnoise(p / wl + float(i) * 13.17) * amp * fade * rough * smoothstep(-2.0, 14.0, abs(h));
+    wl *= 0.5;
+    amp *= 0.54;
+  }
+  return vec4(h, ridge, clim);
+}
+
+void main() {
+  vec2 p;
+  float texel = uTexel;
+  if (uMode == 0) {
+    p = uOrigin + gl_FragCoord.xy * texel;
+  } else {
+    p = texelFetch(uPoints, ivec2(int(gl_FragCoord.x), 0), 0).xy;
+  }
+  oData = land(p, texel);
+}
+`;

@@ -1,0 +1,171 @@
+// One frame, start to finish.
+import { program, bindTarget, fullscreen } from '../gl/gl.js';
+import { M, frustumPlanes, clamp } from '../core/math.js';
+import { TerrainMap } from '../world/terrain-map.js';
+import { SkyTables } from './sky-luts.js';
+import { Ground } from './ground.js';
+import { Post } from './post.js';
+import { bakeNoise } from './noise-textures.js';
+import { COMPOSITE_FS } from '../shaders/composite.js';
+import { Clouds } from './clouds.js';
+
+const FAR = 260000;
+const NEAR = 0.6;
+export const CLOUD_BASE = 1500;
+export const CLOUD_TOP = 3500;
+
+const halton = (i, b) => {
+  let f = 1, r = 0;
+  while (i > 0) {
+    f /= b;
+    r += f * (i % b);
+    i = Math.floor(i / b);
+  }
+  return r;
+};
+
+export class Renderer {
+  constructor(gl, seed) {
+    this.gl = gl;
+    this.seed = seed >>> 0;
+    this.land = new TerrainMap(gl, seed);
+    this.sky = new SkyTables(gl);
+    this.ground = new Ground(gl);
+    this.post = new Post(gl);
+    this.noise = bakeNoise(gl, this.seed);
+    this.composite = program(gl, 'composite', null, COMPOSITE_FS);
+    this.solids = [];     // drawn into the opaque pass
+    this.veils = [];      // drawn over the finished scene, then filtered with it
+    this.overlays = [];   // drawn after filtering: small fast things
+    this.clouds = new Clouds(gl);
+    this.frameCount = 0;
+    this.prevViewProj = null;
+    this.prevCam = null;
+    this.width = 0;
+    this.height = 0;
+    this.stats = { nodes: 0 };
+    this.skip = {};       // passes left out, for measuring
+  }
+
+  resize(w, h) {
+    this.width = w;
+    this.height = h;
+    this.post.resize(w, h);
+    this.clouds.resize(w, h);
+  }
+
+  resetHistory() {
+    this.post.reset = true;
+    this.clouds.reset = true;
+  }
+
+  uniforms(view) {
+    const { camera: cam, sky } = view;
+    const aspect = this.width / this.height;
+    const tan = Math.tan(cam.fov / 2);
+    const k = (this.frameCount % 8) + 1;
+    const jitter = [((halton(k, 2) - 0.5) * 2) / this.width, ((halton(k, 3) - 0.5) * 2) / this.height];
+    const rot = M.viewRotation(cam.right, cam.up, cam.forward);
+    const proj = M.perspective(cam.fov, aspect, NEAR, FAR);
+    const steady = M.mul(proj, rot);
+    const jittered = new Float32Array(proj);
+    jittered[8] = -jitter[0];
+    jittered[9] = -jitter[1];
+    this.steadyViewProj = steady;
+    return {
+      uSeed: this.seed,
+      uCamPos: cam.pos,
+      uCamRight: cam.right, uCamUp: cam.up, uCamFwd: cam.forward,
+      uTan: [tan * aspect, tan],
+      uJitter: jitter,
+      uPixelAngle: (2 * tan) / this.height,
+      uViewProj: M.mul(jittered, rot),
+      uLogDepth: 2 / Math.log2(FAR + 1),
+      uSunDir: sky.sun, uMoonDir: sky.moon, uSunE: sky.sunE,
+      uMoonLight: sky.moonLight, uNightAmbient: sky.nightAmbient,
+      uNight: sky.night, uAurora: sky.aurora, uStarRot: sky.starRot,
+      uMie: sky.mie, uMist: sky.mist, uAirScale: sky.airScale,
+      uHeight: this.land.height, uShade: this.land.shade, uClip: this.land.clip,
+      uWeather: this.noise.weather,
+      uCloudBody: this.noise.body, uCloudDetail: this.noise.detail,
+      uCloud: [sky.coverage, CLOUD_BASE, CLOUD_TOP, 1],
+      uWind: sky.wind,
+      uTime: view.time,
+      uFrame: this.frameCount % 1024,
+      uTreeFade: 2300,
+      uBirdPos: view.pose && !view.hideBird ? view.pose.pos : [0, -1e5, 0],
+      ...this.sky.uniforms,
+    };
+  }
+
+  render(view) {
+    const { gl, post, land } = this;
+    const cam = view.camera;
+    land.update(cam.pos[0], cam.pos[2], view.sky.key, { immediate: view.immediate });
+    const frame = this.uniforms(view);
+    frame.uCamDelta = this.prevCam ? [cam.pos[0] - this.prevCam[0], cam.pos[1] - this.prevCam[1], cam.pos[2] - this.prevCam[2]] : [0, 0, 0];
+    frame.uPrevViewProj = this.prevViewProj || this.steadyViewProj;
+    this.sky.update(frame);
+    this.insideCloud = this.clouds.measure(frame, view.pose.pos, view.immediate);
+    const planes = frustumPlanes(this.steadyViewProj);
+
+    bindTarget(gl, post.opaque.target);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LESS);
+    gl.depthMask(true);
+    gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
+    gl.clearBufferfv(gl.COLOR, 1, [200000, 0, 0, 0]);
+    gl.clearBufferfv(gl.DEPTH, 0, [1]);
+    this.ground.select(cam.pos, planes);
+    this.ground.draw(frame);
+    this.stats.nodes = this.ground.count;
+    this.solids.forEach((s, i) => { if (!this.skip[`solid${i}`]) s.draw(frame, view, planes); });
+    gl.disable(gl.DEPTH_TEST);
+
+    bindTarget(gl, post.world.target);
+    this.composite.use(frame, { uColor: post.opaque.tex, uDist: post.opaque.dist, uWake: view.wake });
+    if (!this.skip.composite) fullscreen(gl);
+
+    if (!this.skip.clouds) this.clouds.render(frame, view, post);
+
+    bindTarget(gl, post.scene.target);
+    for (const v of this.veils) v.draw(frame, view, post.world.dist, planes);
+    gl.disable(gl.BLEND);
+
+    post.resolve({
+      uCamRight: cam.right, uCamUp: cam.up, uCamFwd: cam.forward,
+      uTan: frame.uTan, uJitter: frame.uJitter,
+      uCamDelta: frame.uCamDelta,
+      uPrevViewProj: frame.uPrevViewProj,
+    });
+
+    if (this.overlays.length) {
+      view.insideCloud = this.insideCloud;
+      const still = { ...frame, uViewProj: this.steadyViewProj };
+      post.overlay(() => {
+        for (const o of this.overlays) o.draw(still, view, post.world.dist, planes);
+        gl.disable(gl.BLEND);
+      });
+    }
+
+    // Where the key light sits on screen, for shafts.
+    const d = view.sky.sun;
+    const z = d[0] * cam.forward[0] + d[1] * cam.forward[1] + d[2] * cam.forward[2];
+    const x = d[0] * cam.right[0] + d[1] * cam.right[1] + d[2] * cam.right[2];
+    const y = d[0] * cam.up[0] + d[1] * cam.up[1] + d[2] * cam.up[2];
+    const sunUv = z > 0.05 ? [x / z / frame.uTan[0] / 2 + 0.5, y / z / frame.uTan[1] / 2 + 0.5] : [0.5, 0.5];
+    const off = Math.hypot(sunUv[0] - 0.5, sunUv[1] - 0.5);
+    const shaft = z > 0.05 ? clamp((1.35 - off) / 0.7) * clamp((d[1] + 0.03) / 0.08) * (0.10 + view.sky.low * 0.16) : 0;
+
+    post.present({
+      sunUv, shaftAmount: shaft,
+      exposure: view.sky.exposure * (view.exposureBias ?? 1),
+      rush: view.rush ?? 0, fade: view.fade ?? 1, flash: view.flash ?? 0,
+      night: view.sky.night, frame: this.frameCount % 1024, droplets: view.droplets ?? 0, time: view.time,
+    });
+
+    this.prevViewProj = this.steadyViewProj;
+    this.prevCam = [...cam.pos];
+    this.frameCount++;
+  }
+}
