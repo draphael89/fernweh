@@ -9,11 +9,16 @@ sky. Nothing is lost when you are taken; you wake on the wing somewhere else.
 
 ## Fly
 
+**Play it online:** <https://draphael89.github.io/fernweh/> in a desktop browser with WebGL2, then
+click **Take wing**.
+
+Or run it yourself:
+
 ```bash
 npm run play
 ```
 
-Then open <http://127.0.0.1:4377> in a desktop browser with WebGL2 and click **Take wing**.
+Then open <http://127.0.0.1:4377>.
 Node 22 or later is the only requirement; there are no packages to install and no build step.
 
 | Control | Does |
