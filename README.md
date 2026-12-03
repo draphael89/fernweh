@@ -28,7 +28,7 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | Shift or right button | Fold and dive; pull up to turn speed back into height |
 | Q, E | Roll aside |
 | T (hold) | Hurry the sun |
-| F | Set down as a horse (hold W to run on with your speed, Shift to gallop in, S to halt); press again to take wing |
+| F | Set down as a horse, from any height: from high up the bird swoops down (A and D steer, F again pulls out). Hold W to run on with your speed, Shift to gallop in, S to halt; F on hooves takes wing |
 | On hooves | W A S D run where you look, Shift gallops while your wind lasts, Space leaps, C creeps, E reads a stone, R (hold) calls |
 | N | Hide the compass (or open with `?compass=0`) |
 | V | Following, through your own eyes, or from afar |
@@ -42,9 +42,16 @@ Node 22 or later is the only requirement; there are no packages to install and n
 ## Things to find
 
 Colossal stone arches, world trees, floating islands with waterfalls, beacon towers and a
-singing sky whale. Faint shafts of light mark the ones you have not found. Golden rings
-give a gust of speed. Skim water or meadows. Leave the controls alone for 45 seconds and
-the wind carries you.
+singing sky whale; and smaller places between them: wandering lights that lead you on,
+spiralling columns of leaves that lift you, spouts that throw you skyward, rings of singing
+stones. None of it is marked: birds wheel over it, light falls on it, the air itself shows it.
+The first time you reach a place a small light leaves it for the next, and a star is set; the
+journal gathers them into figures.
+
+Fly well and the wind comes with you: skimming low, threading arches, near misses and rolls
+build a tailwind that makes you faster, brightens your wingtips and plays a rising scale.
+Golden rings give a gust of speed. Leave the controls alone for 45 seconds and the wind
+carries you.
 
 ## A living world
 
@@ -57,7 +64,8 @@ a secret with rules. See `docs/living-world.md` for how it is built and what it 
 ## Link options
 
 `?compass=0` find your way by the land · `?seed=7` another world (the default is 42) · `?time=6.3` start hour · `?quality=1` fix the
-picture scale instead of adapting it.
+picture scale instead of adapting it · `?calm=1` no camera shake or sudden zooms (also on when the
+system asks for reduced motion).
 
 ## How it is made
 

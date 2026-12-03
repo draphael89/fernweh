@@ -1,4 +1,8 @@
 // The thin layer of words over the world: title, compass, discoveries, journal, photographs.
+import { SHAPES } from '../world/constellations.js';
+
+// The places the calls add, which have no banner of their own (src/world/calls.js).
+const NEWFOUND = { breath: 'Where the air rises', spout: 'A spout', wisp: 'A wandering light', choir: 'A singing ring' };
 const KIND = { arch: 'Stone arch', tree: 'World tree', isles: 'Floating isles', spire: 'Beacon tower', whale: 'Sky singer', stone: 'Standing stone', heart: 'The first stone' };
 const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff', stone: '#8ff0cf', heart: '#ffd27a' };
 
@@ -19,6 +23,7 @@ const MARKUP = `
 </div>
 <div id="region"><span></span></div>
 <div id="found"><small></small><strong></strong><em></em></div>
+<div id="star"></div>
 <div id="chime"></div>
 <div id="toast"></div>
 <div id="warn"></div>
@@ -51,7 +56,14 @@ const MARKUP = `
   <p class="tally"></p>
   <div class="spread">
     <canvas id="chart" width="720" height="720"></canvas>
-    <ol></ol>
+    <div class="side">
+      <section class="stars" hidden>
+        <h3>The gathered stars</h3>
+        <canvas id="figures" width="720" height="250"></canvas>
+        <p class="places"></p>
+      </section>
+      <ol></ol>
+    </div>
   </div>
   <div class="spread lower">
     <section class="tales" hidden><h3>Witnessed</h3><ol></ol></section>
@@ -77,6 +89,64 @@ export function createUi() {
     timers[key] = setTimeout(() => el.classList.remove('show'), ms);
   };
   let shownHeight = '', shownPace = '';
+  let sky = null;       // the stars gathered so far, as the calls last told it
+
+  // The three figures: set stars bright and joined, the rest only hinted.
+  function drawFigures(sets) {
+    const canvas = $('#figures'), g = canvas.getContext('2d');
+    g.clearRect(0, 0, canvas.width, canvas.height);
+    SHAPES.forEach((shape, f) => {
+      const filled = sets[f]?.filled || 0;
+      const cx = 120 + f * 240, cy = 104;
+      const at = ([x, y]) => [cx + x * 82, cy - y * 82];
+      g.lineWidth = 1.5;
+      g.strokeStyle = filled >= 7 ? 'rgba(214,226,255,0.85)' : 'rgba(214,226,255,0.45)';
+      for (const [a, b] of shape.lines) {
+        if (a >= filled || b >= filled) continue;
+        g.beginPath();
+        g.moveTo(...at(shape.stars[a]));
+        g.lineTo(...at(shape.stars[b]));
+        g.stroke();
+      }
+      shape.stars.forEach((p, i) => {
+        const [x, y] = at(p);
+        g.beginPath();
+        g.arc(x, y, i < filled ? 4.5 : 2, 0, Math.PI * 2);
+        g.fillStyle = i < filled ? '#f2f5ff' : 'rgba(214,226,255,0.26)';
+        g.shadowColor = '#cfdcff';
+        g.shadowBlur = i < filled ? 14 : 0;
+        g.fill();
+        g.shadowBlur = 0;
+      });
+      g.fillStyle = filled ? 'rgba(246,239,226,0.85)' : 'rgba(246,239,226,0.4)';
+      g.font = 'italic 21px "Iowan Old Style", Palatino, serif';
+      g.textAlign = 'center';
+      g.fillText(filled >= 7 ? shape.name : `${shape.name} · ${filled} of 7`, cx, 232);
+    });
+  }
+
+  // Which star was just set, in words.
+  function starLine(found) {
+    const f = Math.ceil(found / 7) - 1;
+    const n = found - f * 7;
+    if (f < 0 || f >= SHAPES.length) return '';
+    return `A star is set in ${SHAPES[f].name.replace(/^The/, 'the')} · ${n} of 7`;
+  }
+
+  // A first visit, said quietly. Wonders, stones and figures already speak for themselves.
+  function visited({ kind, name, line, stars }) {
+    sky = stars || sky;
+    const star = stars ? starLine(stars.found) : '';
+    if (NEWFOUND[kind]) {
+      $('#found small').textContent = NEWFOUND[kind];
+      $('#found strong').textContent = name;
+      $('#found em').textContent = line;
+      flash($('#found'), 5200);
+    }
+    if (!star) return;
+    $('#star').textContent = star;
+    flash($('#star'), 5200);
+  }
 
   function drawCompass(yaw, marks) {
     const g = compass.getContext('2d');
@@ -167,6 +237,18 @@ export function createUi() {
   }
 
   return {
+    // What the places and their signs did (src/world/calls.js).
+    call(name, data = {}) {
+      if (name === 'visit') visited(data);
+      else if (name === 'stars') sky = data.stars;
+      else if (name === 'constellation') {
+        sky = data.stars || sky;
+        $('#witness small').textContent = 'In the night sky';
+        $('#witness strong').textContent = data.figure;
+        $('#witness em').textContent = 'Seven places found. It is whole, and it will stay.';
+        flash($('#witness'), 9000);
+      }
+    },
     loading(text) { loading.querySelector('p').textContent = text; },
     ready() { loading.classList.add('gone'); setTimeout(() => loading.remove(), 1400); },
     failed(message) { loading.querySelector('p').textContent = message; },
@@ -239,13 +321,20 @@ export function createUi() {
     },
     help(show) {
       $('#keys').hidden = !show;
-      if (show) for (const id of ['#found', '#region', '#chime', '#witness', '#wake']) $(id).classList.remove('show');
+      if (show) for (const id of ['#found', '#region', '#chime', '#witness', '#wake', '#star']) $(id).classList.remove('show');
     },
     journal(data) {
       const el = $('#journal');
       el.hidden = !data;
       if (!data) return;
-      for (const id of ['#found', '#region', '#chime', '#witness', '#wake']) $(id).classList.remove('show');
+      for (const id of ['#found', '#region', '#chime', '#witness', '#wake', '#star']) $(id).classList.remove('show');
+      const gathered = data.stars || sky;
+      el.querySelector('.stars').hidden = !gathered?.found;
+      if (gathered?.found) {
+        drawFigures(gathered.sets);
+        const names = (gathered.visited || []).filter((v) => NEWFOUND[v.kind]).map((v) => v.name);
+        el.querySelector('.places').textContent = names.length ? `Also found: ${names.join(' · ')}` : '';
+      }
       const entry = (title, text, tint) => {
         const li = document.createElement('li');
         const strong = document.createElement('strong'), em = document.createElement('em');
@@ -263,8 +352,8 @@ export function createUi() {
       const found = data.entries;
       el.querySelector('.tally').textContent = found.length
         ? `${found.length} wonder${found.length === 1 ? '' : 's'} found · ${(data.flown / 1000).toFixed(1)} km on the wing`
-        : `Nothing written yet. Follow a shaft of light on the horizon. ${(data.flown / 1000).toFixed(1)} km on the wing.`;
-      const list = el.querySelector('.spread > ol');
+        : `No wonder written yet. Follow the birds, the falling light, the leaves going up. ${(data.flown / 1000).toFixed(1)} km on the wing.`;
+      const list = el.querySelector('.side > ol');
       list.replaceChildren(...found.map((f) => {
         const li = document.createElement('li');
         const strong = document.createElement('strong'), small = document.createElement('small'), em = document.createElement('em');

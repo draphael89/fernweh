@@ -185,31 +185,109 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('splash', end + 0.05, [n, hp, g, o, og, d, dg, dp]);
   }
 
+  // A thump as heavy as the blow: a brush is a soft pat, a full strike has weight under it.
   function thud(strength, now) {
     if (voices.count('thud') >= 2) return;
     const s = clamp(strength, 0.05, 1);
+    const heft = s * (0.45 + 0.75 * s);
     const t = now + 0.005;
     const n = src(noise.brown, 1);
-    const lp = filt('lowpass', 260 + 200 * s, 0.7);
+    const lp = filt('lowpass', 220 + 340 * s, 0.7);
     const g = ctx.createGain();
     g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(0.22 * s, t + 0.02);
-    g.gain.setTargetAtTime(0, t + 0.02, 0.09);
+    g.gain.linearRampToValueAtTime(0.26 * heft, t + 0.02);
+    g.gain.setTargetAtTime(0, t + 0.02, 0.07 + 0.07 * s);
     n.connect(lp).connect(g).connect(buses.near);
     const o = ctx.createOscillator();
     const og = ctx.createGain();
-    o.frequency.setValueAtTime(78, t);
-    o.frequency.exponentialRampToValueAtTime(44, t + 0.2);
+    o.frequency.setValueAtTime(90 - 18 * s, t);
+    o.frequency.exponentialRampToValueAtTime(44 - 10 * s, t + 0.24);
     og.gain.setValueAtTime(0, t);
-    og.gain.linearRampToValueAtTime(0.13 * s, t + 0.018);
-    og.gain.setTargetAtTime(0, t + 0.018, 0.07);
+    og.gain.linearRampToValueAtTime(0.17 * heft, t + 0.018);
+    og.gain.setTargetAtTime(0, t + 0.018, 0.06 + 0.07 * s);
     o.connect(og).connect(buses.near);
-    const end = t + 0.7;
+    const end = t + 0.9;
     n.start(t, rng() * 4);
     n.stop(end);
     o.start(t);
     o.stop(end);
     voices.add('thud', end + 0.05, [n, lp, g, o, og]);
+  }
+
+  // A struck tone built from a few sine partials: [ratio, level, seconds to die].
+  // `air` is how much of it goes off into the hall. Returns nothing; the voice is tracked.
+  function tone(cat, midi, t, parts, { vel = 1, attack = 0.004, air = 0.6, where = 0 } = {}) {
+    const f = mtof(midi);
+    const nodes = [];
+    const out = ctx.createGain();
+    out.gain.value = vel;
+    const p = pan(where);
+    out.connect(p).connect(buses.near);
+    const send = ctx.createGain();
+    send.gain.value = air;
+    p.connect(send).connect(buses.far);
+    nodes.push(out, p, send);
+    let end = t;
+    for (const [ratio, level, decay] of parts) {
+      if (f * ratio > 9000) continue;
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.value = f * ratio;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(level, t + attack);
+      g.gain.setTargetAtTime(0, t + attack, decay / 5);
+      o.connect(g).connect(out);
+      o.start(t);
+      o.stop(t + attack + decay);
+      end = Math.max(end, t + attack + decay);
+      nodes.push(o, g);
+    }
+    voices.add(cat, end + 0.05, nodes);
+  }
+
+  // One link of a chain: a small wooden-and-glass note, a step higher than the last.
+  const LINK = [[1, 0.085, 1.1], [2.001, 0.026, 0.7], [3.98, 0.012, 0.16]];
+  function link(midi, now, vel = 1) {
+    if (voices.count('chain') >= 4) return;
+    tone('chain', midi, now + 0.01, LINK, { vel, attack: 0.008, air: 0.9, where: (rng() - 0.5) * 0.5 });
+  }
+
+  // The wisp's rising scale: brighter and longer, like struck glass.
+  const WISP = [[1, 0.09, 2.2], [2, 0.034, 1.5], [3.01, 0.02, 0.9], [5.4, 0.008, 0.35]];
+  function wisp(midi, now) {
+    if (voices.count('wisp') >= 6) return;
+    tone('wisp', midi, now + 0.01, WISP, { attack: 0.006, air: 1.1, where: (rng() - 0.5) * 0.8 });
+  }
+
+  // A warm bell for a place first reached: a low strike, its hum, and a fifth that answers.
+  const BELL = [[0.5, 0.055, 5], [1, 0.1, 4.2], [1.19, 0.022, 2.4], [2, 0.05, 2.8], [2.74, 0.026, 1.6], [4.07, 0.01, 0.7]];
+  function bell(midi, now, vel = 1) {
+    if (voices.count('bell') >= 4) return;
+    tone('bell', midi, now + 0.03, BELL, { vel, attack: 0.012, air: 1 });
+    tone('bell', midi + 7, now + 0.55, BELL, { vel: vel * 0.45, attack: 0.03, air: 1.3, where: 0.25 });
+  }
+
+  // Two or three soft notes: the thread light setting off, or the wind letting go.
+  const SOFT = [[1, 0.05, 1.6], [2.003, 0.012, 1.0]];
+  function phrase(midis, now, gap, vel) {
+    if (voices.count('phrase') >= 6) return;
+    midis.forEach((m, i) => tone('phrase', m, now + 0.05 + i * gap, SOFT, { vel, attack: 0.06, air: 1.2, where: (i - 1) * 0.3 }));
+  }
+
+  // Passing close to something: air torn past one ear.
+  function whoosh(side, strength, now) {
+    if (voices.count('rush') >= 4) return;
+    const s = clamp(strength, 0.1, 1);
+    const to = side || (rng() < 0.5 ? -1 : 1);
+    rush(now, 0.09 + 0.13 * s, 0.42 + 0.16 * (1 - s), to * 0.1, to * 0.9, 420, 1700 + 1500 * s);
+  }
+
+  // Thrown upward: a long rising rush with a push underneath.
+  function launch(strength, now) {
+    if (voices.count('rush') >= 4) return;
+    const s = clamp(strength, 0.1, 1);
+    rush(now, 0.24 * s, 1.5, -0.2, 0.2, 240, 3000);
+    tone('push', 33, now + 0.02, [[1, 0.2, 0.9], [2, 0.07, 0.6]], { vel: s, attack: 0.09, air: 0.4 });
   }
 
   // pan and behind say where the singer really is, so that it can be found by ear.
@@ -311,5 +389,5 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('ui', end + 0.05, [n, hp, g, o, og]);
   }
 
-  return { flap, gate, roll, splash, thud, whale, shutter, rush };
+  return { flap, gate, roll, splash, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
 }

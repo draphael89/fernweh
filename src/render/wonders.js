@@ -1,4 +1,4 @@
-// Draws the wonders: their stone and leaves, their falling water, the far shafts of light
+// Draws the wonders: their stone and leaves, their falling water, faint shafts of light over the far ones
 // that mark the ones not yet found, and the flocks that keep them company.
 import { program, mesh } from '../gl/gl.js';
 import { COMMON } from '../shaders/common.js';
@@ -417,9 +417,11 @@ export class WonderView {
     for (const w of this.wonders.list) {
       const o = V.sub([w.pos[0], w.pos[1] + (w.kind === 'tree' ? 250 : w.kind === 'spire' ? 160 : w.kind === 'arch' ? 130 : 60), w.pos[2]], cam);
       const d = Math.hypot(o[0], o[2]);
-      if (d > 34000 || d < 450) continue;
-      const near = clamp((d - 450) / 1400);
-      const strength = near * (w.found ? 0.07 : 0.42) * (1 + view.sky.night * 0.15) / (view.sky.exposure * 0.9 + 0.1) * 0.5;
+      // Near enough for the wheeling birds to be seen, the old shaft of light only read as a
+      // scratch on the sky; it now stands only for what is too far off for them.
+      if (d > 34000 || d < 5000) continue;
+      const far = clamp((d - 5000) / 2500);
+      const strength = far * (w.found ? 0.04 : 0.24) * (1 + view.sky.night * 0.15) / (view.sky.exposure * 0.9 + 0.1) * 0.5;
       programs.beam.use(frame, { uSceneDist: distTex, uBase: o, uRise: 1500, uWidth: Math.max(4, d * 0.0034), uColor: BEACON[w.kind], uStrength: strength });
       gl.bindVertexArray(this.empty);
       gl.drawArrays(gl.TRIANGLES, 0, 6);

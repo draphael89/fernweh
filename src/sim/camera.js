@@ -1,18 +1,42 @@
-// The eye that follows: it lags in turns, leans a little, and widens with speed.
+// The eye that follows: it lags in turns, leans a little, and widens with speed. It never
+// snaps: the ground and standing things move it on springs, and the view only turns so fast.
+// With `calm` set it neither shakes nor lurches.
 import { V, Q, damp, smoothstep, clamp } from '../core/math.js';
 import { noise3 } from '../core/rng.js';
 import { forwardOf } from './flight.js';
 
 export const CAMERA_MODES = ['chase', 'eyes', 'wide'];
 
+const TURN = 5.5;             // the fastest the view turns, rad/s (315°/s, shake comes on top)
+const CALM_ZOOM = 0.004;      // the most a calm view widens or narrows in a tick, radians
+
+// A critically damped spring: no overshoot, and no step in how fast it moves.
+function spring(s, to, rate, dt) {
+  const off = s.x - to, k = (s.v + rate * off) * dt, e = Math.exp(-rate * dt);
+  s.x = to + (off + k) * e;
+  s.v = (s.v - rate * k) * e;
+}
+
 export function createCamera(land) {
   const c = {
-    mode: 'chase',
+    mode: 'chase', calm: false,
     pos: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, -1],
     fov: 1.05, yaw: 0, pitch: 0, roll: 0, dist: 15, time: 0, ready: false,
     look: [0, 0], orbit: 0,
     prevPos: [0, 0, 0],
   };
+
+  const rise = { x: 0, v: 0 };      // metres the ground lifts the eye
+  const reach = { x: 1, v: 0 };     // how far out along its arm the eye is, past standing things
+  let subject = null;               // where the one being watched is
+  let held = null;                  // the last view without shake
+  let cut = true;                   // a change of scene, not a movement
+  let was = null;                   // last fov
+
+  function level(forward, up) {
+    const right = V.norm(V.cross(forward, up));
+    return { forward, right, up: V.cross(right, forward) };
+  }
 
   function aim(from, to, roll) {
     const f = V.norm(V.sub(to, from));
@@ -46,18 +70,96 @@ export function createCamera(land) {
     const k = smoothstep(0, mix.seconds, mix.t);
     if (k >= 1) { mix = null; return; }
     const from = mix.from;
-    c.pos = V.lerp(from.pos, c.pos, k);
-    const forward = V.norm(V.lerp(from.forward, c.forward, k));
-    const right = V.norm(V.cross(forward, V.lerp(from.up, c.up, k)));
-    Object.assign(c, { forward, right, up: V.cross(right, forward), fov: from.fov + (c.fov - from.fov) * k });
+    // The old view travels along with the one it watched, so nothing stops dead.
+    mix.rel ||= V.sub(from.pos, subject);
+    c.pos = V.lerp(V.add(subject, mix.rel), c.pos, k);
+    Object.assign(c, level(V.norm(V.lerp(from.forward, c.forward, k)), V.lerp(from.up, c.up, k)), { fov: from.fov + (c.fov - from.fov) * k });
+  }
+
+  // Last of all: however it was asked for, the view comes round no faster than TURN.
+  function steady(dt) {
+    if (!cut && held) {
+      const angle = Math.acos(clamp(V.dot(held.forward, c.forward), -1, 1));
+      const most = TURN * dt;
+      if (angle > most) {
+        // Round the great circle from where it was; straight back needs a side to go by.
+        let across = V.sub(c.forward, V.scale(held.forward, V.dot(held.forward, c.forward)));
+        if (V.len(across) < 1e-4) across = held.right;
+        across = V.norm(across);
+        const forward = V.norm(V.add(V.scale(held.forward, Math.cos(most)), V.scale(across, Math.sin(most))));
+        Object.assign(c, level(forward, V.lerp(held.up, c.up, most / angle)));
+      }
+      if (c.calm && was !== null) c.fov = was + clamp(c.fov - was, -CALM_ZOOM, CALM_ZOOM);
+    }
+    held = { forward: [...c.forward], right: [...c.right], up: [...c.up] };
+    was = c.fov;
+    cut = false;
+  }
+
+  // Shake is laid over the steadied view, and does not stay in it.
+  function buffet(amount, rate, seed) {
+    if (c.calm || amount < 0.00005) return;
+    const t = c.time * rate;
+    const forward = V.norm(V.add(c.forward, V.add(V.scale(c.right, noise3(t, 0, 0, seed) * amount), V.scale(c.up, noise3(0, t, 0, seed + 1) * amount))));
+    Object.assign(c, level(forward, c.up));
+  }
+
+  // Brought back from the shake before the next tick reasons about where it was looking.
+  function unshaken() {
+    if (held) Object.assign(c, { forward: held.forward, right: held.right, up: held.up });
   }
 
   function update(dt, pose, bird, opts) {
     walking = false;
     const before = c.ready ? snap() : null;
-    move(dt, pose, bird, opts);
+    unshaken();
+    subject = [...pose.pos];
+    const air = move(dt, pose, bird, opts);
     ease(dt);
+    steady(dt);
+    // Air buffets the view at speed and near the ground. (Knocks are shaken by the juice.)
+    buffet(air, 17, 3);
     prev = before || snap();
+  }
+
+  // The eye at the end of its arm from `from`: kept out of standing things, and lifted so
+  // that the ground neither swallows it nor comes between. Both ease; neither jumps.
+  function place(dt, from, eye, solids, clearance) {
+    const arm = V.sub(eye, from);
+    const out = armLength(solids, from, eye);
+    let need = 0;
+    for (const f of [0.3, 0.5, 0.7, 0.85, 1]) {
+      const p = V.mad(from, arm, f * out);
+      const room = f === 1 ? clearance : clearance * 0.4;
+      need = Math.max(need, (land.surfaceAt(p[0], p[2]) + room - p[1]) / Math.max(f, 0.5));
+    }
+    if (cut) {
+      Object.assign(rise, { x: need, v: 0 });
+      Object.assign(reach, { x: out, v: 0 });
+    } else {
+      spring(rise, need, need > rise.x ? 14 : 3.5, dt);
+      spring(reach, out, out < reach.x ? 14 : 3, dt);
+    }
+    const at = V.mad(from, arm, reach.x);
+    at[1] += rise.x;
+    // Should the springs ever be too slow, it rides the ground itself.
+    at[1] = Math.max(at[1], land.surfaceAt(at[0], at[2]) + 0.3);
+    return at;
+  }
+
+  // How much of the arm is free of the standing wonders, if its end lies inside one.
+  function armLength(solids, from, eye) {
+    let free = 1;
+    for (const o of solids || []) {
+      const squash = o.r / (o.ry || o.r), r = o.r + 0.5;
+      const P = [from[0] - o.c[0], (from[1] - o.c[1]) * squash, from[2] - o.c[2]];
+      const D = [eye[0] - from[0], (eye[1] - from[1]) * squash, eye[2] - from[2]];
+      if (Math.hypot(P[0] + D[0], P[1] + D[1], P[2] + D[2]) >= r) continue;
+      const a = V.dot(D, D), b = 2 * V.dot(P, D), disc = b * b - 4 * a * (V.dot(P, P) - r * r);
+      const entry = a > 1e-6 && disc > 0 ? (-b - Math.sqrt(disc)) / (2 * a) : 0;
+      free = Math.min(free, clamp(entry - 0.03, 0.12, 1));
+    }
+    return free;
   }
 
   // With the horse: behind and a little above, drawing back and opening up as it runs; or
@@ -66,6 +168,7 @@ export function createCamera(land) {
   function follow(dt, who, { yaw, pitch }, { focus = null, solids = null } = {}) {
     walking = true;
     const before = c.ready ? snap() : null;
+    unshaken();
     c.time += dt;
     c.ready = true;
     c.yaw = yaw;
@@ -73,10 +176,11 @@ export function createCamera(land) {
     c.roll = damp(c.roll, (who.lean || 0) * 0.24, 5, dt);
     const quick = smoothstep(3, 17, Math.abs(who.speed));
     const beat = who.gait === 'trot' ? 2 : 1;
-    const bounce = { walk: 0.018, trot: 0.045, canter: 0.085, gallop: 0.07 }[who.gait] || 0;
+    const bounce = c.calm ? 0 : { walk: 0.018, trot: 0.045, canter: 0.085, gallop: 0.07 }[who.gait] || 0;
     const bob = who.anim === 'move' ? Math.sin(who.phase * Math.PI * 2 * beat) * bounce : 0;
     const swim = who.anim === 'swim';
     const head = [who.x, Math.max(who.y + 2.05, swim ? 0.75 : -1e9) + bob, who.z];
+    subject = head;
     const dir = forwardOf(yaw, pitch);
     const right = [Math.cos(yaw), 0, Math.sin(yaw)];
     const near = focus ? 1 - smoothstep(4, 10, Math.hypot(focus.x - who.x, focus.z - who.z)) : 0;
@@ -91,42 +195,26 @@ export function createCamera(land) {
       c.dist = damp(c.dist > 22 ? far : c.dist, far + quick * 2.1 + aside * 0.7, 3.2, dt);
       const shoulder = c.mode === 'wide' ? 0 : 0.72 * (1 - quick * 0.7) + aside * 1.5;
       const anchor = V.add(head, V.scale(right, shoulder));
-      let eye = V.add(V.mad(anchor, dir, -c.dist), [0, 0.28 + (c.mode === 'wide' ? 2 : 0) - quick * 0.22, 0]);
-      eye = clearOf(solids, head, eye);
       // Never under the grass.
-      const floor = land.surfaceAt(eye[0], eye[2]) + 0.6;
-      if (eye[1] < floor) eye[1] = floor;
+      const eye = place(dt, head, V.add(V.mad(anchor, dir, -c.dist), [0, 0.28 + (c.mode === 'wide' ? 2 : 0) - quick * 0.22, 0]), solids, 0.6);
       c.pos = eye;
       let at = V.add(V.mad(anchor, dir, 12), [0, 0.1 - quick * 0.5, 0]);
       if (aside > 0.01 && focus) at = V.lerp(at, [focus.x, (focus.y ?? who.y) + 1.5, focus.z], aside * 0.34);
       aim(eye, at, c.roll);
       c.fov = damp(c.fov, 0.98 + quick * 0.27, 3.2, dt);
     }
+    ease(dt);
+    steady(dt);
     // Hooves jar the view at a gallop.
     const jolt = quick * quick * (who.anim === 'move' ? 0.0026 : 0);
-    if (jolt > 0.0001) {
+    if (!c.calm && jolt > 0.0001) {
       c.forward = V.norm(V.add(c.forward, V.scale(c.up, noise3(c.time * 23, 0, 0, 5) * jolt)));
       c.up = V.cross(c.right, c.forward);
     }
-    ease(dt);
     prev = before || snap();
   }
 
-  // Keeps the eye outside the standing wonders: drawn back along the line from the subject.
-  function clearOf(solids, from, eye) {
-    if (!solids?.length) return eye;
-    const inside = (p) => solids.some((o) => {
-      const squash = o.r / (o.ry || o.r);
-      return Math.hypot(p[0] - o.c[0], (p[1] - o.c[1]) * squash, p[2] - o.c[2]) < o.r + 0.5;
-    });
-    if (!inside(eye)) return eye;
-    for (let k = 0.85; k > 0.1; k -= 0.12) {
-      const p = V.lerp(from, eye, k);
-      if (!inside(p)) return p;
-    }
-    return V.lerp(from, eye, 0.12);
-  }
-
+  // Places the eye for the bird, and says how hard the air is buffeting it.
   function move(dt, pose, bird, { title = false, sunYaw = null, solids = null } = {}) {
     c.time += dt;
     const speed = bird.speed;
@@ -146,21 +234,23 @@ export function createCamera(land) {
       const toSun = sunYaw === null ? 0.7 : Math.atan2(Math.sin(sunYaw - pose.yaw), Math.cos(sunYaw - pose.yaw));
       const a = pose.yaw + clamp(toSun * 0.62, -1.05, 1.05) + Math.sin(c.orbit) * 0.22;
       const look = forwardOf(a, 0);
-      const eye = [pose.pos[0] - look[0] * 17, pose.pos[1] + 2.6 + Math.sin(c.orbit * 1.7) * 1.1, pose.pos[2] - look[2] * 17];
-      eye[1] = Math.max(eye[1], land.surfaceAt(eye[0], eye[2]) + 2);
+      const eye = place(dt, pose.pos, [pose.pos[0] - look[0] * 17, pose.pos[1] + 2.6 + Math.sin(c.orbit * 1.7) * 1.1, pose.pos[2] - look[2] * 17], null, 2);
       c.pos = eye;
       const left = [-Math.cos(a), 0, -Math.sin(a)];
       aim(eye, [pose.pos[0] + left[0] * 4.6, pose.pos[1] + 2.7, pose.pos[2] + left[2] * 4.6], 0);
       c.fov = 0.9;
-      return;
+      return 0;
     }
 
     if (c.mode === 'eyes') {
-      const head = V.add(pose.pos, Q.rotate(pose.quat, [0, 0.75, -2.1]));
+      // A calm view keeps its own horizon through a barrel roll.
+      const quat = c.calm ? Q.euler(pose.yaw, pose.pitch, bird.roll) : pose.quat;
+      const head = V.add(pose.pos, Q.rotate(quat, [0, 0.75, -2.1]));
+      head[1] = Math.max(head[1], land.surfaceAt(head[0], head[2]) + 0.3);
       c.pos = head;
-      c.forward = Q.rotate(pose.quat, [0, 0, -1]);
-      c.right = Q.rotate(pose.quat, [1, 0, 0]);
-      c.up = Q.rotate(pose.quat, [0, 1, 0]);
+      c.forward = Q.rotate(quat, [0, 0, -1]);
+      c.right = Q.rotate(quat, [1, 0, 0]);
+      c.up = Q.rotate(quat, [0, 1, 0]);
       c.fov = damp(c.fov, 1.12 + rush * 0.38, 3, dt);
     } else {
       const wide = c.mode === 'wide';
@@ -168,11 +258,8 @@ export function createCamera(land) {
       c.dist = damp(c.dist, wantDist, 2.4, dt);
       const dir = forwardOf(c.yaw + c.look[0], clamp(c.pitch + c.look[1], -1.4, 1.4));
       const lift = (wide ? 11 : 3.9) - rush * 0.7;
-      let eye = V.add(V.mad(pose.pos, dir, -c.dist), [0, lift, 0]);
-      eye = clearOf(solids, pose.pos, eye);
       // Never let the ground swallow the view.
-      const floor = land.surfaceAt(eye[0], eye[2]) + 1.7;
-      if (eye[1] < floor) eye[1] = floor;
+      const eye = place(dt, pose.pos, V.add(V.mad(pose.pos, dir, -c.dist), [0, lift, 0]), solids, 1.7);
       const target = V.add(V.mad(pose.pos, forwardOf(c.yaw, c.pitch), wide ? 26 : 13), [0, wide ? 1 : 2.15, 0]);
       c.pos = eye;
       c.roll = damp(c.roll, clamp(bird.roll, -1.3, 1.3) * 0.3, 3.2, dt);
@@ -180,14 +267,7 @@ export function createCamera(land) {
       c.fov = damp(c.fov, 0.98 + rush * 0.46 + bird.skim * 0.09, 2.6, dt);
     }
 
-    // Air buffets the view at speed and near the ground.
-    const shake = smoothstep(82, 175, speed) * 0.0052 + bird.skim * 0.0016 + bird.wall * 0.012;
-    if (shake > 0.00005) {
-      const t = c.time * 17;
-      c.forward = V.norm(V.add(c.forward, V.add(V.scale(c.right, noise3(t, 0, 0, 3) * shake), V.scale(c.up, noise3(0, t, 0, 4) * shake))));
-      c.right = V.norm(V.cross(c.forward, c.up));
-      c.up = V.cross(c.right, c.forward);
-    }
+    return smoothstep(82, 175, speed) * 0.0052 + bird.skim * 0.0016;
   }
 
   // A still orbit around the bird, for photographs.
@@ -198,17 +278,23 @@ export function createCamera(land) {
     c.pos = eye;
     aim(eye, V.add(pose.pos, [0, 0.6, 0]), 0);
     c.fov = 0.9;
+    held = null;
+    cut = true;
     prev = snap();
   };
   c.update = update;
   c.follow = follow;
   c.sample = sample;
-  c.blend = (seconds) => { mix = { from: snap(), t: 0, seconds }; };
+  // A passage from the view as it is now to whatever comes next: a movement, not a cut.
+  c.blend = (seconds) => {
+    mix = { from: snap(), rel: null, t: 0, seconds };
+    cut = false;
+  };
   c.cycle = () => {
     c.mode = CAMERA_MODES[(CAMERA_MODES.indexOf(c.mode) + 1) % CAMERA_MODES.length];
     c.blend(0.45);
     return c.mode;
   };
-  c.snap = () => { c.ready = false; c.dist = 13.2; c.roll = 0; mix = null; };
+  c.snap = () => { c.ready = false; c.dist = 13.2; c.roll = 0; mix = null; cut = true; };
   return c;
 }

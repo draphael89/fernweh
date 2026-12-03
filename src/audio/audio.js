@@ -49,8 +49,13 @@ export function createAudio(options = {}) {
     biome: 'verdant', title: false,
     form: 'bird', storm: 0, fire: 0, dread: 0, hush: 0, surface: 'grass',
     gust: -1,
+    flow: 0,
     musicDuck: 0, // internal
   };
+  // The tailwind's strength: from the state if it says, otherwise from what flow last told.
+  let flowTold = 0;
+  let flowInState = false;
+  let discoveredAt = -99;
 
   function readState(s) {
     if (!s || typeof s !== 'object') return;
@@ -70,6 +75,8 @@ export function createAudio(options = {}) {
     if (typeof s.biome === 'string' && BIOMES[s.biome]) S.biome = s.biome;
     S.title = !!s.title;
     S.gust = s.gust === undefined ? -1 : clamp01(num(s.gust, 0));
+    flowInState = typeof s.flow === 'number';
+    if (flowInState) S.flow = clamp01(num(s.flow, 0));
     if (typeof s.form === 'string' && FORMS[s.form]) S.form = s.form;
     S.storm = clamp01(num(s.storm, S.storm));
     S.fire = clamp01(num(s.fire, S.fire));
@@ -239,6 +246,7 @@ export function createAudio(options = {}) {
     void dt; // audio time is the clock; dt is accepted for the interface
     lastTick = now;
     try {
+      if (!flowInState) S.flow += (flowTold - S.flow) * (1 - Math.exp(-tdt / 0.5));
       graph.voices.prune(now);
       graph.wind.update(S, tdt, now);
       graph.surface.update(S, tdt, now);
@@ -260,8 +268,10 @@ export function createAudio(options = {}) {
   }
 
   function event(name, data) {
-    if (!graph || disposed) return;
     const d = data && typeof data === 'object' ? data : {};
+    if (name === 'flow' || name === 'chain' || name === 'nearmiss') flowTold = clamp01(num(d.value, flowTold));
+    if (name === 'break') flowTold = clamp01(num(d.value, flowTold) * 0.4);
+    if (!graph || disposed) return;
     const now = ctx.currentTime;
     if (paused && name !== 'shutter') return;
     try {
@@ -270,8 +280,48 @@ export function createAudio(options = {}) {
           graph.sfx.flap(clamp01(num(d.strength, 0.6)), now);
           break;
         case 'discover':
+          discoveredAt = now;
           graph.wind.duckFor(now, 0.6, 7);
           graph.score.discover(typeof d.kind === 'string' ? d.kind : 'arch', now, S);
+          break;
+        // ---- the tailwind
+        case 'chain': {
+          // Up the pentatonic scale link by link, then circling near the top.
+          const step = Math.max(1, Math.floor(num(d.step, 1)));
+          const index = step <= 9 ? step - 1 : 5 + (step % 4);
+          // Moments (a near miss, an arch, a roll) ring out; holding on is only murmured.
+          const held = d.source === 'skim' || d.source === 'gallop' || d.source === 'ford' || d.source === 'air' || d.source === 'wake';
+          graph.sfx.link(graph.score.gateMidi(index), now, (held ? 0.55 : 1) * (0.75 + 0.25 * clamp01(num(d.value, 0.5))));
+          break;
+        }
+        case 'nearmiss':
+          graph.sfx.whoosh(Math.sign(num(d.side, 0)), clamp01(num(d.strength, 0.6)), now);
+          break;
+        case 'break':
+          if (num(d.value, 0) > 0.2) graph.sfx.phrase([graph.score.gateMidi(3), graph.score.gateMidi(0)], now + 0.12, 0.22, 0.55);
+          break;
+        // ---- places and their signs
+        case 'visit': {
+          graph.wind.duckFor(now, 0.7, 4);
+          // A wonder found plays its own swell: then the bell is only a touch on top.
+          const root = graph.score.tonic();
+          graph.sfx.bell(root + (root < 58 ? 12 : 0), now, now - discoveredAt < 3 ? 0.5 : 1);
+          break;
+        }
+        case 'constellation':
+          graph.wind.duckFor(now, 0.55, 9);
+          graph.score.ornament('constellation', now);
+          break;
+        case 'chime': {
+          const step = Math.max(0, Math.floor(num(d.step, 0)));
+          graph.sfx.wisp(graph.score.gateMidi(step % 11) + 12, now);
+          break;
+        }
+        case 'light':
+          graph.sfx.phrase([graph.score.gateMidi(2) + 12, graph.score.gateMidi(4) + 12, graph.score.gateMidi(7) + 12], now + 1.1, 0.3, 0.6);
+          break;
+        case 'launch':
+          graph.sfx.launch(clamp01(num(d.strength, 0.8)), now);
           break;
         case 'region':
           if (typeof d.biome === 'string' && BIOMES[d.biome]) S.biome = d.biome;
