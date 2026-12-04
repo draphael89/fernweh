@@ -24,6 +24,8 @@ import { createLoop, STEP } from './core/loop.js';
 import { createUi } from './ui/ui.js';
 import { createAudio } from './audio/audio.js';
 import { createCalls } from './world/calls.js';
+import { createSleeper } from './world/sleeper.js';
+import { SleeperView } from './render/sleeper.js';
 import { Signs } from './render/signs.js';
 import { createFlow } from './sim/flow.js';
 import { createJuice } from './view/juice.js';
@@ -70,7 +72,7 @@ async function boot() {
   flight.place(spawn);
   const camera = createCamera(land);
   const input = createInput(canvas);
-  const audio = createAudio({ seed });
+  const audio = createAudio({ seed, music: params.get('music') });
   const bird = await Bird.load(gl);
   const horse = await HorseView.load(gl);
   const effects = new Effects(gl, bird, land, seed);
@@ -105,13 +107,26 @@ async function boot() {
   }
   const mystery = createMystery({ land: living.habitat, life: living.life, weather: living.weather, seed, spawn, persist: !stepped });
   for (let i = 0; i < 30; i++) mystery.sites.update(spawn.x, spawn.z, 1);
+  // The tall one, asleep as a hill (docs/sleeper.md). It keeps clear of what is already there.
+  const sleeper = createSleeper({
+    land, seed, spawn, persist: !stepped,
+    avoid: [
+      ...mystery.sites.figures.map((f) => ({ x: f.x, z: f.z, r: f.r })),
+      ...mystery.sites.stones.map((s) => ({ x: s.x, z: s.z, r: 20 })),
+      ...wonders.list.map((w) => ({ x: w.pos[0], z: w.pos[2], r: w.kind === 'isles' ? 380 : 180 })),
+    ],
+  });
+  mystery.attach(sleeper);
+  const giantView = new SleeperView(gl, land, seed);
+  renderer.solids.push(giantView);
+  renderer.veils.unshift(giantView.veil());
   renderer.solids.push(new StonesView(gl));
   // Calm: no camera shake or kicks, by the address or the system's reduced-motion setting.
   const calm = params.get('calm') === '1' || matchMedia('(prefers-reduced-motion: reduce)').matches;
   camera.calm = calm;
   const juice = createJuice({ calm });
   const flow = createFlow();
-  const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped });
+  const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped, clues: sleeper.clues });
   const signs = new Signs(gl, land, seed);
   // ?hunt=a|b: a grey box, loaded only when asked for. Without it nothing below changes.
   const hunt = params.has('hunt')
@@ -119,7 +134,9 @@ async function boot() {
     : null;
   renderer.veils.push(signs);
   renderer.overlays.unshift(signs.overlay());   // crisper moving leaves, birds and motes
-  flight.lifts = (x, y, z) => calls.lift(x, y, z);
+  flight.lifts = (x, y, z) => calls.lift(x, y, z) + sleeper.lift(x, y, z);
+  // What the bird and the tailwind cannot pass through: the wonders, and the giant.
+  const standing = (p) => wonders.obstacles(p).concat(sleeper.obstacles(p));
   let happened = [];              // what the sim did this tick, for the tailwind
   const chance = createRng(hashInts(seed, 0xa4a));
   let dangerAt = -99;
@@ -288,6 +305,29 @@ async function boot() {
     audio.event(name, data);
   }
 
+  // What the giant did: told, felt in the ground and heard.
+  function giant(name, data = {}) {
+    const seen = mode === 'fly' && !sheet;
+    // Heard from where it is: how far, to which side, and whether the foot fell in water.
+    const here = traveller.body().pos, eye = camera.sample(1);
+    const dx = (data.x ?? here[0]) - here[0], dz = (data.z ?? here[2]) - here[2], flat = Math.hypot(dx, dz) || 1;
+    audio.event('giant', {
+      ...data, what: name, distance: Math.hypot(flat, (data.y ?? here[1]) - here[1]),
+      pan: (dx * eye.right[0] + dz * eye.right[2]) / flat,
+      wet: name === 'step' && land.heightAt(data.x, data.z) < 0,
+    });
+    if (name === 'clue' || name === 'wake') {
+      flash = Math.max(flash, 0.18);
+      if (seen) ui.witness(data, data.label);
+    }
+    if (name === 'stir' && seen) ui.toast('Something stirs');
+    if (name === 'step') {
+      // A footfall shakes you less the further off you are; past 1.8 km not at all.
+      const me = traveller.body(), near = 1 - smoothstep(250, 1800, Math.hypot(data.x - me.x, data.z - me.z));
+      if (near > 0.02) juice.event('thud', { strength: (data.strength ?? 1) * near * 0.7 });
+    }
+  }
+
   // A hoof strikes: heard, and answered by the ground it struck.
   function hoof({ leg, speed, surface, gait }) {
     audio.event('hoof', { speed, surface, gait });
@@ -312,6 +352,7 @@ async function boot() {
     const list = plants.trunksNear(me.x, me.z, 4);
     for (const o of wonders.obstacles(me.pos)) list.push({ x: o.c[0], z: o.c[2], r: o.r, y: o.c[1], ry: o.ry });
     list.push(...mystery.blockers(me.x, me.z));
+    for (const o of sleeper.obstacles(me.pos)) list.push({ x: o.c[0], z: o.c[2], r: o.r, y: o.c[1], ry: o.ry });
     living.life.near(me.x, me.z, 7, (c) => {
       if (c.alive && c.S.realm === 'land' && c.S.length > 1) list.push({ x: c.x, z: c.z, r: c.S.length * 0.28 * c.size });
     });
@@ -361,7 +402,7 @@ async function boot() {
       look, simTime,
       locked: document.pointerLockElement === canvas,
       blockers: walking ? solidsAround(was) : [],
-      obstacles: walking ? [] : wonders.obstacles(previous),
+      obstacles: walking ? [] : standing(previous),
     });
     const me = traveller.body();
     const human = traveller.form === 'human';
@@ -386,6 +427,8 @@ async function boot() {
     living.update(dt, { body: me, sky, immediate: loop.paused, present: active });
     mystery.update(dt, { body: me, sky, active });
     if (active) mystery.sing(dt, me);
+    sleeper.update(dt, me, { calling: !!me.singing, sunUp: sky.sun[1], active });
+    for (const [name, data] of sleeper.drain()) giant(name, data);
     wonderView.updateFlocks(dt, me, simTime);
     effects.update(dt, traveller.pose(1), human ? { pos: me.pos, yaw: me.yaw, speed: me.speed, roll: 0, skim: 0, boost: 0, agl: me.agl } : flight.state, climate, sky.night);
     gates.since += dt;
@@ -418,7 +461,7 @@ async function boot() {
     const body = traveller.body();
     flow.update(dt, body, {
       clearance: (x, y, z) => y - Math.max(land.surfaceAt(x, z), 0),
-      water: (x, z) => land.heightAt(x, z) < 0, solids: wonders.obstacles(body.pos), events: happened,
+      water: (x, z) => land.heightAt(x, z) < 0, solids: standing(body.pos), events: happened,
       light: calls.light, wake: calls.stars().creature,
     });
     happened = [];
@@ -472,6 +515,7 @@ async function boot() {
       signs: calls.signs(eye.pos),
       stars: calls.stars(),
       flow: flow.value,
+      sleeper: { skeleton: sleeper.skeleton(), state: sleeper.state, enabled: sleeper.enabled },
     };
     hunt?.view(picture, alpha);
     renderer.render(picture);
@@ -784,7 +828,7 @@ async function boot() {
     begin,
     openSheet,
     input: input.script,
-    debug: { land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects },
+    debug: { sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects },
     // Cost of one 60 Hz frame (two ticks and a draw), waiting for the GPU each time.
     bench(frames = 90) {
       loop.pause(true);

@@ -4,8 +4,9 @@
 import { program, mesh } from '../gl/gl.js';
 import { boxVisible, smoothstep, TAU } from '../core/math.js';
 import { createRng, hashInts } from '../core/rng.js';
-import { SHAPES, skyDirections } from '../world/constellations.js';
+import { SHAPES, skyDirections, ARRIVE, ABIDE } from '../world/constellations.js';
 import * as S from './sign-shaders.js';
+import { BeastView } from './beasts.js';
 
 const WHITE = [[0.96, 0.98, 1.0], [0.82, 0.9, 1.0]];
 const BLUE = [[0.4, 0.66, 1.0], [0.62, 0.52, 1.0]];
@@ -67,7 +68,7 @@ export class Signs {
       spout: p('spout', S.SPOUT_VS),
       choir: p('choir', S.CHOIR_VS),
       spark: p('spark', S.SPARK_VS),
-      points: p('points', S.POINTS_VS),
+      stream: p('stream', S.STREAM_VS, S.STREAM_FS),
       ridge: p('ridge', S.RIDGE_VS),
       falling: p('falling', S.FALLING_VS),
       bird: p('bird', S.BIRD_VS, S.BIRD_FS),
@@ -78,13 +79,14 @@ export class Signs {
     };
     this.empty = gl.createVertexArray();
     this.stones = choirStones(gl, seed);
-    this.points = [new Float32Array(64 * 4), new Float32Array(64 * 4)];
+    this.thread = new Float32Array(96 * 4);
+    this.beasts = new BeastView(gl);
     this.from = new Float32Array(21 * 4);
     this.to = new Float32Array(21 * 4);
     this.dirs = SHAPES.map(skyDirections);
     // What is to be drawn by each program, soft and still things first, then what moves.
     this.soft = ['shaft', 'haze', 'glow'];
-    this.fine = ['ring', 'falling', 'choir', 'ridge', 'breath', 'spout', 'bird', 'spark', 'points'];
+    this.fine = ['ring', 'falling', 'choir', 'ridge', 'breath', 'spout', 'bird', 'stream', 'spark'];
     this.queue = Object.fromEntries([...this.soft, ...this.fine].map((name) => [name, []]));
     this.rings = [];
     this.visible = true;
@@ -111,6 +113,8 @@ export class Signs {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     if (soft) this.stars(frame, view, common);
     this.gather(view, planes, soft, fine);
+    // What has come down from the stars, behind the small things.
+    if (fine) this.beasts.draw(frame, view, common);
     // A program at a time, so the frame's uniforms and textures are set only once for each.
     for (const name of this.soft) this.drain(name, frame, common);
     if (this.rings.length) this.stoneRings(frame, common);
@@ -128,7 +132,8 @@ export class Signs {
     gl.bindVertexArray(this.empty);
     for (const item of list) {
       program.use(item.uniforms);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, item.count);
+      if (name === 'stream') gl.drawArrays(gl.TRIANGLES, 0, item.count);
+      else gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, item.count);
     }
     list.length = 0;
   }
@@ -165,12 +170,12 @@ export class Signs {
         add('bird', 31, { ...at, uBase: here, uRadius: 120, uTall: 250 });
       } else if (s.type === 'shaft') {
         if (!sees(s, 30, 0, 460)) continue;
-        const colour = mix3([1.0, 0.9, 0.66], [0.56, 0.72, 1.0], night);
+        const colour = mix3([1.0, 0.76, 0.3], [0.46, 0.66, 1.0], night);
         if (soft) {
-          add('shaft', 1, { uBase: [s.x, s.y + 1.5, s.z], uRise: 400, uWidth: 4.5, uColour: colour, uAmount: s.amount * (0.88 - 0.42 * night), uKey: s.seed });
-          glow([s.x, s.y + 3, s.z], 5, 3, colour, s.amount * 0.45, 0, s.seed);
+          add('shaft', 1, { uBase: [s.x, s.y + 1.5, s.z], uRise: 125, uWidth: 34, uColour: colour, uAmount: s.amount * (1.0 - 0.45 * night), uKey: s.seed });
+          glow([s.x, s.y + 3, s.z], 7, 3, colour, s.amount * 0.45, 0, s.seed);
         }
-        if (fine && s.d < 1100) add('falling', 26, { ...at, uBase: here, uColour: colour });
+        if (fine && s.d < 2100) add('falling', s.d < 1100 ? 70 : 46, { ...at, uBase: here, uColour: colour });
       } else if (s.type === 'motes') {
         if (!fine || !sees(s, s.radius + 20, -60, 260)) continue;
         add('ring', 190, { ...at, uBase: here, uRadius: s.radius });
@@ -197,12 +202,9 @@ export class Signs {
       } else if (s.type === 'light') {
         const colour = s.wisp ? WISP : THREAD;
         if (soft) glow(here, 4.2, 7, colour, s.amount, 1, s.seed);
-        if (fine) {
-          add('spark', 14, { ...at, uBase: here, uColour: colour, uWide: 1.8, uRising: 0 });
-          if (s.tail.length) this.dots(add, 0, s.tail, colour, s.amount * 0.9, 0.5, 0.8, 2);
-        }
-      } else if (s.type === 'trail') {
-        if (fine) this.dots(add, 1, s.points.slice(-64), WISP, s.amount, 0.62, 2.0, 5);
+        if (fine) add('spark', 14, { ...at, uBase: here, uColour: colour, uWide: 1.8, uRising: 0 });
+      } else if (s.type === 'stream') {
+        if (fine && s.points.length > 2) this.stream(add, s);
       } else if (s.type === 'ridge') {
         if (!fine || !sees(s, 75, -5, 110)) continue;
         add('ridge', 28, { ...at, uBase: here, uColourA: s.colours[0], uColourB: s.colours[1] });
@@ -210,38 +212,52 @@ export class Signs {
     }
   }
 
-  // Motes at set points, in one of the two lists kept for them.
-  dots(add, which, list, colour, amount, size, scatter, each) {
-    const n = Math.min(list.length, 64);
-    const points = this.points[which];
-    for (let i = 0; i < n; i++) points.set(list[i], i * 4);
-    add('points', n * each, { uPts: points, uColour: colour, uAmount: amount, uSize: size, uScatter: scatter, uEach: each, uKey: 0.37, uBase: [0, 0, 0] });
+  // The streamer behind the thread light, as one strip along its points.
+  stream(add, s) {
+    const n = Math.min(s.points.length, 96);
+    let length = 0;
+    for (let i = 0; i < n; i++) {
+      this.thread.set(s.points[i], i * 4);
+      if (i) length += Math.hypot(s.points[i][0] - s.points[i - 1][0], s.points[i][1] - s.points[i - 1][1], s.points[i][2] - s.points[i - 1][2]);
+    }
+    add('stream', (n - 1) * 6, { uPts: this.thread, uCount: n, uSpacing: length / (n - 1), uColour: s.wisp ? WISP : THREAD, uAmount: s.amount, uKey: 0.37, uBase: [0, 0, 0] });
   }
 
   // Found places gather into three figures, faint in the sky and clear at night.
   stars(frame, view, common) {
-    const sets = view.stars?.sets;
-    if (!sets || !view.stars.found) return;
+    const stars = view.stars;
+    const sets = stars?.sets;
+    if (!sets || !stars.found) return;
     const { gl } = this;
     let dots = 0;
     const lines = [];
+    // The figure whose creature is down has left its place.
+    const b = stars.beast;
+    const gone = b ? smoothstep(0, 3, b.age) * (1 - smoothstep(ARRIVE + ABIDE + 6, ARRIVE + ABIDE + 9, b.age)) : 0;
     sets.forEach((set, f) => {
-      if (!set.filled) return;
+      const here = 1 - (b && b.index === f ? gone * 0.9 : 0);
       const whole = set.filled >= 7;
-      const fresh = whole && view.stars.flare < 40 ? 1 - view.stars.flare / 40 : 0;
+      const fresh = whole && stars.flare < 40 ? 1 - stars.flare / 40 : 0;
       for (let i = 0; i < set.filled; i++) {
-        this.from.set([...this.dirs[f][i], 0.75 + (whole ? 0.2 : 0) + fresh * 1.5], dots * 4);
+        this.from.set([...this.dirs[f][i], (0.75 + (whole ? 0.2 : 0) + fresh * 1.5) * here], dots * 4);
         this.to.set([0, 0, 0, 0], dots * 4);
         dots++;
       }
-      for (const [a, b] of SHAPES[f].lines) if (a < set.filled && b < set.filled) lines.push([this.dirs[f][a], this.dirs[f][b], (whole ? 1.6 : 0.8) + fresh * 3]);
+      // The next star, gathering: brighter with each find that goes into it.
+      if (f === stars.active && !whole && set.have > 0) {
+        this.from.set([...this.dirs[f][set.filled], 0.14 + 0.4 * (set.have / set.need)], dots * 4);
+        this.to.set([0, 0, 0, 0], dots * 4);
+        dots++;
+      }
+      for (const [a, c] of SHAPES[f].lines) if (a < set.filled && c < set.filled) lines.push([this.dirs[f][a], this.dirs[f][c], ((whole ? 1.6 : 0.8) + fresh * 3) * here]);
     });
+    if (!dots) return;
     gl.bindVertexArray(this.empty);
     this.programs.sky.use(frame, common, { uFrom: this.from, uTo: this.to });
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, dots);
-    lines.forEach(([a, b, k], i) => {
+    lines.forEach(([a, c, k], i) => {
       this.from.set([...a, k], i * 4);
-      this.to.set([...b, 1], i * 4);
+      this.to.set([...c, 1], i * 4);
     });
     if (lines.length) {
       this.programs.sky.use(frame, common, { uFrom: this.from, uTo: this.to });

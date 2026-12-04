@@ -1,5 +1,5 @@
 // The thin layer of words over the world: title, compass, discoveries, journal, photographs.
-import { SHAPES } from '../world/constellations.js';
+import { SHAPES, STARS, NEED, BEGINS, WHOLE } from '../world/constellations.js';
 
 // The places the calls add, which have no banner of their own (src/world/calls.js).
 const NEWFOUND = { breath: 'Where the air rises', spout: 'A spout', wisp: 'A wandering light', choir: 'A singing ring' };
@@ -91,16 +91,19 @@ export function createUi() {
   let shownHeight = '', shownPace = '';
   let sky = null;       // the stars gathered so far, as the calls last told it
 
-  // The three figures: set stars bright and joined, the rest only hinted.
+  // The three figures: set stars bright and joined, the one gathering part lit with as many
+  // beads under it as finds it still takes, the rest only hinted.
   function drawFigures(sets) {
     const canvas = $('#figures'), g = canvas.getContext('2d');
     g.clearRect(0, 0, canvas.width, canvas.height);
+    const active = sets.findIndex((x) => x.filled < STARS);
     SHAPES.forEach((shape, f) => {
-      const filled = sets[f]?.filled || 0;
+      const { filled = 0, have = 0, need = NEED[f] } = sets[f] || {};
+      const gathering = f === active;
       const cx = 120 + f * 240, cy = 104;
       const at = ([x, y]) => [cx + x * 82, cy - y * 82];
       g.lineWidth = 1.5;
-      g.strokeStyle = filled >= 7 ? 'rgba(214,226,255,0.85)' : 'rgba(214,226,255,0.45)';
+      g.strokeStyle = filled >= STARS ? 'rgba(214,226,255,0.85)' : 'rgba(214,226,255,0.45)';
       for (const [a, b] of shape.lines) {
         if (a >= filled || b >= filled) continue;
         g.beginPath();
@@ -117,20 +120,54 @@ export function createUi() {
         g.shadowBlur = i < filled ? 14 : 0;
         g.fill();
         g.shadowBlur = 0;
+        if (!gathering || i !== filled) return;
+        // The star that is gathering: a ring drawn round it as far as it has come.
+        g.strokeStyle = 'rgba(214,226,255,0.22)';
+        g.lineWidth = 2;
+        g.beginPath();
+        g.arc(x, y, 9, 0, Math.PI * 2);
+        g.stroke();
+        if (have > 0) {
+          const part = have / need;
+          g.strokeStyle = '#f2f5ff';
+          g.shadowColor = '#cfdcff';
+          g.shadowBlur = 8;
+          g.beginPath();
+          g.arc(x, y, 9, -Math.PI / 2, -Math.PI / 2 + part * Math.PI * 2);
+          g.stroke();
+          g.fillStyle = `rgba(242,245,255,${0.3 + 0.6 * part})`;
+          g.beginPath();
+          g.arc(x, y, 2 + 2 * part, 0, Math.PI * 2);
+          g.fill();
+          g.shadowBlur = 0;
+        }
+        g.strokeStyle = 'rgba(214,226,255,0.45)';
+        g.lineWidth = 1.5;
       });
-      g.fillStyle = filled ? 'rgba(246,239,226,0.85)' : 'rgba(246,239,226,0.4)';
+      if (gathering && need > 1) {
+        for (let k = 0; k < need; k++) {
+          g.beginPath();
+          g.arc(cx + (k - (need - 1) / 2) * 13, 204, k < have ? 3.4 : 2.2, 0, Math.PI * 2);
+          g.fillStyle = k < have ? '#f2f5ff' : 'rgba(214,226,255,0.3)';
+          g.fill();
+        }
+      }
+      g.fillStyle = filled || have ? 'rgba(246,239,226,0.85)' : 'rgba(246,239,226,0.4)';
       g.font = 'italic 21px "Iowan Old Style", Palatino, serif';
       g.textAlign = 'center';
-      g.fillText(filled >= 7 ? shape.name : `${shape.name} · ${filled} of 7`, cx, 232);
+      g.fillText(filled >= STARS ? shape.name : `${shape.name} · ${filled} of ${STARS}`, cx, 232);
     });
   }
 
-  // Which star was just set, in words.
+  const lower = (name) => name.replace(/^The/, 'the');
+
+  // What the find just made did for the stars, in words.
   function starLine(found) {
-    const f = Math.ceil(found / 7) - 1;
-    const n = found - f * 7;
-    if (f < 0 || f >= SHAPES.length) return '';
-    return `A star is set in ${SHAPES[f].name.replace(/^The/, 'the')} · ${n} of 7`;
+    const f = WHOLE.findIndex((whole) => found <= whole);
+    if (found < 1 || f < 0) return '';
+    const into = found - BEGINS[f], part = into % NEED[f];
+    if (!part) return `A star is set in ${lower(SHAPES[f].name)} · ${into / NEED[f]} of ${STARS}`;
+    return `A star is gathering in ${lower(SHAPES[f].name)} · ${part} of ${NEED[f]}`;
   }
 
   // A first visit, said quietly. Wonders, stones and figures already speak for themselves.
@@ -146,6 +183,14 @@ export function createUi() {
     if (!star) return;
     $('#star').textContent = star;
     flash($('#star'), 5200);
+  }
+
+  // A few quiet lines to one side.
+  function note(small, strong, text) {
+    $('#witness small').textContent = small;
+    $('#witness strong').textContent = strong;
+    $('#witness em').textContent = text;
+    flash($('#witness'), 9000);
   }
 
   function drawCompass(yaw, marks) {
@@ -243,10 +288,10 @@ export function createUi() {
       else if (name === 'stars') sky = data.stars;
       else if (name === 'constellation') {
         sky = data.stars || sky;
-        $('#witness small').textContent = 'In the night sky';
-        $('#witness strong').textContent = data.figure;
-        $('#witness em').textContent = 'Seven places found. It is whole, and it will stay.';
-        flash($('#witness'), 9000);
+        note('In the night sky', data.figure, 'All seven of its stars are set. It is whole.');
+      } else if (name === 'beast') {
+        if (data.stage === 'coming') note('Out of the sky', `${data.figure} is coming down`, data.index === 2 ? 'Go with it. Its wake will carry you.' : 'Fly where it flies. Its wake will carry you.');
+        else note('Going back', data.figure, 'It returns to its stars.');
       }
     },
     loading(text) { loading.querySelector('p').textContent = text; },
@@ -333,7 +378,9 @@ export function createUi() {
       if (gathered?.found) {
         drawFigures(gathered.sets);
         const names = (gathered.visited || []).filter((v) => NEWFOUND[v.kind]).map((v) => v.name);
-        el.querySelector('.places').textContent = names.length ? `Also found: ${names.join(' · ')}` : '';
+        // The latest dozen by name; a long game would otherwise fill the page.
+        const more = names.length - 12;
+        el.querySelector('.places').textContent = names.length ? `Also found: ${more > 0 ? `${more} more, and ` : ''}${names.slice(-12).join(' · ')}` : '';
       }
       const entry = (title, text, tint) => {
         const li = document.createElement('li');
