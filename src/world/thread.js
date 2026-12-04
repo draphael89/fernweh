@@ -2,11 +2,21 @@
 // yet found. It waits for you when you fall behind and runs on when you close with it. A wisp
 // that has been caught runs the same way, and leaves motes behind it that chime as you pass.
 import { createRng } from '../core/rng.js';
-import { clamp, lerp, damp, smoothstep, TAU } from '../core/math.js';
+import { clamp, lerp, damp, smoothstep } from '../core/math.js';
 
 export const MOTE_EVERY = 55;
 const CLEAR = 36;           // metres the light keeps above the ground or sea
 const REACH = 34;           // how close a body passes a mote to ring it
+
+// A point s metres along a path.
+function at(path, s) {
+  const { pts, along } = path;
+  if (s <= 0) return [...pts[0]];
+  let i = 1;
+  while (i < pts.length - 1 && along[i] < s) i++;
+  const u = clamp((s - along[i - 1]) / (along[i] - along[i - 1] || 1));
+  return [0, 1, 2].map((k) => lerp(pts[i - 1][k], pts[i][k], u));
+}
 
 export function createThread(land) {
   let light = null;
@@ -31,15 +41,6 @@ export function createThread(land) {
     const along = [0];
     for (let i = 1; i <= n; i++) along.push(along[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]));
     return { pts, along, len: along[n] };
-  }
-
-  function at(path, s) {
-    const { pts, along } = path;
-    if (s <= 0) return [...pts[0]];
-    let i = 1;
-    while (i < pts.length - 1 && along[i] < s) i++;
-    const u = clamp((s - along[i - 1]) / (along[i] - along[i - 1] || 1));
-    return [0, 1, 2].map((k) => lerp(pts[i - 1][k], pts[i][k], u));
   }
 
   // The light leaves `start` for the place `target`, ending at height `endY`.
@@ -123,24 +124,65 @@ export function createThread(land) {
   };
 }
 
-// Points of the tail behind the light, newest first: [x, y, z, strength].
-export function tailOf(L, count = 22, gap = 3.4) {
-  const out = [];
-  const { path } = L;
-  const stretch = 0.4 + clamp(L.v / 60) * 0.9;
-  for (let i = 1; i <= count; i++) {
-    const s = L.s - i * gap * stretch;
-    if (s <= 0 || L.s >= path.len) break;
-    let j = 1;
-    while (j < path.pts.length - 1 && path.along[j] < s) j++;
-    const u = clamp((s - path.along[j - 1]) / (path.along[j] - path.along[j - 1] || 1));
-    const w = Math.sin(s * 0.11 + L.age * 3) * 1.1;
-    out.push([
-      lerp(path.pts[j - 1][0], path.pts[j][0], u) + Math.cos(s * 0.07 * TAU) * w * 0.4,
-      lerp(path.pts[j - 1][1], path.pts[j][1], u) + w * 0.5,
-      lerp(path.pts[j - 1][2], path.pts[j][2], u),
-      (1 - i / (count + 1)) ** 1.4,
-    ]);
+// ------------------------------------------------------------ the streamer behind the light
+
+// How far the light's own sway still holds the line `back` metres behind it, and the slow
+// flutter that runs down it. Both are worked from the path, so the line is one living thing.
+function pointBehind(L, s, back, lead) {
+  const p = at(L.path, s);
+  const near = Math.exp(-back / 24);
+  // It swings wide as it goes: a ribbon on the air, never a ruled line.
+  const loose = smoothstep(4, 55, back);
+  const a = Math.sin(s * 0.052 - L.age * 2.3) + 0.22 * Math.sin(s * 0.108 - L.age * 3.7);
+  const c = Math.sin(s * 0.039 + L.age * 1.6 + 2.0) + 0.18 * Math.sin(s * 0.083 - L.age * 2.9);
+  return [
+    p[0] + lead[0] * near + c * 4.8 * loose,
+    p[1] + lead[1] * near + a * 3.6 * loose,
+    p[2] + lead[2] * near - c * 3.2 * loose,
+  ];
+}
+
+// The thread's tail, newest first: [x, y, z, strength]. It begins at the light itself.
+export function tailOf(L, length = 170, count = 56) {
+  const out = [[L.pos[0], L.pos[1], L.pos[2], 1]];
+  const here = at(L.path, L.s);
+  const lead = [L.pos[0] - here[0], L.pos[1] - here[1], L.pos[2] - here[2]];
+  // Waiting over its place it turns in a ring, and the tail lies back along the way it came.
+  const reach = Math.min(L.s, length);
+  if (reach < 1) return out;
+  for (let i = 1; i < count; i++) {
+    const back = (i / (count - 1)) ** 1.12 * reach;
+    const p = pointBehind(L, L.s - back, back, lead);
+    out.push([p[0], p[1], p[2], (1 - back / length) ** 1.2 * (1 - smoothstep(0.86, 1, i / (count - 1)))]);
+  }
+  return out;
+}
+
+// A caught wisp's trail, from the light back to the oldest part still glowing. Where a note
+// still waits to be rung the line swells (strength above 1); once rung it lets go.
+export function streamOf(L, count = 96) {
+  const here = at(L.path, L.s);
+  const lead = [L.pos[0] - here[0], L.pos[1] - here[1], L.pos[2] - here[2]];
+  const out = [[L.pos[0], L.pos[1], L.pos[2], 1]];
+  const oldest = L.motes.length ? (L.motes[0].k - 1) * MOTE_EVERY : Math.max(0, L.s - 120);
+  const reach = L.s - Math.max(0, oldest);
+  if (reach < 1) return out;
+  const bright = (m) => clamp(m.rung ? (40 - m.age) / 6 : (40 - m.age) / 8);
+  const first = L.motes.length ? L.motes[0].k : 0;
+  for (let i = 1; i < count; i++) {
+    const back = (i / (count - 1)) * reach, s = L.s - back;
+    const p = pointBehind(L, s, back, lead);
+    // Between two notes the line takes its strength from both.
+    const u = s / MOTE_EVERY - first;
+    const a = L.motes[Math.floor(u)], b = L.motes[Math.floor(u) + 1];
+    let strength = a && b ? lerp(bright(a), bright(b), u - Math.floor(u)) : a ? bright(a) : b ? bright(b) : 0.8;
+    if (!L.motes.length) strength = 1 - back / reach;
+    const m = L.motes[Math.round(u)];
+    if (m && !m.rung) {
+      const off = (s - m.k * MOTE_EVERY) / 9;
+      strength += Math.exp(-off * off) * bright(m) * 0.9;
+    }
+    out.push([p[0], p[1], p[2], strength * (1 - smoothstep(0.9, 1, i / (count - 1)))]);
   }
   return out;
 }

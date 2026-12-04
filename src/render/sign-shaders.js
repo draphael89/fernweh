@@ -47,7 +47,7 @@ void billboard(vec3 world, float size, float least, float spin, float stretch) {
 
 // For fragment shaders: hidden behind land, lit like everything else, or shining at a strength
 // that holds from noon to midnight.
-const FRAG = `
+export const FRAG = `
 ${COMMON}
 ${ATMOS_GLSL}
 ${ATMOS_LOOKUP_GLSL}
@@ -263,24 +263,68 @@ void main() {
   billboard(p, size, least, 0.0, 1.0);
 }`;
 
-// Motes at set points: the tail of the thread, and the trail a wisp leaves.
-export const POINTS_VS = `
+// The thread behind the light: one living streamer, a few fine strands plaiting in a soft
+// breath of light that runs toward its head. Where a note waits it swells.
+export const STREAM_VS = `
 ${VERT}
-uniform vec4 uPts[64];     // world position, strength
+uniform vec4 uPts[96];     // world position, strength (above 1: a note waiting there)
+uniform int uCount;
+uniform float uSpacing;    // metres between points
 uniform vec3 uColour;
-uniform float uSize, uScatter;
-uniform int uEach;
+out float vAlong;
 void main() {
-  int i = gl_InstanceID;
-  vec4 q = uPts[i / uEach];
-  vec4 h = chance(i, 53u);
-  bool core = i % uEach == 0;
-  float t = uTime * (0.8 + h.x) + h.y * TAU;
-  vec3 p = q.xyz + (core ? vec3(0.0) : vec3(cos(t), sin(t * 1.3), sin(t * 0.8)) * uScatter * (0.4 + h.z));
-  // Gone before they can loom: the way is read ahead, not around your head.
-  vTint = vec4(uColour, uAmount * q.w * (core ? 1.0 : 0.6) * smoothstep(16.0, 48.0, length(p - uCamPos)));
-  vLook = vec2(core ? 1.2 : 0.9, core ? 2.0 : 0.0);
-  billboard(p, core ? uSize : uSize * 0.32, core ? 1.7 : 0.9, 0.0, 1.0);
+  int i = gl_VertexID / 6 + (corner().x > 0.0 ? 1 : 0);
+  float across = corner().y;
+  vec4 q = uPts[i];
+  vec3 along = uPts[min(i + 1, uCount - 1)].xyz - uPts[max(i - 1, 0)].xyz;
+  vec3 rel = q.xyz - uCamPos;
+  float d = length(rel);
+  vec3 side = normalize(cross(along, rel) + vec3(0.0, 1e-3, 0.0));
+  float knot = max(q.w - 1.0, 0.0);
+  float k = float(i) / float(max(uCount - 1, 1));
+  // It swells and thins along its length, as smoke does.
+  float swell = 0.65 + 0.7 * pow(0.5 + 0.5 * sin(float(i) * uSpacing * 0.083 + uTime * 2.6), 2.0);
+  float width = (3.8 + 2.8 * sin(min(k * 3.0, 1.0) * 1.5708) - 4.4 * k * k) * swell * (1.0 + 0.8 * knot);
+  float drawn = max(width, pixelAt(d) * 5.0 * (1.0 - 0.55 * k));
+  vRel = rel + side * across * drawn;
+  vUv = vec2(k, across);
+  vAlong = float(i) * uSpacing;
+  // Gone before it can loom: the way is read ahead, not around your head.
+  vTint = vec4(uColour, uAmount * clamp(q.w, 0.0, 1.0) * smoothstep(26.0, 105.0, d) * mix(0.8, 1.0, clamp(width / drawn, 0.0, 1.0)));
+  vLook = vec2(knot, 0.0);
+  gl_Position = project(vRel);
+}`;
+export const STREAM_FS = `
+${FRAG}
+in vec3 vRel;
+in vec2 vUv;
+in vec4 vTint;
+in vec2 vLook;
+in float vAlong;
+out vec4 oColor;
+void main() {
+  hideBehind(vRel);
+  float y = vUv.y;
+  float run = vAlong + uTime * 34.0;
+  // Fine threads that part and cross, each coming and going along it.
+  float strands = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float f = float(i);
+    float off = 0.68 * sin(vAlong * (0.07 + 0.023 * f) + uTime * (1.7 + 0.5 * f) + f * 2.1) * smoothstep(0.0, 0.1, vUv.x);
+    float t = (y - off) / (0.085 + 0.025 * f);
+    strands += exp(-t * t) * pow(max(0.5 + 0.5 * sin(run * (0.043 + 0.019 * f) + f * 4.0), 0.0), 1.6);
+  }
+  float breath = max(1.0 - y * y, 0.0);
+  float puff = max(0.55 + 0.9 * gnoise(vec2(run * 0.05, y * 1.4)) + 0.2 * sin(run * 0.11), 0.0);
+  // Grains of light adrift in it.
+  vec2 grid = vec2(run * 0.55, y * 4.0);
+  ivec2 cell = ivec2(floor(grid));
+  float grain = step(0.86, hash12(cell, 131u)) * smoothstep(0.42, 0.05, length(fract(grid) - 0.5)) * breath;
+  float k = (breath * breath * 0.5 * puff + strands * 0.26 + grain * 0.8) * (1.0 + vLook.x * 1.4) * vTint.a;
+  k = clamp(k, 0.0, 1.0);
+  vec3 col = mix(vTint.rgb, vec3(1.0, 0.97, 0.88), clamp(strands * 0.25 + grain + vLook.x * 0.4, 0.0, 0.8));
+  // By day it must cover a little of what is behind, or bright land swallows it.
+  oColor = vec4(shine(col, 1.05 + 0.3 * (1.0 - uNight)) * k, k * 0.62 * (1.0 - uNight));
 }`;
 
 // Leaves (or snow, or grit) streaming up a windward wall.
@@ -368,7 +412,7 @@ void main() {
   oColor = vec4(col * a, a);
 }`;
 
-// A thin shaft of light falling from the sky onto a stone.
+// A lantern of light standing over a stone: broad, soft-edged and breathing, never a line.
 export const SHAFT_VS = `
 ${PROJECT_GLSL}
 uniform vec3 uCamPos;
@@ -382,10 +426,12 @@ void main() {
   vec2 q = c[gl_VertexID % 6];
   vec3 at = uBase - uCamPos;
   float d = length(at.xz);
-  float width = max(uWidth, d * uTan.y / 270.0 * 4.2);
+  float px = d * uTan.y / 270.0;
+  float width = max(uWidth, px * 11.0);
+  float rise = max(uRise, px * 36.0);
   vec3 side = normalize(vec3(-at.z, 0.0, at.x) + vec3(1e-4, 0.0, 0.0));
-  vRel = at + vec3(0.0, q.y * uRise, 0.0) + side * q.x * width * (1.0 + q.y * 0.9);
-  vUv = q;
+  vRel = at + vec3(0.0, (q.y * 1.12 - 0.12) * rise, 0.0) + side * q.x * width * 1.5;
+  vUv = vec2(q.x * 1.5, q.y * 1.12 - 0.12);
   gl_Position = project(vRel);
 }`;
 export const SHAFT_FS = `
@@ -396,16 +442,23 @@ in vec3 vRel;
 in vec2 vUv;
 out vec4 oColor;
 void main() {
-  if (length(vRel) > abs(texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r) + 12.0) discard;
-  float across = max(exp(-vUv.x * vUv.x * 5.0) - 0.007, 0.0) * 0.78 + exp(-vUv.x * vUv.x * 30.0) * 0.28;
-  // Born high up out of nothing, gathered as it comes down.
-  float up = pow(1.0 - vUv.y, 1.15) * smoothstep(0.0, 0.025, vUv.y);
-  float fall = 0.74 + 0.26 * gnoise(vec2(vUv.x * 2.2 + uKey * 31.0, vUv.y * 11.0 + uTime * 0.28));
-  float k = across * up * fall * uAmount;
-  oColor = vec4(shine(uColour, 0.86) * k, k * 0.68 * (1.0 - uNight));
+  if (length(vRel) > abs(texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r) + 18.0) discard;
+  float h = vUv.y;
+  // Curls of it drift upward, so its edge is never still or straight.
+  float curl = gnoise(vec2(h * 3.4 - uTime * 0.13 + uKey * 17.0, uKey * 31.0)) * 0.55 * smoothstep(0.0, 0.6, h);
+  float x = vUv.x - curl;
+  // Widest low down, drawing in and thinning away as it climbs.
+  float spread = 0.34 + 0.62 * sin(clamp(h * 1.5 + 0.12, 0.0, 1.0) * PI) * (1.0 - 0.45 * h);
+  float body = exp(-(x * x) / (spread * spread) * 3.0) * (1.0 - smoothstep(1.05, 1.5, abs(vUv.x)));
+  float up = smoothstep(-0.12, 0.3, h) * (1.0 - smoothstep(0.34, 1.0, h));
+  float wisps = max(0.72 + 0.56 * gnoise(vec2(x * 2.1 + uKey * 7.0, h * 4.2 - uTime * 0.2)), 0.0);
+  float heart = exp(-(x * x * 6.0 + (h - 0.08) * (h - 0.08) * 38.0));
+  float k = (body * up * wisps * 1.15 + heart * 0.3) * uAmount;
+  k = clamp(k - 0.006, 0.0, 0.92);
+  oColor = vec4(shine(uColour, 1.5) * k, k * 0.8 * (1.0 - uNight));
 }`;
 
-// Motes drifting down inside the shaft.
+// Motes sinking through it, loosely.
 export const FALLING_VS = `
 ${VERT}
 uniform vec3 uColour;
@@ -414,10 +467,11 @@ void main() {
   vec4 h = chance(i, 73u);
   float t = fract(h.x - uTime * 0.022 * (0.7 + 0.6 * h.w));
   float a = h.y * TAU + uTime * 0.5 * (h.z - 0.5);
-  float r = (1.2 + 3.8 * t) * sqrt(h.z);
-  vTint = vec4(uColour, uAmount * smoothstep(0.0, 0.05, t) * (1.0 - t) * 0.9);
-  vLook = vec2(1.0, 0.0);
-  billboard(uBase + vec3(cos(a) * r, 3.0 + t * 130.0, sin(a) * r), 0.14 + 0.2 * h.w, 0.9, 0.0, 1.0);
+  float r = (6.0 + 24.0 * sin(t * 2.6 + 0.3)) * sqrt(h.z) + 2.0;
+  float far = smoothstep(500.0, 1600.0, length(uBase - uCamPos));
+  vTint = vec4(uColour, uAmount * smoothstep(0.0, 0.05, t) * (1.0 - t * 0.8));
+  vLook = vec2(1.0, 2.0);
+  billboard(uBase + vec3(cos(a) * r, 6.0 + t * (82.0 + 40.0 * far), sin(a) * r), 0.22 + 0.34 * h.w, 0.8 + 0.7 * far, 0.0, 1.0);
 }`;
 
 // One soft disc of light.

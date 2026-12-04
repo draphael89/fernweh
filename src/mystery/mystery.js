@@ -5,7 +5,7 @@
 //
 // Be still (as a person), or be blinded by rain. Sing to the first stone you ever read and
 // it comes when called; keep singing while it looks, and it answers.
-import { createSites } from './sites.js';
+import { createSites, liesBelow } from './sites.js';
 import { FRAGMENTS, FIGURES, DEEDS } from './lore.js';
 import { createRng, hashInts } from '../core/rng.js';
 import { clamp, damp, smoothstep, TAU } from '../core/math.js';
@@ -237,14 +237,7 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
     // A figure is understood only from above, and only if you look for a moment.
     let under = null;
     if (active && body.form === 'bird' && body.agl > 55 && body.agl < 800) {
-      // It must lie where you could be looking: ahead and below, or very nearly beneath.
-      const fx = Math.sin(body.yaw), fz = -Math.cos(body.yaw);
-      under = sites.figures.find((f) => {
-        if (m.understood.some((u) => u.id === f.id)) return false;
-        const dx = f.x - body.x, dz = f.z - body.z, d = Math.hypot(dx, dz);
-        if (d > 150 + body.agl * 0.9) return false;
-        return d < 30 + body.agl * 0.3 || (dx * fx + dz * fz) / d > 0.55;
-      });
+      under = sites.figures.find((f) => liesBelow(f, body) && !m.understood.some((u) => u.id === f.id));
     }
     studying = under ? studying + dt : 0;
     if (studying > 1.6) {
@@ -305,15 +298,25 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
     };
   };
 
+  // The sleeper's two figures are carved like the rest, but it reads and remembers them
+  // itself (src/world/sleeper.js). Attach it before the places are first taken in.
+  let sleeper = null;
+  m.attach = (s) => {
+    sleeper = s;
+    sites.keepClear([{ x: s.place.x, z: s.place.z, r: s.place.radius + 40 }, ...s.clues.map((c) => ({ x: c.x, z: c.z, r: c.r + 60 }))]);
+  };
+
   // The four figures nearest the eye of the viewer, for carving into the ground.
   const carved = new Float32Array(MARKS * 4);
   const shapes = new Float32Array(MARKS * 4);
   m.marks = (x, z) => {
     carved.fill(0);
-    const list = sites.near(sites.figures, x, z, 5200).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+    const list = sites.near(sites.figures, x, z, 5200);
+    if (sleeper?.enabled) list.push(...sites.near(sleeper.clues, x, z, 5200));
+    list.sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
     list.slice(0, MARKS).forEach((f, i) => {
       carved.set([f.x, f.z, f.rot, f.type + 1], i * 4);
-      shapes.set([f.r, m.understood.some((u) => u.id === f.id) ? 1 : 0, 0, 0], i * 4);
+      shapes.set([f.r, f.understood || m.understood.some((u) => u.id === f.id) ? 1 : 0, 0, 0], i * 4);
     });
     return { at: carved, size: shapes };
   };
@@ -383,6 +386,7 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
 
   // What the journal holds.
   m.journal = () => [
+    ...(sleeper ? sleeper.journal() : []),
     ...m.deeds.map((d) => DEEDS[d]).filter(Boolean),
     ...m.understood.map((u) => FIGURES[u.type]),
     ...m.read.map((id, i) => FRAGMENTS[i % FRAGMENTS.length]),

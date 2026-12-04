@@ -77,6 +77,75 @@ float carvedTall(vec2 q) {
   return min(d, cutLine(q, vec2(0.5, 0.62), vec2(0.8, 0.84)));
 }
 
+// A stroke the whole way round, begun thin at angle a0 and broadening as the sun goes (angles
+// grow clockwise in a figure seen from above) until it closes on whatever flew it.
+float cutRound(vec2 q, vec2 at, float radius, float a0) {
+  vec2 v = q - at;
+  float along = fract((atan(v.y, v.x) - a0) / 6.2831853);
+  return abs(length(v) - radius) + 0.012 - 0.026 * along * along + step(0.94, along) * 0.2;
+}
+// A bird on that ring at angle a, heading the way the angles grow: two swept wings.
+float cutBird(vec2 q, vec2 at, float radius, float a, float size) {
+  vec2 out_ = vec2(cos(a), sin(a)), ahead = vec2(-sin(a), cos(a));
+  vec2 v = q - at - out_ * radius;
+  vec2 l = vec2(dot(v, ahead), dot(v, out_)) / size;
+  float d = cutLine(l, vec2(1.0, 0.0), vec2(-0.45, 0.9));
+  d = min(d, cutLine(l, vec2(1.0, 0.0), vec2(-0.45, -0.9)));
+  return min(d, cutLine(l, vec2(1.0, 0.0), vec2(-0.2, 0.0))) * size;
+}
+// The folded giant side on: a long back heavier behind, on flat ground, the head laid at one end.
+float cutHill(vec2 q) {
+  float d = cutLine(q, vec2(-0.5, 0.2), vec2(0.5, 0.2));
+  d = min(d, cutLine(q, vec2(-0.44, 0.2), vec2(-0.37, -0.05)));
+  d = min(d, cutLine(q, vec2(-0.37, -0.05), vec2(-0.21, -0.18)));
+  d = min(d, cutLine(q, vec2(-0.21, -0.18), vec2(-0.03, -0.12)));
+  d = min(d, cutLine(q, vec2(-0.03, -0.12), vec2(0.12, 0.01)));
+  d = min(d, cutLine(q, vec2(0.12, 0.01), vec2(0.25, 0.01)));
+  // The neck down to the head, which rests on the ground.
+  d = min(d, cutLine(q, vec2(0.25, 0.01), vec2(0.35, 0.07)));
+  return min(d, abs(length(q - vec2(0.42, 0.11)) - 0.087));
+}
+float carvedRound(vec2 q) {
+  float d = cutHill(q);
+  // Its eye is shut: one short lid.
+  d = min(d, cutLine(q, vec2(0.39, 0.11), vec2(0.45, 0.11)));
+  d = min(d, cutRound(q, vec2(0.0), 0.78, -0.85));
+  d = min(d, cutBird(q, vec2(0.0), 0.78, -1.15, 0.17));
+  // The sun, small, beyond the ring.
+  vec2 s = q - vec2(0.66, -0.74);
+  d = min(d, abs(length(s) - 0.05));
+  return min(d, max(length(s) - 0.012, 0.0));
+}
+float carvedCaller(vec2 q) {
+  vec2 at = vec2(-0.24, 0.08);
+  vec2 h = q - at;
+  float d = cutHill(h);
+  // Its eye is open.
+  d = min(d, max(length(h - vec2(0.42, 0.11)) - 0.034, 0.0));
+  // The ring, just closed, over it.
+  d = min(d, cutRound(q, vec2(-0.26, -0.46), 0.24, -0.85));
+  d = min(d, cutBird(q, vec2(-0.26, -0.46), 0.24, -1.2, 0.11));
+  // A horse by the head and facing it: back, legs, neck stretched out, muzzle, ear, tail.
+  vec2 o = q - vec2(0.58, 0.1);
+  d = min(d, cutLine(o, vec2(0.04, 0.0), vec2(0.24, -0.01)));
+  d = min(d, cutLine(o, vec2(0.04, 0.0), vec2(0.025, 0.18)));
+  d = min(d, cutLine(o, vec2(0.08, 0.0), vec2(0.085, 0.18)));
+  d = min(d, cutLine(o, vec2(0.2, -0.008), vec2(0.19, 0.18)));
+  d = min(d, cutLine(o, vec2(0.24, -0.01), vec2(0.27, 0.18)));
+  d = min(d, cutLine(o, vec2(0.04, 0.0), vec2(-0.03, -0.16)));
+  d = min(d, cutLine(o, vec2(-0.03, -0.16), vec2(-0.12, -0.11)));
+  d = min(d, cutLine(o, vec2(-0.03, -0.16), vec2(-0.02, -0.24)));
+  d = min(d, cutLine(o, vec2(0.24, -0.01), vec2(0.32, 0.09)));
+  // What it says, going into the head.
+  vec2 w = q - vec2(0.46, -0.01);
+  float a = atan(w.y, w.x);
+  for (int i = 0; i < 3; i++) {
+    float r = 0.045 + float(i) * 0.05;
+    d = min(d, abs(length(w) - r) + (abs(a - 2.45) < 0.65 ? 0.0 : 0.2));
+  }
+  return d;
+}
+
 vec3 applyGroundMarks(vec3 albedo, vec2 p, float dist) {
   for (int i = 0; i < 4; i++) {
     vec4 m = uMarks[i];
@@ -88,7 +157,7 @@ vec3 applyGroundMarks(vec3 albedo, vec2 p, float dist) {
     q = vec2(c * q.x + s * q.y, -s * q.x + c * q.y) / R;
     q += vec2(gnoise(p / 23.0), gnoise(p / 23.0 + 7.0)) * 0.011;
     int shape = int(m.w + 0.5) - 1;
-    float d = shape == 0 ? carvedEye(q) : shape == 1 ? carvedOne(q) : shape == 2 ? carvedHerd(q) : carvedTall(q);
+    float d = shape == 0 ? carvedEye(q) : shape == 1 ? carvedOne(q) : shape == 2 ? carvedHerd(q) : shape == 3 ? carvedTall(q) : shape == 4 ? carvedRound(q) : carvedCaller(q);
     float w = 0.0215, soft = 0.0022 + dist * 0.0011 / R;
     float line = 1.0 - smoothstep(w - soft, w + soft, d);
     float bank = (1.0 - smoothstep(w * 2.0 - soft, w * 2.0 + soft, d)) - line;
