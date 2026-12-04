@@ -30,11 +30,11 @@ box B. Where a row did not say which bots it meant, both readings are given.
 | G3 every verb, every hand | **Missed for the mouse.** Keys and pad do everything; the mouse has no throw-off and no look-back (A), no look-back (B). An unbound key does nothing |
 | G4 calm | **Met, A and B.** No shake, no kick, flash 0.07 |
 | G5 legible deaths | PENDING |
-| G6 frames | PENDING |
+| G6 frames | **Met, A and B.** Worst scene +0.55 ms median and +0.50 at the 95th (A), +0.05 (B); the 3 ms control is seen as 3.1 to 3.2. Measured as main-thread time per frame: the whole frame with its wait sits near 16.7 ms here and swallowed the control, so one extra figure's GPU cost is not in it |
 | G7 today's game without `?hunt` | **Met.** 12 of 12 legs the same state and pixels as bc1c66b (`tools/hunt-parity.mjs`); `?hunt=a` differs |
 | G8 nothing broke | PENDING |
 | G9 warning times | PENDING |
-| G10 holds in the box | PENDING |
+| G10 holds in the box (worlds 411 to 415, once, one keys-only bot, 8 min each) | **Threat: met, A and B** (a threat unforced within 8 min in 4 of 5; rule off 0 of 5). **Followed within 180 s: A met overall, missed worst world** (74% of 46; one world 0 of 4). **B missed** (36% of 67; one world 0 of 9). Rule off: 0% |
 
 ## What I would not claim
 
