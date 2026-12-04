@@ -356,10 +356,11 @@ Both run from this branch:
 npm run play
 ```
 
-- **A:** <http://127.0.0.1:4377/?hunt=a&seed=42&at=3500,200,1500,0>
-- **B:** <http://127.0.0.1:4377/?hunt=b&seed=42&at=3500,200,1500,0>
+- **A:** <http://127.0.0.1:4377/?hunt=a&seed=42&at=3500,150,1500,2>
+- **B:** <http://127.0.0.1:4377/?hunt=b&seed=42&at=3500,150,1500,2>
 
-The place is the shore 1.9 km east of waking: hares, deer, wolves, flamingos, aurochs, an eagle, deep water.
+The place is the shore 1.9 km east of waking: hares, deer, wolves, flamingos, aurochs, an eagle, deep water. You start
+in the air facing the land; the loop judge finds all seven steps from here in both boxes.
 
 **Play A first.** It proves or disproves the spine: does a stranger connect *what I put on* with *what came for me*,
 and does the change feel like one. Dive on a hare (G as you arrive), F to land by it, hold G to eat, and listen; Z

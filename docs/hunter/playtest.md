@@ -5,7 +5,7 @@ the change feel like a change. Every row here stays open until five people who h
 
 ## Setup (each player, about twenty-five minutes)
 
-1. `npm run play`, then open `http://127.0.0.1:4377/?hunt=a&seed=42&at=3500,200,1500,0&compass=0&quality=1` in a
+1. `npm run play`, then open `http://127.0.0.1:4377/?hunt=a&seed=42&at=3500,150,1500,2&compass=0&quality=1` in a
    **private window**. Full screen, headphones. Half the players get `hunt=b` first and `hunt=a` second.
 2. Press **Take wing**. Show the help card (H) once and one extra line on paper: *G strikes; hold G beside something
    dead to eat; Z wears what you have eaten; X goes plain; F takes wing; hold Y to look back.* Nothing else.
