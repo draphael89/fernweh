@@ -32,7 +32,10 @@ function press(cmd, w, want) {
   }
 }
 
-export function play({ minutes = 8, trace = false, shots = false } = {}) {
+export function play({ minutes = 8, trace = false, shots = false, whole = false } = {}) {
+  // whole: run the full time, and note every meal and every time something takes after you (G10).
+  const meals = [], threats = [];
+  let hunted = false;
   const H = f().hunt, w = H.w, life = w.life, R = H.rules;
   // Box B has no skins: the meal is yours once you have eaten and got away for a while.
   const R2 = R.name === 'R2', BIG = { hare: 0.8, deer: 3.6 };
@@ -75,6 +78,7 @@ export function play({ minutes = 8, trace = false, shots = false } = {}) {
       if (n.type === 'swing') { at('strike'); later('swing', 8); }
       if (n.type === 'kill') { later('kill', 12); later('kill-landed', 120); }
       if (n.type === 'eat') later('after-eat', 60);
+      if (n.type === 'meal' || n.type === 'wear') meals.push(Math.round(n.t));
       if (n.type === 'meal') later('eating', 90);
       if (n.type === 'wear' || n.type === 'gift') later('changed', 90);
       if (n.type === 'caught') later('caught', 30);
@@ -98,6 +102,8 @@ export function play({ minutes = 8, trace = false, shots = false } = {}) {
     B.pulse += 4 / 120;
     const T = chasing();
     if (T) { at('found'); B.hunted = w.time; later('hunted', 240); }
+    if (T && !hunted) threats.push(Math.round(w.time));
+    hunted = !!T;
     const visit = w.mystery.phase;
     if (visit !== 'quiet') { at('beyond'); later('beyond', 600); }
     if (done.found !== null && !T && w.time - B.hunted > 5 && !w.traveller.caught) at('escape');
@@ -201,9 +207,9 @@ export function play({ minutes = 8, trace = false, shots = false } = {}) {
     f().tick(4);
     ticks += 4;
     while (pending.length && pending[0].at <= ticks) pictures.push([pending.shift().name, f().capture(2)]);
-    if (Object.values(done).every((v) => v !== null) && visit === 'quiet' && done.beyond < w.time - 30) break;
+    if (!whole && Object.values(done).every((v) => v !== null) && visit === 'quiet' && done.beyond < w.time - 30) break;
   }
   keys(new Set());
   notes();
-  return { done, seconds: Math.round(w.time), story: story.slice(0, 220), end: H.info(), pictures };
+  return { done, seconds: Math.round(w.time), story: story.slice(0, 220), end: H.info(), pictures, meals, threats };
 }

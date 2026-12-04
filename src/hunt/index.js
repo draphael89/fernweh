@@ -102,7 +102,8 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   traveller.wake = (spot) => { w.beast = null; raw.wake(spot); };
 
   // ------------------------------------------------------------ the rules over the world
-  const rules = (R2 ? tableRules : skinRules)(w, { person: true, on: true });
+  // ?hunt-rule=off keeps the hands and takes the hunters' lever away: the judges' control.
+  const rules = (R2 ? tableRules : skinRules)(w, { person: true, on: new URLSearchParams(location.search).get('hunt-rule') !== 'off' });
   const setPlayer = life.setPlayer.bind(life);
   life.setPlayer = (b) => {
     setPlayer(b);

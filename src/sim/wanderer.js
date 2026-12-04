@@ -84,15 +84,15 @@ export function createWanderer(land, gait = {}) {
     let nx = w.x + w.vx * dt, nz = w.z + w.vz * dt;
     // Too steep to climb: slide along instead.
     const here = ground(w.x, w.z), there = ground(nx, nz);
-    const run = Math.hypot(nx - w.x, nz - w.z);
-    if (w.onGround && run > 1e-4 && there - Math.max(here, -1.15) > run * 1.45 && there > w.y + 0.12) {
+    const ahead = Math.hypot(nx - w.x, nz - w.z);
+    if (w.onGround && ahead > 1e-4 && there - Math.max(here, -1.15) > ahead * 1.45 && there > w.y + 0.12) {
       const gx = ground(nx + 0.8, nz) - ground(nx - 0.8, nz), gz = ground(nx, nz + 0.8) - ground(nx, nz - 0.8);
       const gl = Math.hypot(gx, gz) || 1;
       const into = (w.vx * gx + w.vz * gz) / gl;
       if (into > 0) { w.vx -= (gx / gl) * into; w.vz -= (gz / gl) * into; }
       nx = w.x + w.vx * dt;
       nz = w.z + w.vz * dt;
-      if (ground(nx, nz) - w.y > run * 1.9 + 0.1) { nx = w.x; nz = w.z; }
+      if (ground(nx, nz) - w.y > ahead * 1.9 + 0.1) { nx = w.x; nz = w.z; }
     }
     // Trunks, boulders and standing stones.
     for (const b of blockers) {

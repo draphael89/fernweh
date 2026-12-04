@@ -152,6 +152,24 @@ function inPage(box) {
     key('keyup', 'KeyY'); padSet(13, false);
     verbs[hand] = v;
   }
+  // Every body must move under real keys: walk, run and hop, three seconds each.
+  usePad(false);
+  const moved = {};
+  for (const kind of box === 'a' ? ['person', 'hare', 'deer', 'wolf', 'bear', 'aurochs', 'horse'] : ['horse']) {
+    f.walk({ x: 3560, z: 1450, heading: 0 });
+    if (kind !== 'horse') w.become(kind);
+    step(30);
+    const from = w.body();
+    const x0 = from.x, z0 = from.z;
+    key('keydown', 'ArrowUp'); step(180);
+    key('keydown', 'ShiftLeft'); step(120);
+    key('keydown', 'Space'); step(60);
+    key('keyup', 'Space'); key('keyup', 'ShiftLeft'); key('keyup', 'ArrowUp');
+    const to = w.body();
+    moved[kind] = Number(Math.hypot(to.x - x0, to.z - z0).toFixed(1));
+    step(60);
+  }
+
   // The control: a key and a button nothing is bound to.
   usePad(true);
   foot();
@@ -160,7 +178,7 @@ function inPage(box) {
   step(60);
   key('keyup', 'KeyU'); padSet(12, false);
   const unbound = H.log.slice(log0).filter((e) => ['swing', 'meal', 'wear', 'lost'].includes(e.type)).length + (H.info().back ? 1 : 0);
-  return { g2, control, verbs, unbound };
+  return { g2, control, verbs, unbound, moved };
 }
 
 try {
@@ -172,6 +190,7 @@ try {
   console.log('G2', ok && !a.control.hits && !a.control.hitSound ? 'pass' : 'FAIL');
   for (const [hand, v] of Object.entries(a.verbs)) console.log(`G3 ${hand.padEnd(6)}`, Object.entries(v).map(([k, x]) => `${k}:${x ? 'yes' : 'NO'}`).join('  '));
   console.log('G3 control     unbound key and button did', a.unbound, 'things');
+  console.log('G3 move       ', Object.entries(a.moved).map(([k, m]) => `${k}:${m} m`).join('  '), Object.values(a.moved).every((m) => m > 5) ? 'all move' : 'SOME DO NOT');
   console.log('G4 calm        ', JSON.stringify(c.g2));
   const calm = c.g2;
   console.log('G4', calm && calm.shake === 0 && calm.kick === 0 && a.g2?.shake > 0.05 && calm.flash <= 0.1 && calm.soundSameTick && calm.hitstopMs >= 50 && calm.speed[1] <= calm.speed[0] * 0.75 ? 'pass' : 'FAIL', `(control, calm off: shake ${a.g2?.shake}, kick ${a.g2?.kick})`);
