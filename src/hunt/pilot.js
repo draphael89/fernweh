@@ -1,18 +1,25 @@
 // Hands: turning a wish (go there, dive at that, come down here) into the same commands a
 // person's keys give. Nothing here knows any rule.
-import { clamp } from '../../src/core/math.js';
+import { clamp } from '../core/math.js';
 
 const turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 export const bearing = (x, z, tx, tz) => Math.atan2(tx - x, -(tz - z));
 export const idle = () => ({ x: 0, y: 0, flap: false, dive: false, rollLeft: false, rollRight: false, transform: false, jump: false, run: false, crouch: false, sing: false, lookX: 0, lookY: 0 });
 
+// The highest surface under a bird and a little way ahead of it.
+export function surfaceAhead(land, s) {
+  const f = [Math.sin(s.yaw), -Math.cos(s.yaw)];
+  return Math.max(land.surfaceAt(s.pos[0], s.pos[2]), land.surfaceAt(s.pos[0] + f[0] * 120, s.pos[2] + f[1] * 120), land.surfaceAt(s.pos[0] + f[0] * 280, s.pos[2] + f[1] * 280));
+}
+
 // Fly toward a point at a height above the surface there.
-export function flyTo(w, tx, tz, { agl = 80, sprint = false } = {}) {
-  const s = w.flight.state, cmd = idle();
+export const flyTo = (w, tx, tz, opts) => steerTo(w.flight.state, surfaceAhead(w.land, w.flight.state), tx, tz, opts);
+
+// The same from numbers alone: the bird's state, and the surface it has to stay over.
+export function steerTo(s, over, tx, tz, { agl = 80, sprint = false } = {}) {
+  const cmd = idle();
   const off = turn(s.yaw, bearing(s.pos[0], s.pos[2], tx, tz));
   cmd.x = clamp(off * 1.6, -1, 1);
-  const f = [Math.sin(s.yaw), -Math.cos(s.yaw)];
-  const over = Math.max(w.land.surfaceAt(s.pos[0], s.pos[2]), w.land.surfaceAt(s.pos[0] + f[0] * 120, s.pos[2] + f[1] * 120), w.land.surfaceAt(s.pos[0] + f[0] * 280, s.pos[2] + f[1] * 280));
   const climb = clamp((over + agl - s.pos[1]) / 90, -0.6, 0.7);
   cmd.y = clamp((climb - s.pitch) * 2.4, -1, 1);
   cmd.flap = sprint || s.speed < 38 || climb > 0.25;
