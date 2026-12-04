@@ -1,5 +1,5 @@
 // The first fight (docs/wizards.md): is the other wizard there, does it fight by its rules, and does
-// it leave everything else alone. Fifteen rows, fourteen judged and the cost printed.
+// it leave everything else alone. Sixteen rows, fifteen judged and the cost printed.
 //   node tools/duel-check.mjs [--control idle | --control nodamage]
 // A control breaks one thing and runs only the rows that must then fail: with `idle` the rival never
 // flies at you (rows 2, 3, 4), with `nodamage` no blow costs anything (rows 3, 4, 5, 6, 7). Under a
@@ -136,6 +136,39 @@ function kit(control) {
       }
       F.step(1);
       return { ahead, behind, waited, stoop: has('stoop') && D.wizards[1].phase === 'stoop' };
+    },
+
+    // Row 15: the rival's body in the picture. The world held still and drawn three times: with the
+    // rival 25 m ahead of you, with the duel off (which leaves it out), and with it off again. What
+    // counts is how many pixels changed by more than a tenth of full brightness.
+    body() {
+      D.reset();
+      F.tick(1);
+      D.drive(0, 'idle');
+      D.drive(1, 'idle');
+      F.step(240);
+      const p = D.wizards[0];
+      D.place(1, { pos: [p.pos[0] + Math.sin(p.yaw) * 25, p.pos[1] + 3, p.pos[2] - Math.cos(p.yaw) * 25], yaw: p.yaw, pitch: 0, speed: 43 });
+      const world = document.getElementById('world'), copy = document.createElement('canvas');
+      copy.width = world.width;
+      copy.height = world.height;
+      const ctx = copy.getContext('2d', { willReadFrequently: true });
+      const grab = (on) => {
+        D.on = on;
+        F.capture(16);
+        ctx.drawImage(world, 0, 0);
+        return ctx.getImageData(0, 0, copy.width, copy.height).data;
+      };
+      const changed = (a, b) => {
+        let n = 0;
+        for (let i = 0; i < a.length; i += 4) {
+          if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 77) n++;
+        }
+        return n;
+      };
+      const shown = grab(true), hidden = grab(false), again = grab(false);
+      D.on = true;
+      return { there: D.wizards[1].shown, body: changed(shown, hidden), still: changed(hidden, again), size: [copy.width, copy.height] };
     },
 
     // Row 11: you on foot in the valley, and the rival left to itself for 2400 ticks.
@@ -294,11 +327,17 @@ try {
       row(14, m.ahead.show && !m.ahead.off && Math.abs(m.ahead.x - 0.5) < 0.15 && m.behind.show && m.behind.off && m.stoop,
         `the mark: with the rival 120 m ahead it is ${m.ahead.show ? 'shown' : 'hidden'} ${m.ahead.off ? 'on the edge' : 'in view'} at ${num(m.ahead.x * 100, 0)}% across (bar 35 to 65), 120 m behind it is ${m.behind.off ? 'on the edge' : 'not on the edge'}, and ${m.waited === null ? 'the rival never stooped' : `after ${m.waited} ticks the rival stoops and the mark ${m.stoop ? 'beats' : 'does not beat'}`}`);
     }
+    // Its body is your own bird's in another coat, and it has to be in the picture: no other row looks.
+    if (wanted(15)) {
+      const b = await J('body()');
+      row(15, b.there && b.body >= 100 && b.still * 10 <= b.body,
+        `the body: with the rival 25 m ahead ${b.body} pixels of a ${b.size.join('×')} frame are not what they are without it (bar 100), and ${b.still} change between two frames without it (bar a tenth of that)`);
+    }
     const bad = logs.filter((l) => /^(exception|error)/.test(l));
     if (bad.length) console.log('page reported:\n  ' + [...new Set(bad)].slice(0, 6).join('\n  '));
   });
 
-  // Row 15: what the duel costs the main thread a frame, on and off by turns in one session, the way
+  // Row 16: what the duel costs the main thread a frame, on and off by turns in one session, the way
   // tools/hunt-cost.mjs takes it. Printed, not judged.
   if (!control) {
     await withPage({ width: 2429, height: 1366 }, async ({ send, evaluate, waitFor }) => {
@@ -345,6 +384,6 @@ if (control) {
   process.exitCode = stood.length ? 1 : 0;
 } else {
   const good = [...rows.values()].filter(Boolean).length;
-  console.log(`${good}/14 rows ok`);
-  process.exitCode = good === 14 && rows.size === 14 ? 0 : 1;
+  console.log(`${good}/15 rows ok`);
+  process.exitCode = good === 15 && rows.size === 15 ? 0 : 1;
 }

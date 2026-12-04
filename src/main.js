@@ -1,6 +1,6 @@
 import { createContext } from './gl/gl.js';
 import { Renderer } from './render/renderer.js';
-import { Bird } from './render/bird.js';
+import { Bird, OtherBird } from './render/bird.js';
 import { HorseView } from './render/horse.js';
 import { Effects } from './render/effects.js';
 import { Vegetation } from './render/vegetation.js';
@@ -134,7 +134,10 @@ async function boot() {
   let hunt = null, starting = null;
   const startHunt = (variant) => {
     // ?duel=1 brings the other wizard (docs/wizards.md) with it, and is fetched for nothing else.
-    starting ??= Promise.all([import('./hunt/index.js'), params.get('duel') === '1' ? import('./hunt/duel.js') : {}]).then(([{ createHunt }, { createDuel }]) => {
+    // Its body is your bird's over again in another coat, and is made only then.
+    const duel = params.get('duel') === '1';
+    starting ??= Promise.all([import('./hunt/index.js'), duel ? import('./hunt/duel.js') : {}, duel ? OtherBird.load(gl) : null]).then(([{ createHunt }, { createDuel }, other]) => {
+      if (other) renderer.solids.push(other);
       hunt = createHunt(variant === 'b' ? 'b' : 'a', { seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, createDuel });
       input.enableHunt();
     }).catch((e) => { starting = null; throw e; });

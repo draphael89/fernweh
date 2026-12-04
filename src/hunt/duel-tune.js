@@ -17,4 +17,6 @@ export const TUNE = {
   replace: 400,        // this far off
   floorFar: 25,        // the least height over ground the rival only knows coarsely
   orbit: { radius: 150, above: 140 },
+  // What the rival's feathers are multiplied by, and what the long ones turn to at their tips.
+  coat: { body: [0.06, 0.058, 0.075], tip: [0.95, 0.20, 0.12] },
 };

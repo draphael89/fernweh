@@ -60,7 +60,7 @@ Not built now. Two facts shape what is built now so that it stays possible:
 Each step is one PR with its own check.
 
 1. **The Hunt mode.** Done in PR 5.
-2. **The air duel.** A rival bird with health, driven by a bot through the same commands as the player. Strikes cost health. Someone wins. Built behind `?hunt=a&duel=1`: the fight is `src/hunt/duel.js`, who sits in each seat is `src/hunt/duel-seats.js`, every number is in `src/hunt/duel-tune.js`, and `tools/duel-check.mjs` judges it. Not yet played by a person.
+2. **The air duel.** A rival bird with health, driven by a bot through the same commands as the player. Strikes cost health. Someone wins. Built behind `?hunt=a&duel=1`: the fight is `src/hunt/duel.js`, who sits in each seat is `src/hunt/duel-seats.js`, every number is in `src/hunt/duel-tune.js`, the rival's body is your bird's in another coat (`OtherBird` in `src/render/bird.js`), and `tools/duel-check.mjs` judges it. Not yet played by a person.
 3. **The rival on the ground.** It lands, changes form and fights there. The wizard on foot gets an attack.
 4. **Tiers and rewards.** The table above in code. Health for animal attacks. Levels.
 5. **Spells.** One for the wizard on foot, one in the air.

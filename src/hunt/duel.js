@@ -11,8 +11,7 @@ import { idle, bearing, steerTo } from './pilot.js';
 import { TUNE } from './duel-tune.js';
 import { SEATS } from './duel-seats.js';
 
-const RIVAL = 1e9 + 1;     // the rival's place in the picture's creature list
-const SIZE = 7;            // a raven as wide as your own bird, nine metres across
+const RIVAL = 1e9 + 1;     // the rival's name to the juice (feel.js): no creature has it
 const NEAR = 120;          // metres from you within which the ground is known finely
 const FALL = 4;            // seconds a beaten rival is seen falling
 
@@ -194,7 +193,7 @@ export function createDuel({ w, land, traveller, flight, feel, ui, say }) {
     if (show !== bars) ui.duel((bars = show) ? [you.hp / TUNE.hp, rival.hp / TUNE.hp] : null);
   }
 
-  // The rival in the picture: a raven the size of your own bird.
+  // The rival in the picture: your own bird over again in another coat (OtherBird in render/bird.js).
   function view(v, alpha) {
     const fought = on && rival.shown && state === 'fighting';
     if (marked && !fought) ui.duelMark(null);
@@ -207,8 +206,7 @@ export function createDuel({ w, land, traveller, flight, feel, ui, say }) {
       const c = v.camera, d = V.sub(p.pos, c.pos), t = Math.tan(c.fov / 2), right = V.norm(V.cross(c.forward, c.up));
       ui.duelMark({ x: V.dot(d, right) / t, y: V.dot(d, c.up) / t, z: V.dot(d, c.forward), far: V.len(d), stoop: rival.phase === 'stoop' });
     }
-    const anim = state === 'won' ? 'dead' : rival.phase === 'stoop' ? 'attack' : rival.cmd.flap ? 'move' : 'idle';
-    v.creatures = v.creatures.concat({ id: RIVAL, sp: 'raven', x: p.pos[0], y: p.pos[1], z: p.pos[2], grounded: false, heading: p.yaw, pitch: p.pitch, speed: rival.flight.state.speed, phase: 0, anim, t: w.time, size: SIZE, tint: 0.5, coat: 0 });
+    v.rival = { pose: p, bird: rival.flight.state, time: v.time, camera: v.camera, coat: TUNE.coat };
   }
 
   return {
