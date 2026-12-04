@@ -36,12 +36,18 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     body: () => traveller.body(),
   };
   const state = { gifts: new Set(), eaten: 0, eyeAt: null, met: false, wearAt: -99, reach: -99, said: new Set(), death: null, back: false, jinkAt: -9, cmd: {} };
-  const say = (text) => ui.toast(text);
+  // Packs already heard setting out after you.
+  const packs = new WeakSet();
+  // The judges can take every tell away (G5's control): words, and the shapes of what has no body.
+  let tells = true;
+  const say = (text) => tells && ui.toast(text);
   const once = (key, text) => { if (!state.said.has(key)) { state.said.add(key); say(text); } };
 
   // ------------------------------------------------------------ the bodies
   const raw = { body: traveller.body, update: traveller.update, pose: traveller.pose, figure: traveller.figure, aim: traveller.aim, seize: traveller.seize, wake: traveller.wake };
   const here = () => traveller.body();
+  // What the rules use to take you when nothing in today's game would: the Follower and the Gleaner.
+  w.seize = (by) => traveller.seize(by);
   w.become = (kind) => {
     const b = here();
     w.beast = createLegs(land, kind, b);
@@ -270,6 +276,10 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     if (rules.meal && state.cmd.eat) feel.chew(dt, life.byId.get(rules.meal.id));
     state.cmd = { ...state.cmd, strike: false };
     feel.update(dt, me);
+    // Today's wolves howl in the dark and over a kill, not as they set out after you. They must.
+    if (w.ticks % 30 === 0) for (const g of life.groups) if (g.sp === 'wolf' && g.hunt?.id === 0 && !packs.has(g.hunt)) { packs.add(g.hunt); if (tells) feel.called('wolf', me, g); }
+    if (tells && rules.follow?.at) feel.shade(dt, rules.follow.at[0], rules.follow.at[2], false);
+    if (tells && rules.gleaner) feel.shade(dt, rules.gleaner.x, rules.gleaner.z, true);
     // One thing that cannot be beaten: the eye is brought near, once, after the first change.
     if (state.eyeAt && !state.met && w.time > state.eyeAt && mystery.phase === 'quiet' && !traveller.caught) {
       state.met = true;
@@ -330,6 +340,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     view,
     debug: {
       get on() { return on; }, set on(v) { on = v; },
+      get tells() { return tells; }, set tells(v) { tells = v; },
       w, rules, log, stats: feel.stats, state,
       info: () => ({
         back: state.back, form: traveller.form,

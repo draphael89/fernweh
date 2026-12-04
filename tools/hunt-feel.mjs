@@ -170,6 +170,24 @@ function inPage(box) {
     step(60);
   }
 
+  // The two that only the hunt has must be able to take you, and not break the game doing it.
+  const taken = {};
+  {
+    f.walk({ x: 3560, z: 1450, heading: 0 });
+    if (box === 'a') { w.become('wolf'); H.rules.wearing = 'wolf'; H.rules.plain = 'person'; }
+    step(30);
+    const me = w.body();
+    if (box === 'a') {
+      key('keydown', 'ArrowUp'); for (let i = 0; i < 20; i++) { key('keydown', 'ArrowLeft'); step(30); key('keyup', 'ArrowLeft'); step(210); } key('keyup', 'ArrowUp');
+      H.rules.follow = { lag: 25, at: null, skin: 'wolf', told: 0 };
+    } else H.rules.gleaner = { x: me.x + 60, z: me.z, body: { x: me.x, z: me.z, meat: 3 }, t: 0 };
+    const n = H.log.length;
+    for (let i = 0; i < 600 && !taken[box === 'a' ? 'follower' : 'gleaner']; i++) {
+      step(30);
+      for (const e of H.log.slice(n)) if (e.type === 'caught' || e.type === 'torn') taken[e.by] = true;
+    }
+  }
+
   // The control: a key and a button nothing is bound to.
   usePad(true);
   foot();
@@ -178,7 +196,7 @@ function inPage(box) {
   step(60);
   key('keyup', 'KeyU'); padSet(12, false);
   const unbound = H.log.slice(log0).filter((e) => ['swing', 'meal', 'wear', 'lost'].includes(e.type)).length + (H.info().back ? 1 : 0);
-  return { g2, control, verbs, unbound, moved };
+  return { g2, control, verbs, unbound, moved, taken };
 }
 
 try {
@@ -191,6 +209,7 @@ try {
   for (const [hand, v] of Object.entries(a.verbs)) console.log(`G3 ${hand.padEnd(6)}`, Object.entries(v).map(([k, x]) => `${k}:${x ? 'yes' : 'NO'}`).join('  '));
   console.log('G3 control     unbound key and button did', a.unbound, 'things');
   console.log('G3 move       ', Object.entries(a.moved).map(([k, m]) => `${k}:${m} m`).join('  '), Object.values(a.moved).every((m) => m > 5) ? 'all move' : 'SOME DO NOT');
+  console.log('taken by       ', Object.keys(a.taken).join(' ') || 'NOTHING');
   console.log('G4 calm        ', JSON.stringify(c.g2));
   const calm = c.g2;
   console.log('G4', calm && calm.shake === 0 && calm.kick === 0 && a.g2?.shake > 0.05 && calm.flash <= 0.1 && calm.soundSameTick && calm.hitstopMs >= 50 && calm.speed[1] <= calm.speed[0] * 0.75 ? 'pass' : 'FAIL', `(control, calm off: shake ${a.g2?.shake}, kick ${a.g2?.kick})`);

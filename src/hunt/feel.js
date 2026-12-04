@@ -11,7 +11,7 @@ const FLIGHT = 0.55;     // seconds a struck body is off its feet
 
 export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
   const rng = createRng(hashInts(seed, 0xfee1));
-  let stop = 0, flash = 0, dustIn = 0, chewIn = 0;
+  let stop = 0, flash = 0, dustIn = 0, chewIn = 0, shadeIn = 0;
   const thrown = new Map();          // creature id -> { vx, vy, vz, t, lift }
   const stats = { hits: 0, swings: 0, glances: 0, stopMs: 0, flash: 0, lastHit: null, lift: 0 };
 
@@ -85,6 +85,15 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
       chewIn = 0.42;
       audio.event('thud', { strength: 0.14 });
       burst([c.x, c.y, c.z], COAT[c.sp] || COAT.deer, 7, 1.4, 0.06);
+    },
+    // The two with no body of their own yet: a column of motes where each one stands, dark for
+    // what walks your path, pale for what walks up the wind. Ugly, but it can be seen coming.
+    shade(dt, x, z, pale) {
+      shadeIn -= dt;
+      if (shadeIn > 0) return;
+      shadeIn = 0.05;
+      const g = Math.max(land.heightAt(x, z), 0);
+      for (let i = 0; i < 4; i++) effects.emit([x + (rng() - 0.5) * 1.4, g + rng() * 5, z + (rng() - 0.5) * 1.4], [0, 0.4, 0], pale ? [0.9, 0.93, 1.0] : [0.09, 0.03, 0.16], pale ? 0.22 : 0.3, 0.45, 0);
     },
     change(me, kind) {
       burst(me.pos, COAT[kind] || [0.95, 0.9, 0.75], 70, 3.2);
