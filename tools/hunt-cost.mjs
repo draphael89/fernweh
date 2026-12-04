@@ -2,6 +2,9 @@
 // machine's drift falls on both alike. Off still draws the same world; only the hunt stops.
 //   node tools/hunt-cost.mjs [--box a]
 // The control adds a 3 ms load a frame, which must be seen as at least 2 ms.
+// What is timed is the main thread: two ticks and the drawing calls, with the queue emptied between
+// frames and that wait left out. The whole frame with its wait sits near 16.7 ms here and swallowed
+// the 3 ms control, so it cannot judge this. The one extra figure's drawing on the GPU is not in it.
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
 
@@ -28,11 +31,28 @@ try {
       await evaluate('__fernweh.setTime(15), true');
       for (const step of stage) await evaluate(`${step}, true`);
       await evaluate('__fernweh.bench(30), true');
+      await evaluate(`(() => {
+        const gl = document.querySelector('canvas').getContext('webgl2'), px = new Uint8Array(4);
+        window.cpu = (n) => {
+          const t = [];
+          for (let i = 0; i < n + 10; i++) {
+            const t0 = performance.now();
+            __fernweh.frame();
+            const t1 = performance.now();
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+            if (i >= 10) t.push(t1 - t0);
+          }
+          t.sort((a, b) => a - b);
+          return { median: t[t.length >> 1], p95: t[Math.floor(t.length * 0.95)] };
+        };
+        return true;
+      })()`);
       const turns = async (set) => {
         const got = { on: [], off: [] };
         for (let r = 0; r < 6; r++) {
           for (const on of r % 2 ? [true, false] : [false, true]) {
-            got[on ? 'on' : 'off'].push(await evaluate(`(${set(on)}, __fernweh.step(30), __fernweh.bench(60))`));
+            got[on ? 'on' : 'off'].push(await evaluate(`(${set(on)}, __fernweh.step(30), window.cpu(90))`));
           }
         }
         return {
