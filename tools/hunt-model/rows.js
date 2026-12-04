@@ -268,3 +268,25 @@ export function calls(gl, seed, on = true, sites = 30) {
   }
   return { seed, on, n, came: Math.round((100 * came) / n), byGleanerOnly: byGleaner, light: Number((light / n).toFixed(2)) };
 }
+
+// G9: how long from the first tell to the first catch, if the player takes no care. The tell is
+// the howl, the rear, the cry or the walker setting out (the meeting's start). `pace` is what the
+// player does meanwhile, always the worst way for them: toward the hunter.
+export function warns(gl, seed, rules, hunter, i, pace) {
+  const M = meet(gl, seed, rules, hunter, i);
+  const { w, r } = M;
+  M.send();
+  const near = () => { const me = w.body(); let best = null, bd = 1e9; for (const c of M.pack) { const d = dist(c, me); if (d < bd) { bd = d; best = c; } } return best || (r.follow?.at ? { x: r.follow.at[0], z: r.follow.at[2], y: 0 } : r.gleaner || { x: me.x, z: me.z + 1, y: 0 }); };
+  const logs0 = w.log.length, t0 = w.time;
+  const start = M.pack.length ? dist(near(), w.body()) : null;
+  for (let k = 0; k < (SECONDS[hunter] || 90) * 120; k++) {
+    const me = w.body(), to = near();
+    let cmd = M.eating && !M.flies ? { ...idle(), eat: true } : idle();
+    if (pace === 'gallop') { cmd = canter(w, to.x, to.z, { run: true, stop: 0 }); cmd.run = true; cmd.y = 1; }
+    if (pace === 'cruise' || pace === 'sprint') cmd = flyTo(w, to.x, to.z, { agl: Math.max(30, (to.y ?? 60) - w.land.surfaceAt(to.x, to.z)), sprint: pace === 'sprint' });
+    w.step(cmd);
+    const hit = w.log.slice(logs0).find((e) => e.type === 'caught' || e.type === 'torn');
+    if (hit) return { seconds: Number((w.time - t0).toFixed(2)), start: start && Math.round(start) };
+  }
+  return { seconds: null, start: start && Math.round(start) };
+}
