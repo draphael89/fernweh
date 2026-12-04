@@ -1,6 +1,7 @@
 // Hands: turning a wish (go there, dive at that, come down here) into the same commands a
 // person's keys give. Nothing here knows any rule.
 import { clamp } from '../../src/core/math.js';
+import { PACE } from '../../src/sim/mount.js';
 
 const turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 export const bearing = (x, z, tx, tz) => Math.atan2(tx - x, -(tz - z));
@@ -47,6 +48,10 @@ export function canter(w, tx, tz, { run = false, stop = 1.6, creep = false } = {
     cmd.y = off > 1.2 ? 0.5 : d < 7 ? 0.5 : 1;
     cmd.run = run && off < 0.8 && d > 12;
     cmd.crouch = creep;
+    // A horse let run has no top speed (src/sim/mount.js). So the hands let it be while it could not
+    // ease to a stop in the ground that is left, and ask for no more than a canter, or a gallop if urged.
+    if (m.speed > Math.sqrt(10 * (d - stop)) + 1) cmd.y = 0, cmd.run = false;
+    else if (m.speed > (cmd.run ? PACE.gallop : PACE.canter)) cmd.y = 0;
   }
   return cmd;
 }
