@@ -16,6 +16,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 #title .def { margin: 18px 0 40px; font-size: clamp(16px, 1.5vw, 21px); opacity: 0.9; text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6); }
 #title button { font: inherit; font-size: 15px; letter-spacing: 0.3em; text-transform: uppercase; color: inherit; background: rgba(255, 244, 224, 0.08); border: 1px solid rgba(255, 244, 224, 0.62); padding: 16px 38px 16px 42px; cursor: pointer; backdrop-filter: blur(8px); transition: background 0.35s, color 0.35s; }
 #title button:hover, #title button:focus-visible { background: #f6efe2; color: #172030; outline: none; }
+#title #hunt { display: block; margin-top: 14px; padding: 10px 28px 10px 32px; font-size: 12px; background: none; border-color: rgba(255, 244, 224, 0.3); opacity: 0.78; }
+#title #hunt:hover, #title #hunt:focus-visible { background: rgba(255, 244, 224, 0.16); color: inherit; opacity: 1; }
 #title .small { margin-top: 34px; font-size: 13px; opacity: 0.74; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
 
 #hud { position: absolute; inset: 0; transition: opacity 2s ease; }

@@ -128,12 +128,18 @@ async function boot() {
   const flow = createFlow();
   const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped, clues: sleeper.clues });
   const signs = new Signs(gl, land, seed);
-  // ?hunt=a|b: a grey box, loaded only when asked for. Without it nothing below changes.
-  const hunt = params.has('hunt')
-    ? (await import('./hunt/index.js')).createHunt(params.get('hunt'), { seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm })
-    : null;
-  // The hunt's verbs (src/core/input.js) are asleep until its mode wakes them.
-  if (hunt) input.enableHunt();
+  // The hunt (docs/wear-what-you-eat.md): a mode, loaded only when asked for. There is one way in, used
+  // at boot by ?hunt (or ?hunt=a; ?hunt=b is the runner-up box) and after it by the title's Hunt button.
+  // Without either, nothing below changes.
+  let hunt = null, starting = null;
+  const startHunt = (variant) => {
+    starting ??= import('./hunt/index.js').then(({ createHunt }) => {
+      hunt = createHunt(variant === 'b' ? 'b' : 'a', { seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm });
+      input.enableHunt();
+    }).catch((e) => { starting = null; throw e; });
+    return starting;
+  };
+  if (params.has('hunt')) await startHunt(params.get('hunt'));
   renderer.veils.push(signs);
   renderer.overlays.unshift(signs.overlay());   // crisper moving leaves, birds and motes
   flight.lifts = (x, y, z) => calls.lift(x, y, z) + sleeper.lift(x, y, z);
@@ -704,6 +710,7 @@ async function boot() {
   });
 
   ui.onBegin(begin);
+  ui.onHunt(async () => { await startHunt('a'); begin(); });
   canvas.addEventListener('click', () => {
     if (mode === 'fly' && !sheet && document.pointerLockElement !== canvas) lockPointer();
   });
@@ -745,7 +752,7 @@ async function boot() {
 
   window.__fernweh = {
     ready: false,
-    ...(hunt ? { hunt: hunt.debug } : {}),
+    get hunt() { return hunt?.debug; },
     info() {
       const b = flight.state;
       const me = traveller.body();

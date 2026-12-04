@@ -13,6 +13,7 @@ const MARKUP = `
     <h1>Fernweh</h1>
     <p class="def"><i>noun.</i> An ache for places you have never been.</p>
     <button type="button" id="begin">Take wing</button>
+    <button type="button" id="hunt">Hunt</button>
     <p class="small">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and run</p>
   </div>
 </section>
@@ -307,6 +308,7 @@ export function createUi() {
       }
     },
     onBegin(fn) { $('#begin').addEventListener('click', fn); },
+    onHunt(fn) { $('#hunt').addEventListener('click', fn); },
     hud(show) { hud.hidden = !show; },
     compass(show) { compass.style.visibility = show ? '' : 'hidden'; },
     clue(ms = 16000) { flash($('#clue'), ms); },
