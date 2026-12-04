@@ -35,7 +35,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     },
     body: () => traveller.body(),
   };
-  const state = { gifts: new Set(), eaten: 0, eyeAt: null, met: false, wearAt: -99, reach: -99, said: new Set(), death: null, back: false, jinkAt: -9, cmd: {} };
+  const state = { gifts: new Set(), eaten: 0, eyeAt: null, met: false, wearAt: -99, reach: -99, voiceAt: -99, said: new Set(), death: null, back: false, jinkAt: -9, cmd: {} };
   // Packs already heard setting out after you.
   const packs = new WeakSet();
   // The judges can take every tell away (G5's control): words, and the shapes of what has no body.
@@ -280,6 +280,12 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     if (w.ticks % 30 === 0) for (const g of life.groups) if (g.sp === 'wolf' && g.hunt?.id === 0 && !packs.has(g.hunt)) { packs.add(g.hunt); if (tells) feel.called('wolf', me, g); }
     if (tells && rules.follow?.at) feel.shade(dt, rules.follow.at[0], rules.follow.at[2], false);
     if (tells && rules.gleaner) feel.shade(dt, rules.gleaner.x, rules.gleaner.z, true);
+    // And a voice, so what comes from behind can still be heard coming.
+    const shape = rules.gleaner ? ['gleaner', rules.gleaner] : rules.follow?.at ? ['follower', { x: rules.follow.at[0], z: rules.follow.at[2] }] : null;
+    if (tells && shape && w.time > state.voiceAt + 2.4 && Math.hypot(shape[1].x - me.x, shape[1].z - me.z) < 150) {
+      state.voiceAt = w.time;
+      feel.called(shape[0], me, shape[1]);
+    }
     // One thing that cannot be beaten: the eye is brought near, once, after the first change.
     if (state.eyeAt && !state.met && w.time > state.eyeAt && mystery.phase === 'quiet' && !traveller.caught) {
       state.met = true;

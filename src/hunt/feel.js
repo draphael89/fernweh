@@ -100,7 +100,7 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
       audio.event('transform', { to: 'human' });
     },
     called(sp, me, from) {
-      heard(sp === 'wolf' ? 'howl' : sp === 'bear' ? 'roar' : 'cry', me, from.x, from.z);
+      heard({ wolf: 'howl', bear: 'roar', gleaner: 'chitter', follower: 'caw' }[sp] || 'cry', me, from.x, from.z);
     },
     update(dt, me) {
       flash = Math.max(0, flash - dt * 1.4);
