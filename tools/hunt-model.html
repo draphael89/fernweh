@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Fernweh hunt model</title>
+<canvas width="4" height="4"></canvas>
+<script type="module">
+// Throwaway: the game's own bodies, animals, director, weather and eye with nothing drawn,
+// the hunt rules laid over them, and bots to play them.
+import { createContext } from '../src/gl/gl.js';
+import { makeRunner } from './hunt-model/run.js';
+window.model = makeRunner(createContext(document.querySelector('canvas')));
+window.ready = true;
+</script>
