@@ -1,6 +1,6 @@
 import { createWorld } from './world.js';
-import { skinRules } from './skins.js';
-import { tableRules } from './table.js';
+import { skinRules } from '../../src/hunt/rules/skins.js';
+import { tableRules } from '../../src/hunt/rules/table.js';
 import { createBot } from './bots.js';
 
 export const RULES = {

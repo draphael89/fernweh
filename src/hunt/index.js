@@ -4,11 +4,11 @@
 //          have eaten, and is hunted accordingly.
 // ?hunt=b  The table: two bodies; a body calls, and the meal is yours once it has settled.
 //
-// The rules are the very files the bots measured (tools/hunt-model); this file only joins them
-// to the real game, and gives them hands, eyes and a voice. It wraps the traveller and the
-// animals from outside, so the game's own code does not know.
-import { skinRules } from '../../tools/hunt-model/skins.js';
-import { tableRules } from '../../tools/hunt-model/table.js';
+// The rules are the very files the bots measured (rules/; the bots in tools/hunt-model use them too);
+// this file only joins them to the real game, and gives them hands, eyes and a voice. It wraps the
+// traveller and the animals from outside, so the game's own code does not know.
+import { skinRules } from './rules/skins.js';
+import { tableRules } from './rules/table.js';
 import { createLegs, GAIT } from './legs.js';
 import { createFeel } from './feel.js';
 import { clamp, V } from '../core/math.js';

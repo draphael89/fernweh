@@ -1,7 +1,7 @@
 // R2. A body calls; you eat it where it lies; it is yours once it has settled.
-import { SPECIES } from '../../src/life/species.js';
-import { createRng, hashInts } from '../../src/core/rng.js';
-import { clamp } from '../../src/core/math.js';
+import { SPECIES } from '../../life/species.js';
+import { createRng, hashInts } from '../../core/rng.js';
+import { clamp } from '../../core/math.js';
 import { talons } from './senses.js';
 import { SPEED, CLASS } from './skins.js';
 
