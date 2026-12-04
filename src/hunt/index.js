@@ -183,7 +183,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
         if (g.sp === d.sp && g.alive && k < best) { best = k; from = g; }
       }
       if (from) feel.called(d.sp, me, from);
-      if (d.you || type === 'called') once(`called:${d.sp}`, d.sp === 'eagle' ? 'Something high has turned.' : `A ${d.sp} calls, a long way off.`);
+      if (d.you || type === 'called') once(`called:${d.sp}`, d.sp === 'eagle' ? 'Something high has turned.' : `A ${d.sp} calls, ${d.d > 250 ? 'a long way off' : 'not far off'}.`);
       return;
     }
     if (type === 'follow') return say('Behind you, something is walking where you walked.');
