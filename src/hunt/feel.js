@@ -11,7 +11,7 @@ const FLIGHT = 0.55;     // seconds a struck body is off its feet
 
 export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
   const rng = createRng(hashInts(seed, 0xfee1));
-  let stop = 0, flash = 0, dustIn = 0;
+  let stop = 0, flash = 0, dustIn = 0, chewIn = 0;
   const thrown = new Map();          // creature id -> { vx, vy, vz, t, lift }
   const stats = { hits: 0, swings: 0, glances: 0, stopMs: 0, flash: 0, lastHit: null, lift: 0 };
 
@@ -77,6 +77,14 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
       audio.event('thud', { strength: 1 });
       audio.event('growl', { distance: 0, pan: 0 });
       burst(me.pos, COAT[kind] || COAT.person, 90, 6, 0.1);
+    },
+    // A mouthful: flecks of what is being eaten, and a soft, wet knock.
+    chew(dt, c) {
+      chewIn -= dt;
+      if (chewIn > 0 || !c) return;
+      chewIn = 0.42;
+      audio.event('thud', { strength: 0.14 });
+      burst([c.x, c.y, c.z], COAT[c.sp] || COAT.deer, 7, 1.4, 0.06);
     },
     change(me, kind) {
       burst(me.pos, COAT[kind] || [0.95, 0.9, 0.75], 70, 3.2);

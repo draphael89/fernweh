@@ -24,6 +24,8 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   const { life } = living;
   const feel = createFeel({ seed, effects, juice, audio, life, land, calm });
   const log = [];
+  // Off, the hunt does nothing at all: tools/hunt-cost.mjs turns it off and on by turns.
+  let on = true;
   const w = {
     seed, life, traveller, flight, mystery, land, weather: living.weather, log, beast: null, rules: null, time: 0, ticks: 0,
     note(type, data = {}) {
@@ -33,7 +35,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     },
     body: () => traveller.body(),
   };
-  const state = { gifts: new Set(), eaten: 0, eyeAt: null, met: false, wearAt: -99, said: new Set(), death: null, back: false, jinkAt: -9, cmd: {} };
+  const state = { gifts: new Set(), eaten: 0, eyeAt: null, met: false, wearAt: -99, reach: -99, said: new Set(), death: null, back: false, jinkAt: -9, cmd: {} };
   const say = (text) => ui.toast(text);
   const once = (key, text) => { if (!state.said.has(key)) { state.said.add(key); say(text); } };
 
@@ -104,7 +106,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   const setPlayer = life.setPlayer.bind(life);
   life.setPlayer = (b) => {
     setPlayer(b);
-    if (b && life.player) rules.row?.(life.player, b);
+    if (b && life.player && on) rules.row?.(life.player, b);
   };
   traveller.seize = (by) => {
     if (traveller.caught) return false;
@@ -204,6 +206,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   };
 
   function input(cmd, dt) {
+    if (!on) return cmd;
     const me = here();
     const flying = !w.beast && traveller.form !== 'human';
     const pad = navigator.getGamepads?.().find((p) => p && p.connected);
@@ -240,6 +243,10 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
       }
       if (state.gifts.has('hare') && cmd.crouch && me.speed < 0.4 && life.player) life.player.hidden = life.time + 1;
     }
+    // In box B arriving is the strike (the rules as measured), but the hand must still be answered:
+    // a press reaches for 0.4 s, as a swing does in box A.
+    if (R2 && bite && flying && !(w.time < state.reach)) { state.reach = w.time + 0.4; feel.swing(me); }
+    if (R2 && flying && w.time < state.reach) cmd.strike = true;
     state.back = keys.has('KeyY') || down(13);
     if (w.beast) {
       // A skin's breath runs out like anything else's.
@@ -254,10 +261,12 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   }
 
   function after(dt) {
+    if (!on) return;
     w.time += dt;
     w.ticks++;
     const me = here();
     if (!traveller.caught) rules.after(dt, state.cmd, me);
+    if (rules.meal && state.cmd.eat) feel.chew(dt, life.byId.get(rules.meal.id));
     state.cmd = { ...state.cmd, strike: false };
     feel.update(dt, me);
     // One thing that cannot be beaten: the eye is brought near, once, after the first change.
@@ -270,7 +279,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
 
   // A short line where it is needed, and nothing else.
   function prompt(me) {
-    if (traveller.caught) return null;
+    if (!on || traveller.caught) return null;
     const onFoot = traveller.form === 'human';
     if (onFoot && rules.nearestBody(me, 3.4)) return R2 ? 'Hold G — eat' : rules.raw ? 'Not until the first skin is yours' : 'Hold G — eat';
     if (R2) return null;
@@ -282,6 +291,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
 
   // What is drawn in your place.
   function view(v, alpha) {
+    if (!on) return;
     if (w.beast) {
       const p = w.beast.man.pose(alpha);
       if (camera.mode !== 'eyes') {
@@ -318,6 +328,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     prompt,
     view,
     debug: {
+      get on() { return on; }, set on(v) { on = v; },
       w, rules, log, stats: feel.stats, state,
       info: () => ({
         back: state.back, form: traveller.form,

@@ -34,6 +34,8 @@ function press(cmd, w, want) {
 
 export function play({ minutes = 8, trace = false, shots = false } = {}) {
   const H = f().hunt, w = H.w, life = w.life, R = H.rules;
+  // Box B has no skins: the meal is yours once you have eaten and got away for a while.
+  const R2 = R.name === 'R2', BIG = { hare: 0.8, deer: 3.6 };
   const done = { find: null, strike: null, eat: null, found: null, escape: null, change: null, beyond: null };
   const at = (k) => { done[k] ??= Math.round(w.time); };
   const B = { phase: 'hunt', prey: null, body: null, t: 0, pulse: 0, run: 'climb', tries: new Map(), seen: 0 };
@@ -50,7 +52,7 @@ export function play({ minutes = 8, trace = false, shots = false } = {}) {
     let best = null, bv = 0;
     life.near(m.x, m.z, 1200, (c) => {
       if (!c.alive || c.id === 0 || c.gone || (B.tries.get(c.id) || 0) > 2) return;
-      const worth = { hare: 3, deer: 1.5, flamingo: 1.2, fish: 0 }[c.sp] || 0;
+      const worth = { hare: 3, deer: 1.5, flamingo: R2 ? 0 : 1.2, fish: 0 }[c.sp] || 0;
       const v = worth / (150 + dist(c));
       if (v > bv) { bv = v; best = c; }
     });
@@ -77,7 +79,7 @@ export function play({ minutes = 8, trace = false, shots = false } = {}) {
       if (n.type === 'wear' || n.type === 'gift') later('changed', 90);
       if (n.type === 'caught') later('caught', 30);
       if (n.type === 'torn') later('torn', 12);
-      if (n.type === 'kill') { say(`kill ${n.sp}`); B.killed = n.id; }
+      if (n.type === 'kill') { at('strike'); say(`kill ${n.sp}`); B.killed = n.id; }
       if (n.type === 'eat') { at('eat'); say(`eat ${n.kind}`); }
       if (n.type === 'brought' || n.type === 'called') say(`${n.type} ${n.sp} ${n.d} m`);
       if (n.type === 'wear' || n.type === 'gift') { at('change'); say(`${n.type} ${n.kind}`); }
@@ -109,6 +111,11 @@ export function play({ minutes = 8, trace = false, shots = false } = {}) {
       // The one thing that cannot be beaten: be still on the ground.
       if (flying && !w.traveller.swoop && m.agl < 80 && B.pulse > 1) { want.add('KeyF'); B.pulse = 0; }
       else if (flying) press(flyTo(w, m.x + Math.sin(m.yaw) * 300, m.z - Math.cos(m.yaw) * 300, { agl: 30 }), w, want);
+    } else if (flying && R2 && B.phase === 'away') {
+      const o = B.body, from = o || m;
+      const ax = m.x - from.x, az = m.z - from.z, l = Math.hypot(ax, az) || 1;
+      press(l < 350 ? flyTo(w, from.x + (ax / l) * 500, from.z + (az / l) * 500 + 1, { agl: 90 }) : flyTo(w, from.x - (az / l) * 400, from.z + (ax / l) * 400, { agl: 90 }), w, want);
+      if (R.kinds.size > B.had || B.t > 100) go('hunt');
     } else if (flying) {
       if (B.phase === 'hunt') {
         const c = B.prey;
@@ -148,6 +155,16 @@ export function play({ minutes = 8, trace = false, shots = false } = {}) {
         let to = null;
         for (let r = 10; r < 300 && !to; r += 20) for (let a = 0; a < 6.28 && !to; a += 0.52) if (w.land.heightAt(m.x + Math.cos(a) * r, m.z + Math.sin(a) * r) > 0.6) to = [m.x + Math.cos(a) * r, m.z + Math.sin(a) * r];
         if (to) press(canter(w, to[0], to[1], { run: true }), w, want);
+      } else if (R2 && B.phase === 'eat') {
+        const o = B.body;
+        if (T && dist(T) < 25) go('flee');
+        else if (!o || o.gone || !(o.meat > 0.05) || B.t > 40 || (R.held && R.held.amount >= 0.62 * (BIG[o.sp] || 1))) { B.had = R.kinds.size; go('away'); }
+        else if (dist(o) > 2.4 + o.S.length * 0.35) press(canter(w, o.x, o.z, { run: dist(o) > 20, stop: 2 }), w, want);
+        else want.add('KeyG');
+      } else if (R2 && (B.phase === 'away' || B.phase === 'flee')) {
+        // Up and off: the wing is the fastest way out.
+        if (B.pulse > 1.6) { want.add('KeyF'); B.pulse = 0; }
+        if (B.phase === 'flee' && B.t > 3) { B.had ??= R.kinds.size; go('away'); }
       } else if (B.phase === 'eat' && R.wearing) {
         go('wear');
       } else if (B.phase === 'land' || (B.phase === 'eat' && B.body && B.body.meat > 0.05 && !B.body.gone)) {

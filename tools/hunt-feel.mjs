@@ -43,12 +43,12 @@ function inPage(box) {
     return c;
   };
   const strike = (hand) => {
-    const log0 = H.log.length;
+    const swings0 = H.stats.swings;
     if (hand === 'key') key('keydown', 'KeyG');
     if (hand === 'mouse') mouse('mousedown', 1);
     if (hand === 'pad') { usePad(true); padSet(2, true); }
     step(1);
-    const swung = H.log.slice(log0).some((e) => e.type === 'swing');
+    const swung = H.stats.swings > swings0;
     key('keyup', 'KeyG'); mouse('mouseup', 1); padSet(2, false);
     return swung;
   };
@@ -90,7 +90,8 @@ function inPage(box) {
 
   // ---- G3: each verb from each hand.
   const air = () => { w.beast = null; d.traveller.reset(); flight.place({ x: 3500, z: 1500, y: 500, yaw: 0, pitch: 0, speed: 60 }); step(150); };
-  const foot = () => { f.walk({ x: 3560, z: 1450 }); w.become('person'); Object.assign(H.rules, { plain: 'person', wearing: null, shift: null, raw: null, torn: 0 }); step(30); };
+  // Box A stands as a person; box B has only the horse on the ground, and no skins to change.
+  const foot = () => { f.walk({ x: 3560, z: 1450 }); if (box === 'a') { w.become('person'); Object.assign(H.rules, { plain: 'person', wearing: null, shift: null, raw: null, torn: 0 }); } step(30); };
   const verbs = {};
   for (const hand of ['key', 'mouse', 'pad']) {
     usePad(hand === 'pad');
@@ -110,6 +111,16 @@ function inPage(box) {
     v.eat = H.log.slice(log0).some((e) => e.type === 'meal');
     key('keyup', 'KeyG'); mouse('mouseup', 0); padSet(2, false);
     life.remove(body);
+    if (box !== 'a') {
+      foot();
+      if (hand === 'key') key('keydown', 'KeyY');
+      if (hand === 'pad') padSet(13, true);
+      step(3);
+      v.lookBack = !!H.info().back;
+      key('keyup', 'KeyY'); padSet(13, false);
+      verbs[hand] = v;
+      continue;
+    }
     // wear: a skin already yours
     H.rules.skins?.clear(); H.rules.raw = null;
     foot();
