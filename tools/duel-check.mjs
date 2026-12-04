@@ -97,10 +97,10 @@ function kit(control) {
     },
 
     // Row 13: the rival 4 m from you and flying as you fly, with you `off` radians from its beak.
-    aside(off) {
+    aside(off, you = 'idle') {
       D.reset();
       F.tick(1);
-      D.drive(0, 'idle');
+      D.drive(0, you);
       D.drive(1, 'ram');
       const p = D.wizards[0], y = land.surfaceAt(p.pos[0], p.pos[2]) + 300, a = p.yaw + Math.PI + off;
       D.place(0, { pos: [p.pos[0], y, p.pos[2]], yaw: p.yaw, pitch: 0, speed: 43 });
@@ -108,7 +108,8 @@ function kit(control) {
       const from = D.events.length;
       for (let i = 0; i < 120; i++) F.tick(1);
       const log = D.events.slice(from);
-      return { swings: log.filter((e) => e.type === 'swing' && e.by === 1).length, hits: log.filter((e) => e.type === 'hit' && e.on === 0).map((e) => e.damage), apart: apart() };
+      const blows = (type) => log.filter((e) => e.type === type && e.on === 0).map((e) => e.damage);
+      return { swings: log.filter((e) => e.type === 'swing' && e.by === 1).length, hits: blows('hit'), glanced: blows('glanced'), apart: apart() };
     },
 
     // Row 14: the mark on the screen, with the rival 120 m ahead, 120 m behind, and then stooping.
@@ -280,9 +281,12 @@ try {
     if (wanted(13)) {
       await boot();
       const ahead = await J('aside(0)'), within = await J(`aside(${Math.PI / 4})`), beside = await J(`aside(${Math.PI / 2})`);
+      // And the glance, which the head-on roll never shows because it gets clean away: a roll begun as the blow lands.
+      const rolled = await J(`aside(0, 'dodge')`);
       const lands = (r) => r.hits.length >= 1 && Math.abs(r.hits[0] - tune.min) < 1;
-      row(13, lands(ahead) && lands(within) && beside.swings >= 1 && beside.hits.length === 0,
-        `in front of the beak: a rival 4 m off, flying as you fly, lands ${ahead.hits.length} with you dead ahead and ${within.hits.length} with you 45 degrees off (bar 1 each, near TUNE.min), and ${beside.hits.length} of its ${beside.swings} swings with you 90 degrees off (bar 0 hits)`);
+      const glance = rolled.glanced.length >= 1 && rolled.hits.length === 0 && Math.abs(rolled.glanced[0] - tune.min * tune.glance) < 0.5;
+      row(13, lands(ahead) && lands(within) && beside.swings >= 1 && beside.hits.length === 0 && glance,
+        `in front of the beak: a rival 4 m off, flying as you fly, lands ${ahead.hits.length} with you dead ahead and ${within.hits.length} with you 45 degrees off (bar 1 each, near TUNE.min), and ${beside.hits.length} of its ${beside.swings} swings with you 90 degrees off (bar 0 hits); a roll as it lands leaves ${rolled.glanced.length ? `a glance of ${num(rolled.glanced[0], 2)}` : 'no glance'} and ${rolled.hits.length} full hits (bar ${num(tune.min * tune.glance, 2)} and 0)`);
     }
     // Far off the rival is a few dots wide: the mark is how you find it and how you see it stoop.
     if (wanted(14)) {

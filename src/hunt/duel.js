@@ -140,10 +140,12 @@ export function createDuel({ w, land, traveller, flight, feel, ui, say }) {
     v.grace = TUNE.grace;
     a.swing = 0;
     note(b.type, { by: b.by, on: b.on, damage: b.damage, closing: b.closing });
-    const body = { id: v.id ? RIVAL : 0, sp: v.id ? 'raven' : 'person', coat: v.id ? 'wizard' : null, x: s.pos[0], y: s.pos[1], z: s.pos[2], S: { mass: 60 } };
+    // What flies off goes on with the one struck at most of its speed, in flecks big enough to see on a bird this size.
+    const drift = V.scale(v.vel, 0.85);
+    const body = { id: v.id ? RIVAL : 0, sp: v.id ? 'raven' : 'person', coat: v.id ? 'wizard' : null, fleck: 0.22, drift, x: s.pos[0], y: s.pos[1], z: s.pos[2], S: { mass: 60 } };
     if (b.type === 'glanced') feel.glance(body);
     else if (v.id) feel.hit(body, traveller.body());
-    else feel.torn(traveller.body(), 'person');
+    else feel.torn(traveller.body(), 'person', drift);
   }
 
   // After you have moved: the rival moves, then both swings are judged from how things stood before.
