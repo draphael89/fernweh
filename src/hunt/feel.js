@@ -55,7 +55,9 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
       juice.event('thud', { strength: 0.7 + 0.3 * heavy, surface: 'grass' });
       audio.event('thud', { strength: 0.6 + 0.4 * heavy });
       audio.event('kill', { distance: 0, pan: 0, sp: prey.sp });
-      burst([prey.x, prey.y, prey.z], COAT[prey.sp] || COAT.deer, Math.round(40 + 50 * heavy), 5 + 4 * heavy, 0.09);
+      // Struck from the air the eye is far off: bigger flecks, or it reads as nothing.
+      const far = clamp((me.pos[1] - prey.y) / 6, 0, 1);
+      burst([prey.x, prey.y, prey.z], COAT[prey.sp] || COAT.deer, Math.round(40 + 50 * heavy), 5 + 4 * heavy, 0.09 + 0.14 * far);
       const v = Math.min(me.speed, 90) * (0.16 - 0.08 * heavy);
       thrown.set(prey.id, { vx: Math.sin(me.yaw) * v, vz: -Math.cos(me.yaw) * v, vy: 7.5 - 4 * heavy, t: 0 });
     },

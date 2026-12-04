@@ -16,6 +16,8 @@ import { clamp, V } from '../core/math.js';
 const BY = { wolf: 'wolves', bear: 'a bear', eagle: 'an eagle', serpent: 'the thing below', eye: 'the eye', follower: 'what follows', gleaner: 'the pale walker', aurochs: 'the herd', deer: 'the herd', fire: 'fire' };
 const A = (kind) => (kind === 'aurochs' ? 'the aurochs' : /^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
 const SKIN_ORDER = ['hare', 'deer', 'wolf', 'bear', 'aurochs', 'flamingo', 'eagle', 'raven'];
+// How close the eye comes to a worn body, and the height it looks at: a small thing must not be lost.
+const NEAR = { hare: [0.48, 0.25], wolf: [0.74, 0.6], deer: [0.9, 1.0], bear: [1, 1.0], aurochs: [1.12, 1.2] };
 
 export function createHunt(variant, { seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm }) {
   const R2 = variant === 'b';
@@ -289,6 +291,15 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
       v.mount = null;
       v.hideBird = true;
       v.playerPos = [p.x, p.y, p.z];
+      const near = NEAR[w.beast.kind];
+      if (near && camera.mode !== 'eyes') {
+        const [k, height] = near, at = [p.x, p.y + height, p.z], c = v.camera;
+        const pos = [0, 1, 2].map((i) => at[i] + (c.pos[i] - at[i]) * k);
+        // And tips toward it, so it does not sit on the bottom edge.
+        const forward = V.norm(V.lerp(c.forward, V.norm(V.sub(at, pos)), (1.1 - Math.min(1.1, k)) * 0.7));
+        const right = V.norm(V.cross(forward, [0, 1, 0]));
+        v.camera = { ...c, pos, forward, right, up: V.cross(right, forward) };
+      }
     }
     feel.view(v);
     if (state.back) {

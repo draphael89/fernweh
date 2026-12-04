@@ -32,12 +32,16 @@ function press(cmd, w, want) {
   }
 }
 
-export function play({ minutes = 8, trace = false } = {}) {
+export function play({ minutes = 8, trace = false, shots = false } = {}) {
   const H = f().hunt, w = H.w, life = w.life, R = H.rules;
   const done = { find: null, strike: null, eat: null, found: null, escape: null, change: null, beyond: null };
   const at = (k) => { done[k] ??= Math.round(w.time); };
   const B = { phase: 'hunt', prey: null, body: null, t: 0, pulse: 0, run: 'climb', tries: new Map(), seen: 0 };
   const story = [];
+  // With shots: a picture a moment after each thing worth seeing, once per kind.
+  const pictures = [], pending = [], seen = new Set();
+  let ticks = 0;
+  const later = (name, after) => { if (shots && !seen.has(name)) { seen.add(name); pending.push({ at: ticks + after, name }); pending.sort((a, b) => a.at - b.at); } };
   const say = (s) => { story.push(`${Math.round(w.time)} ${s}`); };
   const dist = (o) => { const m = w.body(); return Math.hypot(o.x - m.x, o.z - m.z); };
   const go = (p) => { if (B.phase !== p) { say(p); B.phase = p; B.t = 0; } };
@@ -66,7 +70,13 @@ export function play({ minutes = 8, trace = false } = {}) {
   const notes = () => {
     for (; seenLog < H.log.length; seenLog++) {
       const n = H.log[seenLog];
-      if (n.type === 'swing') at('strike');
+      if (n.type === 'swing') { at('strike'); later('swing', 8); }
+      if (n.type === 'kill') { later('kill', 12); later('kill-landed', 120); }
+      if (n.type === 'eat') later('after-eat', 60);
+      if (n.type === 'meal') later('eating', 90);
+      if (n.type === 'wear' || n.type === 'gift') later('changed', 90);
+      if (n.type === 'caught') later('caught', 30);
+      if (n.type === 'torn') later('torn', 12);
       if (n.type === 'kill') { say(`kill ${n.sp}`); B.killed = n.id; }
       if (n.type === 'eat') { at('eat'); say(`eat ${n.kind}`); }
       if (n.type === 'brought' || n.type === 'called') say(`${n.type} ${n.sp} ${n.d} m`);
@@ -85,9 +95,9 @@ export function play({ minutes = 8, trace = false } = {}) {
     B.t += 4 / 120;
     B.pulse += 4 / 120;
     const T = chasing();
-    if (T) { at('found'); B.hunted = w.time; }
+    if (T) { at('found'); B.hunted = w.time; later('hunted', 240); }
     const visit = w.mystery.phase;
-    if (visit !== 'quiet') at('beyond');
+    if (visit !== 'quiet') { at('beyond'); later('beyond', 600); }
     if (done.found !== null && !T && w.time - B.hunted > 5 && !w.traveller.caught) at('escape');
     if (trace && guard % 300 === 0) say(`.. ${B.phase} ${flying ? 'air' : landing ? 'landing' : 'ground'} h${Math.round(m.pos[1])} v${Math.round(m.speed)} ${B.prey ? B.prey.sp + ' ' + Math.round(dist(B.prey)) : ''}${B.body && B.phase !== 'hunt' ? ' body ' + Math.round(dist(B.body)) : ''}`);
 
@@ -172,9 +182,11 @@ export function play({ minutes = 8, trace = false } = {}) {
     }
     keys(want);
     f().tick(4);
+    ticks += 4;
+    while (pending.length && pending[0].at <= ticks) pictures.push([pending.shift().name, f().capture(2)]);
     if (Object.values(done).every((v) => v !== null) && visit === 'quiet' && done.beyond < w.time - 30) break;
   }
   keys(new Set());
   notes();
-  return { done, seconds: Math.round(w.time), story: story.slice(0, 220), end: H.info() };
+  return { done, seconds: Math.round(w.time), story: story.slice(0, 220), end: H.info(), pictures };
 }
