@@ -6,7 +6,7 @@ export const TUNE = {
   reach: 5,            // how near the two paths must pass
   swing: 0.4,          // how long a swing stays open
   rest: 0.75,          // from one swing's start to the next
-  cone: 0.5,           // how far off the nose the other may be
+  cone: 1.05,          // how far off the nose the other may be: sixty degrees
   base: 8, perSpeed: 0.22, min: 8, max: 45,     // damage = clamp(base + perSpeed * closing speed, min, max)
   rollWindow: 0.45,    // a roll begun this long before contact turns a hit into a glance
   glance: 0.25,        // what a glance leaves of the damage
