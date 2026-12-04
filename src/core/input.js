@@ -9,6 +9,21 @@ const KEYS = {
   KeyF: 'transform', KeyC: 'crouch', KeyR: 'sing',
 };
 
+// The hunt's verbs (docs/wear-what-you-eat.md section 3), and who does each: one table for keys, mouse
+// and pad. Nothing below reads it until the mode turns the verbs on, so today's game is today's code.
+//   key, pad       what presses it (pad: button indexes)    held: true while held; otherwise true for the tick it was pressed
+//   button, foot   mouse buttons, anywhere / on foot only   wheel: any turn of it
+//   hold, double   the right button on foot: held this many seconds / pressed twice within them
+const RIGHT = 2;
+const HUNT = {
+  bite:  { key: ['KeyG'], pad: [2], button: [1], foot: [0] },
+  mouth: { key: ['KeyG'], pad: [2], button: [1], foot: [0], held: true },
+  wear:  { key: ['KeyZ'], pad: [15], wheel: true },
+  plain: { key: ['KeyX'], pad: [14], button: [3] },
+  back:  { key: ['KeyY'], pad: [13], held: true, hold: 0.15 },
+  shed:  { key: ['KeyF'], pad: [1], double: 0.35 },
+};
+
 export function createInput(canvas) {
   const held = new Set();
   const scripted = new Map();   // action -> ticks left
@@ -59,8 +74,65 @@ export function createInput(canvas) {
 
   const down = (a) => held.has(a) || scripted.has(a);
 
+  // ---- the hunt's verbs: asleep until the mode calls enableHunt(), with hands of their own
+  let hunting = null;
+  function enableHunt() {
+    if (hunting) return;
+    const h = hunting = { keys: new Set(), taps: new Set(), buttons: new Set(), clicks: new Set(), wheeled: false, time: 0, foot: false, padWas: [], right: { down: false, onFoot: false, held: 0, at: -Infinity, doubled: false } };
+    const bare = (e) => !(e.metaKey || e.ctrlKey || e.altKey);
+    addEventListener('keydown', (e) => {
+      if (!bare(e)) return;
+      h.keys.add(e.code);
+      if (!e.repeat) h.taps.add(e.code);
+    });
+    addEventListener('keyup', (e) => h.keys.delete(e.code));
+    addEventListener('blur', () => { h.keys.clear(); h.buttons.clear(); h.right.down = false; });
+    addEventListener('mousedown', (e) => {
+      h.buttons.add(e.button);
+      h.clicks.add(e.button);
+      const r = h.right;
+      if (e.button === RIGHT) {
+        // Count each press: two can land before one tick. Only a press that began on foot counts.
+        r.doubled ||= h.foot && r.onFoot && h.time - r.at <= HUNT.shed.double;
+        r.at = r.doubled ? -Infinity : h.time;
+        Object.assign(r, { down: true, onFoot: h.foot, held: 0 });
+      }
+    });
+    addEventListener('mouseup', (e) => {
+      h.buttons.delete(e.button);
+      if (e.button === RIGHT) { h.right.down = false; h.right.held = 0; }
+    });
+    // The middle button would scroll, and the side button would take the page back.
+    for (const type of ['mousedown', 'mouseup', 'auxclick']) addEventListener(type, (e) => { if (e.button === 1 || e.button === 3) e.preventDefault(); });
+    addEventListener('wheel', () => { h.wheeled = true; }, { passive: true });
+  }
+
+  // The six verbs for this tick. A held one is true while held; the rest for the one tick they were pressed.
+  function huntVerbs(dt, foot, pad) {
+    const h = hunting, r = h.right;
+    h.time += dt;
+    h.foot = foot;
+    if (r.down && r.onFoot && foot) r.held += dt;
+    const pressed = (i) => !!pad?.buttons[i]?.pressed;
+    const fresh = (i) => pressed(i) && !h.padWas[i];
+    const verbs = {};
+    for (const [verb, v] of Object.entries(HUNT)) {
+      const buttons = foot ? [...(v.button || []), ...(v.foot || [])] : v.button || [];
+      verbs[verb] = !!(v.held
+        ? down(verb) || v.key.some((k) => h.keys.has(k)) || v.pad.some(pressed) || buttons.some((b) => h.buttons.has(b)) || (foot && v.hold && r.down && r.held >= v.hold)
+        : taps.has(verb) || v.key.some((k) => h.taps.has(k)) || v.pad.some(fresh) || buttons.some((b) => h.clicks.has(b)) || (v.wheel && h.wheeled) || (foot && v.double && r.doubled));
+    }
+    h.padWas = pad ? pad.buttons.map((b) => b.pressed) : [];
+    h.taps.clear();
+    h.clicks.clear();
+    h.wheeled = false;
+    r.doubled = false;
+    return verbs;
+  }
+
   return {
     onKey: (fn) => listeners.push(fn),
+    enableHunt,
     get idle() { return idle; },
     wake() { idle = 0; },
     toggleInvert() { invert = !invert; return invert; },
@@ -121,13 +193,22 @@ export function createInput(canvas) {
         pad.buttons.forEach((b, i) => { if (b.pressed) padWas.add(i); });
         if (ax || ay || flap || dive || lookX || lookY || transform) idle = 0;
       }
+      let hunt = null;
+      if (hunting) {
+        hunt = huntVerbs(dt, freeLook, pad);
+        // The mouth is the left button on foot and the pad's X: neither also beats a wing or reads.
+        if (freeLook && hunting.buttons.has(0)) flap = false;
+        if (pad?.buttons[2]?.pressed && !pad.buttons[5]?.pressed) rollRight = false;
+        if (Object.values(hunt).some(Boolean)) idle = 0;
+      }
       if (held.size || mouse.buttons.size || scripted.size) idle = 0;
       for (const [a, n] of scripted) {
         if (n <= 1) scripted.delete(a);
         else scripted.set(a, n - 1);
       }
       taps.clear();
-      return { x: clamp(x, -1, 1), y: clamp(y, -1, 1), flap, dive, hurry, rollLeft, rollRight, transform, jump, run, crouch, sing, lookX, lookY };
+      const cmd = { x: clamp(x, -1, 1), y: clamp(y, -1, 1), flap, dive, hurry, rollLeft, rollRight, transform, jump, run, crouch, sing, lookX, lookY };
+      return hunt ? { ...cmd, hunt } : cmd;
     },
     script: {
       hold: (a, ticks = Infinity) => {

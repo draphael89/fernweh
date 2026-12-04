@@ -132,6 +132,8 @@ async function boot() {
   const hunt = params.has('hunt')
     ? (await import('./hunt/index.js')).createHunt(params.get('hunt'), { seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm })
     : null;
+  // The hunt's verbs (src/core/input.js) are asleep until its mode wakes them.
+  if (hunt) input.enableHunt();
   renderer.veils.push(signs);
   renderer.overlays.unshift(signs.overlay());   // crisper moving leaves, birds and motes
   flight.lifts = (x, y, z) => calls.lift(x, y, z) + sleeper.lift(x, y, z);

@@ -192,15 +192,8 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   }
 
   // ------------------------------------------------------------ the hands
-  const keys = new Set(), pressed = new Set(), mouse = new Set(), clicked = new Set();
-  let padWas = [];
-  addEventListener('keydown', (e) => { if (!e.repeat) pressed.add(e.code); keys.add(e.code); });
-  addEventListener('keyup', (e) => keys.delete(e.code));
-  addEventListener('blur', () => { keys.clear(); mouse.clear(); });
-  addEventListener('mousedown', (e) => { mouse.add(e.button); clicked.add(e.button); if (e.button === 1) e.preventDefault(); });
-  // The wheel turns through the skins, as Z does.
-  addEventListener('wheel', () => pressed.add('KeyZ'), { passive: true });
-  addEventListener('mouseup', (e) => mouse.delete(e.button));
+  // The verbs come from core/input.js, one table for every hand: cmd.hunt = { bite, mouth, wear, plain, back, shed }.
+  const NO_VERBS = Object.freeze({ bite: false, mouth: false, wear: false, plain: false, back: false, shed: false });
 
   const nextSkin = () => {
     const list = ['person', 'horse', ...SKIN_ORDER.filter((k) => rules.skins?.get(k) === 'set')];
@@ -215,24 +208,20 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   function input(cmd, dt) {
     if (!on) return cmd;
     const me = here();
+    // The wind carries a bird that has been left alone, and replaces the hands.
+    const h = cmd.hunt || NO_VERBS;
     const flying = !w.beast && traveller.form !== 'human';
-    const pad = navigator.getGamepads?.().find((p) => p && p.connected);
-    const down = (i) => !!pad?.buttons[i]?.pressed;
-    const fresh = (i) => down(i) && !padWas[i];
     const onFoot = !flying && traveller.form === 'human';
-    const mouth = keys.has('KeyG') || down(2) || mouse.has(1) || (onFoot && mouse.has(0));
-    const bite = pressed.has('KeyG') || fresh(2) || clicked.has(1) || (onFoot && clicked.has(0));
     const meal = onFoot ? rules.nearestBody(me, 3.4) : null;
     cmd = { ...cmd, strike: false, eat: false, change: null };
-    if (meal && mouth) cmd.eat = true;
+    if (meal && h.mouth) cmd.eat = true;
     // The horse has no mouth for this: only the folded bird, or a skin that hunts.
-    else if (bite && (flying || (w.beast && rules.wearing) || R2)) cmd.strike = true;
-    // The pad's X is the mouth here, not the reading.
-    if (down(2) && !down(5)) cmd.rollRight = false;
-    if (onFoot && mouse.has(0)) cmd.flap = false;
+    else if (h.bite && (flying || (w.beast && rules.wearing) || R2)) cmd.strike = true;
+    // Throwing off is what F does.
+    if (h.shed) cmd.transform = true;
     if (!R2) {
-      if (pressed.has('KeyZ') || fresh(15)) cmd.change = nextSkin();
-      if (pressed.has('KeyX') || fresh(14)) {
+      if (h.wear) cmd.change = nextSkin();
+      if (h.plain) {
         if (onFoot && !w.beast) { w.become('person'); rules.plain = 'person'; }
         else cmd.change = 'person';
       }
@@ -252,17 +241,14 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     }
     // In box B arriving is the strike (the rules as measured), but the hand must still be answered:
     // a press reaches for 0.4 s, as a swing does in box A.
-    if (R2 && bite && flying && !(w.time < state.reach)) { state.reach = w.time + 0.4; feel.swing(me); }
+    if (R2 && h.bite && flying && !(w.time < state.reach)) { state.reach = w.time + 0.4; feel.swing(me); }
     if (R2 && flying && w.time < state.reach) cmd.strike = true;
-    state.back = keys.has('KeyY') || down(13);
+    state.back = h.back;
     if (w.beast) {
       // A skin's breath runs out like anything else's.
       cmd.run = cmd.run && !w.beast.winded;
     }
     rules.before?.(dt, cmd, me);
-    padWas = pad ? pad.buttons.map((b) => b.pressed) : [];
-    pressed.clear();
-    clicked.clear();
     state.cmd = cmd;
     return cmd;
   }
