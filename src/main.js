@@ -133,8 +133,9 @@ async function boot() {
   // Without either, nothing below changes.
   let hunt = null, starting = null;
   const startHunt = (variant) => {
-    starting ??= import('./hunt/index.js').then(({ createHunt }) => {
-      hunt = createHunt(variant === 'b' ? 'b' : 'a', { seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm });
+    // ?duel=1 brings the other wizard (docs/wizards.md) with it, and is fetched for nothing else.
+    starting ??= Promise.all([import('./hunt/index.js'), params.get('duel') === '1' ? import('./hunt/duel.js') : {}]).then(([{ createHunt }, { createDuel }]) => {
+      hunt = createHunt(variant === 'b' ? 'b' : 'a', { seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, createDuel });
       input.enableHunt();
     }).catch((e) => { starting = null; throw e; });
     return starting;
