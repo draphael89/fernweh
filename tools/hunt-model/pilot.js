@@ -38,7 +38,8 @@ export function diveAt(w, t, { lead = 1, fold = true, sprint = false } = {}) {
 }
 
 export function canter(w, tx, tz, { run = false, stop = 1.6, creep = false } = {}) {
-  const m = w.traveller.walker.state, cmd = idle();
+  // Whatever body is on the ground just now: horse, person or skin.
+  const m = w.body(), cmd = idle();
   const d = Math.hypot(tx - m.x, tz - m.z);
   cmd.face = bearing(m.x, m.z, tx, tz);
   if (d > stop) {

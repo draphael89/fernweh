@@ -7,6 +7,12 @@
 // the hunt rules laid over them, and bots to play them.
 import { createContext } from '../src/gl/gl.js';
 import { makeRunner } from './hunt-model/run.js';
+import * as rows from './hunt-model/rows.js';
 window.model = makeRunner(createContext(document.querySelector('canvas')));
+const gl = window.model.gl;
+window.model.escapes = (...a) => rows.escapes(gl, ...a);
+window.model.takes = (...a) => rows.takes(gl, ...a);
+window.model.changes = (...a) => rows.changes(gl, ...a);
+window.model.calls = (...a) => rows.calls(gl, ...a);
 window.ready = true;
 </script>

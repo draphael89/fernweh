@@ -96,11 +96,13 @@ export function createBot(w, kind, { seed = 1, blind = false } = {}) {
   }
 
   function roam(me, flying) {
+    const A = w.arena;
+    if (A && Math.hypot(me.x - A.x, me.z - A.z) > A.r) return flyTo(w, A.x, A.z, { agl: K.high ? 130 : 75 });
     if (!b.way || Math.hypot(b.way[0] - me.x, b.way[1] - me.z) < 160 || b.t > 60) {
       b.t = 0;
       let best = null, bv = -1;
       for (let i = 0; i < 12; i++) {
-        const a = me.yaw + (rng() - 0.5) * 3, d = 700 + rng() * 1500;
+        const a = me.yaw + (rng() - 0.5) * 3, d = A ? 200 + rng() * 500 : 700 + rng() * 1500;
         const x = me.x + Math.sin(a) * d, z = me.z - Math.cos(a) * d, h = w.land.heightAt(x, z);
         const v = (h > 2 && h < 420 ? 1 : h > -2 ? 0.5 : 0.1) + rng() * 0.4;
         if (v > bv) { bv = v; best = [x, z]; }
@@ -138,7 +140,7 @@ export function createBot(w, kind, { seed = 1, blind = false } = {}) {
         return c;
       }
       if (T && T.kind === 'serpent') return flyTo(w, me.x + Math.sin(me.yaw) * 400, me.z - Math.cos(me.yaw) * 400, { agl: 60, sprint: true });
-      if (r.follow && K.fight && r.follow.at && r.follow.lag < 45) return fightFollower(me);
+      if (r.follow && K.fight && !b.hidden && r.follow.at && r.follow.lag < 45) return fightFollower(me);
       if (b.mode === 'fetch' && b.body) {
         // Down to the body.
         const o = b.body;
@@ -216,13 +218,15 @@ export function createBot(w, kind, { seed = 1, blind = false } = {}) {
   }
 
   function fightFollower(me) {
-    // It comes where I have been: low trail behind me, so climb, come round, and fall on it.
+    // It comes where I have been: climb, come round, and fall on it.
     const q = r.follow.at;
     const above = me.pos[1] - q[1], d = Math.hypot(q[0] - me.x, q[2] - me.z);
     const i = r.trail.findIndex((k) => k.t > w.time - r.follow.lag);
-    const next = r.trail[Math.min(r.trail.length - 1, i + 12)] || { p: q };
-    if (above < 60 || d > 320) { const k = flyTo(w, next.p[0], next.p[2], { agl: 150, sprint: above < 60 }); if (above < 60) k.y = 0.5; return k; }
-    const k = diveAt(w, { x: next.p[0] * 0.5 + q[0] * 0.5, y: q[1], z: next.p[2] * 0.5 + q[2] * 0.5 });
+    const next = r.trail[Math.min(r.trail.length - 1, Math.max(0, i) + 2)] || { p: q };
+    if (b.falling && (above < -4 || d > 420)) b.falling = false;
+    if (!b.falling && above >= 60 && d <= 320) b.falling = true;
+    if (!b.falling) { const k = flyTo(w, next.p[0], next.p[2], { agl: 150, sprint: above < 60 }); if (above < 60) k.y = 0.5; return k; }
+    const k = diveAt(w, { x: next.p[0], y: next.p[1], z: next.p[2] }, { sprint: me.speed < 86 });
     if (Math.hypot(d, above) < 24 && w.ticks % 6 === 0) k.strike = true;
     return k;
   }

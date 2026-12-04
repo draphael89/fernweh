@@ -298,10 +298,8 @@ export function skinRules(w, { person = true, on = true } = {}) {
           const kind = body.sp;
           body.meat = Math.max(0, body.meat - 1);
           r.meal = null;
-          eat(kind);
+          swallow(kind);
           if (body.gives) { eat(body.gives); note('back', { kind: body.gives }); body.gives = null; }
-          if (GROUND.has(kind)) wear(kind);
-          else if (AIR.has(kind)) { r.plain = 'bird'; w.wing(); r.wearing = kind; r.worn = 0; note('wear', { kind }); r.bringAt = w.time + 4; }
         }
       }
     } else if (r.meal && !cmd.eat) r.meal = null;
@@ -311,6 +309,14 @@ export function skinRules(w, { person = true, on = true } = {}) {
     if (on) bring(dt, me, flying);
     if (on) follower(dt, me, flying, p1);
   };
+  function swallow(kind) {
+    eat(kind);
+    if (GROUND.has(kind)) wear(kind);
+    else if (AIR.has(kind)) { r.plain = 'bird'; w.wing(); r.wearing = kind; r.worn = 0; note('wear', { kind }); r.bringAt = w.time + 4; }
+  }
+  r.swallow = swallow;
+  r.putOn = (kind) => { r.skins.set(kind, 'set'); if (GROUND.has(kind) || AIR.has(kind)) swallowOn(kind); else { r.wearing = kind; } };
+  function swallowOn(kind) { if (GROUND.has(kind)) wear(kind); else { r.plain = 'bird'; w.wing(); r.wearing = kind; r.worn = 0; } }
   function nearestBody(me, reach) {
     let best = null, bd = reach;
     life.near(me.x, me.z, reach + 2, (c) => {

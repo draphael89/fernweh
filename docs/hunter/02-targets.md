@@ -105,3 +105,23 @@ pass, and none with the current bots. Read the comparison with that in mind.
   game. *Dreading*: anything unexplained is about without that. *Hunting*: a dive, a fetch, a meal, or a skin with prey
   chosen. *Calm*: the rest.
 - T5's ground spells: runs of hunted samples while on foot or hoof, gaps of 2 s or less joined; mean length.
+
+**How the staged rows are set up** (also fixed before the run; code in `tools/hunt-model/rows.js`):
+
+- T7. Animals cleared, director still, a patch of dry open land. The player is wearing a raw skin the hunter eats, or
+  kneeling at a deer (R2: on the horse at its own deer, or flying with an unsettled meal), when wolves (4, 45 to 120 m),
+  a bear (charging), an eagle (stooping from 120 to 200 m, the player on the wing), the Follower (25 s behind) or the
+  Gleaner comes. 90 s (Follower 180). Exits tried one at a time: throw it off, run straight away, stand in knee-deep
+  water where there is any. **Free** means got away and nothing lost: the skin still held, or the meal still there with
+  no hunter within 40 m of it. "Careless" here wears one skin; holding two more changes nothing in an encounter.
+- T8. Plain bodies, on the wing, the hunter 300 to 450 m off. 90 s (Follower 150). A bot that does not look takes
+  nothing it cannot see; for "loses", it is the one that stands still.
+- T9. The closed disc and fixed cast that `tools/lab.html` already judges the web in; counts every 10 s.
+- T10. Each skin put on among spawned animals, against the plain person and the plain bird, on worlds 401 to 405.
+- T11. 30 random land sites a world at 19.6 h (night by then; the light is logged), director still. R2 only.
+- T10 for R2 is **not run**: its gifts were never modelled.
+
+**Faults fixed in the player model before the run**, all found by dry runs on world 42: the Follower fight only swung
+while still 60 m above, so no bot could take it; a person or worn animal steered from the horse's stale position; the
+blind bot still saw the Follower. Results also swing with small changes: one world's skilled standing went from 6 to 1
+after a change to one swing, so read single worlds as noise.

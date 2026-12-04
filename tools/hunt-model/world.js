@@ -29,11 +29,36 @@ function wakingPlace(gl, seed, sun, key) {
   return spawns.get(seed);
 }
 
-export function createWorld(gl, seed, { hours = 17.9, at = null } = {}) {
+// The closed disc the web is judged in (copied from tools/lab.html).
+function arenaSite(h, r = 800) {
+  let best = null;
+  for (let a = 0; a < 8; a++) {
+    const ox = Math.cos(a * Math.PI / 4) * 3300, oz = Math.sin(a * Math.PI / 4) * 3300;
+    h.update(ox, oz, true);
+    for (let z = oz - 1040; z <= oz + 1040; z += 260) for (let x = ox - 1040; x <= ox + 1040; x += 260) {
+      let land = 0, shallow = 0, deep = 0, n = 0;
+      for (let j = -r; j <= r; j += 85) for (let i = -r; i <= r; i += 85) {
+        if (i * i + j * j > r * r) continue;
+        const y = h.height(x + i, z + j);
+        n++;
+        if (y > 3 && h.slope(x + i, z + j) < 0.45 && y < 900) land++;
+        else if (y > -1.5 && y < 0.8) shallow++;
+        else if (y < -30) deep++;
+      }
+      const score = -Math.abs(land / n - 0.5) + Math.min((shallow / n) * 9, 0.4) + Math.min((deep / n) * 2, 0.3);
+      if (!best || score > best.score) best = { x, z, r, score };
+    }
+  }
+  h.update(best.x, best.z, true);
+  return best;
+}
+
+export function createWorld(gl, seed, { hours = 17.9, at = null, closed = false } = {}) {
   const clock = createClock(hours);
   const first = clock.state();
-  const spawn = at ? { y: 120, yaw: 0, ...at } : wakingPlace(gl, seed, createClock(17.9).state().sun, first.key);
   const habitat = new Habitat(gl, seed);
+  const site = closed ? arenaSite(habitat) : null;
+  const spawn = site ? { x: site.x, z: site.z, y: 120, yaw: 0 } : at ? { y: 120, yaw: 0, ...at } : wakingPlace(gl, seed, createClock(17.9).state().sun, first.key);
   habitat.update(spawn.x, spawn.z, true);
   const land = {
     heightAt: (x, z) => habitat.height(x, z),
@@ -47,9 +72,9 @@ export function createWorld(gl, seed, { hours = 17.9, at = null } = {}) {
   const camera = { snap() {}, blend() {}, follow() {}, update() {} };
   const traveller = createTraveller({ land, flight, camera, effects: { emit() {} }, seed });
   traveller.guide = false;
-  const life = new Life({ seed, land: habitat });
+  const life = new Life({ seed, land: habitat, arena: site });
   const population = createPopulation(life, habitat, seed);
-  population.update(spawn.x, spawn.z, 99);
+  if (site) { life.populate(site.x, site.z, site.r); population.update = () => 0; } else population.update(spawn.x, spawn.z, 99);
   const fire = new Fire(createRng(hashInts(seed, 0xf17e)), habitat);
   life.fire = fire;
   const weather = createWeather(seed);
@@ -77,8 +102,9 @@ export function createWorld(gl, seed, { hours = 17.9, at = null } = {}) {
   function relocate(by) {
     const p = w.body().pos;
     w.beast = null;
-    const a = chance() * Math.PI * 2, d = 2900 + chance() * 1700;
-    const x = p[0] + Math.cos(a) * d, z = p[2] + Math.sin(a) * d;
+    // In a closed arena nobody is carried out of it.
+    const a = chance() * Math.PI * 2, d = site ? chance() * site.r * 0.7 : 2900 + chance() * 1700;
+    const x = (site ? site.x : p[0]) + Math.cos(a) * d, z = (site ? site.z : p[2]) + Math.sin(a) * d;
     clock.hours = (clock.hours + 1.5 + chance() * 2) % 24;
     habitat.update(x, z, true);
     habitat.update(x, z, true);
@@ -151,6 +177,11 @@ export function createWorld(gl, seed, { hours = 17.9, at = null } = {}) {
     }
     w.rules?.after?.(dt, cmd, me);
   };
+  // Closed: the animals that are there are all there will be, and the player stays among them.
+  if (site) {
+    director.update = () => {};
+    w.arena = { x: site.x, z: site.z, r: site.r * 0.8 };
+  }
   w.body = () => (w.beast ? w.beast.body() : traveller.body());
   // Onto the ground as a person or a beast, and back.
   w.become = (kind, at = null) => {
