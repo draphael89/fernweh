@@ -293,6 +293,14 @@ async function boot() {
     }
     if (name === 'splash') return audio.event('splash', { strength: data.strength ?? 0.5 });
     if (name === 'hoof') return hoof(data);
+    if (name === 'impact') return struck(data);
+    if (name === 'surge') {
+      // Each doubling rings a step higher; the fourth is the speed of sound.
+      audio.event('chime', { step: data.step });
+      if (data.step >= 2) audio.event('gate', { index: data.step });
+      if (data.step === 4) ui.toast('Faster than sound');
+      return;
+    }
     if (name === 'read') return mystery.reading(traveller.body());
     if (name === 'caught') mystery.dismiss();
     audio.event(name, data);
@@ -359,16 +367,26 @@ async function boot() {
     }
   }
 
-  // What stands in the way of feet.
+  // What stands in the way of feet: as far out as a tick can carry them, and as far ahead
+  // as a horse still minds its own way.
   function solidsAround(me) {
-    const list = plants.trunksNear(me.x, me.z, 4);
+    const reach = 4 + Math.min(me.speed, 45) * 0.34 + me.speed * STEP * 2;
+    const list = plants.trunksNear(me.x, me.z, reach);
     for (const o of wonders.obstacles(me.pos)) list.push({ x: o.c[0], z: o.c[2], r: o.r, y: o.c[1], ry: o.ry });
     list.push(...mystery.blockers(me.x, me.z));
     for (const o of sleeper.obstacles(me.pos)) list.push({ x: o.c[0], z: o.c[2], r: o.r, y: o.c[1], ry: o.ry });
-    living.life.near(me.x, me.z, 7, (c) => {
-      if (c.alive && c.S.realm === 'land' && c.S.length > 1) list.push({ x: c.x, z: c.z, r: c.S.length * 0.28 * c.size });
+    living.life.near(me.x, me.z, reach + 3, (c) => {
+      if (c.alive && c.S.realm === 'land' && c.S.length > 1) list.push({ x: c.x, z: c.z, r: c.S.length * 0.28 * c.size, what: 'beast', of: c });
     });
     return list;
+  }
+
+  // The horse ran into something. A tree that gave way is down; the rest is felt and heard.
+  function struck(data) {
+    if (data.through && data.what === 'tree') plants.fell(data.x, data.z);
+    audio.event('thud', { strength: 0.35 + 0.65 * data.strength });
+    if (data.what === 'tree') audio.event('land', { surface: 'forest', strength: 0.5 + 0.5 * data.strength });
+    flash = Math.max(flash, data.through ? 0 : 0.1 * data.strength);
   }
 
   function prompts(me) {
@@ -379,7 +397,7 @@ async function boot() {
     if (strange) return ui.prompt(strange);
     if (traveller.form === 'human') {
       if (hunted) return ui.prompt('F — take wing');
-      return ui.prompt(simTime - changedAt < 10 && changes < 4 ? 'F take wing  ·  Shift gallop  ·  Space leap  ·  C creep  ·  R call' : null);
+      return ui.prompt(simTime - changedAt < 10 && changes < 4 ? 'F take wing  ·  W run, ever faster  ·  Shift spur  ·  S pull up  ·  Space leap  ·  C creep  ·  R call' : null);
     }
     const low = traveller.form === 'bird' && changes < 2 && !drifting && me.agl < 40 && me.speed < 80 && land.heightAt(me.x, me.z) > 0.4;
     ui.prompt(low ? 'F — set down and run  (hold W to keep your speed, S to halt)' : null);
@@ -442,7 +460,7 @@ async function boot() {
     sleeper.update(dt, me, { calling: !!me.singing, sunUp: sky.sun[1], active });
     for (const [name, data] of sleeper.drain()) giant(name, data);
     wonderView.updateFlocks(dt, me, simTime);
-    effects.update(dt, traveller.pose(1), human ? { pos: me.pos, yaw: me.yaw, speed: me.speed, roll: 0, skim: 0, boost: 0, agl: me.agl } : flight.state, climate, sky.night);
+    effects.update(dt, traveller.pose(1), human ? { pos: me.pos, yaw: me.heading, speed: me.speed, roll: 0, skim: 0, boost: 0, agl: me.agl, run: me.run, skid: me.skid, feet: me.y } : flight.state, climate, sky.night);
     gates.since += dt;
 
     // Rings spreading on the water behind a low pass, or a swimmer.
@@ -512,6 +530,11 @@ async function boot() {
       fade: smoothstep(0, 1, fade),
       flash: Math.max(flash, alive.flash),
       rush: mode === 'fly' && !walking ? Math.max(smoothstep(80, 172, me.speed), (me.sprint || 0) * 0.28) : 0,
+      // On hooves the run bends the picture round the point it is heading for.
+      warp: mode === 'fly' && walking ? {
+        amount: juice.warp, ripple: juice.ripple, heat: smoothstep(3.85, 4.2, me.run || 0),
+        toward: [me.x + Math.sin(me.heading) * 400, me.y + 1.6, me.z - Math.cos(me.heading) * 400],
+      } : null,
       creatures: shown ? shown.creatures : alive.creatures,
       wanderer,
       mount,
@@ -560,8 +583,11 @@ async function boot() {
     // The needle will not settle while the thing is about.
     const waver = (Math.sin(simTime * 2.1) + Math.sin(simTime * 5.3) * 0.5) * 0.22 * mystery.presence;
     const horse = traveller.form === 'human';
-    ui.frame({ yaw: me.yaw + waver, marks: marks(), height: me.pos[1], speed: me.speed, quiet: drifting || input.idle > 12, walking: horse, pace: horse ? (me.winded ? 'blown' : me.gait === 'stand' ? 'at rest' : me.gait) : null });
-    ui.breath(me.breath < 0.97 ? me.breath : null, me.winded);
+    // Past a gallop there are no more gaits, only names for how fast.
+    const pace = !horse ? null : me.gait === 'stand' ? 'at rest' : me.speed > 343 ? 'outrunning sound' : me.speed > 150 ? 'storming' : me.speed > 60 ? 'flying' : me.speed > 26 ? 'flat out' : me.gait;
+    ui.frame({ yaw: me.yaw + waver, marks: marks(), height: me.pos[1], speed: me.speed, quiet: drifting || input.idle > 12, walking: horse, pace });
+    // Only the bird has breath to run out of.
+    ui.breath(!horse && me.breath < 0.97 ? me.breath : null, !horse && me.winded);
   }
 
   // Trade resolution for smoothness when the frame rate sags.
@@ -833,6 +859,8 @@ async function boot() {
         living.relocate(x, z);
       }
       traveller.reset();
+      effects.clear();
+      juice.still();
       traveller.arrive(x, z, at.heading ?? me.yaw, { quiet: true });
       if (at.pitch !== undefined) traveller.look.pitch = at.pitch;
       camera.snap();

@@ -1,6 +1,6 @@
 // One frame, start to finish.
 import { program, texture, bindTarget, fullscreen } from '../gl/gl.js';
-import { M, frustumPlanes, clamp } from '../core/math.js';
+import { M, frustumPlanes, clamp, smoothstep } from '../core/math.js';
 import { TerrainMap } from '../world/terrain-map.js';
 import { SkyTables } from './sky-luts.js';
 import { Ground } from './ground.js';
@@ -188,7 +188,28 @@ export class Renderer {
     const off = Math.hypot(sunUv[0] - 0.5, sunUv[1] - 0.5);
     const shaft = z > 0.05 ? clamp((1.35 - off) / 0.7) * clamp((d[1] + 0.03) / 0.08) * (0.10 + view.sky.low * 0.16) : 0;
 
+    // Where a run on hooves is heading, on the screen: the picture bends round that point.
+    // Heading out of the frame, the bend lets go.
+    const run = view.warp;
+    const bend = { warp: 0, warpAt: null, ripple: null, heat: run?.heat || 0 };
+    if (run && (run.amount > 0.002 || run.ripple[2] > 0.002)) {
+      const t = run.toward, rx = t[0] - cam.pos[0], ry = t[1] - cam.pos[1], rz = t[2] - cam.pos[2];
+      const ahead = rx * cam.forward[0] + ry * cam.forward[1] + rz * cam.forward[2];
+      if (ahead > 1) {
+        const u = (rx * cam.right[0] + ry * cam.right[1] + rz * cam.right[2]) / ahead / frame.uTan[0] / 2 + 0.5;
+        const v = (rx * cam.up[0] + ry * cam.up[1] + rz * cam.up[2]) / ahead / frame.uTan[1] / 2 + 0.5;
+        const hold = 1 - smoothstep(0.38, 0.7, Math.max(Math.abs(u - 0.5), Math.abs(v - 0.5)));
+        if (hold > 0) {
+          bend.warp = run.amount * hold;
+          bend.warpAt = [clamp(u, 0.12, 0.88), clamp(v, 0.12, 0.88)];
+          bend.ripple = [run.ripple[0], run.ripple[1], run.ripple[2] * hold];
+        }
+      }
+    }
+    this.bend = bend;      // kept for judging
+
     post.present({
+      ...bend,
       sunUv, shaftAmount: shaft,
       exposure: view.sky.exposure * (view.exposureBias ?? 1),
       rush: view.rush ?? 0, fade: view.fade ?? 1, flash: view.flash ?? 0,

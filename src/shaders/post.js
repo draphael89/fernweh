@@ -156,6 +156,10 @@ uniform float uFrame;
 uniform float uDroplets;    // moisture on the eye inside cloud
 uniform float uDread;       // something is wrong
 uniform float uCaught;      // the moment of being taken
+uniform float uWarp;        // 0..1: how far a run on hooves bends the picture
+uniform vec2 uWarpAt;       // where on the screen that run is heading
+uniform vec3 uRipple;       // a ring going out from there: radius, width, power
+uniform float uHeat;        // 0: the run burns gold; 1: blue-white
 uniform float uTime;
 uniform vec2 uResolution;
 in vec2 vUv;
@@ -181,19 +185,45 @@ vec3 display(vec3 c) {
 
 void main() {
   vec2 uv = vUv;
-  vec2 center = uv - 0.5;
+  vec2 center = vUv - 0.5;
   float edge = dot(center, center);
+  // A run with no top speed bends the picture round the point it is heading for: the middle
+  // is drawn nearer and the rim gathers in more of the world, so that straight things bow
+  // and everything streams out from that point. Each doubling of the pace, and each blow,
+  // sends a ring out through it. Nothing is ever read from outside the frame.
+  vec2 at = vec2(0.5);
+  float lines = 0.0, rim = 0.0;
+  bool bent = uWarp > 0.002 || uRipple.z > 0.002;
+  if (bent) {
+    at = uWarpAt;
+    vec2 shape = vec2(uResolution.x / uResolution.y, 1.0);
+    vec2 c = (vUv - at) * shape;
+    float r = length(c);
+    vec2 far = max(at, 1.0 - at) * shape;
+    float k = uWarp * 0.56;
+    float bow = (1.0 + k * r * r) / (1.0 + k * dot(far, far));
+    float d = (r - uRipple.x) / uRipple.y;
+    rim = uRipple.z * exp(-d * d);
+    uv = at + c * bow * (1.0 - 0.09 * rim) / shape;
+    // And the land itself rounds away to either side, as a world does when it is being run
+    // round: the faster, the smaller it looks.
+    uv.y += uWarp * uWarp * 0.27 * c.x * c.x * 4.0 * uv.y * (1.0 - uv.y);
+    // Thin lines of the speed itself, out toward the rim: the same along each ray.
+    float n = gnoise(c / max(r, 1e-4) * 21.0 + vec2(uTime * 2.3, -uTime * 1.7));
+    lines = smoothstep(0.42, 0.9, n) * smoothstep(0.3, 1.0, r) * uWarp;
+  }
+  vec2 from = uv - at;
   vec3 col;
-  if (uRush > 0.01) {
-    float amount = uRush * smoothstep(0.03, 0.42, edge) * 0.085;
+  if (uRush > 0.01 || bent) {
+    float amount = uRush * smoothstep(0.03, 0.42, edge) * 0.085 + uWarp * (0.14 + 0.1 * uWarp) * smoothstep(0.015, 0.34, dot(from, from));
     vec3 s = vec3(0.0);
     float j = ign(gl_FragCoord.xy, uFrame);
     for (int i = 0; i < 8; i++) {
       float k = (float(i) + j) / 8.0;
-      vec2 q = 0.5 + center * (1.0 - amount * k);
-      s.r += texture(uColor, 0.5 + center * (1.0 - amount * k * 1.12)).r;
+      vec2 q = at + from * (1.0 - amount * k);
+      s.r += texture(uColor, at + from * (1.0 - amount * k * 1.12)).r;
       s.g += texture(uColor, q).g;
-      s.b += texture(uColor, 0.5 + center * (1.0 - amount * k * 0.88)).b;
+      s.b += texture(uColor, at + from * (1.0 - amount * k * 0.88)).b;
     }
     col = s / 8.0;
   } else {
@@ -214,7 +244,7 @@ void main() {
   }
   float adapt = clamp(pow(0.2 / max(exp(seen / 15.0) * uExposure, 0.001), 0.42), 0.78, mix(1.9, 1.15, uNight));
   col *= uExposure * adapt;
-  col *= 1.0 - edge * mix(0.34, 0.75, uRush);
+  col *= 1.0 - edge * mix(0.34, 0.75, max(uRush, uWarp * 0.8));
   vec3 out_ = display(col);
   // A little more life in the quieter colours, and a touch more bite between light and shade.
   float dull = 1.0 - (max(out_.r, max(out_.g, out_.b)) - min(out_.r, min(out_.g, out_.b)));
@@ -227,6 +257,7 @@ void main() {
   float l = dot(out_, vec3(0.2126, 0.7152, 0.0722));
   out_ += vec3(-0.012, 0.002, 0.022) * (1.0 - smoothstep(0.0, 0.5, l)) * (1.0 - uNight * 0.5);
   out_ += vec3(0.020, 0.008, -0.014) * smoothstep(0.45, 0.95, l);
+  if (bent) out_ += mix(vec3(1.0, 0.8, 0.5), vec3(0.7, 0.86, 1.0), uHeat) * (lines * (0.1 + 0.45 * uWarp * uWarp) + rim * 0.2) * (1.0 - 0.5 * uNight);
   if (uDread > 0.001) {
     float grey = dot(out_, vec3(0.2126, 0.7152, 0.0722));
     out_ = mix(out_, vec3(grey) * vec3(0.9, 1.02, 1.04), uDread * 0.68);
