@@ -235,7 +235,7 @@ export function createFlow() {
       let source = null;
       if (body.form === 'human') {
         forgetFlight();
-        if (body.speed > 15.5 && !body.winded) {
+        if (body.speed > 15.5) {
           gain(GALLOP_RATE * dt);
           source = body.surface === 'water' ? 'ford' : 'gallop';
         }

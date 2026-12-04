@@ -175,6 +175,10 @@ export function createCamera(land) {
     c.pitch = pitch;
     c.roll = damp(c.roll, (who.lean || 0) * 0.24, 5, dt);
     const quick = smoothstep(3, 17, Math.abs(who.speed));
+    // Past a flat gallop the pace has no top, so the eye answers its doublings: each one opens
+    // the view a little further, toward a limit it never reaches, and comes in a little closer
+    // behind so the wider view does not shrink the horse away.
+    const more = (1 - Math.exp(-0.45 * Math.log2(Math.max(1, Math.abs(who.speed) / 21)))) * (c.calm ? 0.4 : 1);
     const beat = who.gait === 'trot' ? 2 : 1;
     const bounce = c.calm ? 0 : { walk: 0.018, trot: 0.045, canter: 0.085, gallop: 0.07 }[who.gait] || 0;
     const bob = who.anim === 'move' ? Math.sin(who.phase * Math.PI * 2 * beat) * bounce : 0;
@@ -189,24 +193,24 @@ export function createCamera(land) {
       const saddle = V.add(head, [Math.sin(who.heading) * 0.25, 0.38, -Math.cos(who.heading) * 0.25]);
       c.pos = saddle;
       aim(saddle, V.add(saddle, dir), c.roll);
-      c.fov = damp(c.fov, 1.08 + quick * 0.2, 4, dt);
+      c.fov = damp(c.fov, 1.08 + quick * 0.2 + more * 0.34, 4, dt);
     } else {
       const far = c.mode === 'wide' ? 15 : 5.7;
-      c.dist = damp(c.dist > 22 ? far : c.dist, far + quick * 2.1 + aside * 0.7, 3.2, dt);
+      c.dist = damp(c.dist > 22 ? far : c.dist, far + quick * 2.1 - more * 1.5 + aside * 0.7, 3.2, dt);
       const shoulder = c.mode === 'wide' ? 0 : 0.72 * (1 - quick * 0.7) + aside * 1.5;
       const anchor = V.add(head, V.scale(right, shoulder));
       // Never under the grass.
-      const eye = place(dt, head, V.add(V.mad(anchor, dir, -c.dist), [0, 0.28 + (c.mode === 'wide' ? 2 : 0) - quick * 0.22, 0]), solids, 0.6);
+      const eye = place(dt, head, V.add(V.mad(anchor, dir, -c.dist), [0, 0.28 + (c.mode === 'wide' ? 2 : 0) - quick * 0.22 - more * 0.3, 0]), solids, 0.6);
       c.pos = eye;
       let at = V.add(V.mad(anchor, dir, 12), [0, 0.1 - quick * 0.5, 0]);
       if (aside > 0.01 && focus) at = V.lerp(at, [focus.x, (focus.y ?? who.y) + 1.5, focus.z], aside * 0.34);
       aim(eye, at, c.roll);
-      c.fov = damp(c.fov, 0.98 + quick * 0.27, 3.2, dt);
+      c.fov = damp(c.fov, 0.98 + quick * 0.27 + more * 0.36, 3.2, dt);
     }
     ease(dt);
     steady(dt);
     // Hooves jar the view at a gallop.
-    const jolt = quick * quick * (who.anim === 'move' ? 0.0026 : 0);
+    const jolt = quick * quick * (who.anim === 'move' ? 0.0026 + more * 0.0022 : 0);
     if (!c.calm && jolt > 0.0001) {
       c.forward = V.norm(V.add(c.forward, V.scale(c.up, noise3(c.time * 23, 0, 0, 5) * jolt)));
       c.up = V.cross(c.right, c.forward);

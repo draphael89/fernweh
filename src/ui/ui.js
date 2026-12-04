@@ -39,7 +39,7 @@ const MARKUP = `
     <dt>Shift or right button</dt><dd>Fold and dive. Pull up to turn speed back into height.</dd>
     <dt>Q &middot; E</dt><dd>Roll aside.</dd>
     <dt>F</dt><dd>Set down as a horse. Hold W to run on with your speed, Shift to gallop in, S to halt. Press F again to take wing.</dd>
-    <dt>On hooves</dt><dd>W A S D run where you look (mouse; without it A and D turn). Shift gallops while your wind lasts, Space leaps, C creeps.</dd>
+    <dt>On hooves</dt><dd>W runs where you look (mouse; without it A and D turn), and the run never stops gathering: the faster you go, the faster you gain. Shift spurs it on, and held alone keeps the pace you have. S pulls up. Space leaps, C creeps. At a run you go through what gives and are stopped by what does not.</dd>
     <dt>E &middot; R (hold)</dt><dd>On hooves: read what is written &middot; call.</dd>
     <dt>T (hold)</dt><dd>Hurry the sun.</dd>
     <dt>V</dt><dd>Change the view.</dd>
@@ -47,7 +47,7 @@ const MARKUP = `
     <dt>J</dt><dd>Journal and chart.</dd>
     <dt>I &middot; M &middot; N</dt><dd>Invert pitch &middot; silence &middot; hide the compass.</dd>
     <dt>&minus; &middot; =</dt><dd>Lighter or sharper picture.</dd>
-    <dt>Gamepad</dt><dd>Left stick steers, right trigger beats, left trigger dives. B changes shape; on hooves the right stick looks, A leaps, X reads, the right trigger gallops.</dd>
+    <dt>Gamepad</dt><dd>Left stick steers, right trigger beats, left trigger dives. B changes shape; on hooves the right stick looks, A leaps, X reads, the right trigger spurs it on.</dd>
   </dl>
   <p>The land is alive and does not wait for you. Animals see, hear and smell: creep, and come from downwind. What hunts you on foot cannot follow you into the air. Fly through the golden rings for a gust. Leave the controls alone on the wing and the wind will carry you. H to close.</p>
 </div>

@@ -11,6 +11,8 @@ const turnTo = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const TAKEN = 1.9;      // seconds from being caught until you wake somewhere else
 const OVER = 4.3;       // and until the dark has lifted
 const NEAR = 80;        // metres above the land from which the bird can set straight down
+const RUN_IN = 40;      // m/s: the most of the bird's speed the hooves can take up as they touch
+const WINGS = 180;      // m/s: the most of a run the wings can take up as they open
 
 export function createTraveller({ land, flight, camera, effects, seed }) {
   const walker = createMount(land);
@@ -100,7 +102,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
 
   // What the traveller means to do on touching down: run on, trot out, or halt.
   const intent = (cmd, was) => (cmd.run ? 'gallop' : cmd.y > 0.3 ? 'canter' : cmd.y < -0.3 ? 'halt' : was);
-  const pace = (L) => (L.intent === 'gallop' ? clamp(L.speed0 * 0.45, 13, PACE.gallop) : L.intent === 'canter' ? PACE.canter : L.intent === 'halt' ? 0 : PACE.trot);
+  const pace = (L) => (L.intent === 'gallop' ? clamp(L.speed0 * 0.45, 13, RUN_IN) : L.intent === 'canter' ? PACE.canter : L.intent === 'halt' ? 0 : PACE.trot);
   // Into deep water there is no running on: only a splash and a swim.
   const touching = (L) => (!t.handoff ? 0 : L.spot.h < -1.3 ? Math.min(pace(L), PACE.swim) : pace(L));
 
@@ -214,7 +216,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     // A gallop carries straight into the first wingbeat, off the slope it was on.
     const yaw = running ? w.heading : t.look.yaw;
     const pitch = running && v > 7 ? clamp(0.3 + w.slope * 0.8 + w.vy * 0.025, 0.12, 0.62) : 0.55;
-    const speed = running ? Math.max(23, v * 1.55 + 7) : 23;
+    const speed = running ? clamp(v * 1.55 + 7, 23, WINGS) : 23;
     flight.place({ x: at[0], y: at[1], z: at[2], yaw, pitch, speed });
     t.swoop = null;
     t.look.yaw = yaw;
@@ -337,7 +339,9 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
       return {
         form: 'human', pos: [w.x, w.y + 1.4, w.z], x: w.x, y: w.y, z: w.z, yaw: t.look.yaw, heading: w.heading, pitch: t.look.pitch,
         speed: Math.abs(w.speed), agl: 2, roll: w.lean, skim: 0, tuck: 0, flapEffort: 0, crouch: w.crouch, swimming: w.swimming, surface: w.surface,
-        gait: w.gait, breath: w.wind, winded: w.winded,
+        gait: w.gait, skid: w.skid,
+        // How far past a flat gallop: 1 for each doubling of it, without end.
+        run: w.onGround ? Math.log2(Math.max(1, Math.abs(w.speed) / 21)) : 0,
         airborne: !w.onGround && !w.swimming, singing: t.singing,
       };
     }
