@@ -1,5 +1,6 @@
-// The judge of speed, through the real inputs: standing to full gallop, and the bird's
-// sprint from cruise. A control with no input must show no speed.   node tools/speed.mjs
+// The judge of speed, through the real inputs: standing to full gallop, a run that never
+// stops gathering, and the bird's sprint from cruise. Each claim has a control: no input must
+// show no speed, and a pace only kept must not grow.   node tools/speed.mjs
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
 
@@ -26,6 +27,23 @@ try {
       F.input.releaseAll();
       return { reach, top };
     })()`);
+    // A long run down to the shore and out over the open water, where nothing stands in the
+    // way: the speed at each five seconds, then five more with the pace only kept.
+    const run = (keys) => evaluate(`(() => {
+      const F = __fernweh, T = F.debug.traveller;
+      F.setMode('fly');
+      F.walk({ x: 3320, z: 1433, heading: 5.0 });
+      F.step(120);
+      ${JSON.stringify(keys)}.forEach((k) => F.input.hold(k));
+      const at = [];
+      for (let s = 0; s < 5; s++) { F.step(600); at.push(T.body().speed); }
+      F.input.releaseAll();
+      F.input.hold('dive');
+      F.step(600);
+      const kept = T.body().speed;
+      F.input.releaseAll();
+      return { at, kept };
+    })()`);
     const bird = (press) => evaluate(`(() => {
       const F = __fernweh, T = F.debug.traveller;
       T.reset();
@@ -46,6 +64,15 @@ try {
     const h = await horse(true), h0 = await horse(false);
     say(h.reach !== null && h.reach <= 2.5 && h.top >= 17, 'standing to full gallop', `17 m/s after ${h.reach?.toFixed(2)} s, top ${h.top.toFixed(1)} m/s`);
     say(h0.top < 2, 'control: no input, no gallop', `top ${h0.top.toFixed(1)} m/s`);
+    const r = await run(['up']), u = await run(['up', 'dive']);
+    const list = (a) => a.map((v) => v.toFixed(0)).join(', ');
+    // Over real ground a hill or a tree broken through costs a little, so the claim is not
+    // that every stretch gains more than the last: it never loses, and the last ten seconds
+    // gain more than the first ten.
+    const rising = (a) => a.every((v, i) => i === 0 || v > a[i - 1]) && a[4] - a[2] > a[2] - a[0];
+    say(rising(r.at) && r.at[4] > 100, 'forward alone runs without a top, and the faster the faster', `m/s at 5, 10, 15, 20, 25 s: ${list(r.at)}`);
+    say(rising(u.at) && u.at.every((v, i) => v > r.at[i]), 'urged, it gathers harder', `m/s at 5, 10, 15, 20, 25 s: ${list(u.at)}`);
+    say(Math.abs(r.kept - r.at[4]) < r.at[4] * 0.05, 'control: a pace only kept does not grow', `${r.at[4].toFixed(0)} m/s, then ${r.kept.toFixed(0)} after five seconds kept`);
     const b = await bird(true), b0 = await bird(false);
     say(b.reach !== null && b.reach <= 3, 'bird sprint from cruise', `from ${b.from.toFixed(0)} m/s, 90 m/s after ${b.reach?.toFixed(2)} s, top ${b.top.toFixed(0)}`);
     say(b0.top < 75, 'control: no input, no sprint', `top ${b0.top.toFixed(0)} m/s`);

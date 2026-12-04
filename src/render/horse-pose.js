@@ -4,14 +4,16 @@
 //
 // Legs are solved by two-link geometry in the side plane of their girdle, with fixed bend
 // directions and a little abduction for turns. A hoof that lands is planted on the world and
-// stays there until its beat lifts it; if a leg cannot reach, the body comes down to it.
+// stays there until its beat lifts it; if a leg cannot reach, the body comes down to it. There is
+// no top speed: past a flat gallop a hoof stands for less and less of each stride (standFor) and
+// flies beside the body between touches, so the legs keep one shape at a thousand metres a second.
 //
 // Engine space: metres, +Y up, the horse faces -Z. A pitch is a turn about +X that raises
 // whatever points forward and swings a hanging leg forward. In a leg's side plane a point is
 // (f, u): metres forward and up.
 //
 // A transform is [r00 r01 r02 r10 r11 r12 r20 r21 r22 tx ty tz].
-import { GAITS, LEGS, strideFor } from '../sim/gaits.js';
+import { GAITS, LEGS, strideFor, standFor } from '../sim/gaits.js';
 import { TAU, clamp, lerp, smoothstep } from '../core/math.js';
 
 // ------------------------------------------------------------------------------ transforms
@@ -320,12 +322,17 @@ function clearance(ctx, at, way) {
   return top;
 }
 
-// The goal for one leg in a moving gait.
+// The goal for one leg in a moving gait. At a flat gallop and under, a hoof stands for its
+// gait's share of the stride and swings in the world between where it left and where it will
+// land. Beyond that (ctx.stand < 1) a leg still reaches only so far: the hoof stands for less of
+// an ever longer stride, and in the long flight between touches it is carried beside the body,
+// since hundreds of metres of future ground cannot be guessed well enough to hang a leg on.
 function striding(ctx, info, state) {
-  const { mount, gait } = ctx;
+  const { mount, gait, stand } = ctx;
   const g = GAITS[gait], style = STYLE[gait];
   const c = fract(mount.phase - g.feet[info.leg]);
-  const duty = style.duty, k = info.fore ? 0 : 1;
+  const lap = Math.floor(mount.phase - g.feet[info.leg]);
+  const duty = style.duty * stand, k = info.fore ? 0 : 1;
   const travel = duty * ctx.stride;
   const touch = style.move[k] + (ctx.dir * travel) / 2;
   const right = info.sole[0], rest = -info.sole[2];
@@ -336,6 +343,8 @@ function striding(ctx, info, state) {
       state.plant = ahead(ctx, right, rest + touch, -c);
       state.mode = 'stance';
     }
+    state.gait = gait;
+    state.lap = lap;
     const u = c / duty;
     const pastern = u < 0.45 ? lerp(TOUCH, -load - 0.02, ease(0, 0.45, u)) : lerp(-load - 0.02, END, ease(0.45, 1, u));
     const tip = ease(0.84, 1, u);
@@ -347,7 +356,10 @@ function striding(ctx, info, state) {
     return { sole, pastern, hoof, fold: 0, planted: true, c, support: state.plant[1] };
   }
   const s = (c - duty) / (1 - duty);
-  if (state.mode !== 'swing') {
+  // Past a flat gallop a stance can fall between two frames, and then the swing carries on into
+  // the next lap: where the hoof lifted is worked out afresh, not remembered from a lap ago.
+  const lapped = stand < 1 && state.mode === 'swing' && state.gait === gait && state.lap !== lap;
+  if (state.mode !== 'swing' || lapped) {
     if (state.mode === 'stance' && state.last) state.lift = [...state.last];
     else {
       const p = ahead(ctx, right, rest + touch, -c);
@@ -356,10 +368,41 @@ function striding(ctx, info, state) {
     }
     state.mode = 'swing';
   }
-  const land = ahead(ctx, right, rest + touch, 1 - c);
+  state.gait = gait;
+  state.lap = lap;
   const t = quint(s);
-  const arc = style.high[k] * Math.sin(Math.PI * s ** 0.88) ** 0.62;
-  const sole = [lerp(state.lift[0], land[0], t), lerp(state.lift[1], land[1], t) + arc, lerp(state.lift[2], land[2], t)];
+  // On the world path the hoof hangs back from the body while it is still, then catches up. A
+  // leg can hang back only so far, so that lag is kept to what it was at a flat gallop.
+  const along = stand < 1 ? s + (t - s) * stand : t;
+  // The hoof peels off the ground within a couple of centimetres of travel, however fast that passes.
+  const peel = stand < 1 ? Math.max(0.25, Math.min(0.62, Math.log(0.035 / style.high[k]) / Math.log(Math.PI * Math.pow(0.02 / ctx.stride, 0.88)))) : 0.62;
+  const arc = style.high[k] * Math.sin(Math.PI * s ** 0.88) ** peel;
+  // How much of the hoof's place is taken from the body as it is now rather than from the world.
+  const near = stand < 1 ? ease(1, 0.85, stand) : 0;
+  let sole, support, way;
+  if (near < 1) {
+    const land = ahead(ctx, right, rest + touch, 1 - c);
+    sole = [lerp(state.lift[0], land[0], along), lerp(state.lift[1], land[1], along) + arc, lerp(state.lift[2], land[2], along)];
+    way = sub(land, state.lift);
+    // The ground this leg is about to stand on, taken up gradually over the swing, so the body
+    // starts down toward a lower step before the hoof gets there.
+    support = lerp(groundAt(ctx, state.lift[0], state.lift[2]), land[1], quint(clamp((s - 0.04) / 0.82)));
+  }
+  if (near > 0) {
+    const h = mount.heading, sh = Math.sin(h), ch = Math.cos(h);
+    const at = (f) => [mount.x + ch * right + sh * f, mount.z + sh * right - ch * f];
+    const lifted = rest + touch - ctx.dir * travel;
+    const f = lerp(lifted, rest + touch, s) + ctx.dir * ctx.stride * stand * (t - s);
+    const here = at(f), from = at(lifted), to = at(rest + touch);
+    const mine = [here[0], groundAt(ctx, here[0], here[1]) + arc, here[1]];
+    const under = lerp(groundAt(ctx, from[0], from[1]), groundAt(ctx, to[0], to[1]), quint(clamp((s - 0.04) / 0.82)));
+    if (near >= 1) { sole = mine; support = under; way = [sh * ctx.dir, 0, -ch * ctx.dir]; }
+    else {
+      sole = [lerp(sole[0], mine[0], near), lerp(sole[1], mine[1], near), lerp(sole[2], mine[2], near)];
+      support = lerp(support, under, near);
+      if (near > 0.5) way = [sh * ctx.dir, 0, -ch * ctx.dir];
+    }
+  }
   // At speed the hind legs swing wide of the forelegs they overtake, and the forelegs tuck
   // in a touch, so neither passes through the other under the belly.
   const wide = Math.sign(right) * (info.fore ? -0.045 : 0.165) * (PAST[gait] || 0) * ease(0, 0.24, s) * (1 - ease(0.76, 1, s));
@@ -368,15 +411,12 @@ function striding(ctx, info, state) {
   // Clear whatever lies under the path, the lip of a trench among it. The wider look about
   // matters only in mid swing: at either end the hoof meets the ground that is really there.
   const ground = groundAt(ctx, sole[0], sole[2]);
-  const over = clearance(ctx, sole, sub(land, state.lift)) - ground;
+  const over = clearance(ctx, sole, way) - ground;
   sole[1] = Math.max(sole[1], ground + over * ease(0, 0.3, s) * (1 - ease(0.68, 0.98, s)) + arc * 0.55);
   const flex = info.fore ? -1.05 : -0.9;
   const pastern = s < 0.34 ? lerp(END, flex, ease(0, 0.34, s)) : s < 0.74 ? lerp(flex, -0.16, ease(0.34, 0.74, s)) : lerp(-0.16, TOUCH, ease(0.74, 1, s));
   const hoof = s < 0.34 ? lerp(TIPPED, flex - 0.18, ease(0, 0.34, s)) : s < 0.76 ? lerp(flex - 0.18, -0.14, ease(0.34, 0.76, s)) : lerp(-0.14, 0, ease(0.76, 0.96, s));
   const fold = info.fore ? style.knee * Math.sin(Math.PI * clamp(s * 1.12)) ** 1.35 : style.hock * Math.sin(Math.PI * s) ** 1.25;
-  // The ground this leg is about to stand on, taken up gradually over the swing, so the body
-  // starts down toward a lower step before the hoof gets there.
-  const support = lerp(groundAt(ctx, state.lift[0], state.lift[2]), land[1], quint(clamp((s - 0.04) / 0.82)));
   return { sole, pastern, hoof, fold, planted: false, c, support };
 }
 
@@ -470,6 +510,8 @@ const HAIR = {
   mane: { drag: 1.2, stiff: 36 }, forelock: { drag: 0.8, stiff: 85 }, tail: { drag: 0.95, stiff: 17 },
 };
 const H = 1 / 120;
+const BLOW = 26, BLOWN = 48;    // m/s: where the hair's air begins to be eased, and the most it ever feels
+const scaleIn = (v, k) => { v[0] *= k; v[1] *= k; v[2] *= k; };
 
 function strands(sk, M, ctx, memory) {
   const { mount, dt } = ctx;
@@ -480,6 +522,11 @@ function strands(sk, M, ctx, memory) {
   // A leap lifts the hair a little, not into a plume: the true weightlessness of half a
   // second in the air reads as a fault.
   const air = [breeze[0] * wind - velocity[0], clamp(-velocity[1] * 0.22, -1.0, 1.0), breeze[1] * wind - velocity[2]];
+  // Hair streams straight out on a flat gallop's air already, and a fine mane has nothing more
+  // to show at three hundred metres a second than at a hundred: past that the air it feels
+  // grows slowly, so it keeps flying, keeps flickering, and never tears loose of its roots.
+  const gale = len(air);
+  if (gale > BLOW) scaleIn(air, (BLOW + (BLOWN - BLOW) * (1 - Math.exp(-(gale - BLOW) / (BLOWN - BLOW)))) / gale);
   let push = [0, 0, 0];
   if (!ctx.reset && dt > 0 && memory.velocity) {
     push = scale(sub(velocity, memory.velocity), 1 / dt);
@@ -590,6 +637,9 @@ export function poseHorse(mount, heightAt, rig, memory) {
   let dt = memory.now === undefined ? 0 : now - memory.now;
   if (mount.time === undefined && memory.anim !== mount.anim) dt = 1 / 60;
   const moved = memory.at ? Math.hypot(mount.x - memory.at[0], mount.z - memory.at[1]) : 0;
+  // Stopped dead from a gallop, the ground covered in that last frame is more than a standing
+  // horse's speed allows: that counts as moved, and the legs start over from a standing pose
+  // instead of dragging every planted hoof from where it was.
   const reset = memory.now === undefined || dt < -1e-6 || dt > 0.6 || moved > Math.abs(mount.speed) * Math.max(dt, 0) * 2 + 0.9;
   dt = reset ? 0 : clamp(dt, 0, 0.5);
   memory.now = now;
@@ -616,11 +666,16 @@ export function poseHorse(mount, heightAt, rig, memory) {
     mount, heightAt, dt, reset, posture, gait,
     life: memory.life,
     stride: gait ? strideFor(gait, mount.speed) : 0,
+    stand: gait ? standFor(gait, mount.speed) : 1,
     dir: mount.speed < 0 ? -1 : 1,
   };
 
-  // Held shapes ease into one another.
-  const want = POSTURE[posture];
+  // Held shapes ease into one another. Flat out, the galloping body stretches: every doubling of
+  // speed past a flat gallop lowers and lengthens the neck a little more, lays the ears back and
+  // streams the tail, to a limit it reaches near a thousand metres a second, so it keeps
+  // reading as faster without ever being bent out of shape.
+  const stretch = posture === 'gallop' && Math.abs(mount.speed) > 21 ? clamp(Math.log2(Math.abs(mount.speed) / 21) / 5) : 0;
+  const want = stretch ? { ...POSTURE.gallop, pitch: -0.04 * stretch - 0.01, n1: -0.28 - 0.12 * stretch, n2: -0.22 - 0.06 * stretch, n3: -0.05 + 0.06 * stretch, head: 0.27 + 0.18 * stretch, ears: -0.55 - 0.3 * stretch, tail: -0.62 - 0.14 * stretch } : POSTURE[posture];
   if (!memory.hold) memory.hold = { ...want };
   const rate = posture === 'graze' ? 2.2 : posture === 'read' ? 3.4 : posture === 'hurt' || posture === 'jump' ? 11 : 5.5;
   for (const key in want) memory.hold[key] += (want[key] - memory.hold[key]) * toward(rate, dt);
@@ -702,12 +757,22 @@ export function poseHorse(mount, heightAt, rig, memory) {
     slope = clamp(Math.atan2(fore - hind, 1.15), -0.45, 0.45);
   }
   if (!memory.ground || unweighted) memory.ground = { y: under, slope };
-  memory.ground.y += (under - memory.ground.y) * toward(20, dt);
+  // The body eases onto the ground under its feet, and the ground it must ease onto moves as
+  // fast as the horse climbs: at a thousand metres a second a gentle hill rises faster than a
+  // jump, so past a flat gallop the easing quickens in proportion or the legs fall short of it.
+  memory.ground.y += (under - memory.ground.y) * toward(20 * Math.max(1, Math.abs(mount.speed) / 21), dt);
   memory.ground.slope += (slope - memory.ground.slope) * toward(15, dt);
   memory.ground.y = mount.y + clamp(memory.ground.y - mount.y, -0.6, 0.45);
 
-  const breathe = Math.sin(memory.life * (1.5 + 3.5 * (1 - (mount.wind ?? 1))));
-  const heave = 0.006 + 0.016 * (1 - (mount.wind ?? 1));
+  // Effort is what the running has cost: it builds while the horse gallops, faster the faster
+  // it goes, and wears off over many seconds, so one pulled up from a long run stands blowing.
+  const speed = Math.abs(mount.speed);
+  memory.effort ??= 0;
+  const hard = unweighted ? (posture === 'swim' ? 0.4 : memory.effort) : gait === 'gallop' ? 0.55 + 0.45 * clamp(Math.log2(speed / 21) / 3) : gait === 'canter' ? 0.2 : gait === 'trot' ? 0.06 : 0;
+  if (Number.isFinite(hard)) memory.effort += (hard - memory.effort) * toward(hard > memory.effort ? 0.22 : 0.11, dt);
+  memory.breath = (memory.breath || 0) + (1.5 + 3.5 * memory.effort) * dt;
+  const breathe = Math.sin(memory.breath);
+  const heave = 0.006 + 0.016 * memory.effort;
   const appear = mount.appear ?? 1;
   const leap = posture === 'jump' ? clamp(mount.vy / 7, -1, 1) * 0.30 * (1 - landing(ctx)) : 0;
   memory.air += (leap - memory.air) * toward(12, dt);
@@ -715,7 +780,7 @@ export function poseHorse(mount, heightAt, rig, memory) {
 
   const M = new Array(sk.bones.length);
   const axial = (sink) => {
-    const gather = pulse.flex * (memory.beats.gallop * 1 + memory.beats.canter * 0.55 + memory.beats.trot);
+    const gather = pulse.flex * (memory.beats.gallop * (1 - 0.3 * stretch) + memory.beats.canter * 0.55 + memory.beats.trot);
     const pitch = memory.ground.slope + hold.pitch + pulse.pitch + memory.air;
     const dy = memory.ground.y - mount.y - hold.drop - pulse.drop + pulse.bob - sink - 0.10 * (1 - appear);
     const body = compose(shift([0, dy, 0]), compose(about(ry(-mount.heading), [0, 0, 0]),
@@ -751,6 +816,7 @@ export function poseHorse(mount, heightAt, rig, memory) {
   };
 
   const origin = [mount.x, mount.y, mount.z];
+  const fell = {};        // how far each hoof falls short of the place its gait asks for
   const solve = (body) => {
     let worst = 0;
     for (const leg of LEGS) {
@@ -782,6 +848,7 @@ export function poseHorse(mount, heightAt, rig, memory) {
       const local = apply(inverse(M[info.parent]), g.sole);
       g.girdle = info.fore ? clamp((-local[2] + info.sole[2]) * 0.50, -0.36, 0.34) : 0;
       const short = solveLeg(info, M, g);
+      fell[leg] = short;
       // A leg still changing shape is not asked to reach: the body must not drop for it.
       if (goal.planted && !state.fade) worst = Math.max(worst, short);
     }
@@ -819,5 +886,5 @@ export function poseHorse(mount, heightAt, rig, memory) {
     hooves[leg] = sole;
     memory.legs[leg].last = sole;
   }
-  return { matrices, hooves };
+  return { matrices, hooves, short: fell };
 }

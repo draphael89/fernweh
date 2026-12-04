@@ -28,6 +28,11 @@ uniform sampler2D uSceneDist;
 void hideBehind(vec3 rel) {
   if (length(rel) > abs(texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r)) discard;
 }
+// How far in front of the scene this is, in metres: for things that should sink into the
+// ground softly, not be cut off along it.
+float clearOf(vec3 rel) {
+  return abs(texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r) - length(rel);
+}
 `;
 const LIT = SCENE + HIDE;
 
@@ -40,29 +45,49 @@ vec2 corner() {
 const RIBBON_VS = `
 ${PROJECT_GLSL}
 layout(location = 0) in vec4 aPoint;   // position relative to the camera, strength
-layout(location = 1) in float aSide;
+layout(location = 1) in vec3 aSide;     // which edge; on hooves, metres back along it, and which streak
 out vec3 vRel;
 out float vStrength;
 out float vSide;
+out float vAlong;
+out float vWhich;
 void main() {
   vRel = aPoint.xyz;
   vStrength = aPoint.w;
-  vSide = aSide;
+  vSide = aSide.x;
+  vAlong = aSide.y;
+  vWhich = aSide.z;
   gl_Position = project(vRel);
 }`;
 const RIBBON_FS = `
 ${LIT}
 uniform float uWarm;          // the tailwind, 0..1
+uniform vec2 uNear;           // metres from the eye over which they fade in
+uniform float uFire;          // on hooves: 0 a streak of air, 1 a streak of flame
+uniform float uHeat;          // 0 it burns gold, 1 blue-white
+uniform float uGlow;          // how bright that flame is
+uniform float uStream;        // how far its flames have been carried back along it, in their own lengths
+uniform float uStretch;       // how far the pace has drawn those flames out, 1 and up
+uniform float uTime;
 in vec3 vRel;
 in float vStrength;
 in float vSide;
+in float vAlong;
+in float vWhich;
 out vec4 oColor;
+// One part of the flame as the run heats: gold, then white-hot, then (cold) blue-white, and
+// by way of violet: straight across it would be grey on the way, and look like smoke.
+vec3 kiln(vec3 gold, vec3 white, vec3 blue, float cold, float violet) {
+  vec3 c = mix(mix(gold, white, min(uHeat * 2.0, 1.0)), blue, cold);
+  c.g *= 1.0 - violet * 4.0 * cold * (1.0 - cold);
+  return c;
+}
 void main() {
   hideBehind(vRel);
   float edge = 1.0 - vSide * vSide;
   float soft = mix(edge, edge * edge, uWarm);
   // Faded out well before the eye, or they run on to the corners of the picture as two rods.
-  float near = smoothstep(7.0, 13.0 + uWarm, length(vRel));
+  float near = smoothstep(uNear.x, uNear.y, length(vRel));
   float a = vStrength * soft * (0.17 - 0.01 * uWarm) * near;
   vec3 c = airborne(mix(vec3(0.9), vec3(1.0, 0.76, 0.46), uWarm), normalize(vRel), uCamPos.y + vRel.y) + vec3(0.05, 0.2, 0.34) * uNight;
   // Light of its own, added to what is behind: a bright warm thread in a faint glow, the
@@ -70,6 +95,44 @@ void main() {
   float thread = exp(-vSide * vSide * 11.0) * 1.0 + edge * edge * 0.18;
   vec3 own = mix(vec3(1.0, 0.58, 0.22), vec3(0.14, 0.12, 0.09), uNight) * uWarm * uWarm * thread * vStrength * vStrength * near;
   oColor = vec4(c * a + own * 0.4, a * (1.0 - 0.3 * uWarm));
+  if (uFire > 0.01) {
+    // Flame. Each streak is a body of fire with tongues cut into its edges, deeper the
+    // further back, until its tail is tongues alone; at its heart, where it leaves the
+    // hooves, it is the brightest. The tongues are carried back along it (uStream) at a pace
+    // the eye can follow from one frame to the next, and the pattern of them depends on
+    // nothing else that moves: tied to the ground, it would be a new fire every frame. A
+    // quicker flicker rides on them, and the faster the run the longer they are drawn out
+    // (from the hooves: how far they have gone is counted in their own lengths, so that a
+    // change of length moves none of them). Nothing of it reaches the strip's own edge.
+    float far = vAlong / (2.5 + 8.5 * uFire), tail = min(far, 1.0);
+    float across = vSide * 2.0 + vWhich * 7.3;
+    float torn = fbm(vec2((vAlong / uStretch - uStream) * 0.6, across), 2)
+               + 0.55 * gnoise(vec2((vAlong / uStretch - uStream * 0.25) * 1.8, across * 2.3 + uTime * 4.0));
+    float deep = 1.0 - abs(vSide);
+    // (Past its length there are a few last tongues, and then none.)
+    float lick = min(deep - 0.38 - 0.45 * tail + torn * (0.75 + 0.6 * tail) - max(far - 1.0, 0.0) * 1.5, deep * 3.0 - 0.1);
+    float tongue = smoothstep(0.0, 0.18, lick);
+    // Within, it is brighter and darker by the same tongues: never one flat colour. White-hot,
+    // its heart is a core down the middle of it: all white, it is foam.
+    float shade = 0.5 + torn * 1.4 + (deep - 0.5) * 0.6;
+    float white = min(uHeat * 2.0, 1.0);
+    float heart = smoothstep(0.85 - 0.1 * white, 1.35 - 0.15 * white, shade) * smoothstep(0.25 + 0.2 * white, 0.7 + 0.2 * white, deep) * (1.0 - tail) * (1.0 - tail);
+    // Blue comes at the hooves first, and goes back along the wake from there.
+    float cold = smoothstep(0.0, 0.35, (uHeat * 2.0 - 1.0) * 1.35 - tail * 0.75);
+    // (Cold, its edges are violet: all blue, over the sea, it is spray.)
+    vec3 hot = kiln(vec3(1.45, 0.92, 0.26), vec3(1.8, 1.5, 0.95), vec3(0.95, 1.3, 1.8), cold, 0.15);
+    vec3 mid = kiln(vec3(1.2, 0.42, 0.05), vec3(1.3, 0.62, 0.12), vec3(0.12, 0.42, 1.5), cold, 0.5);
+    vec3 ember = kiln(vec3(0.75, 0.12, 0.01), vec3(0.95, 0.3, 0.03), vec3(0.34, 0.08, 0.9), cold, 0.6);
+    vec3 flame = mix(mix(ember, mid, smoothstep(0.1, 0.7, shade)), hot, heart);
+    // (It meets the ground softly, but over no more than a hand: more, and in long grass it is
+    // faded wherever a blade stands behind it.)
+    float fa = min(vStrength * 3.2, 1.0) * near * (1.0 - 0.4 * uNight) * smoothstep(0.0, 0.06, clearOf(vRel));
+    // It hides what is behind it only where it burns hottest, so its rim is light and never
+    // a dark line; and it lights the ground to either side of itself.
+    float lit = edge * edge * (1.0 - tail) * (0.06 + 0.05 * torn);
+    vec4 fire = vec4((flame * tongue + mid * lit) * uGlow, tongue * smoothstep(0.1, 0.45, lick) * 0.85) * fa;
+    oColor = mix(oColor, fire, smoothstep(0.0, 0.06, uFire));
+  }
 }`;
 
 const MOTE_VS = `
@@ -191,26 +254,31 @@ void main() {
 }`;
 
 // Thrown things: lit once each, in the vertex shader. Sparks make their own light.
-const DUST = 0, DROP = 1, FEATHER = 2, LEAF = 3, SPARK = 4;
+const DUST = 0, DROP = 1, FEATHER = 2, LEAF = 3, SPARK = 4, FLAME = 5;
 const BITS_VS = `
 ${SCENE}
 ${PROJECT_GLSL}
 ${QUAD}
 uniform vec3 uCamRight, uCamUp;
+uniform vec3 uLag;                     // how far back the traveller is drawn from where these were left
 layout(location = 0) in vec4 aPlace;   // world position, size
 layout(location = 1) in vec4 aTint;    // colour, alpha
 layout(location = 2) in vec4 aShape;   // kind, spin, aspect, glow
-layout(location = 3) in vec4 aVel;     // velocity
+layout(location = 3) in vec4 aVel;     // velocity, and how far through its life it is
 out vec3 vRel;
 out vec2 vUv;
 out vec4 vTint;
 flat out float vKind;
 flat out float vSeed;
+flat out float vLife;
 void main() {
   vec2 c = corner();
-  vec3 rel = aPlace.xyz - uCamPos;
+  vLife = aVel.w;
+  vec3 rel = aPlace.xyz + uLag - uCamPos;
   float far = length(rel);
   float kind = aShape.x, angle = aShape.y, aspect = aShape.z;
+  // A flame stands up, and only sways.
+  if (kind == 5.0) { angle = sin(angle) * 0.35; aspect = 0.62; }
   if (kind == 1.0) {
     // Water is drawn out along the way it is flying.
     vec2 s = vec2(dot(aVel.xyz, uCamRight), dot(aVel.xyz, uCamUp));
@@ -226,9 +294,12 @@ void main() {
   vKind = kind;
   vSeed = aShape.y;
   vec3 colour = aTint.rgb * aShape.w;
-  if (kind != 4.0) colour += airborne(aTint.rgb, rel / max(far, 1e-3), aPlace.y);
+  // Flame is its own light: bright as it is lit, the colour of embers as it goes out.
+  if (kind == 5.0) colour = mix(aTint.rgb, pow(aTint.rgb, vec3(2.4)) * 0.8, smoothstep(0.1, 0.9, aVel.w)) * aShape.w * (1.0 - 0.4 * uNight);
+  else if (kind != 4.0) colour += airborne(aTint.rgb, rel / max(far, 1e-3), aPlace.y);
   else colour *= 1.0 - 0.5 * uNight;
-  vTint = vec4(colour, aTint.a * smoothstep(2.5, 7.0, far));
+  // It burns right under the eye that follows the horse, so it is let nearer than the rest.
+  vTint = vec4(colour, aTint.a * (kind == 5.0 ? smoothstep(1.0, 3.4, far) : smoothstep(2.5, 7.0, far)));
   gl_Position = project(vRel);
 }`;
 const BITS_FS = `
@@ -238,6 +309,7 @@ in vec2 vUv;
 in vec4 vTint;
 flat in float vKind;
 flat in float vSeed;
+flat in float vLife;
 out vec4 oColor;
 void main() {
   hideBehind(vRel);
@@ -263,6 +335,21 @@ void main() {
     float w = max(pow(max(1.0 - x * x, 0.0), 0.8), 0.04);
     a = smoothstep(1.0, 0.8, abs(y) / w);
     c *= 0.85 + 0.3 * step(0.0, y);
+  } else if (vKind == 5.0) {
+    // A tongue of flame: round at the foot, widest a third of the way up, drawn to a torn
+    // point that comes apart as it burns out. It hides most of what is behind it as well as
+    // lighting it, or against grass in daylight it is only a pale stain.
+    float up = y * 0.5 + 0.5;
+    float px = x + sin(up * 3.4 + vSeed * 5.0) * 0.32 * up * up;
+    float girth = 1.9 * sqrt(up) * pow(max(1.0 - up, 0.0), 0.8);
+    float gaps = sin(px * 6.3 + vSeed * 3.1 + sin(up * 8.0 - vSeed * 4.0)) * sin(up * 9.0 - vSeed * 2.3 + sin(px * 4.1 + vSeed));
+    a = (1.0 - smoothstep(girth * 0.3, girth, abs(px))) * smoothstep(-0.25, 0.3, gaps + 1.05 - up * 0.95 - vLife * 0.85);
+    float k = a * vTint.a * smoothstep(0.0, 0.3, clearOf(vRel));
+    if (k < 0.004) discard;
+    float heart = (1.0 - smoothstep(0.0, girth * 0.55, abs(px))) * (1.0 - up) * (1.0 - vLife);
+    c = c * (0.6 + 0.8 * (1.0 - up)) + mix(vec3(0.6, 0.48, 0.16), vec3(0.45), step(c.r, c.b)) * heart * 1.9;
+    oColor = vec4(c * k, k * 0.82);
+    return;
   } else {
     // A spark: a hot point with a faint cross of glint, adding to what is behind it.
     a = (exp(-r2 * 7.0) + max(1.0 - 14.0 * min(abs(x), abs(y)), 0.0) * exp(-r2 * 3.0) * 0.45) * max(1.0 - r2, 0.0);
@@ -280,6 +367,7 @@ const HALO_FS = `
 ${HIDE}
 uniform vec3 uColor;
 uniform float uNight;
+uniform float uSoft;          // 0 a bright line at its leading edge; 1 a softer, broader one that sinks into what it meets
 in vec3 vRel;
 in float vStrength;
 in float vSide;
@@ -287,7 +375,11 @@ out vec4 oColor;
 void main() {
   hideBehind(vRel);
   // A bright leading edge and a soft wash trailing in from it.
-  float lead = exp(-pow((vSide - 0.72) * 6.0, 2.0)), wash = smoothstep(-1.0, 0.75, vSide) * smoothstep(1.0, 0.75, vSide);
+  float lead = exp(-pow((vSide - mix(0.72, 0.55, uSoft)) * mix(6.0, 2.6, uSoft), 2.0)) * mix(1.0, 0.6, uSoft);
+  float wash = smoothstep(-1.0, 0.75, vSide) * smoothstep(1.0, 0.75, vSide) * (1.0 - 0.5 * uSoft);
+  // (Stood in the sea, a soft ring cut off along the waterline is a pane of glass.)
+  lead *= mix(1.0, smoothstep(0.0, 5.0, clearOf(vRel)), uSoft);
+  wash *= mix(1.0, smoothstep(0.0, 5.0, clearOf(vRel)), uSoft);
   // The eye is wide open at night, so the same ring needs far less.
   float a = vStrength * (lead + wash * wash * 0.42) * smoothstep(3.0, 14.0, length(vRel)) * (1.0 - 0.62 * uNight);
   oColor = vec4(uColor * a, a * 0.1);
@@ -333,9 +425,18 @@ export function cue(name, data) {
   if (CUES.length < 48) CUES.push([name, data]);
 }
 
-const BITS = 900, STRIDE = 22, INSTANCE = 16;
+const BITS = 2400, STRIDE = 23, INSTANCE = 16;
+const LAID = 40, REACH = 48;        // on hooves: points along a streak, and metres of it per unit of "age"
 const HALOS = 5, SEG = 128;
 const GOLD = [1.0, 0.7, 0.28], PALE = [0.86, 0.91, 1.0], BLUE = [0.46, 0.66, 1.0];
+const FIRE = [1.0, 0.5, 0.12], PLASMA = [0.42, 0.68, 1.0], ZERO = [0, 0, 0];
+const WHITE_HOT = [1.0, 0.72, 0.3];
+const GLOW = 1.25;                   // how bright the run's fire burns against daylight
+const blend = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+// The colour one flame of the run is lit: gold, then white-hot, and past that more and more
+// of them blue-white, by chance. (Blended from one to the other they would all be grey on the
+// way, and look like smoke.)
+const kiln = (heat, chance = 0.5) => heat <= 0.5 ? blend(FIRE, WHITE_HOT, heat * 2) : chance < heat * 2 - 1 ? PLASMA : WHITE_HOT;
 const GROUND_COLOUR = {
   sand: [0.62, 0.5, 0.33], snow: [0.9, 0.93, 0.97], rock: [0.38, 0.35, 0.31], forest: [0.2, 0.14, 0.07], grass: [0.34, 0.28, 0.13], water: [0.86, 0.92, 0.98],
 };
@@ -363,12 +464,22 @@ export class Effects {
     this.trails = [[], []];
     const verts = TRAIL_POINTS * 6 * 2;
     this.ribbonData = new Float32Array(verts * 4);
-    this.ribbonSide = new Float32Array(verts);
+    this.ribbonSide = new Float32Array(verts * 3);
     this.edge = new Float32Array(TRAIL_POINTS * 7);
     this.ribbon = mesh(gl, [
       { loc: 0, data: this.ribbonData, size: 4, dynamic: true },
-      { loc: 1, data: this.ribbonSide, size: 1, dynamic: true },
+      { loc: 1, data: this.ribbonSide, size: 3, dynamic: true },
     ]);
+    this.laid = [0, 1].map(() => Array.from({ length: LAID }, () => ({ p: [0, 0, 0], s: 0, age: 0, d: 0, gx: 0, gz: 0 })));
+    this.lag = ZERO;
+    this.fire = 0;
+    this.heat = 0;
+    this.streamed = 0;              // how far the flames of a run have been carried back along its wake, in their own lengths
+    this.stretch = 1;               // how far its pace has drawn them out
+    this.alight = 0;                // 0 its streaks are of air, 1 of flame
+    this.trailFire = 0;             // how wide the flame of them is
+    this.went = [0, 0, 0];          // how far the traveller moved this tick
+    this.wasAt = null;
     this.place = new Float32Array(SPRAY_MAX * 4);
     this.tint = new Float32Array(SPRAY_MAX * 4);
     this.parts = Array.from({ length: SPRAY_MAX }, () => null);
@@ -390,7 +501,7 @@ export class Effects {
     this.bitNext = 0;
     this.bitLive = 0;
     this.bitMesh = instances(gl, this.bitData.byteLength);
-    this.halos = Array.from({ length: HALOS }, () => ({ live: false, x: 0, y: 0, z: 0, age: 0, life: 1, r0: 0, r1: 1, width: 1, power: 1, lie: 'flat', colour: GOLD, vx: 0, vz: 0, yaw: 0 }));
+    this.halos = Array.from({ length: HALOS }, () => ({ live: false, x: 0, y: 0, z: 0, age: 0, life: 1, r0: 0, r1: 1, width: 1, power: 1, lie: 'flat', colour: GOLD, vx: 0, vz: 0, yaw: 0, soft: 0 }));
     this.haloData = new Float32Array((SEG + 1) * 2 * 4);
     this.haloMesh = mesh(gl, [
       { loc: 0, data: this.haloData, size: 4, dynamic: true },
@@ -421,8 +532,9 @@ export class Effects {
     this.cursor = (this.cursor + 1) % SPRAY_MAX;
   }
 
-  // One thrown thing, written straight into the pool; the oldest makes way.
-  bit(kind, x, y, z, vx, vy, vz, size, life, colour, alpha, drag, fall, grow = 0, glow = 0, delay = 0) {
+  // One thrown thing, written straight into the pool; the oldest makes way. One that rides is
+  // carried along with the traveller, and its velocity is then its drift from them.
+  bit(kind, x, y, z, vx, vy, vz, size, life, colour, alpha, drag, fall, grow = 0, glow = 0, delay = 0, ride = 0) {
     const o = this.bitNext * STRIDE, B = this.bits, r = this.fx;
     this.bitNext = (this.bitNext + 1) % BITS;
     if (B[o + 7] <= 0) this.bitLive++;
@@ -434,29 +546,30 @@ export class Effects {
     B[o + 17] = drag; B[o + 18] = fall;
     B[o + 19] = kind === FEATHER ? 2.9 : kind === LEAF ? 2.1 : 1; B[o + 20] = glow;
     B[o + 21] = kind === FEATHER ? 1.6 : kind === LEAF ? 2.2 : 0;
+    B[o + 22] = ride;
   }
 
   // A spray of things thrown out around a point, carried along at some of the traveller's pace.
-  scatter(n, kind, x, y, z, { spread = 3, up = 2, cx = 0, cz = 0, size = 0.1, vary = 0.6, life = 1, colour = PALE, alpha = 0.8, drag = 1.6, fall = 3, grow = 0, glow = 0, radius = 0.5, flat = false }) {
+  scatter(n, kind, x, y, z, { spread = 3, up = 2, cx = 0, cz = 0, size = 0.1, vary = 0.6, life = 1, colour = PALE, alpha = 0.8, drag = 1.6, fall = 3, grow = 0, glow = 0, radius = 0.5, flat = false, ride = 0 }) {
     const r = this.fx;
     for (let i = 0; i < n; i++) {
       const a = r() * 6.283, u = flat ? r() * 0.25 : r() * 2 - 1, q = Math.sqrt(Math.max(1 - u * u, 0));
       const dx = Math.cos(a) * q, dz = Math.sin(a) * q, k = spread * (0.35 + 0.65 * r());
       this.bit(kind, x + dx * radius * r(), y + u * radius * 0.5 * r(), z + dz * radius * r(),
         dx * k + cx, u * k * 0.6 + up * (0.4 + r()), dz * k + cz,
-        size * (1 - vary * 0.5 + vary * r()), life * (0.65 + 0.7 * r()), colour, alpha, drag, fall, grow, glow);
+        size * (1 - vary * 0.5 + vary * r()), life * (0.65 + 0.7 * r()), colour, alpha, drag, fall, grow, glow, 0, ride);
     }
   }
 
   // A ring of light spreading from a point: flat in the air, stood up across the way you are
   // heading ('wheel'), or a wave through the whole world ('wave'). It can travel on with you.
-  halo(x, y, z, r0, r1, life, width, colour, power, lie = 'flat', vx = 0, vz = 0, yaw = 0) {
+  halo(x, y, z, r0, r1, life, width, colour, power, lie = 'flat', vx = 0, vz = 0, yaw = 0, soft = 0) {
     let h = this.halos[0];
     for (const o of this.halos) {
       if (!o.live) { h = o; break; }
       if (o.age / o.life > h.age / h.life) h = o;
     }
-    Object.assign(h, { live: true, x, y, z, age: 0, life, r0, r1, width, power, lie, colour, vx, vz, yaw });
+    Object.assign(h, { live: true, x, y, z, age: 0, life, r0, r1, width, power, lie, colour, vx, vz, yaw, soft });
   }
 
   // What lies under a point, as something to throw.
@@ -507,6 +620,42 @@ export class Effects {
       case 'land':
         thrown(Math.round(6 + s * 18));
         break;
+      case 'impact': {
+        // What was hit, thrown on ahead in pieces. A tree goes in splinters and a cloud of its
+        // leaves; anything that stood its ground gives dust, chips and a ring through the air.
+        const [ix, iy, iz] = d.at || [x + fx * 2, y, z + fz * 2];
+        const on = Math.min(d.speed, 60) * (d.through ? 0.8 : 0.25);
+        const big = 0.6 + (d.size || 0.4);
+        if (d.what === 'tree') {
+          this.scatter(Math.round((26 + 40 * s) * big), LEAF, ix, iy + 2.6, iz, { spread: 6 + 6 * s, up: 3.5, cx: fx * on, cz: fz * on, size: 0.1, life: 2.2, colour: land.leaf, alpha: 0.95, drag: 1.1, fall: 2.6, radius: 2.4 });
+          this.scatter(Math.round((14 + 26 * s) * big), DROP, ix, iy + 1.2, iz, { spread: 5 + 7 * s, up: 4.5, cx: fx * on, cz: fz * on, size: 0.06, vary: 1.3, life: 1.3, colour: [0.3, 0.2, 0.11], alpha: 1, drag: 0.5, fall: 13, radius: 0.6 });
+          this.scatter(5, DUST, ix, iy + 1, iz, { spread: 3, up: 1.2, cx: fx * on * 0.5, cz: fz * on * 0.5, size: 0.7, life: 1.2, colour: [0.42, 0.34, 0.22], alpha: 0.3, drag: 1.8, fall: 0, grow: 2.4, radius: 0.8 });
+        } else {
+          this.scatter(Math.round(10 + 16 * s), DUST, ix, iy + 0.8, iz, { spread: 5 + 6 * s, up: 2, cx: fx * on, cz: fz * on, size: 0.8, life: 1.6, colour: d.what === 'beast' ? land.colour : GROUND_COLOUR.rock, alpha: 0.4, drag: 1.6, fall: 0.2, grow: 2.8, radius: 1.2 });
+          this.scatter(Math.round(18 + 30 * s), DROP, ix, iy + 0.9, iz, { spread: 7 + 9 * s, up: 6, cx: fx * on, cz: fz * on, size: 0.055, vary: 1.2, life: 1.2, colour: [0.3, 0.28, 0.26], alpha: 1, drag: 0.5, fall: 14, radius: 0.8 });
+          this.scatter(Math.round(8 + 22 * s), SPARK, ix, iy + 1, iz, { spread: 6 + 8 * s, up: 3, cx: fx * on, cz: fz * on, size: 0.09, vary: 0.9, life: 0.7, colour: GOLD, alpha: 1, drag: 0.6, fall: 4, glow: 3, radius: 0.6 });
+        }
+        if (!d.through || s > 0.5) this.halo(ix, iy + 1.1, iz, 0.6, 7 + 16 * s, 0.55, 0.5, PALE, 0.5 + 0.7 * s, d.through ? 'wheel' : 'flat', fx * on, fz * on, d.yaw);
+        // Burning as it ran, it leaves its fire on what it struck.
+        if (this.fire > 0.05) this.scatter(Math.round((14 + 30 * s) * this.fire), FLAME, ix, iy + 1, iz, { spread: 5 + 8 * s, up: 4, cx: fx * on, cz: fz * on, size: 0.3, vary: 0.8, life: 0.55, colour: kiln(this.heat), alpha: 0.9, drag: 0.6, fall: -1.2, grow: 0.6, glow: GLOW * 1.2, radius: 1 });
+        break;
+      }
+      case 'surge': {
+        // A doubling of the pace: a soft-edged ring stood across the way ahead, which the run
+        // goes through as it opens. (It closes at the same pace however fast the run: stood
+        // where the horse is, it was past the eye before it was seen.) And
+        // a shaking loose of light. From the fourth, the speed of sound, the rings are cold.
+        const n = Math.min(d.step || 1, 8), cold = n >= 4;
+        const ring = cold ? BLUE : n >= 2 ? PALE : GOLD;
+        this.halo(x + fx * 14, y + 1.1, z + fz * 14, 1.2, 9 + 5 * n, 0.8 + 0.08 * n, 1.8 + 0.4 * n, ring, 0.8 + 0.12 * n, 'wheel', fx * (d.speed - 40), fz * (d.speed - 40), d.yaw, 1);
+        if (cold) this.halo(x, land.ground + 0.3, z, 2, 60 + 20 * n, 1.6, 1.6, PALE, 1.1, 'flat', fx * d.speed * 0.3, fz * d.speed * 0.3);
+        // (It rides with the horse and is let go slowly: thrown on ahead, it hung in the sky.)
+        this.scatter(18 + 8 * n, SPARK, x, y + 1, z, { spread: 4 + n, up: 1.6, cx: -fx * 5, cz: -fz * 5, size: 0.11, vary: 0.9, life: 1.1, colour: ring, alpha: 1, drag: 0.4, fall: -0.2, glow: 3.2, radius: 1.6, ride: 1 });
+        // And a burst of the fire it runs in, blown out round it.
+        if (this.fire > 0.1) this.scatter(Math.round((12 + 3 * n) * this.fire), FLAME, x + fx * 1.2, y + 0.9, z + fz * 1.2, { spread: 3 + 0.4 * n, up: 1.4, cx: -fx * 5, cz: -fz * 5, size: 0.2, vary: 0.8, life: 0.36, colour: kiln(this.heat), alpha: 0.9, drag: 0, fall: -1.2, grow: 0.3, glow: GLOW * 1.2, radius: 0.9, ride: 1 });
+        thrown(10 + 4 * n);
+        break;
+      }
       case 'thud':
         if (y - land.ground < 8) thrown(Math.round(10 + s * 20));
         // Struck in mid-air: it was stone, and a little of it comes away.
@@ -641,7 +790,7 @@ export class Effects {
       if (h.age > h.life) h.live = false;
     }
     if (!this.bitLive) return;
-    const B = this.bits;
+    const B = this.bits, went = this.went;
     let live = 0;
     for (let o = 0; o < B.length; o += STRIDE) {
       const life = B[o + 7];
@@ -650,7 +799,12 @@ export class Effects {
       if (age >= life) { B[o + 7] = 0; continue; }
       live++;
       if (age < 0) continue;
+      // What rides goes where the traveller went this tick (not the tick it was thrown: it was
+      // thrown from where they already were).
+      const ride = B[o + 22];
+      if (ride && age > dt * 1.5) { B[o] += went[0] * ride; B[o + 1] += went[1] * ride; B[o + 2] += went[2] * ride; }
       const slow = 1 - Math.min(B[o + 17] * dt, 0.5);
+      if (ride) B[o + 22] = ride * slow;
       B[o + 3] *= slow;
       B[o + 5] *= slow;
       B[o + 4] = B[o + 4] * slow - B[o + 18] * dt;
@@ -669,12 +823,110 @@ export class Effects {
     this.flow = damp(this.flow, this.juicy ? flight.flow ?? 0 : 0, 5, dt);
     // Ribbons from the wingtips when the air is working hard, or the tailwind is up.
     const strength = clamp(smoothstep(62, 125, flight.speed) + Math.max(0, Math.abs(flight.roll) - 0.5) * 0.9 * smoothstep(28, 55, flight.speed) + flight.skim * 0.45 + (flight.boost > 0 ? 0.8 : 0) + (this.juicy ? this.flow * 0.8 * smoothstep(28, 55, flight.speed) : 0));
+    // On hooves the same ribbons stream from the flanks, once the pace is past any gallop.
+    const run = flight.run || 0, running = flight.run !== undefined;
+    this.trailWide = running ? 1.6 + 0.5 * run : 1;
+    this.trailRun = running;
+    // Well past a flat gallop the run takes fire: at the hooves first, then the tail and the
+    // mane, with embers shaken loose behind. It burns gold, then white-hot, and past the
+    // speed of sound blue-white.
+    const fire = this.fire = running && this.juicy ? smoothstep(0.45, 2.4, run) : 0;
+    const alight = this.alight = smoothstep(0, 0.06, fire);
+    // Its flame is a hand wide when it first takes, and past full fire grows a little more
+    // with every doubling of the pace.
+    this.trailFire = alight * (0.4 + 0.6 * fire) * (1 + 0.22 * Math.max(0, run - 2.6));
+    // White-hot by three quarters of the speed of sound, and blue as it goes through it.
+    this.heat = running ? 0.5 * smoothstep(2.4, 3.6, run) + 0.5 * smoothstep(3.85, 4.2, run) : 0;
+    // The flames are carried back at a pace the eye can follow, however fast the ground goes:
+    // a fifth of a tongue's length in a thirtieth of a second. The pace draws the tongues
+    // out longer instead, and so they go by faster too.
+    this.stretch = 1 + 0.6 * Math.max(0, run - 1);
+    this.streamed = (this.streamed + 9 * dt) % 2048;
+    // The lie of the ground under the run, for its streaks of flame to lie along: flat, they
+    // were buried on the uphill side of any slope it crossed. (In a leap there is none under
+    // it.) Over water they are held clear of the waves.
+    let clear = 0.32, foot = flight.feet, gx = 0, gz = 0;
+    if (running) {
+      const [x, , z] = flight.pos, h = this.land.heightAt(x, z);
+      if (h < 0.2) { clear = 0.3; foot = Math.max(foot, 0); }
+      else if (flight.feet - h < 0.3) { gx = this.land.heightAt(x + 1, z) - h; gz = this.land.heightAt(x, z + 1) - h; }
+    }
+    const went = this.went, was = this.wasAt || (this.wasAt = [...flight.pos]);
+    for (let c = 0; c < 3; c++) { went[c] = flight.pos[c] - was[c]; was[c] = flight.pos[c]; }
+    // (Set down somewhere else, it has not run there.)
+    if (Math.hypot(went[0], went[1], went[2]) > flight.speed * dt * 3 + 1) went.fill(0);
+    const rx = Math.cos(flight.yaw), rz = Math.sin(flight.yaw);
     [-1, 1].forEach((side, i) => {
       const t = this.trails[i];
-      t.unshift({ p: this.bird.tip(pose, side), s: strength, age: 0 });
+      // Once alight the streaks start at the hooves that are lighting them, not the flanks.
+      const ox = rx * side * (0.5 - 0.24 * alight) - rz * 0.7, oz = rz * side * (0.5 - 0.24 * alight) + rx * 0.7;
+      if (running) t.unshift({ p: [flight.pos[0] + ox, flight.feet + 1.05 + (foot + clear + gx * ox + gz * oz - flight.feet - 1.05) * alight, flight.pos[2] + oz], g: [gx * alight, gz * alight], s: clamp(run * 1.3) * 0.5, age: 0 });
+      else t.unshift({ p: this.bird.tip(pose, side), s: strength, age: 0 });
       if (t.length > TRAIL_POINTS) t.length = TRAIL_POINTS;
       for (const q of t) q.age += dt;
     });
+
+    // A run throws the ground up behind it, or the water: more for every doubling of the
+    // pace, and a great deal when it is pulled up hard.
+    const tear = running && this.juicy ? Math.max(clamp(run * 0.45), (flight.skid || 0) * 1.2) : 0;
+    if (tear > 0.03) {
+      const r = this.fx, land = this.under(flight.pos[0], flight.pos[2]);
+      const fx = Math.sin(flight.yaw), fz = -Math.cos(flight.yaw), v = flight.speed;
+      const y = land.wet ? Math.max(flight.feet, 0) : flight.feet;
+      const thrown = (flight.skid || 0) > 0.05;
+      this.torn = (this.torn || 0) + tear * (land.wet ? 240 : 110 * (thrown ? 1 : 1 - 0.9 * fire)) * dt;
+      while (this.torn >= 1) {
+        this.torn -= 1;
+        const side = (r() - 0.5) * 1.1, back = 0.4 + r() * 1.2, out = (r() - 0.5) * (3 + tear * 5), keep = 0.55 + r() * 0.35;
+        // Pulled up hard it is thrown, and flies on past the horse. At a run it rides with the
+        // horse for as much of the pace as it keeps: thrown, on a climb, it would be left in the hill.
+        const on = thrown ? v * keep : 0, ride = thrown ? 0 : keep;
+        const px = flight.pos[0] - fx * (back + on * dt) + rx * side, pz = flight.pos[2] - fz * (back + on * dt) + rz * side;
+        if (land.wet) this.bit(DROP, px, y + 0.1, pz, fx * on + rx * out, 2 + r() * (4 + 5 * tear), fz * on + rz * out, 0.03 + r() * 0.04, 0.5 + r() * 0.6, [0.72, 0.8, 0.88], 0.85, 0.8, 12, 0, 0, 0, ride);
+        else if (land.soft && r() < 0.3 * (1 - fire)) this.bit(LEAF, px, y + 0.2, pz, fx * on + rx * out, 1.5 + r() * 4, fz * on + rz * out, 0.06 + r() * 0.05, 1 + r(), land.leaf, 0.95, 1.2, 3, 0, 0, 0, ride);
+        else this.bit(DUST, px, y + 0.25, pz, fx * on * 0.8 + rx * out * 0.4, 0.4 + r() * 1.2, fz * on * 0.8 + rz * out * 0.4, 0.3 + r() * 0.3, 0.7 + r() * 0.7, land.colour, land.wet ? 0.2 : 0.38 * (thrown ? 1 : 1 - 0.6 * fire), 2, -0.2, 2.6 + tear * 2, 0, 0, ride * 0.8);
+      }
+    }
+
+    // The fire itself. All of it rides with the horse and only drifts back from it: left to
+    // itself it would be behind the eye before it was seen, and on a climb inside the hill.
+    if (fire > 0.01) {
+      const r = this.fx, fx = Math.sin(flight.yaw), fz = -Math.cos(flight.yaw);
+      const x = flight.pos[0], z = flight.pos[2], y = flight.feet;
+      const big = 1 + 0.5 * this.heat + 0.1 * Math.max(0, run - 2.6);
+      // Downhill the ground the fire drifts back over stands higher than the hooves do.
+      const lift = Math.min(1, Math.max(0, -went[1] / Math.max(Math.hypot(went[0], went[2]), 0.05)));
+      this.lit = (this.lit || 0) + fire * 150 * dt;
+      while (this.lit >= 1) {
+        this.lit -= 1;
+        const fore = (r() < 0.5 ? 0.68 : -0.62) - r() * 0.4, side = (r() < 0.5 ? -0.26 : 0.26) + (r() - 0.5) * 0.2;
+        // The first few are small and stay at the hooves; one alone, adrift, is a candle.
+        const back = (2.5 + r() * 8) * (0.3 + 0.7 * fire), out = (r() - 0.5) * 1.6;
+        const px = x + fx * fore + rx * side, pz = z + fz * fore + rz * side;
+        // Stood on the ground it is lit on: its foot there, not half under it.
+        const size = (0.09 + 0.06 * fire + r() * 0.14 + 0.07 * fire) * big;
+        // (The hooves are the first to burn blue.)
+        this.bit(FLAME, px, y + size * 0.85, pz, -fx * back + rx * out, 0.4 + r() * 1.4 + lift * back, -fz * back + rz * out, size, 0.2 + r() * 0.3, kiln(this.heat, r() ** 1.6), 0.95, 0, -1.2, 0.3, GLOW, 0, 1);
+      }
+      // Then the tail and the mane, streaming off behind: small, so that the horse is still
+      // there to be seen from behind it.
+      const blaze = smoothstep(0.45, 1, fire);
+      this.ablaze = (this.ablaze || 0) + blaze * 100 * dt;
+      while (this.ablaze >= 1) {
+        this.ablaze -= 1;
+        const mane = r() < 0.4, back = (mane ? 4 : 5) + r() * 8;
+        const along = mane ? 0.35 + r() * 0.4 : -1.25 + r() * 0.25, high = mane ? 1.65 + r() * 0.3 : 1.2 + r() * 0.25;
+        this.bit(FLAME, x + fx * along + rx * (r() - 0.5) * 0.16, y + high, z + fz * along + rz * (r() - 0.5) * 0.16,
+          -fx * back + rx * (r() - 0.5), (mane ? 0.4 : -0.6) + r() * 1.4 + lift * back, -fz * back + rz * (r() - 0.5), ((mane ? 0.1 : 0.12) + r() * 0.1) * big, 0.14 + r() * 0.18, kiln(this.heat, r() ** 0.6), 0.9, 0, -0.8, 0.5, GLOW * 0.95, 0, 1);
+      }
+      this.shed = (this.shed || 0) + fire * 46 * dt;
+      while (this.shed >= 1) {
+        this.shed -= 1;
+        const back = 6 + r() * 22;
+        this.bit(SPARK, x + fx * (r() - 0.6) * 1.6 + rx * (r() - 0.5) * 0.8, y + 0.2 + r() * 1.4, z + fz * (r() - 0.6) * 1.6 + rz * (r() - 0.5) * 0.8,
+          -fx * back + rx * (r() - 0.5) * 6, 0.5 + r() * 4.5 + lift * back, -fz * back + rz * (r() - 0.5) * 6, 0.04 + r() * 0.06, 0.45 + r() * 0.7, r() < 0.3 ? PALE : kiln(this.heat, r()), 1, 0, 3, 0, 3.2, 0, 1);
+      }
+    }
 
     // A low, fast pass throws things into the air.
     if (flight.skim > 0.12) {
@@ -751,20 +1003,53 @@ export class Effects {
     }
   }
 
+  // On hooves a streak is laid out by distance, not by time: whatever the pace, the same few
+  // strides of it lie behind the horse, however far apart the ticks left their points.
+  lay(t, into) {
+    let n = 0, i = 0, from = 0;
+    const gap = (k) => Math.hypot(t[k + 1].p[0] - t[k].p[0], t[k + 1].p[1] - t[k].p[1], t[k + 1].p[2] - t[k].p[2]);
+    if (t.length < 2) return 0;
+    let seg = gap(0);
+    for (; n < LAID; n++) {
+      const d = 0.22 * n + 0.02 * n * n;          // closer together near the horse
+      while (i + 2 < t.length && d > from + seg) { from += seg; i++; seg = gap(i); }
+      if (d > from + seg) break;
+      const k = seg > 1e-6 ? (d - from) / seg : 0, a = t[i], b = t[i + 1], q = into[n];
+      for (let c = 0; c < 3; c++) q.p[c] = a.p[c] + (b.p[c] - a.p[c]) * k;
+      q.s = a.s + (b.s - a.s) * k;
+      const ag = a.g || ZERO, bg = b.g || ZERO;
+      q.gx = ag[0] + (bg[0] - ag[0]) * k;
+      q.gz = ag[1] + (bg[1] - ag[1]) * k;
+      q.age = d / REACH;
+      q.d = d;
+    }
+    return n;
+  }
+
   buildRibbons(cam, flow = 0) {
     let v = 0;
-    const lasts = 0.55, wide = 1 + 1.2 * flow, soon = 0.04 - 0.03 * flow, fall = 1.5 - 0.25 * flow;
+    const run = this.trailRun, L = this.lag;
+    const lasts = 0.55, wide = (1 + 1.2 * flow) * (this.trailWide || 1), soon = run ? 0.012 : 0.04 - 0.03 * flow, fall = 1.5 - 0.25 * flow;
     const { ribbonData: data, ribbonSide: sides, edge } = this;
-    for (const t of this.trails) {
-      const n = t.length;
+    for (let side = 0; side < 2; side++) {
+      const t = run ? this.laid[side] : this.trails[side];
+      const n = run ? this.lay(this.trails[side], t) : t.length;
       // Both edges of the ribbon at every point, squared to the way the trail runs there.
       for (let i = 0; i < n; i++) {
         const q = t[i], from = t[Math.max(i - 1, 0)].p, to = t[Math.min(i + 1, n - 1)].p;
-        const rx = q.p[0] - cam[0], ry = q.p[1] - cam[1], rz = q.p[2] - cam[2];
+        const rx = q.p[0] + L[0] - cam[0], ry = q.p[1] + L[1] - cam[1], rz = q.p[2] + L[2] - cam[2];
         const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
         let ax = dy * rz - dz * ry, ay = dz * rx - dx * rz, az = dx * ry - dy * rx;
-        const w = ((0.018 + q.age * 0.2) * wide) / (Math.hypot(ax, ay, az) || 1);
+        // A streak of flame is widest a few strides back, and no wider after.
+        const w = (run ? (0.02 + q.age * 0.2) * wide * (1 - this.alight) + this.trailFire * (0.42 + 0.5 * (1 - Math.exp(-q.d / 5))) : (0.018 + q.age * 0.2) * wide) / (Math.hypot(ax, ay, az) || 1);
         ax *= w; ay *= w; az *= w;
+        // Air is turned to face the eye; flame lies along the ground it was lit on, as wide
+        // from the side as from behind.
+        if (run && this.alight > 0) {
+          const span = Math.hypot(ax, ay, az), flat = Math.hypot(dx, dz) || 1, turn = (-dz * ax + dx * az < 0 ? -1 : 1) * span / flat;
+          const gax = -dz * turn, gaz = dx * turn, k = this.alight;
+          ax += (gax - ax) * k; ay += (q.gx * gax + q.gz * gaz - ay) * k; az += (gaz - az) * k;
+        }
         const k = i * 7;
         edge[k] = rx - ax; edge[k + 1] = ry - ay; edge[k + 2] = rz - az;
         edge[k + 3] = rx + ax; edge[k + 4] = ry + ay; edge[k + 5] = rz + az;
@@ -779,7 +1064,10 @@ export class Effects {
           const far = c === 2 || c === 3 || c === 5, right = c === 1 || c === 4 || c === 5;
           const from = (far ? b : a) + (right ? 3 : 0), o = v * 4;
           data[o] = edge[from]; data[o + 1] = edge[from + 1]; data[o + 2] = edge[from + 2]; data[o + 3] = far ? fb : fa;
-          sides[v++] = right ? 1 : -1;
+          sides[v * 3] = right ? 1 : -1;
+          sides[v * 3 + 1] = run ? t[far ? i + 1 : i].d : 0;
+          sides[v * 3 + 2] = side;
+          v++;
         }
       }
     }
@@ -806,19 +1094,19 @@ export class Effects {
         continue;
       }
       const wheel = h.lie === 'wheel';
-      const rx = Math.cos(h.yaw), rz = Math.sin(h.yaw);
+      const rx = Math.cos(h.yaw), rz = Math.sin(h.yaw), L = this.lag;
       for (let i = 0; i <= SEG; i++) {
         const a = (i / SEG) * 6.28318531, cx = Math.cos(a), cz = Math.sin(a);
         for (let s = 0; s < 2; s++) {
           const rad = Math.max(0, radius + (s ? width * 0.45 : -width * 1.3)), k = (i * 2 + s) * 4;
-          out[k] = h.x + (wheel ? rx * cx : cx) * rad - cam[0];
-          out[k + 1] = h.y + (wheel ? cz * rad : 0) - cam[1];
-          out[k + 2] = h.z + (wheel ? rz * cx : cz) * rad - cam[2];
+          out[k] = h.x + L[0] + (wheel ? rx * cx : cx) * rad - cam[0];
+          out[k + 1] = h.y + L[1] + (wheel ? cz * rad : 0) - cam[1];
+          out[k + 2] = h.z + L[2] + (wheel ? rz * cx : cz) * rad - cam[2];
           out[k + 3] = power;
         }
       }
       this.haloMesh.update(0, out);
-      this.programs.halo.use(frame, common, { uColor: h.colour });
+      this.programs.halo.use(frame, common, { uColor: h.colour, uSoft: h.soft });
       this.haloMesh.draw(null, gl.TRIANGLE_STRIP, (SEG + 1) * 2);
     }
     if (waves) {
@@ -839,13 +1127,13 @@ export class Effects {
       out[k + 4] = B[o + 10]; out[k + 5] = B[o + 11]; out[k + 6] = B[o + 12];
       out[k + 7] = B[o + 13] * (1 - t * t) * Math.min(1, age * 14);
       out[k + 8] = B[o + 14]; out[k + 9] = B[o + 15]; out[k + 10] = B[o + 19]; out[k + 11] = B[o + 20];
-      out[k + 12] = B[o + 3]; out[k + 13] = B[o + 4]; out[k + 14] = B[o + 5];
+      out[k + 12] = B[o + 3]; out[k + 13] = B[o + 4]; out[k + 14] = B[o + 5]; out[k + 15] = t;
       n++;
     }
     if (!n) return;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bitMesh.buffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, out, 0, n * INSTANCE);
-    this.programs.bits.use(frame, common);
+    this.programs.bits.use(frame, common, { uLag: this.lag });
     gl.bindVertexArray(this.bitMesh.vao);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, n);
   }
@@ -854,12 +1142,17 @@ export class Effects {
     const { gl, programs } = this;
     const common = { uSceneDist: distTex };
     const flow = this.juicy ? view.flow ?? 0 : 0;
+    // The horse is drawn between two ticks and these things were left at the later one. At a
+    // run that gap is metres, so all of it is drawn back by as much, to stay with the horse.
+    const hero = view.hideBird && view.playerPos && view.pose ? view.pose.pos : null;
+    this.lag = hero ? [hero[0] - view.playerPos[0], hero[1] - 1.4 - view.playerPos[1], hero[2] - view.playerPos[2]] : ZERO;
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    if (!view.hideBird && view.camera.mode !== 'eyes') {
+    if ((!view.hideBird || view.bird.run > 0.02) && view.camera.mode !== 'eyes') {
       const n = this.buildRibbons(view.camera.pos, flow);
       if (n) {
-        programs.ribbon.use(frame, common, { uWarm: flow });
+        // The horse's run right under the eye: its ribbons are let much nearer than the bird's.
+        programs.ribbon.use(frame, common, { uWarm: flow, uNear: view.hideBird ? [1.6, 4.5] : [7, 13 + flow], uFire: view.hideBird ? this.fire : 0, uHeat: this.heat, uGlow: GLOW, uStream: this.streamed, uStretch: this.stretch });
         this.ribbon.draw(null, gl.TRIANGLES, n);
       }
     }
@@ -879,13 +1172,15 @@ export class Effects {
     // The wind drawn as streaks: at speed, in cloud, and the more the tailwind builds.
     const walking = !!view.hideBird;
     const tail = flow * flow * (walking ? 0.45 * smoothstep(11, 18, view.bird.speed) : 0.36 * smoothstep(32, 62, view.bird.speed));
-    const streak = smoothstep(72, 150, view.bird.speed) + (view.bird.boost > 0 ? 0.7 : 0) + (view.insideCloud || 0) * 1.5 + tail;
+    // On hooves the ground is close and the air shows sooner: from a little past a flat gallop.
+    // (Then the bent lens draws its own, and these thin ones would break into beads in it.)
+    const streak = smoothstep(walking ? 26 : 72, walking ? 80 : 150, view.bird.speed) * (walking ? 1 - 0.85 * this.fire : 1) + (view.bird.boost > 0 ? 0.7 : 0) + (view.insideCloud || 0) * 1.5 + tail;
     if (streak > 0.02) {
       const b = view.pose;
       const along = [Math.sin(b.yaw) * Math.cos(b.pitch), Math.sin(b.pitch), -Math.cos(b.yaw) * Math.cos(b.pitch)];
-      programs.streak.use(frame, common, { uFlow: along, uLength: (0.5 + view.bird.speed * 0.021) * (walking ? 1 + flow * 1.4 : 1), uAmount: clamp(streak), uWarm: flow * 0.7 });
+      programs.streak.use(frame, common, { uFlow: along, uLength: (0.5 + Math.min(view.bird.speed, 190) * 0.021) * (walking ? 1 + flow * 1.4 : 1), uAmount: clamp(streak), uWarm: Math.max(flow * 0.7, walking ? this.fire * 0.8 : 0) });
       gl.bindVertexArray(this.empty);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 190 + Math.round(flow * 90));
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 190 + Math.round(flow * 90) + Math.round(Math.min(view.bird.run || 0, 5) * 40));
     }
     if (this.juicy) {
       this.drawHalos(frame, view, common);

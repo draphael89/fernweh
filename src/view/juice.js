@@ -10,11 +10,15 @@ import { V, clamp, damp, smoothstep } from '../core/math.js';
 const FADE = 1.35;            // how fast trauma wears off, per second
 const SPRING = 11;            // the lens kick's own frequency
 const DAMPING = 0.8;
+const RING = 0.75;            // seconds a ring takes to cross the picture
 const TURN = { yaw: 0.03, pitch: 0.024, roll: 0.055, shift: 0.22 };   // at full trauma
 
 export function createJuice({ calm = false } = {}) {
   let time = 0, trauma = 0, kick = 0, kickSpeed = 0, wide = 0, flow = 0, shapedAt = -9;
+  let warp = 0, ringAge = 9, ringPower = 0;
   let body = null;
+  // A ring sent out through the picture from the point a run is heading for.
+  const ring = (power) => { ringAge = 0; ringPower = Math.min(1, power); };
 
   // One knock to the eye. Knocks add up, but never past what stays readable.
   const knock = (amount) => { trauma = Math.min(0.85, trauma + amount); };
@@ -27,6 +31,7 @@ export function createJuice({ calm = false } = {}) {
     cue(name, {
       x: b.x, y: b.y, z: b.z, yaw: b.form === 'human' ? b.heading : b.yaw, speed: b.speed, form: b.form,
       surface: data.surface, strength: data.strength, side: data.side, step: data.step, leg: data.leg, flow,
+      what: data.what, through: data.through, at: data.what ? [data.x, data.y, data.z] : null, size: data.r,
     });
   }
 
@@ -50,6 +55,19 @@ export function createJuice({ calm = false } = {}) {
     // Current amplitudes, for judging.
     get shake() { return this.enabled && !this.calm ? trauma * trauma : 0; },
     get kick() { return this.enabled && !this.calm ? kick : 0; },
+    // How far a run on hooves bends the picture, 0..1 and never quite 1; and the ring going
+    // out through it as [radius, width, power], in screen heights. Neither in calm mode.
+    get warp() { return this.enabled && !this.calm ? warp : 0; },
+    get ripple() {
+      const t = ringAge / RING;
+      return [0.04 + t * 1.25, 0.06 + t * 0.1, this.enabled && !this.calm && t < 1 ? ringPower * (1 - t) ** 1.6 : 0];
+    },
+
+    // Set down somewhere else at once: nothing of the old run stays in the picture.
+    still() {
+      warp = 0;
+      ringAge = 9;
+    },
 
     event(name, data = {}) {
       if (!this.enabled) return;
@@ -129,6 +147,22 @@ export function createJuice({ calm = false } = {}) {
         case 'hoof':
           if ((data.speed ?? 0) > 12) tell('hoof', data);
           break;
+        // The horse ran into something: through it with a jolt, or stopped by it, hard.
+        case 'impact': {
+          const k = clamp(s ?? 0.5);
+          knock(data.through ? 0.2 + 0.3 * k : 0.42 + 0.43 * k);
+          widen(data.through ? -0.012 - 0.02 * k : -0.04 - 0.06 * k);
+          ring(data.through ? 0.25 + 0.35 * k : 0.6 + 0.4 * k);
+          tell('impact', data);
+          break;
+        }
+        // Another doubling of its pace: the view leaps open.
+        case 'surge':
+          widen(0.05 + 0.012 * Math.min(data.step ?? 1, 6));
+          knock(0.12);
+          ring(0.55 + 0.08 * Math.min(data.step ?? 1, 5));
+          tell('surge', data);
+          break;
         case 'caught':
           knock(0.7);
           break;
@@ -141,10 +175,15 @@ export function createJuice({ calm = false } = {}) {
     update(dt, now, tailwind = 0) {
       body = now;
       if (!this.enabled) {
-        trauma = kick = kickSpeed = wide = flow = 0;
+        trauma = kick = kickSpeed = wide = flow = warp = 0;
+        ringAge = 9;
         return;
       }
       time += dt;
+      ringAge += dt;
+      // Past a flat gallop the picture bends, more for each doubling of the pace.
+      const run = now && now.form === 'human' ? now.run || 0 : 0;
+      warp = damp(warp, Math.min(0.92, Math.max(0, run - 0.25) / 5.4), 2.2, dt);
       flow = tailwind;
       trauma = Math.max(0, trauma - FADE * dt);
       kickSpeed += (-SPRING * SPRING * kick - 2 * DAMPING * SPRING * kickSpeed) * dt;

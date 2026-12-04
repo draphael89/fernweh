@@ -29,7 +29,7 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | Q, E | Roll aside |
 | T (hold) | Hurry the sun |
 | F | Set down as a horse, from any height: from high up the bird swoops down (A and D steer, F again pulls out). Hold W to run on with your speed, Shift to gallop in, S to halt; F on hooves takes wing |
-| On hooves | W A S D run where you look, Shift gallops while your wind lasts, Space leaps, C creeps, E reads a stone, R (hold) calls |
+| On hooves | W runs where you look, and the run never stops gathering: the faster you go, the faster you gain, with no top speed. Shift spurs it on, and held alone keeps the pace you have; S pulls up; A and D steer. Space leaps, C creeps, E reads a stone, R (hold) calls. At a run you go through what gives (animals, and any tree once you are fast enough for its girth) and are stopped by what does not (rock and cliffs), harder the faster you were going. Well past a gallop the run takes fire, and the picture bends round where you are heading |
 | N | Hide the compass (or open with `?compass=0`) |
 | V | Following, through your own eyes, or from afar |
 | P | Photo mode: drag, scroll, `[` `]` for time, Enter saves a PNG |
@@ -83,7 +83,7 @@ its key.
 ## Link options
 
 `?compass=0` find your way by the land · `?seed=7` another world (the default is 42) · `?time=6.3` start hour · `?quality=1` fix the
-picture scale instead of adapting it · `?calm=1` no camera shake or sudden zooms (also on when the
+picture scale instead of adapting it · `?calm=1` no camera shake, sudden zooms or bending of the picture at a run (also on when the
 system asks for reduced motion) · `?music=sand` play one piece wherever you are (`fjord`, `steppe`,
 `green`, `sand`, `aurora`) · `?music=off` the generated score only.
 
