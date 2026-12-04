@@ -344,7 +344,7 @@ the box, were never named. So the real build needs a camera that lets you find w
 for the Follower (milestone 3). Both reviewers called box A clearer than box B because its change of body shows
 (`hunter/judges/`).
 
-10 of 12 judges passed (check, gait, speed, wind, flow, smooth, sights, journey, life, stories); not finished when the PR was opened: explore, carving
+11 of 12 judges pass; carving fails only its own two controls, as it does at bc1c66b
 
 **Left open for people** (`hunter/playtest.md`): fear, wonder, whether a kill feels good, whether the change feels like
 one, whether the person is missed, whether a stranger tells the three stories and wants back in.
