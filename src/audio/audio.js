@@ -20,10 +20,11 @@ import { createWind, createSurface } from './wind.js';
 import { createAmbience } from './ambience.js';
 import { createScore, BIOMES } from './score.js';
 import { createSongs } from './songs.js';
-import { createSfx } from './sfx.js';
+import { createSfx, createPulse, scaleStep } from './sfx.js';
 import { createCreatures } from './creatures.js';
 import { createWeather, createFoot } from './ground.js';
 import { createMystery } from './mystery.js';
+import { giantSound } from './giant.js';
 
 const FORMS = { bird: 1, human: 1 };
 const SURFACES = { grass: 1, rock: 1, sand: 1, water: 1, snow: 1, forest: 1 };
@@ -60,6 +61,7 @@ export function createAudio(options = {}) {
   let flowTold = 0;
   let flowInState = false;
   let discoveredAt = -99;
+  const pulse = createPulse();
 
   function readState(s) {
     if (!s || typeof s !== 'object') return;
@@ -195,6 +197,8 @@ export function createAudio(options = {}) {
     fadeG.gain.linearRampToValueAtTime(1, now + 2.5);
 
     graph = {
+      // what the giant's voice is built from (giant.js)
+      ctx, noise, buses: { near: mysNear, far: mysFar, deep: mysDeep },
       // live arrays: modules may add persistent nodes later (the song voice)
       persistentLists: [persistent, wind.nodes, surface.nodes, ambience.nodes, score.nodes,
         weather.nodes, foot.nodes, mystery.nodes, songs ? songs.nodes : []],
@@ -302,7 +306,8 @@ export function createAudio(options = {}) {
           const index = step <= 9 ? step - 1 : 5 + (step % 4);
           // Moments (a near miss, an arch, a roll) ring out; holding on is only murmured.
           const held = d.source === 'skim' || d.source === 'gallop' || d.source === 'ford' || d.source === 'air' || d.source === 'wake';
-          graph.sfx.link(graph.score.gateMidi(index), now, (held ? 0.55 : 1) * (0.75 + 0.25 * clamp01(num(d.value, 0.5))));
+          const at = pulse.at(now, held ? 0.25 : 1);
+          if (at !== null) graph.sfx.link(graph.score.gateMidi(index), at, (held ? 0.55 : 1) * (0.75 + 0.25 * clamp01(num(d.value, 0.5))));
           break;
         }
         case 'nearmiss':
@@ -326,7 +331,20 @@ export function createAudio(options = {}) {
           break;
         case 'chime': {
           const step = Math.max(0, Math.floor(num(d.step, 0)));
-          graph.sfx.wisp(graph.score.gateMidi(step % 11) + 12, now);
+          const at = pulse.at(now);
+          if (at !== null) graph.sfx.wisp(graph.score.gateMidi(scaleStep(step)) + 12, at);
+          break;
+        }
+        // ---- what comes down from a whole figure
+        case 'beast': {
+          const note = (i) => graph.score.gateMidi(i);
+          if (d.stage === 'coming') {
+            graph.wind.duckFor(now, 0.55, 8);
+            graph.songs?.bow(now, 8);
+            const root = graph.score.tonic();
+            graph.sfx.bell(root - (root > 52 ? 12 : 0), now + 0.2, 0.9);
+            graph.sfx.phrase([note(0), note(2), note(4), note(7), note(9)], now + 1.4, 0.7, 1.1);
+          } else graph.sfx.phrase([note(7), note(4), note(2), note(0)], now + 0.2, 0.8, 0.7);
           break;
         }
         case 'light':
@@ -426,6 +444,11 @@ export function createAudio(options = {}) {
           graph.mystery.answer(now);
           duck(now + 0.5, 0.55, 10);
           break;
+        case 'giant': {
+          const quiet = giantSound(graph, d.what, d);
+          if (quiet) duck(now, quiet.level, quiet.seconds);
+          break;
+        }
         default:
           break;
       }

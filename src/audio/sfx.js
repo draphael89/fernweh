@@ -4,6 +4,30 @@
 
 import { clamp, clamp01, lerp, mtof, smoothstep } from './util.js';
 
+// Little notes are asked for in bursts: a wisp chase, a ring of singing stones, links of the
+// tailwind landing together. They are set on one slow pulse, so that a chase comes out as a
+// tune and not a rattle. A note waits its turn; when the tune is already `ahead` seconds long
+// it is let go instead, and the passing murmurs are let go first (a smaller `patience`).
+export function createPulse({ beat = 0.23, ahead = 1.2 } = {}) {
+  let next = -1e9;
+  return {
+    // When a note asked for at `now` should sound, or null.
+    at(now, patience = 1) {
+      // The clock of a new sound card starts again from nothing.
+      const t = next - now > ahead + beat ? now : Math.max(now, next);
+      if (t - now > ahead * patience) return null;
+      next = t + beat;
+      return t;
+    },
+  };
+}
+
+// The step of a rising scale, turning back at the top so that it never leaps to the bottom.
+export function scaleStep(step, top = 9) {
+  const k = step % (top * 2);
+  return k <= top ? k : top * 2 - k;
+}
+
 export function createSfx(ctx, buses, noise, rng, voices) {
   // buses: { near, far, whale, ui }
   function src(buffer, rate = 1) {
@@ -248,14 +272,14 @@ export function createSfx(ctx, buses, noise, rng, voices) {
   // One link of a chain: a small wooden-and-glass note, a step higher than the last.
   const LINK = [[1, 0.085, 1.1], [2.001, 0.026, 0.7], [3.98, 0.012, 0.16]];
   function link(midi, now, vel = 1) {
-    if (voices.count('chain') >= 4) return;
+    if (voices.count('chain') >= 7) return;
     tone('chain', midi, now + 0.01, LINK, { vel, attack: 0.008, air: 0.9, where: (rng() - 0.5) * 0.5 });
   }
 
   // The wisp's rising scale: brighter and longer, like struck glass.
   const WISP = [[1, 0.09, 2.2], [2, 0.034, 1.5], [3.01, 0.02, 0.9], [5.4, 0.008, 0.35]];
   function wisp(midi, now) {
-    if (voices.count('wisp') >= 6) return;
+    if (voices.count('wisp') >= 11) return;
     tone('wisp', midi, now + 0.01, WISP, { attack: 0.006, air: 1.1, where: (rng() - 0.5) * 0.8 });
   }
 
