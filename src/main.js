@@ -599,7 +599,8 @@ async function boot() {
   const sound = () => audio.start().catch((e) => console.warn('No sound:', e.message));
 
   function begin() {
-    if (mode !== 'title') return;
+    // While the hunt is loading the choice is made: Take wing must not start today's game under it.
+    if (mode !== 'title' || (starting && !hunt)) return;
     mode = 'fly';
     sound();
     ui.title(false);
@@ -710,7 +711,7 @@ async function boot() {
   });
 
   ui.onBegin(begin);
-  ui.onHunt(async () => { await startHunt('a'); begin(); });
+  ui.onHunt(() => startHunt('a').then(begin, (e) => console.warn('The hunt did not load:', e.message)));
   canvas.addEventListener('click', () => {
     if (mode === 'fly' && !sheet && document.pointerLockElement !== canvas) lockPointer();
   });

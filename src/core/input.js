@@ -78,7 +78,7 @@ export function createInput(canvas) {
   let hunting = null;
   function enableHunt() {
     if (hunting) return;
-    const h = hunting = { keys: new Set(), taps: new Set(), buttons: new Set(), clicks: new Set(), wheeled: false, time: 0, foot: false, padWas: [], right: { down: false, onFoot: false, held: 0, at: -Infinity, doubled: false } };
+    const h = hunting = { keys: new Set(), taps: new Set(), buttons: new Set(), clicks: new Set(), wheeled: false, wheelAt: -Infinity, time: 0, foot: false, padWas: [], right: { down: false, onFoot: false, held: 0, at: -Infinity, stamp: -Infinity, doubled: false } };
     const bare = (e) => !(e.metaKey || e.ctrlKey || e.altKey);
     addEventListener('keydown', (e) => {
       if (!bare(e)) return;
@@ -86,15 +86,24 @@ export function createInput(canvas) {
       if (!e.repeat) h.taps.add(e.code);
     });
     addEventListener('keyup', (e) => h.keys.delete(e.code));
-    addEventListener('blur', () => { h.keys.clear(); h.buttons.clear(); h.right.down = false; });
+    // Losing the window or the pointer drops everything half done, so no press waits to pair with a later one.
+    const drop = () => {
+      for (const set of [h.keys, h.taps, h.buttons, h.clicks]) set.clear();
+      h.wheeled = false;
+      Object.assign(h.right, { down: false, held: 0, at: -Infinity, doubled: false });
+    };
+    addEventListener('blur', drop);
+    document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== canvas) drop(); });
     addEventListener('mousedown', (e) => {
       h.buttons.add(e.button);
       h.clicks.add(e.button);
       const r = h.right;
       if (e.button === RIGHT) {
         // Count each press: two can land before one tick. Only a press that began on foot counts.
-        r.doubled ||= h.foot && r.onFoot && h.time - r.at <= HUNT.shed.double;
+        // The second press must be close in the game's time, and not a pause later by the wall clock.
+        r.doubled ||= h.foot && r.onFoot && h.time - r.at <= HUNT.shed.double && e.timeStamp - r.stamp <= 1000;
         r.at = r.doubled ? -Infinity : h.time;
+        r.stamp = e.timeStamp;
         Object.assign(r, { down: true, onFoot: h.foot, held: 0 });
       }
     });
@@ -104,7 +113,11 @@ export function createInput(canvas) {
     });
     // The middle button would scroll, and the side button would take the page back.
     for (const type of ['mousedown', 'mouseup', 'auxclick']) addEventListener(type, (e) => { if (e.button === 1 || e.button === 3) e.preventDefault(); });
-    addEventListener('wheel', () => { h.wheeled = true; }, { passive: true });
+    // One turn through the skins for one gesture: a trackpad sends a stream of these, and so does a spun wheel.
+    addEventListener('wheel', () => {
+      if (h.time - h.wheelAt > 0.25) h.wheeled = true;
+      h.wheelAt = h.time;
+    }, { passive: true });
   }
 
   // The six verbs for this tick. A held one is true while held; the rest for the one tick they were pressed.
