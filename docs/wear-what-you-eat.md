@@ -201,7 +201,7 @@ the bird or the horse, you lose that shape for 40 s and are on foot. Caught as t
 as today. The eye takes the worn skin and you.
 
 This narrows "nothing is lost" (your 2 December choice): a skin you chose to put on can be taken, and you can get it
-back by killing what took it. Decision 3.
+back by killing what took it (decision 3, section 20).
 
 **Warnings, in seconds and then metres.** Metres assume you are moving toward the hunter, the worst case.
 
@@ -303,7 +303,7 @@ session and misses in two).
 
 | File | Change |
 |---|---|
-| `src/main.js` | the gate (`?hunt`, or a title choice: decision 1); one hook each for input, update, prompt, picture (done, 18 lines) |
+| `src/main.js` | the gate (`?hunt`, or a title choice: decision 1, section 20); one hook each for input, update, prompt, picture (done, 18 lines) |
 | `src/hunt/*` (new) | the layer. The rules move here from `tools/hunt-model/` (the box imports them from `tools/`, which the real build must not); the bots import them back |
 | `src/sim/wanderer.js` | gaits for worn skins (done) |
 | `src/sim/traveller.js` | the person as a third form with its own picture; a proper hook where the box wraps `seize`, `body`, `update` |
@@ -375,7 +375,12 @@ leaving meat is never free of cost for wolves and bears there, which A fails. It
 central idea, a bigger body calling a second mouth, **does not work** (13 to 30% of the time against a bar of 70, the
 same as without the rule).
 
-Both are ugly: the Follower and the Gleaner are motes, and the person eats standing up.
+Both are ugly: the Follower and the Gleaner are motes, the person eats standing up, and box B's horse does not lower
+its head.
+
+**Why these two.** By the rows, not by the attackers' order (both put direction 5 first; one put the spine's direction
+second, the other fifth). A is the line of direction 4 with your person; B is the line of directions 2 and 5. A meets
+more rows; B alone never lets you leave your meat for free.
 
 ## 17. The first slice, and then
 
@@ -442,7 +447,19 @@ Each system taken out in turn. If nothing else breaks, it is cut.
 - Strangers ask for the horse back, or call the person slow or wrong: cut the person.
 - A lover of today's Fernweh says the hunted bay is no longer theirs: ship it as a mode, never the default.
 
-## 20. Found along the way (follow-ups, not fixed here)
+## 20. Three decisions for you
+
+1. **Does this become the game, or a mode beside today's?** My pick: **a mode**, chosen on the title screen, with
+   today's Fernweh as the default and unchanged to the pixel. You fixed wonder first; the model still misses on
+   tension, tactics and the free run; and an eagle that can catch will change the sky a lover of today's game came for.
+   Make it the default only if the five strangers pass.
+2. **The person.** You suggested a human who shifts. My pick: **keep it as the plain ground body, on trial** through
+   milestone 2. The numbers give it no job; its worth is that it makes the rule readable. Cut it if strangers do not
+   miss it.
+3. **What a catch costs.** My pick: **the skin you are wearing**, kept by what took you until you take it back. It
+   reopens "nothing is lost" narrowly. The alternative is to keep that rule, and then wearing has nothing at stake.
+
+## 21. Found along the way (follow-ups, not fixed here)
 
 - Today's game: being carried off empties the land behind you (fact 10); a stampede ignores height (fact 5); eagles
   cannot catch a gliding bird.
