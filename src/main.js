@@ -113,6 +113,10 @@ async function boot() {
   const flow = createFlow();
   const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped });
   const signs = new Signs(gl, land, seed);
+  // ?hunt=a|b: a grey box, loaded only when asked for. Without it nothing below changes.
+  const hunt = params.has('hunt')
+    ? (await import('./hunt/index.js')).createHunt(params.get('hunt'), { seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm })
+    : null;
   renderer.veils.push(signs);
   renderer.overlays.unshift(signs.overlay());   // crisper moving leaves, birds and motes
   flight.lifts = (x, y, z) => calls.lift(x, y, z);
@@ -330,6 +334,7 @@ async function boot() {
 
   function update(dt) {
     if (mode === 'photo') return;
+    if (hunt?.frozen(dt)) return;
     simTime += dt;
     fade = Math.min(1, fade + dt / 2.6);
     const walking = traveller.form === 'human';
@@ -343,6 +348,7 @@ async function boot() {
     if (drift && !drifting && mode === 'fly' && !sheet) ui.toast('The wind takes you');
     drifting = drift;
     if (drift) cmd = { ...flight.autopilot(simTime), hurry: cmd.hurry, transform: cmd.transform };
+    if (hunt && mode === 'fly' && !sheet) cmd = hunt.input(cmd, dt);
 
     const was = traveller.body();
     const previous = [...was.pos];
@@ -420,6 +426,11 @@ async function boot() {
     flight.state.flow = flow.value;
     juice.update(dt, body, flow.value);
     prompts(me);
+    if (hunt && mode === 'fly' && !sheet) {
+      hunt.after(dt);
+      const line = hunt.prompt(traveller.body());
+      if (line) ui.prompt(line);
+    }
   }
 
   function draw(alpha, dt, immediate = loop.paused) {
@@ -435,7 +446,7 @@ async function boot() {
     const mount = camera.mode === 'eyes' ? null : traveller.figure(alpha, living.life.wind);
     const wanderer = shown ? shown.wanderer : null;
     const feet = walking ? [traveller.walker.state.x, traveller.walker.state.y, traveller.walker.state.z] : null;
-    renderer.render({
+    const picture = {
       camera: eye,
       pose: traveller.pose(mode === 'photo' ? 1 : alpha),
       bird: walking ? me : flight.state,
@@ -461,7 +472,9 @@ async function boot() {
       signs: calls.signs(eye.pos),
       stars: calls.stars(),
       flow: flow.value,
-    });
+    };
+    hunt?.view(picture, alpha);
+    renderer.render(picture);
     if (immediate || loop.paused || stepped) return;
     const heard = living.sounds(me);
     audio.update({
@@ -686,6 +699,7 @@ async function boot() {
 
   window.__fernweh = {
     ready: false,
+    ...(hunt ? { hunt: hunt.debug } : {}),
     info() {
       const b = flight.state;
       const me = traveller.body();
