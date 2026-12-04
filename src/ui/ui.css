@@ -60,6 +60,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 #breath i { display: block; height: 100%; margin: 0 auto; background: #ffe2a8; }
 #breath.blown i { background: #ff9d86; }
 #breath.show { opacity: 0.9; }
+#duel { position: absolute; left: 50%; top: 124px; transform: translateX(-50%); display: flex; gap: 36px; opacity: 0; transition: opacity 0.5s; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.75); }
+#duel span { display: flex; flex-direction: column; gap: 6px; width: 190px; white-space: nowrap; }
+#duel span + span { text-align: right; }
+#duel small { font-size: 10px; letter-spacing: 0.34em; text-transform: uppercase; opacity: 0.72; }
+#duel i { display: block; height: 3px; background: rgba(255, 244, 224, 0.18); box-shadow: 0 0 8px rgba(0, 0, 0, 0.5); }
+#duel b { display: block; height: 100%; background: #ffe2a8; transition: width 0.25s; }
+#duel span + span b { margin-left: auto; background: #ff9d86; }
+#duel.show { opacity: 0.9; }
 
 .sheet { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); box-sizing: border-box; width: min(940px, 92vw); max-height: 88vh; overflow: auto; padding: 34px 42px; background: rgba(13, 20, 33, 0.76); backdrop-filter: blur(22px) saturate(1.2); border: 1px solid rgba(255, 244, 224, 0.18); pointer-events: auto; }
 .sheet h2 { margin: 0 0 16px; font-weight: 400; font-size: 30px; font-style: italic; }

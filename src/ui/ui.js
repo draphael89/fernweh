@@ -32,6 +32,7 @@ const MARKUP = `
 <div id="witness"><small></small><strong></strong><em></em></div>
 <div id="prompt"></div>
 <div id="breath"><i></i></div>
+<div id="duel"><span><small>You</small><i><b></b></i></span><span><small>The other wizard</small><i><b></b></i></span></div>
 <div id="keys" class="sheet" hidden>
   <h2>Ways to fly, ways to run</h2>
   <dl>
@@ -343,6 +344,12 @@ export function createUi() {
       el.classList.toggle('show', v !== null);
       el.classList.toggle('blown', blown);
       if (v !== null) el.firstElementChild.style.width = `${Math.round(v * 100)}%`;
+    },
+    // What is left of two wizards, yours first, each 0..1, while they fight. Null takes it away.
+    duel(pair) {
+      const el = $('#duel');
+      el.classList.toggle('show', !!pair);
+      if (pair) el.querySelectorAll('b').forEach((b, i) => { b.style.width = `${Math.round(pair[i] * 100)}%`; });
     },
     // A line that stays as long as there is something to do. Null takes it away.
     prompt(text) {
