@@ -103,7 +103,7 @@ person goes if it fails.
 
 ## 5. The climb
 
-A web, not a ladder. Arrival speed is what lets a bird's strike kill; too slow glances and leaves the animal limping.
+A web, not a ladder. Arrival speed is what lets a bird's strike kill; too slow glances and leaves the animal hurt.
 
 | Kind | Strike needs | Eating | Wearing it gives | Who then hunts you | Who flees you | Standing |
 |---|---|---|---|---|---|---|
@@ -130,7 +130,7 @@ Raven goes. Eagle needs a verb (proposed: the far eye, moving things stand out a
 |---|---|---|---|---|
 | Fish, hare | lying still until they give up | outrunning on the wing and taking another | the eagle takes the hare you had | that eagle has your skin |
 | Deer, wolf | outlasting the pack | turning on one: the pack breaks for 12 s | a second pack arrives while you kneel | the wolf that has your skin |
-| Bear, aurochs | a long dive from a spout | wearing aurochs and meeting it on foot | the Follower arrives while you rest | the great prey you glanced, now limping |
+| Bear, aurochs | a long dive from a spout | wearing aurochs and meeting it on foot | the Follower arrives while you rest | the great prey you glanced, still hurt |
 | The Follower | turning on it from above | rain | standing still too long | the eye |
 
 ## 6. Monsters and every foe
@@ -207,9 +207,9 @@ back by killing what took it (decision 3, section 20).
 
 | Hunter (speed) | Standing, 2.5 s | Gallop, 4 s | Cruise, 3 s | Sprint, 2 s | What the box gives |
 |---|---|---|---|---|---|
-| Wolf (14.8) | 37 m | 133 m | | | howl from the hunt's start, up to 230 m: short in 5 to 7 of 20 |
+| Wolf (14.8) | 37 m | 133 m | | | howl as the hunt starts, up to 230 m: short at the gallop in 5 to 7 of 20 |
 | Bear (11.8) | 30 m | 121 m | | | rears from 90 m or nearer: **short in 18 of 20** |
-| Eagle (48) | | | 273 m | 276 m | cries at the stoop; never catches a bird at all |
+| Eagle (48) | | | 273 m | 276 m | cries at the stoop; almost never catches one |
 | Follower | any | any | | | a minute of warning |
 | Eye | 9.75 s glide, 6 s gallop, never when still | | | | as today |
 
@@ -335,6 +335,7 @@ on worlds 401 to 405 (569 runs); the grey boxes on 411 to 415.
 |---|---|---|---|
 | Model, this plan (R1h) | early hunt, early threat, found for what you did (pooled), skill pays | tension spells, no one tactic, free escape, foes fall and take, web (1 of 5 worlds), growth (4 of 9 kinds), the person's place | wading untested; eagle's control void |
 | Grey box A | the loop, the strike, calm, frames, today's game unchanged, a threat unforced in 4 of 5 worlds | the mouse; one world with no hunt after four meals; warnings at the gallop | warnings' control not built |
+| Grey box B | the loop, the strike, calm, frames, a threat unforced in 4 of 5 worlds | the mouse; hunted after a meal 36% of the time (60 asked); warnings at the gallop | the same |
 
 **Deaths read by strangers (G5): missed, 7 of 10 against 8.** Two fresh reviewers saw only the last six seconds of ten
 ways of being taken; stripped of tells they named none of them. What they read, they read from the sound and the one
