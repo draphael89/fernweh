@@ -1,0 +1,114 @@
+worlds 401 402 403 404 405; 569 runs, 0 errors 
+
+== R1h: sessions ==
+| bot | first take s | first threat s | standing | caught | meals answered | calm | hunting | hunted (eye) | dread | spells | longest calm s | ground spells mean s |
+| skilled | 24 12 10 9 9 | 164 103 449 201 732 | 4 7 6 8 6 | 1 0 1 2 0 | 3/3 5/6 1/3 4/6 2/3 | 36 | 32 | 12 (0) | 20 | 5 4 2 3 2 | 101 112 209 135 87 | 41.1 36.5 0 12.1 31.2 |
+| cautious | 24 12 10 9 9 | 120 297 69 127 227 | 4 6 6 2 3 | 1 1 1 4 1 | 7/7 3/5 4/7 4/8 2/2 | 38 | 35 | 5 (0) | 23 | 4 2 2 3 3 | 148 123 86 41 125 | 13.1 5.1 12.2 19.7 1.6 |
+| careless | 24 12 10 9 9 | 320 114 69 268 121 | 2 2 2 0 4 | 2 8 4 1 4 | 2/3 5/9 4/5 3/3 5/6 | 27 | 25 | 10 (0) | 39 | 2 7 3 3 4 | 139 95 207 154 107 | 18.8 17.4 20.8 8.9 53.8 |
+| slow | 24 12 10 9 9 | 164 103 449 201 732 | 7 7 3 8 6 | 7 2 2 1 2 | 8/8 4/4 1/3 5/6 3/4 | 31 | 33 | 12 (0) | 25 | 3 4 3 3 3 | 84 83 209 63 87 | 13.1 66.5 8.5 15.2 30.2 |
+| greedy | 24 12 10 9 9 | 226 112 303 438 202 | 1 4 1 3 10 | 7 6 4 3 5 | 7/7 6/6 6/6 4/6 4/6 | 34 | 35 | 12 (0) | 18 | 5 4 5 3 3 | 151 128 60 72 105 | 26.8 44.3 38.4 32.9 15.2 |
+| peaceful | never never never never never | 346 610 331 205 1082 | 0 0 0 0 0 | 2 0 0 0 0 | 0/0 0/0 0/0 0/0 0/0 | 86 | 0 | 1 (0) | 13 | 3 0 3 1 2 | 0 0 0 0 0 | 7.9 0 0 0 0 |
+| hover | 19 38 16 16 16 | 264 90 368 430 246 | 5 4 6 6 6 | 0 4 0 0 0 | 3/3 8/10 2/3 4/6 5/5 | 34 | 36 | 9 (0) | 21 | 3 5 3 3 2 | 43 75 172 160 148 | 37.9 2.4 39 14.1 17.4 |
+| hare | 24 569 10 109 34 | 259 631 368 146 114 | 2 1 1 1 2 | 1 0 0 0 0 | 5/7 3/3 5/6 7/8 8/8 | 43 | 35 | 11 (0) | 11 | 4 2 3 6 4 | 140 110 153 78 97 | 20.1 19.3 24.3 15.6 24.3 |
+| raven | 24 12 10 9 9 | 145 101 570 219 108 | 3 5 6 1 3 | 1 0 0 1 0 | 9/9 6/6 4/6 4/4 5/5 | 33 | 36 | 8 (0) | 23 | 3 3 3 3 5 | 66 80 185 106 113 | 20.5 2.1 28.3 7.1 13.3 |
+| wader | 24 12 10 9 9 | 145 101 448 219 108 | 7 7 6 3 6 | 1 1 1 3 1 | 8/8 6/7 1/3 5/5 4/4 | 32 | 35 | 14 (0) | 20 | 6 3 1 2 4 | 66 80 212 38 110 | 29.6 32.2 95.5 17.4 7.3 |
+| hopper | 24 12 10 9 9 | 240 101 69 219 108 | 5 4 7 3 4 | 1 0 0 0 0 | 4/4 6/6 3/4 4/4 5/5 | 32 | 30 | 12 (0) | 27 | 4 5 1 2 6 | 39 80 65 98 112 | 6.4 31.2 47.3 30.1 23 |
+| flier | 24 12 10 9 9 | 145 101 570 219 108 | 5 1 4 3 6 | 1 1 0 0 0 | 5/6 6/6 3/6 3/4 5/7 | 41 | 32 | 5 (0) | 21 | 4 3 2 1 3 | 135 323 185 179 74 | 13.6 14.1 13.1 8.1 14.1 |
+| skilled-dice2 | 228 28 18 9 8 | 115 67 91 57 528 | 8 9 4 5 6 | 1 1 3 1 3 | 4/4 3/4 2/3 4/4 5/5 | 35 | 39 | 6 (0) | 20 | 4 2 3 4 2 | 61 206 166 110 97 | 13.2 61.8 5 7 16.2 |
+control, rule off, skilled: first threat never never 581 never never; meals answered 0/2 0/5 2/5 0/4 0/3; hunted 0 0 0 0 0
+control, rule off, cautious: first threat never 351 never never never; meals answered 0/4 1/5 0/5 0/3 0/5; hunted 0 0.001 0 0 0
+
+== R1: sessions ==
+| bot | first take s | first threat s | standing | caught | meals answered | calm | hunting | hunted (eye) | dread | spells | longest calm s | ground spells mean s |
+| skilled | 24 12 10 9 9 | 226 104 637 202 607 | 6 7 4 5 2 | 1 1 0 0 0 | 5/5 4/4 1/2 3/3 1/2 | 38 | 36 | 10 (0) | 16 | 4 4 1 4 1 | 146 110 207 382 87 | 55.3 12.8 14.8 35.9 44.4 |
+| cautious | 24 12 10 9 9 | 120 102 69 127 227 | 4 6 7 3 4 | 3 0 0 0 0 | 7/9 2/4 5/7 2/3 3/3 | 36 | 36 | 5 (0) | 23 | 5 1 2 2 3 | 113 116 147 22 125 | 15 0 16.6 1.3 5.8 |
+| careless | 24 12 10 9 9 | 343 102 69 268 121 | 2 1 4 2 1 | 4 5 2 2 6 | 3/6 4/4 3/4 2/4 6/6 | 31 | 33 | 7 (1) | 29 | 4 4 2 2 5 | 162 81 60 214 80 | 18.3 55.5 5.3 6.5 19.9 |
+
+== R2: sessions ==
+| bot | first take s | first threat s | standing | caught | meals answered | calm | hunting | hunted (eye) | dread | spells | longest calm s | ground spells mean s |
+| skilled | 24 12 10 9 29 | 93 71 946 277 191 | 7 10 5 5 6 | 1 1 0 0 1 | 5/9 9/11 1/4 8/8 2/4 | 21 | 59 | 2 (0) | 18 | 4 3 0 2 2 | 37 96 41 26 35 | 3 4 0 7.1 2.6 |
+| cautious | 24 12 10 9 29 | 93 71 143 275 316 | 8 7 8 7 7 | 0 0 0 0 1 | 9/12 13/13 7/8 6/9 8/8 | 39 | 46 | 2 (0) | 14 | 2 2 2 2 4 | 44 39 44 44 38 | 0 0.3 0 0 4.5 |
+| careless | 24 12 10 9 9 | 220 71 515 361 134 | 7 4 2 4 5 | 2 4 2 1 2 | 7/10 11/12 2/5 5/5 7/9 | 29 | 55 | 3 (1) | 13 | 5 5 3 4 4 | 37 34 51 41 42 | 5.8 3.7 0 0 2.4 |
+| slow | 24 12 10 9 29 | 93 71 946 277 191 | 9 6 5 5 6 | 0 0 0 1 0 | 4/7 6/8 1/4 8/10 3/4 | 25 | 55 | 2 (0) | 18 | 3 2 0 2 2 | 38 159 41 38 26 | 3.8 5.8 0 6.2 4 |
+| greedy | 24 12 10 9 62 | 93 71 418 284 165 | 1 0 2 12 2 | 3 3 2 1 2 | 9/12 4/5 2/5 9/10 4/9 | 31 | 50 | 3 (1) | 16 | 4 5 2 5 5 | 37 38 144 48 49 | 6.3 14.5 0 5.5 3.5 |
+| peaceful | never never never never never | 526 never never never never | 0 0 0 0 0 | 0 0 0 0 0 | 0/0 0/0 0/0 0/0 0/0 | 86 | 0 | 1 (0) | 13 | 1 0 0 0 0 | 0 0 0 0 0 | 10.9 0 0 0 0 |
+| hover | 19 38 16 16 16 | 114 70 202 147 134 | 7 12 7 6 7 | 0 1 1 0 1 | 7/10 9/12 6/11 6/7 8/12 | 30 | 49 | 3 (0) | 18 | 3 3 1 5 3 | 41 43 27 33 32 | 10.9 12.6 2 0.8 1 |
+| wader | 24 12 10 9 29 | 93 71 669 379 149 | 4 10 7 5 2 | 0 0 0 0 0 | 1/7 10/12 2/5 7/11 2/3 | 26 | 58 | 1 (0) | 16 | 1 3 0 1 1 | 36 101 55 41 37 | 0 0.4 0 0 0.8 |
+| hopper | 24 12 10 9 29 | 219 71 252 379 149 | 5 8 10 5 4 | 0 1 0 0 0 | 2/4 10/13 11/13 7/11 4/5 | 27 | 56 | 2 (0) | 15 | 2 5 3 1 1 | 53 40 59 41 37 | 0 0 2.3 0 0.8 |
+| flier | 24 12 10 9 29 | 93 71 669 379 149 | 5 6 7 7 9 | 1 1 0 1 0 | 1/6 10/10 2/5 8/11 13/14 | 33 | 50 | 2 (0) | 15 | 2 6 0 2 5 | 44 45 55 41 38 | 2 0.4 0 0.5 2.1 |
+| skilled-dice2 | 155 28 18 9 8 | 174 782 77 57 899 | 6 7 6 5 5 | 0 0 1 0 2 | 8/9 3/13 11/13 11/11 2/14 | 35 | 48 | 2 (0) | 15 | 2 2 2 4 2 | 36 45 41 34 29 | 9 20.3 3.4 2.6 1.3 |
+control, rule off, skilled: first threat never never never never never; meals answered 0/10 0/14 0/7 0/4 0/7; hunted 0.007 0 0.007 0 0
+
+control, blind bot, 8 min: first take never never never never never
+
+== T6: stands at most 60% of skilled, worlds of five ==
+R1h hover 1/5, hare 5/5, raven 2/5, wader 1/5, hopper 2/5, flier 2/5, skilled-dice2 0/5
+R2 hover 0/5, wader 2/5, hopper 0/5, flier 1/5, skilled-dice2 0/5
+
+== T7 and T8 ==
+| rules | hunter | a free exit exists | skilled gets away | (and keeps it) | standing still: caught | careless loses | standing still loses |
+| R1h | wolves | 95% | 100% | 40% | 100% | 100% | 100% |
+| R1h | bear | 45% | 100% | 35% | 100% | 100% | 100% |
+| R1h | eagle | 100% | 100% | 100% | 10% | 0% | 10% |
+| R1h | follower | 0% | 100% | 100% | 100% | 100% | 100% |
+| R2 | wolves | 0% | 85% | 10% | 100% | 95% | 100% |
+| R2 | bear | 0% | 90% | 0% | 100% | 100% | 100% |
+| R2 | eagle | 100% | 100% | 100% | 0% | 0% | 0% |
+| R2 | gleaner | 0% | 100% | 100% | 100% | 0% | 100% |
+take wolves: skilled 80%, blind 0%
+take bear: skilled 70%, blind 0%
+take eagle: skilled 100%, blind 0%
+take follower: skilled 30%, blind 0%
+
+== T9: closed arena ==
+R1h greedy:
+   kills 9, lost [], under a quarter [], grazers 99%
+   kills 8, lost [], under a quarter [], grazers 97%
+   kills 8, lost [], under a quarter [hare,aurochs], grazers 42%
+   kills 13, lost [], under a quarter [], grazers 98%
+   kills 6, lost [], under a quarter [], grazers 100%
+R1h sixfold:
+   kills 11, lost [wolf,eagle], under a quarter [], grazers 96%
+   kills 7, lost [], under a quarter [], grazers 95%
+   kills 3, lost [aurochs,eagle], under a quarter [], grazers 65%
+   kills 13, lost [bear,eagle], under a quarter [], grazers 98%
+   kills 6, lost [eagle], under a quarter [], grazers 94%
+R1h peaceful:
+   kills 0, lost [], under a quarter [], grazers 99%
+   kills 0, lost [], under a quarter [], grazers 97%
+   kills 0, lost [], under a quarter [], grazers 90%
+   kills 0, lost [], under a quarter [], grazers 98%
+   kills 0, lost [], under a quarter [], grazers 82%
+R2 greedy:
+   kills 24, lost [bear], under a quarter [], grazers 98%
+   kills 14, lost [], under a quarter [], grazers 95%
+   kills 15, lost [aurochs], under a quarter [], grazers 67%
+   kills 11, lost [], under a quarter [], grazers 98%
+   kills 20, lost [], under a quarter [wolf], grazers 98%
+R2 sixfold:
+   kills 17, lost [wolf,bear,eagle], under a quarter [], grazers 95%
+   kills 16, lost [eagle], under a quarter [], grazers 89%
+   kills 8, lost [wolf,eagle], under a quarter [deer], grazers 46%
+   kills 7, lost [], under a quarter [], grazers 86%
+   kills 22, lost [bear,eagle], under a quarter [deer,aurochs], grazers 48%
+R2 peaceful:
+   kills 0, lost [], under a quarter [wolf], grazers 99%
+   kills 0, lost [], under a quarter [], grazers 97%
+   kills 0, lost [], under a quarter [deer], grazers 44%
+   kills 0, lost [wolf], under a quarter [], grazers 99%
+   kills 0, lost [], under a quarter [], grazers 99%
+
+== T10: what a skin changes (of who hunts, who flees, ground movement, verb) ==
+hare: 4 4 4 4 4 of 4 (hunted by wolf,bear,eagle; flees it ); row off still differs in [moves,verbs]
+deer: 4 4 4 4 4 of 4 (hunted by wolf,bear; flees it ); row off still differs in [moves,verbs]
+aurochs: 3 3 3 3 3 of 4 (hunted by wolf; flees it ); row off still differs in [moves]
+wolf: 3 3 3 3 3 of 4 (hunted by ; flees it hare,deer,aurochs); row off still differs in [moves,verbs]
+bear: 3 3 3 3 3 of 4 (hunted by ; flees it hare,deer,aurochs); row off still differs in [moves,verbs]
+eagle: 1 1 1 1 1 of 4 (hunted by ; flees it hare); row off still differs in []
+raven: 0 0 0 0 0 of 4 (hunted by ; flees it ); row off still differs in []
+flamingo: 1 1 1 1 1 of 4 (hunted by eagle; flees it ); row off still differs in []
+fish: 2 2 2 2 2 of 4 (hunted by eagle; flees it ); row off still differs in []
+
+== T11: a 3.6-meal body gets a second mouth within 60 s ==
+on 401: 13% of 30 (light 0), 402: 23% of 30 (light 0), 403: 27% of 30 (light 0), 404: 30% of 30 (light 0), 405: 23% of 30 (light 0)
+off 401: 33% of 30 (light 0), 402: 20% of 30 (light 0), 403: 20% of 30 (light 0), 404: 30% of 30 (light 0), 405: 13% of 30 (light 0)
