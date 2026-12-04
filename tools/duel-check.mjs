@@ -1,5 +1,5 @@
 // The first fight (docs/wizards.md): is the other wizard there, does it fight by its rules, and does
-// it leave everything else alone. Thirteen rows, twelve judged and the cost printed.
+// it leave everything else alone. Fourteen rows, thirteen judged and the cost printed.
 //   node tools/duel-check.mjs [--control idle | --control nodamage]
 // A control breaks one thing and runs only the rows that must then fail: with `idle` the rival never
 // flies at you (rows 2, 3, 4), with `nodamage` no blow costs anything (rows 3, 4, 5, 6, 7). Under a
@@ -94,6 +94,21 @@ function kit(control) {
         rolled ||= !!F.debug.flight.state.spinDir;
       }
       return { log: D.events.slice(from), lost: D.wizards.map((z, k) => before[k] - z.hp), nearest, rolled };
+    },
+
+    // Row 13: the rival 4 m from you and flying as you fly, with you `off` radians from its beak.
+    aside(off) {
+      D.reset();
+      F.tick(1);
+      D.drive(0, 'idle');
+      D.drive(1, 'ram');
+      const p = D.wizards[0], y = land.surfaceAt(p.pos[0], p.pos[2]) + 300, a = p.yaw + Math.PI + off;
+      D.place(0, { pos: [p.pos[0], y, p.pos[2]], yaw: p.yaw, pitch: 0, speed: 43 });
+      D.place(1, { pos: [p.pos[0] + Math.sin(a) * 4, y, p.pos[2] - Math.cos(a) * 4], yaw: p.yaw, pitch: 0, speed: 43 });
+      const from = D.events.length;
+      for (let i = 0; i < 120; i++) F.tick(1);
+      const log = D.events.slice(from);
+      return { swings: log.filter((e) => e.type === 'swing' && e.by === 1).length, hits: log.filter((e) => e.type === 'hit' && e.on === 0).map((e) => e.damage), apart: apart() };
     },
 
     // Row 11: you on foot in the valley, and the rival left to itself for 2400 ticks.
@@ -235,11 +250,19 @@ try {
       row(12, got.duel === 'undefined' && got.fetched === 0 && fetched > 0,
         `no flag, no duel: with ?hunt=a alone hunt.duel is ${got.duel} and ${got.fetched} files named duel*.js were fetched (with duel=1, ${fetched})`);
     }
+    // A blow needs the other in front of the beak: sixty degrees off it and no more.
+    if (wanted(13)) {
+      await boot();
+      const ahead = await J('aside(0)'), within = await J(`aside(${Math.PI / 4})`), beside = await J(`aside(${Math.PI / 2})`);
+      const lands = (r) => r.hits.length >= 1 && Math.abs(r.hits[0] - tune.min) < 1;
+      row(13, lands(ahead) && lands(within) && beside.swings >= 1 && beside.hits.length === 0,
+        `in front of the beak: a rival 4 m off, flying as you fly, lands ${ahead.hits.length} with you dead ahead and ${within.hits.length} with you 45 degrees off (bar 1 each, near TUNE.min), and ${beside.hits.length} of its ${beside.swings} swings with you 90 degrees off (bar 0 hits)`);
+    }
     const bad = logs.filter((l) => /^(exception|error)/.test(l));
     if (bad.length) console.log('page reported:\n  ' + [...new Set(bad)].slice(0, 6).join('\n  '));
   });
 
-  // Row 13: what the duel costs the main thread a frame, on and off by turns in one session, the way
+  // Row 14: what the duel costs the main thread a frame, on and off by turns in one session, the way
   // tools/hunt-cost.mjs takes it. Printed, not judged.
   if (!control) {
     await withPage({ width: 2429, height: 1366 }, async ({ send, evaluate, waitFor }) => {
@@ -286,6 +309,6 @@ if (control) {
   process.exitCode = stood.length ? 1 : 0;
 } else {
   const good = [...rows.values()].filter(Boolean).length;
-  console.log(`${good}/12 rows ok`);
-  process.exitCode = good === 12 && rows.size === 12 ? 0 : 1;
+  console.log(`${good}/13 rows ok`);
+  process.exitCode = good === 13 && rows.size === 13 ? 0 : 1;
 }
