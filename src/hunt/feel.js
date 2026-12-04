@@ -6,6 +6,8 @@ import { clamp, V } from '../core/math.js';
 const COAT = {
   deer: [0.42, 0.24, 0.1], hare: [0.5, 0.4, 0.26], wolf: [0.28, 0.28, 0.3], bear: [0.14, 0.09, 0.05], aurochs: [0.18, 0.12, 0.07],
   eagle: [0.3, 0.2, 0.1], raven: [0.04, 0.04, 0.06], flamingo: [0.92, 0.45, 0.52], fish: [0.72, 0.84, 0.95], follower: [0.07, 0.02, 0.12], person: [0.3, 0.05, 0.04],
+  // The other wizard sheds the colour of its own health bar, so a blow on it is not taken for one on you.
+  wizard: [1.0, 0.62, 0.53],
 };
 const FLIGHT = 0.55;     // seconds a struck body is off its feet
 
@@ -57,7 +59,7 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
       audio.event('kill', { distance: 0, pan: 0, sp: prey.sp });
       // Struck from the air the eye is far off: bigger flecks, or it reads as nothing.
       const far = clamp((me.pos[1] - prey.y) / 6, 0, 1);
-      burst([prey.x, prey.y, prey.z], COAT[prey.sp] || COAT.deer, Math.round(40 + 50 * heavy), 5 + 4 * heavy, 0.09 + 0.14 * far);
+      burst([prey.x, prey.y, prey.z], COAT[prey.coat] || COAT[prey.sp] || COAT.deer, Math.round(40 + 50 * heavy), 5 + 4 * heavy, 0.09 + 0.14 * far);
       const v = Math.min(me.speed, 90) * (0.16 - 0.08 * heavy);
       thrown.set(prey.id, { vx: Math.sin(me.yaw) * v, vz: -Math.cos(me.yaw) * v, vy: 7.5 - 4 * heavy, t: 0 });
     },
@@ -67,7 +69,7 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
       flash = calm ? 0.03 : 0.06;
       juice.event('thud', { strength: 0.35 });
       audio.event('thud', { strength: 0.35 });
-      burst([prey.x, prey.y, prey.z], COAT[prey.sp] || COAT.deer, 12, 3);
+      burst([prey.x, prey.y, prey.z], COAT[prey.coat] || COAT[prey.sp] || COAT.deer, 12, 3);
     },
     // Something has been torn from you.
     torn(me, kind) {

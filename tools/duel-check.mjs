@@ -1,5 +1,5 @@
 // The first fight (docs/wizards.md): is the other wizard there, does it fight by its rules, and does
-// it leave everything else alone. Fourteen rows, thirteen judged and the cost printed.
+// it leave everything else alone. Fifteen rows, fourteen judged and the cost printed.
 //   node tools/duel-check.mjs [--control idle | --control nodamage]
 // A control breaks one thing and runs only the rows that must then fail: with `idle` the rival never
 // flies at you (rows 2, 3, 4), with `nodamage` no blow costs anything (rows 3, 4, 5, 6, 7). Under a
@@ -109,6 +109,32 @@ function kit(control) {
       for (let i = 0; i < 120; i++) F.tick(1);
       const log = D.events.slice(from);
       return { swings: log.filter((e) => e.type === 'swing' && e.by === 1).length, hits: log.filter((e) => e.type === 'hit' && e.on === 0).map((e) => e.damage), apart: apart() };
+    },
+
+    // Row 14: the mark on the screen, with the rival 120 m ahead, 120 m behind, and then stooping.
+    mark() {
+      const el = document.getElementById('rival'), has = (c) => el.classList.contains(c);
+      D.reset();
+      F.tick(1);
+      D.drive(0, 'idle');
+      D.drive(1, 'idle');
+      F.step(240);
+      const put = (far) => {
+        const p = D.wizards[0];
+        D.place(1, { pos: [p.pos[0] + Math.sin(p.yaw) * far, p.pos[1], p.pos[2] - Math.cos(p.yaw) * far], yaw: p.yaw, pitch: 0, speed: 43 });
+        F.step(2);
+        const r = el.getBoundingClientRect();
+        return { show: has('show'), off: has('off'), x: r.left / innerWidth, y: r.top / innerHeight };
+      };
+      const ahead = put(120), behind = put(-120);
+      D.drive(1, 'bot');
+      let waited = null;
+      for (let i = 1; i <= 3600 && waited === null; i++) {
+        F.tick(1);
+        if (D.wizards[1].phase === 'stoop') waited = i;
+      }
+      F.step(1);
+      return { ahead, behind, waited, stoop: has('stoop') && D.wizards[1].phase === 'stoop' };
     },
 
     // Row 11: you on foot in the valley, and the rival left to itself for 2400 ticks.
@@ -258,11 +284,17 @@ try {
       row(13, lands(ahead) && lands(within) && beside.swings >= 1 && beside.hits.length === 0,
         `in front of the beak: a rival 4 m off, flying as you fly, lands ${ahead.hits.length} with you dead ahead and ${within.hits.length} with you 45 degrees off (bar 1 each, near TUNE.min), and ${beside.hits.length} of its ${beside.swings} swings with you 90 degrees off (bar 0 hits)`);
     }
+    // Far off the rival is a few dots wide: the mark is how you find it and how you see it stoop.
+    if (wanted(14)) {
+      const m = await J('mark()');
+      row(14, m.ahead.show && !m.ahead.off && Math.abs(m.ahead.x - 0.5) < 0.15 && m.behind.show && m.behind.off && m.stoop,
+        `the mark: with the rival 120 m ahead it is ${m.ahead.show ? 'shown' : 'hidden'} ${m.ahead.off ? 'on the edge' : 'in view'} at ${num(m.ahead.x * 100, 0)}% across (bar 35 to 65), 120 m behind it is ${m.behind.off ? 'on the edge' : 'not on the edge'}, and ${m.waited === null ? 'the rival never stooped' : `after ${m.waited} ticks the rival stoops and the mark ${m.stoop ? 'beats' : 'does not beat'}`}`);
+    }
     const bad = logs.filter((l) => /^(exception|error)/.test(l));
     if (bad.length) console.log('page reported:\n  ' + [...new Set(bad)].slice(0, 6).join('\n  '));
   });
 
-  // Row 14: what the duel costs the main thread a frame, on and off by turns in one session, the way
+  // Row 15: what the duel costs the main thread a frame, on and off by turns in one session, the way
   // tools/hunt-cost.mjs takes it. Printed, not judged.
   if (!control) {
     await withPage({ width: 2429, height: 1366 }, async ({ send, evaluate, waitFor }) => {
@@ -309,6 +341,6 @@ if (control) {
   process.exitCode = stood.length ? 1 : 0;
 } else {
   const good = [...rows.values()].filter(Boolean).length;
-  console.log(`${good}/13 rows ok`);
-  process.exitCode = good === 13 && rows.size === 13 ? 0 : 1;
+  console.log(`${good}/14 rows ok`);
+  process.exitCode = good === 14 && rows.size === 14 ? 0 : 1;
 }

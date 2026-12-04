@@ -27,7 +27,7 @@ export function createDuel({ w, land, traveller, flight, feel, ui, say }) {
   const both = [wizard(0, flight, 'hands'), wizard(1, createFlight(land), 'bot')];
   const [you, rival] = both;
   const events = [];
-  let on = true, state = 'waiting', live = false, tick = 0, rounds = 0, met = false, fall = 0, bars = '';
+  let on = true, state = 'waiting', live = false, tick = 0, rounds = 0, met = false, fall = 0, bars = '', marked = false;
   const note = (type, data = {}) => events.push({ tick, type, ...data });
   // The rival's chances need a salt of their own: the traveller uses the world's seed as it is.
   const sit = (z, seat) => Object.assign(z, { seat, source: SEATS[seat](hashInts(w.seed, 0xd0e1, z.id, rounds)), phase: null });
@@ -140,7 +140,7 @@ export function createDuel({ w, land, traveller, flight, feel, ui, say }) {
     v.grace = TUNE.grace;
     a.swing = 0;
     note(b.type, { by: b.by, on: b.on, damage: b.damage, closing: b.closing });
-    const body = { id: v.id ? RIVAL : 0, sp: v.id ? 'raven' : 'person', x: s.pos[0], y: s.pos[1], z: s.pos[2], S: { mass: 60 } };
+    const body = { id: v.id ? RIVAL : 0, sp: v.id ? 'raven' : 'person', coat: v.id ? 'wizard' : null, x: s.pos[0], y: s.pos[1], z: s.pos[2], S: { mass: 60 } };
     if (b.type === 'glanced') feel.glance(body);
     else if (v.id) feel.hit(body, traveller.body());
     else feel.torn(traveller.body(), 'person');
@@ -194,8 +194,17 @@ export function createDuel({ w, land, traveller, flight, feel, ui, say }) {
 
   // The rival in the picture: a raven the size of your own bird.
   function view(v, alpha) {
+    const fought = on && rival.shown && state === 'fighting';
+    if (marked && !fought) ui.duelMark(null);
+    marked = fought;
     if (!on || !rival.shown) return;
     const p = rival.flight.pose(alpha);
+    // Far off it is a few dots wide, and behind you it is nothing: a mark on the screen says where
+    // it is, and beats while it stoops. Camera space, with the screen's top edge at y = z.
+    if (fought) {
+      const c = v.camera, d = V.sub(p.pos, c.pos), t = Math.tan(c.fov / 2), right = V.norm(V.cross(c.forward, c.up));
+      ui.duelMark({ x: V.dot(d, right) / t, y: V.dot(d, c.up) / t, z: V.dot(d, c.forward), far: V.len(d), stoop: rival.phase === 'stoop' });
+    }
     const anim = state === 'won' ? 'dead' : rival.phase === 'stoop' ? 'attack' : rival.cmd.flap ? 'move' : 'idle';
     v.creatures = v.creatures.concat({ id: RIVAL, sp: 'raven', x: p.pos[0], y: p.pos[1], z: p.pos[2], grounded: false, heading: p.yaw, pitch: p.pitch, speed: rival.flight.state.speed, phase: 0, anim, t: w.time, size: SIZE, tint: 0.5, coat: 0 });
   }

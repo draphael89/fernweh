@@ -33,6 +33,7 @@ const MARKUP = `
 <div id="prompt"></div>
 <div id="breath"><i></i></div>
 <div id="duel"><span><small>You</small><i><b></b></i></span><span><small>The other wizard</small><i><b></b></i></span></div>
+<div id="rival"><i></i></div>
 <div id="keys" class="sheet" hidden>
   <h2>Ways to fly, ways to run</h2>
   <dl>
@@ -350,6 +351,27 @@ export function createUi() {
       const el = $('#duel');
       el.classList.toggle('show', !!pair);
       if (pair) el.querySelectorAll('b').forEach((b, i) => { b.style.width = `${Math.round(pair[i] * 100)}%`; });
+    },
+    // Where the other wizard is: on it while it is in view, on the edge of the screen toward it
+    // while it is not. `at` is in camera space, x and y already over tan(fov / 2). Null takes it away.
+    duelMark(at) {
+      const el = $('#rival');
+      el.classList.toggle('show', !!at);
+      if (!at) return;
+      let x = at.x / (innerWidth / innerHeight), y = at.y, off = at.z <= 0;
+      if (!off) { x /= at.z; y /= at.z; off = Math.abs(x) > 0.94 || Math.abs(y) > 0.9; }
+      if (off) {
+        // Straight behind there is no bearing to give, so it sits at the foot of the screen.
+        if (Math.hypot(x, y) < 1e-6) y = -1;
+        const k = 1 / Math.max(Math.abs(x) / 0.94, Math.abs(y) / 0.9);
+        x *= k;
+        y *= k;
+      }
+      el.style.transform = `translate(${((x + 1) / 2) * innerWidth}px, ${((1 - y) / 2) * innerHeight}px)`;
+      // Close and in view, the bird itself is the mark.
+      el.style.opacity = off ? 0.9 : Math.min(0.85, Math.max(0.15, (at.far - 25) / 40));
+      el.classList.toggle('off', off);
+      el.classList.toggle('stoop', !!at.stoop);
     },
     // A line that stays as long as there is something to do. Null takes it away.
     prompt(text) {
