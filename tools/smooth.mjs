@@ -1,7 +1,11 @@
 // Judges smooth motion on scenes generated from a seed (docs/calling.md): no tick changes speed
 // by more than 1.5 m/s, the view never turns faster than 360°/s, nothing sinks into the ground,
 // F always sets you down, and calm mode stills the camera. Handoffs after a change of shape
-// are excluded for exactly 90 ticks.
+// are excluded for exactly 90 ticks. The horse has no top speed and gathers, pulls up and
+// eases in proportion to the speed it has, so its step is judged against that speed: 1.5 m/s,
+// or 2% of it where that is more, with the rein tried at whatever speed each scene reaches.
+// Running into something is the one thing meant to take speed at once: the tick of a blow it
+// reports is excluded, and a control checks that a jolt with no blow behind it is still caught.
 //   node tools/smooth.mjs [--root DIR] [--seed 977] [--only flight,horse,land,refuse,calm]
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
@@ -43,19 +47,32 @@ const LIB = `(() => {
   window.smooth = {
     spot, rnd, refusals,
     // Run a scene tick by tick and report the worst of it.
-    run(seconds, { handoffFrom = -1000, who = 'bird' } = {}) {
+    run(seconds, { handoffFrom = -1000, who = 'bird', jolt = -1 } = {}) {
       const body = () => D.traveller.body();
-      let pf = [...D.camera.forward], pv = body().speed, form = D.traveller.form, change = handoffFrom;
-      const out = { dv: 0, turn: 0, under: 0, dvAt: null, turnAt: null };
+      const blows = () => D.traveller.walker.state.blows || 0;
+      let pf = [...D.camera.forward], pv = body().speed, form = D.traveller.form, change = handoffFrom, hit = blows();
+      const out = { dv: 0, snap: 0, turn: 0, under: 0, dvAt: null, turnAt: null, blows: 0 };
       // The simulation and its camera are enough here; drawing every tick would only be slow.
       const one = F.tick ? () => F.tick(1) : () => F.step(1);
       for (let i = 0; i < seconds * 120; i++) {
+        // The control's jolt: speed taken from the horse with no blow told.
+        if (i === jolt) { const w = D.traveller.walker.state; w.speed = Math.max(0, w.speed - Math.max(6, w.speed * 0.05)); }
         one();
         const b = body(), f = D.camera.forward;
         if (D.traveller.form !== form) { form = D.traveller.form; change = i; }
         const free = i - change >= 90;
+        const struck = blows() !== hit;
+        if (struck) { hit = blows(); out.blows++; }
         const dv = Math.abs(b.speed - pv), turn = deg(f, pf) * 120;
-        if (free && dv > out.dv) { out.dv = dv; out.dvAt = [i, +b.x.toFixed(0), +b.z.toFixed(0), form]; }
+        // The step as a share of what is allowed: 1.5 m/s, and for the horse 2% of its speed.
+        const snap = dv / (form === 'human' ? Math.max(1.5, 0.02 * Math.abs(pv)) : 1.5);
+        if (free && !struck && dv > out.dv) { out.dv = dv; out.dvAt = [i, +b.x.toFixed(0), +b.z.toFixed(0), form]; }
+        if (free && !struck && snap > out.snap) {
+          out.snap = snap;
+          const w = D.traveller.walker.state;
+          out.why = 'tick ' + i + ' at ' + b.x.toFixed(0) + ', ' + b.z.toFixed(0) + ': ' + pv.toFixed(1) + ' to ' + b.speed.toFixed(1) + ' m/s, '
+            + (w.swimming ? 'swimming' : w.onGround ? 'on the ground' : 'in the air') + ', slope ' + w.slope.toFixed(2) + ', busy ' + w.busy.toFixed(2) + ', wading ' + (w.wading || 0).toFixed(2);
+        }
         if (free && turn > out.turn) { out.turn = turn; out.turnAt = [i, form]; }
         if (form === 'bird') out.under = Math.max(out.under, H.surfaceAt(b.x, b.z) - b.y);
         pf = [...f]; pv = b.speed;
@@ -103,7 +120,7 @@ const LIB = `(() => {
       return worst;
     },
     horse(n) {
-      const worst = { dv: 0, turn: 0, bad: 0, n };
+      const worst = { dv: 0, snap: 0, turn: 0, bad: 0, n, blows: 0, top: 0, jolt: 0 };
       for (let k = 0; k < n; k++) {
         let s = spot(k % 2 === 0);
         for (let t = 0; t < 20 && s.h < 2; t++) s = spot(k % 2 === 0);
@@ -111,11 +128,29 @@ const LIB = `(() => {
         F.walk({ x: s.x, z: s.z, heading: s.yaw, pitch: -0.05 });
         F.step(30);
         F.input.hold('up'); F.input.hold('dive');
-        const o = this.run(7);
+        const o = this.run(k % 2 ? 7 : 16);
+        worst.top = Math.max(worst.top, D.traveller.body().speed);
         if (k % 3 === 0) { F.input.tap('flap', 2); }
-        worst.dv = Math.max(worst.dv, o.dv); worst.turn = Math.max(worst.turn, o.turn);
-        if (o.dv > 1.5 || o.turn > 360) worst.bad++;
+        // Then the rein, at whatever speed it has reached: pulled up hard, or let go.
+        F.input.releaseAll();
+        if (k % 4 < 2) F.input.hold('down');
+        const r = this.run(1.2);
+        for (const q of [o, r]) {
+          if (q.snap > worst.snap) worst.why = q.why;
+          worst.dv = Math.max(worst.dv, q.dv); worst.snap = Math.max(worst.snap, q.snap); worst.turn = Math.max(worst.turn, q.turn);
+          worst.blows += q.blows;
+        }
+        if (Math.max(o.snap, r.snap) > 1 || Math.max(o.turn, r.turn) > 360) worst.bad++;
       }
+      // The control: speed taken with no blow told must show as a snap.
+      let s = spot(false);
+      for (let t = 0; t < 20 && s.h < 2; t++) s = spot(false);
+      F.input.releaseAll();
+      F.walk({ x: s.x, z: s.z, heading: s.yaw, pitch: -0.05 });
+      F.step(30);
+      F.input.hold('up'); F.input.hold('dive');
+      this.run(3);
+      worst.jolt = this.run(0.2, { jolt: 5 }).snap;
       F.input.releaseAll();
       return worst;
     },
@@ -175,7 +210,22 @@ const LIB = `(() => {
       scene(() => F.teleport({ x: 2080, y: 6, z: 2340, yaw: 3.4, pitch: -0.03, speed: 110 }), 3, ['flap']);
       // A hit that is sure to land: a steep dive into the sea. (Smooth flight now steers clear of the walls.)
       scene(() => F.teleport({ x: 2080, y: 90, z: 2340, yaw: 3.4, pitch: -0.9, speed: 70 }), 3, ['dive', 'down']);
-      return { jitter, zoom };
+      // And the lens a run on hooves bends: the most of it in three seconds, six seconds in.
+      let lens = 0;
+      F.input.releaseAll();
+      let g2 = spot(false);
+      for (let t = 0; t < 20 && g2.h < 2; t++) g2 = spot(false);
+      F.walk({ x: g2.x, z: g2.z, heading: g2.yaw });
+      F.step(30);
+      F.input.hold('up'); F.input.hold('dive');
+      F.step(720);
+      for (let i = 0; i < 12; i++) {
+        F.step(30);
+        F.capture(1);
+        lens = Math.max(lens, (D.renderer.bend && D.renderer.bend.warp) || 0, (D.renderer.bend && D.renderer.bend.ripple && D.renderer.bend.ripple[2]) || 0);
+      }
+      F.input.releaseAll();
+      return { jitter, zoom, lens };
     },
   };
   return true;
@@ -194,7 +244,7 @@ const open = async (world, extra, run) => withPage({ width: 320, height: 200 }, 
   if (bad.length) { console.log('page reported:\n  ' + [...new Set(bad)].slice(0, 6).join('\n  ')); failed++; }
 });
 const fold = (list) => list.reduce((a, o) => {
-  for (const k of Object.keys(o)) a[k] = k === 'n' || k === 'bad' || k === 'down' || k === 'refused' ? (a[k] || 0) + o[k] : Math.max(a[k] || 0, o[k]);
+  for (const k of Object.keys(o)) if (k !== 'why') a[k] = k === 'n' || k === 'bad' || k === 'down' || k === 'refused' || k === 'blows' ? (a[k] || 0) + o[k] : k === 'jolt' ? Math.min(a[k] ?? 1e9, o[k]) : Math.max(a[k] || 0, o[k]);
   return a;
 }, {});
 const fmt = (w) => `speed step ${w.dv.toFixed(2)} m/s  turn ${w.turn.toFixed(0)}°/s${w.under !== undefined ? `  under ground ${w.under.toFixed(2)} m` : ''}  (${w.bad} of ${w.n} scenes break)`;
@@ -220,16 +270,21 @@ try {
     say('flight never snaps', w.dv <= 1.5 && w.turn <= 360 && w.under <= 0.1, fmt(w));
     say('rings surge without snapping', r.dv <= 1.5 && r.turn <= 360, fmt(r));
   }
-  if (got.horse.length) { const w = fold(got.horse); say('the horse never snaps', w.dv <= 1.5 && w.turn <= 360, fmt(w)); }
+  if (got.horse.length) {
+    const w = fold(got.horse);
+    say('the horse never snaps, but for a blow', w.snap <= 1 && w.turn <= 360, `${fmt(w)}  ${(w.snap * 100).toFixed(0)}% of the step its speed allows, top ${w.top.toFixed(0)} m/s, ${w.blows} blows`);
+    console.log(`      worst: ${got.horse.reduce((a, o) => (o.snap > a.snap ? o : a)).why}`);
+    say('control: a jolt with no blow is caught', w.jolt > 1, `${(w.jolt * 100).toFixed(0)}% of the allowed step`);
+  }
   if (got.land.length) { const w = fold(got.land); say('landing never snaps after the handoff', w.dv <= 1.5 && w.turn <= 360, `${fmt(w)}  ${w.down} of ${w.n} down`); }
   if (got.refuse.length) { const w = fold(got.refuse); say('F sets you down from anywhere', w.refused === 0 && w.down === w.n, `${w.down} of ${w.n} down, ${w.refused} refused`); }
   if (only.has('calm')) {
     let loud, still;
     await open(WORLDS[0], '', async ({ evaluate }) => { loud = await evaluate('smooth.shake()'); });
     await open(WORLDS[0], '&calm=1', async ({ evaluate }) => { still = await evaluate('smooth.shake()'); });
-    const f = (s) => `jitter ${s.jitter.toFixed(3)}°  zoom step ${s.zoom.toFixed(4)} rad`;
-    say('calm mode stills the camera', still.jitter <= 0.05 && still.zoom <= 0.01, f(still));
-    say('control: without calm both appear', loud.jitter > 0.05 && loud.zoom > 0.01, f(loud));
+    const f = (s) => `jitter ${s.jitter.toFixed(3)}°  zoom step ${s.zoom.toFixed(4)} rad  lens ${s.lens.toFixed(3)}`;
+    say('calm mode stills the camera and the lens', still.jitter <= 0.05 && still.zoom <= 0.01 && still.lens === 0, f(still));
+    say('control: without calm all three appear', loud.jitter > 0.05 && loud.zoom > 0.01 && loud.lens > 0.05, f(loud));
   }
 } finally {
   await server.close();

@@ -20,8 +20,25 @@ export function gaitFor(speed, previous = 'stand') {
   return ORDER[i];
 }
 
-// Metres covered by one stride at this speed: faster means longer, not only quicker.
+const FULL = 1.35;            // how far past its nominal speed a gait still quickens its legs
+const QUICKEST = 1.3;         // and how much quicker than that a flat-out gallop can ever turn over
+const FLAT_OUT = GAITS.gallop.nominal * FULL;                             // m/s
+const REACH = GAITS.gallop.stride * Math.sqrt(FULL);                      // metres: the longest stride legs alone can make
+const strides = (v) => (FLAT_OUT / REACH) * (1 + (QUICKEST - 1) * (1 - Math.exp(-(v - FLAT_OUT) / 80)));   // per second
+
+// Metres covered by one stride at this speed: faster means longer, not only quicker. There is
+// no top speed, but legs can only turn over so fast: past a flat gallop (about 21 m/s) the
+// beat settles toward four strides a second and each stride simply covers more ground.
 export function strideFor(gait, speed) {
   const g = GAITS[gait] || GAITS.walk;
-  return g.stride * Math.sqrt(Math.min(1.35, Math.max(0.55, Math.abs(speed) / g.nominal)));
+  const v = Math.abs(speed);
+  if (gait === 'gallop' && v > FLAT_OUT) return v / strides(v);
+  return g.stride * Math.sqrt(Math.min(FULL, Math.max(0.55, v / g.nominal)));
+}
+
+// How much of a gait's usual time on the ground a hoof keeps at this speed, 0..1. A leg
+// reaches only so far under the body, so once the stride outgrows it the hoof stands for a
+// smaller share of the stride and the horse is in the air for the rest.
+export function standFor(gait, speed) {
+  return Math.min(1, REACH / strideFor(gait, speed));
 }

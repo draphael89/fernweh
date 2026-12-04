@@ -43,7 +43,7 @@ excluded as exactly 90 ticks (0.75 s) after a change of shape, and nothing else.
 
 | Claim | Bar | Judge | Control that must fail |
 |---|---|---|---|
-| Motion never snaps | outside takeoff and landing handoffs, no tick changes speed by more than 1.5 m/s; the view never turns faster than 360°/s; the bird is never more than 0.1 m under ground or water surface it cannot enter | `tools/smooth.mjs` | the old build |
+| Motion never snaps | outside takeoff and landing handoffs, no tick changes speed by more than 1.5 m/s (for the horse, which has no top speed, 1.5 m/s or 2% of the speed it has, and the tick it runs into something is its own); the view never turns faster than 360°/s; the bird is never more than 0.1 m under ground or water surface it cannot enter | `tools/smooth.mjs` | the old build |
 | You can set down from anywhere | no refusal from 40 random places and heights over any world surface | `tools/smooth.mjs` | the old build |
 | Skill makes flow | a bot flying low and close builds more than twice the mean flow of one flying high and straight, and at least 0.3; full flow raises the top speed of a level sprint by 10 to 35% | `tools/flow.mjs` | with flow off both bots read zero and the sprint gains nothing (this control was reworded before building: a low flier is faster from the skim itself, so "same speeds" could never hold) |
 | There is something to head for | an unfound place or its sign is in view at least 80% of the time (in front, in range, not behind land). The range of each kind is measured, not chosen: the farthest clear-sight distance at which hiding it changes at least 60 pixels of a 960×540 frame, a pixel counting when a channel changes by 12 or more. At least 80% of a sample of "in view" moments must pass the same test | `tools/readable.mjs`, `tools/explore.mjs` | the same frame twice must change 0 pixels; with signs and new places off, in view under 50% |
@@ -52,7 +52,7 @@ excluded as exactly 90 ticks (0.75 s) after a change of shape, and nothing else.
 | The ridge lifts you, visibly | over the first 12 s of the ridge pass with wings still, energy height (height + speed²/31) rises at least 20 m with the wind and less than 5 m without; leaves or birds rising there are visible in the approach frames | `tools/journey.mjs`, fresh reviewer | wind off |
 | The opening invites | from the first view and in the first 30 s, a fresh reviewer names something they would fly toward, and prefers the new opening to the old unlabeled | fresh-context subagent | identical pair called identical |
 | The grove is not dark | mean luma of the journey's frame at the stone at least 1.5× the old build's; got by a slower day, not a new start hour (the waking place depends on the starting sun) | `tools/journey.mjs` | the old build |
-| Calm mode | with `?calm=1` (or the system's reduced-motion setting), measured on the camera the renderer is given: no shake (view direction free of tick-to-tick jitter over 0.05°) and no field-of-view jump over 0.01 rad in a tick, through a surge, a hit and a fast skim | `tools/smooth.mjs` | without it, both appear |
+| Calm mode | with `?calm=1` (or the system's reduced-motion setting), measured on the camera the renderer is given: no shake (view direction free of tick-to-tick jitter over 0.05°) and no field-of-view jump over 0.01 rad in a tick, through a surge, a hit and a fast skim; and on hooves at a run the picture is not bent at all (the bend the renderer is given is exactly 0) | `tools/smooth.mjs` | without it, all three appear |
 | It stays affordable | signs, juice and flow together cost at most 1.5 ms median at 2429×1366, alternated on and off in one session, in three scenes | `tools/signs-cost.mjs` | – |
 | Nothing regressed | `check.mjs` 7/7 (same seed gives the same frame), `gait.mjs`, `journey.mjs` all bars, `wind.mjs`, `speed.mjs`; ecology and story judges if the simulation changes | | |
 
@@ -111,8 +111,13 @@ the horse swims. The horse slides along what is too steep, and forgives a late o
 
 In the view only (never changes the simulation): camera trauma shake from smooth seeded
 noise, short field-of-view kicks on surge, takeoff and landing, spray, dust and feather
-bursts, a ring of light on a first visit, speed streaks that follow flow. `?calm=1` or the
-system's reduced-motion setting turns off shake and kicks.
+bursts, a ring of light on a first visit, speed streaks that follow flow. On hooves, where
+the run has no top speed: from about a third faster than a flat gallop the hooves, tail and
+mane take fire and leave a wake of it, full by five times that gallop (gold, then white-hot,
+then blue-white edged with violet past the speed of sound), and the picture bends round the
+point the run is heading for, with a ring sent out through it at each doubling of the pace
+and each blow. `?calm=1` or the system's reduced-motion setting turns off shake, kicks and
+the bending of the picture; the fire stays.
 
 ## Contracts and ownership
 
@@ -179,6 +184,7 @@ createJuice({ calm }) -> {
   update(dt, body, flow),       // view time
   apply(eye) -> eye,            // returns a camera sample with shake and kick applied (never mutates the sim camera)
   shake, kick,                  // current amplitudes, for judging
+  warp, ripple,                 // on hooves: how far the picture bends (0..1), and the ring through it [radius, width, power]
   enabled                       // false: no effects at all (for measuring cost)
 }
 ```
