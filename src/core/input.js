@@ -19,7 +19,7 @@ const HUNT = {
   bite:  { key: ['KeyG'], pad: [2], button: [1], foot: [0] },
   mouth: { key: ['KeyG'], pad: [2], button: [1], foot: [0], held: true },
   wear:  { key: ['KeyZ'], pad: [15], wheel: true },
-  plain: { key: ['KeyX'], pad: [14], button: [3] },
+  plain: { key: ['KeyX'], pad: [14], foot: [3] },
   back:  { key: ['KeyY'], pad: [13], held: true, hold: 0.15 },
   shed:  { key: ['KeyF'], pad: [1], double: 0.35 },
 };

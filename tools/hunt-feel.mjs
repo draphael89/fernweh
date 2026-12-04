@@ -209,7 +209,14 @@ function inPage(box) {
   key('keydown', 'KeyU'); mouse('mousedown', 4); padSet(12, true);
   step(60);
   key('keyup', 'KeyU'); mouse('mouseup', 4); padSet(12, false);
-  const unbound = H.log.slice(log0).filter((e) => ['swing', 'meal', 'wear', 'lost'].includes(e.type)).length + (H.info().back ? 1 : 0) + (H.info().body !== body0 ? 1 : 0);
+  let unbound = H.log.slice(log0).filter((e) => ['swing', 'meal', 'wear', 'lost'].includes(e.type)).length + (H.info().back ? 1 : 0) + (H.info().body !== body0 ? 1 : 0);
+  // The right button's gestures, too short (83 ms) or too slow (483 ms between presses) on foot, and either of them in the
+  // air, where the button is the dive: a look back or a change of shape would be a thing done.
+  const right = (hold, gap) => { mouse('mousedown', 2); step(hold); const back = !!H.info().back; mouse('mouseup', 2); if (gap) { step(gap); mouse('mousedown', 2); step(2); mouse('mouseup', 2); } step(150); return back; };
+  foot(); w.hooves();
+  if (right(10) || right(3, 55) || d.traveller.form !== 'human') unbound++;
+  air();
+  if (right(30) || right(3, 2) || d.traveller.form !== 'bird' || d.traveller.swoop) unbound++;
   return { g2, control, verbs, unbound, moved, taken };
 }
 
@@ -221,7 +228,7 @@ try {
   const ok = g && g.responseTicks <= 4 && g.hitstopMs >= 50 && g.hitstopMs <= 120 && g.soundSameTick && g.speed[1] <= g.speed[0] * 0.75 && g.liftMetres > 0.3;
   console.log('G2', ok && !a.control.hits && !a.control.hitSound ? 'pass' : 'FAIL');
   for (const [hand, v] of Object.entries(a.verbs)) console.log(`G3 ${hand.padEnd(6)}`, ['strike', 'eat', 'wear', 'plain', 'throwOff', 'lookBack'].filter((k) => k in v).map((k) => `${k}:${v[k] ? 'yes' : 'NO'}`).join('  '));
-  console.log('G3 control     unbound key and button did', a.unbound, 'things');
+  console.log('G3 control     an unbound key, button and mouse button, and a hold or a double click that is too short, too slow or in flight, did', a.unbound, 'things');
   console.log('G3 move       ', Object.entries(a.moved).map(([k, m]) => `${k}:${m} m`).join('  '), Object.values(a.moved).every((m) => m > 5) ? 'all move' : 'SOME DO NOT');
   console.log('taken by       ', Object.keys(a.taken).join(' ') || 'NOTHING');
   console.log('G4 calm        ', JSON.stringify(c.g2));

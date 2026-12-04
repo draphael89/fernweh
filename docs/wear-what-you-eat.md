@@ -3,8 +3,8 @@
 **The spine, in one sentence: wear what you eat, and the world hunts you as it.**
 
 This is the plan for the survival game inside Fernweh. Nothing here is built for real, merged or deployed. Two grey
-boxes can be played now behind `?hunt=a` (this plan) and `?hunt=b` (the runner-up). The numbers say what bots did, not
-whether the game is frightening or lovely; five strangers have to say that (`docs/hunter/playtest.md`). The working is
+boxes can be played now behind `?hunt=a` (this plan) and `?hunt=b` (the runner-up); box A is also the second button
+on the title screen (milestone 1, sections 13 and 16). The numbers say what bots did, not whether the game is frightening or lovely; five strangers have to say that (`docs/hunter/playtest.md`). The working is
 in `docs/hunter/`: facts, strip-down, seven directions saved as they came, two attacks, targets written first, results.
 
 Several rows miss. The three that matter most: **running straight away from a pack costs nothing** (19 of 20 staged
@@ -69,15 +69,18 @@ Everything below is either something this rule explains or something it needs:
 | Strike | G | middle; left on foot | X | all |
 | Eat | hold G beside a body | hold left | hold X | all |
 | Wear the next skin | Z | wheel | d-pad right | all |
-| Go plain (person) | X | **none** | d-pad left | |
-| Throw off and take wing | F | **none** | B | mouse missing |
-| Look back | hold Y | **none** | hold d-pad down | mouse missing |
+| Go plain (person) | X | side button (button 3), on foot | d-pad left | A |
+| Throw off and take wing | F | two right clicks within 350 ms, on foot | B | all |
+| Look back | hold Y | hold right 150 ms or more, on foot | hold d-pad down | all |
 | Jink (hare, deer) | Q, E | | LB, RB | A; B once the deer is yours |
 | Hide (hare) | hold C, still | | R3 | A; B once the hare is yours |
 
-Today's controls are unchanged: F still changes bird and horse, Q and E still roll. The mouse gaps are a missed row
-(G3). Proposed for milestone 1: right button held to look back, double right-click to throw off, side button to go
-plain.
+Today's controls are unchanged: F still changes bird and horse, Q and E still roll. The mouse gaps were a missed row
+(G3) and are filled in milestone 1. The three new mouse verbs work on foot only; in flight the right button is still the
+dive. The left button is the mouth on foot only. One table in `src/core/input.js` maps keys, mouse and pad to six verbs
+(`cmd.hunt = { bite, mouth, wear, plain, back, shed }`, handed over once the mode turns them on), so the layer has no
+listeners of its own and a script can use any of them (`input.script.tap('bite')`). `tools/hunt-feel.mjs` tries each of
+the six from keyboard, mouse and pad.
 
 ## 4. Bodies
 
@@ -303,15 +306,16 @@ session and misses in two).
 
 | File | Change |
 |---|---|
-| `src/main.js` | the gate (`?hunt`, or a title choice: decision 1, section 20); one hook each for input, update, prompt, picture (done, 18 lines) |
-| `src/hunt/*` (new) | the layer. The rules move here from `tools/hunt-model/` (the box imports them from `tools/`, which the real build must not); the bots import them back |
+| `src/main.js` | the gate, `startHunt()`: `?hunt` calls it at boot and the title's Hunt button after boot (decision 1, section 20; done, milestone 1); one hook each for input, update, prompt, picture (done, 18 lines) |
+| `src/ui/ui.js` | the title's second, quieter button, `Hunt` (`ui.onHunt`), under Take wing (done, milestone 1) |
+| `src/hunt/*` (new) | the layer. The rules are in `src/hunt/rules/`; the bots in `tools/hunt-model/` import them back and nothing in `src/` imports from `tools/` (done, milestone 1) |
 | `src/sim/wanderer.js` | gaits for worn skins (done) |
 | `src/sim/traveller.js` | the person as a third form with its own picture; a proper hook where the box wraps `seize`, `body`, `update` |
 | `src/life/sim.js` | the player as a row of the web (a hook in place of the wrapper); hunters that must sense a wearer; a howl when a pack turns; the bear's rear at 120 m; eagles that can catch; `near()` with height (the stampede bug) |
 | `src/life/species.js` | what each worn kind is to others |
 | `src/mystery/` | the Follower as a recorded-path visitor; the eye taking the skin |
 | `src/render/creatures.js` | the worn body as the player's mesh; the Follower |
-| `src/core/input.js` | the verbs of section 3, in place of the box's own listeners |
+| `src/core/input.js` | the verbs of section 3, in place of the box's own listeners (done, milestone 1) |
 | `src/audio/` | the strike, the mouthful, the howl, the Follower's voice |
 | `tools/` | the judges in section 15 |
 | `docs/living-world.md` | the new rows of the web |
@@ -334,8 +338,8 @@ on worlds 401 to 405 (569 runs); the grey boxes on 411 to 415.
 | | Met | Missed | Not run or void |
 |---|---|---|---|
 | Model, this plan (R1h) | early hunt, early threat, found for what you did (pooled), skill pays | tension spells, no one tactic, free escape, foes fall and take, web (1 of 5 worlds), growth (4 of 9 kinds), the person's place | wading untested; eagle's control void |
-| Grey box A | the loop, the strike, calm, frames, today's game unchanged, a threat unforced in 4 of 5 worlds | the mouse; one world with no hunt after four meals; warnings at the gallop | warnings' control not built |
-| Grey box B | the loop, the strike, calm, frames, a threat unforced in 4 of 5 worlds | the mouse; hunted after a meal 36% of the time (60 asked); warnings at the gallop | the same |
+| Grey box A | the loop, the strike, calm, frames, today's game unchanged, a threat unforced in 4 of 5 worlds | the mouse (met since, in milestone 1); one world with no hunt after four meals; warnings at the gallop | warnings' control not built |
+| Grey box B | the loop, the strike, calm, frames, a threat unforced in 4 of 5 worlds | the mouse (met since, in milestone 1); hunted after a meal 36% of the time (60 asked); warnings at the gallop | the same |
 
 **Deaths read by strangers (G5): missed, 7 of 10 against 8.** Two fresh reviewers saw only the last six seconds of ten
 ways of being taken; stripped of tells they named none of them. What they read, they read from the sound and the one
@@ -357,15 +361,20 @@ Both run from this branch:
 npm run play
 ```
 
-- **A:** <http://127.0.0.1:4377/?hunt=a&seed=42&at=3500,150,1500,2>
+- **A:** <http://127.0.0.1:4377/?hunt=a&seed=42&at=3500,150,1500,2>. `?hunt` alone is A as well.
 - **B:** <http://127.0.0.1:4377/?hunt=b&seed=42&at=3500,150,1500,2>
+- **A from the title:** <http://127.0.0.1:4377/> with no parameter: the second, quieter button under Take wing is
+  **Hunt**. It loads the layer, turns the verbs on and begins; Take wing is today's game and touches none of it.
+  `?hunt` and the button are two doors to one function in `src/main.js`.
 
 The place is the shore 1.9 km east of waking: hares, deer, wolves, flamingos, aurochs, an eagle, deep water. You start
 in the air facing the land; the loop judge finds all seven steps from here in both boxes.
 
 **Play A first.** It proves or disproves the spine: does a stranger connect *what I put on* with *what came for me*,
 and does the change feel like one. Dive on a hare (G as you arrive), F to land by it, hold G to eat, and listen; Z
-wears a skin again; X goes plain; F throws it off and flies; hold Y to look back. A strike needs speed: over 45 m/s
+wears a skin again; X goes plain; F throws it off and flies; hold Y to look back. The mouse does all of it too: middle
+bites, left bites and eats on foot, the wheel wears, the side button goes plain on foot, two right clicks throw off, and the
+right button held looks back. A strike needs speed: over 45 m/s
 for a hare, so dive. The eye comes about 75 s after your first wear.
 
 **B proves the other question:** is the meal the weak moment, and is getting away with it the tension? Dive on a hare
@@ -390,7 +399,7 @@ Follower) and one thing beyond you (the eye). Box A holds all of it in rough for
 
 | # | Ships | Playable because | Done when |
 |---|---|---|---|
-| 1 | **Strike and eat.** The strike with all three hands, the kill, kneeling to eat, the web hunted | a hunting game with no change yet | G2, G3 (mouse included), G4, G7; strangers call the strike good |
+| 1 | **Strike and eat.** The strike with all three hands, the kill, kneeling to eat, the web hunted | a hunting game with no change yet | G2, G3 (mouse included), G4, G7; strangers call the strike good (the gate and the hands are built: G2, G3, G4 and G7 pass in `hunter/03-results.md`; strangers not yet asked) |
 | 2 | **Wear it.** Hare, deer, wolf; raw and set; throw off; taken and taken back; bear at 120 m, howl at 140 | the spine | T7 passes (a run is not free: proposal below); G9; five strangers say why they were hunted |
 | 3 | **Teeth.** Eagles that can catch; the Follower with a body; night | being strong stops being safe | T6, T8 |
 | 4 | **The Quiet.** One pocket per valley | somewhere to go in dread | strangers go in |
@@ -464,5 +473,5 @@ Each system taken out in turn. If nothing else breaks, it is cut.
 
 - Today's game: being carried off empties the land behind you (fact 10); a stampede ignores height (fact 5); eagles
   cannot catch a gliding bird.
-- The box imports its rules from `tools/hunt-model/`; the real build should not.
+- The box imported its rules from `tools/hunt-model/`. They now live in `src/hunt/rules/` (milestone 1).
 - Today's wolves howl only in the dark or over a kill, never as they set out after you. The box adds that howl.

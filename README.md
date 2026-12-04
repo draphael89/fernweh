@@ -39,6 +39,21 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | `-` `=` | Lighter or sharper picture |
 | Gamepad | Left stick steers, right trigger beats, left trigger dives, B changes shape |
 
+### Hunt
+
+The second button on the title screen, **Hunt**, or `?hunt` in the address, starts a mode where you eat what you
+kill and wear what you eat (`docs/wear-what-you-eat.md`). It is a rough first build, and **Take wing** is still
+today's game. In it the controls above all work, a catch costs the skin you wear, and these are added:
+
+| Verb | Keys | Mouse | Gamepad |
+|---|---|---|---|
+| Strike | G | middle; left on foot | X |
+| Eat | hold G beside a body | hold left | hold X |
+| Wear the next skin | Z | wheel | d-pad right |
+| Go plain (person) | X | side button, on foot | d-pad left |
+| Throw off the skin and take wing | F | two right clicks, on foot | B |
+| Look back | hold Y | hold right, on foot | hold d-pad down |
+
 ## Things to find
 
 Colossal stone arches, world trees, floating islands with waterfalls, beacon towers and a
