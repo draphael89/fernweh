@@ -75,3 +75,33 @@ eagle), 3 (bear, aurochs) or 4 (the Follower).
 Fear, wonder, whether a kill feels good, whether the change feels like one, whether the person was missed, whether a
 stranger tells the three stories and wants back in. The protocol is `playtest.md` here. Bots and fresh reviewers
 cannot answer any of it, and these rows stay open whatever the numbers say.
+
+## Added 3 December, after tuning and before any held-out run
+
+Every bar and control above is unchanged. Tuning on worlds 1 to 3, 7, 11 and 42 changed what R1 and R1h are. These
+were not in the text above, and the held-out run judges them as listed:
+
+- **Raw skins.** A newly eaten skin is not yet yours. It becomes yours once what eats it has come and failed (hunted
+  for over 1.5 s, then quiet for over 5 s) or after 110 s with nobody. A raw skin cannot be folded away; throwing it
+  off loses it.
+- **Water washes.** Three seconds knee-deep loses a raw skin.
+- **A hare skin hides** when its wearer crouches still for 0.8 s with no wolf or bear within 14 m.
+- **Hare and deer jink** on Q and E: 2.5 m sideways, 1.3 s apart, and a strike that lands during it misses.
+- **The strike goes by arrival speed**, not by height fallen: hare, fish, flamingo, raven 45 m/s, eagle 55, deer and
+  wolf 74, bear 110, aurochs 122, the Follower 80. Wearing an eagle lowers each by 15%, a weak or young animal by 18%,
+  a spent one by 10%. Too slow glances and leaves it hurt.
+- **The Follower can be taken**: from above at 80 m/s, or on the ground in a wolf, bear or aurochs skin.
+- **Eaters called by a kill or a worn skin** lope there; wolves hunt a wearer within 230 m, a bear charges within
+  90 m. A pack breaks off for 12 s when one of its own is taken.
+
+R2 is as first written (0.12 meals a second; settles after 45 s unhunted; reach 160 m plus 130 m a meal; the Gleaner
+after 38 s on your own kill over 1.6 meals, from 240 m upwind at 8 m/s). It had **far less tuning than R1h**: one early
+pass, and none with the current bots. Read the comparison with that in mind.
+
+**How the run counts**, fixed in code before it:
+
+- Samples every 0.25 s. *Hunted*: a wolf, bear, eagle or serpent is after the player, the Follower is under 25 s
+  behind, the Gleaner within 60 m, or the eye is open on them. Reported split by source, because the eye is today's
+  game. *Dreading*: anything unexplained is about without that. *Hunting*: a dive, a fetch, a meal, or a skin with prey
+  chosen. *Calm*: the rest.
+- T5's ground spells: runs of hunted samples while on foot or hoof, gaps of 2 s or less joined; mean length.
