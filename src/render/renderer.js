@@ -182,6 +182,7 @@ export class Renderer {
       this.insideCloud = 0;
       this.clearOpaque();
       this.undersea.draw(frame, view);
+      for (const solid of this.solids) solid.drawUnderwater?.(frame, view, planes, this.undersea.ventUniforms);
       this.dolphin.draw(frame, view);
       gl.disable(gl.DEPTH_TEST);
       this.undersea.composite(frame, post, (light) => this.dolphin.draw(light, view));

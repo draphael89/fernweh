@@ -74,7 +74,8 @@ journal gathers them into figures.
 
 At sea, follow the bannerfish through the home arch. Silver jacks wheel over the drop,
 moon jellies drift beside the fossil vault, and a moving echo can lead you to a solitary
-oarfish. A lanternfish shoal rises from the canyon after dusk. On warmer coasts, look for
+oarfish. Follow a wild pod down from the air and you can hear its feeding calls and watch it
+herd fish. A feeding frenzy can draw the sea serpent up beneath it. A lanternfish shoal rises from the canyon after dusk. On warmer coasts, look for
 a dark blue circle in the pale shelf water. The limestone collar opens into a shaft deep
 enough for daylight to shrink to a disc above you. Farther north, gaps between the floes
 let shafts of light through to amber kelp and glacial stones.
@@ -128,7 +129,9 @@ system asks for reduced motion) · `?music=sand` play one piece wherever you are
 - The reef, twilight water and midnight trench share their terrain with the swimming simulation.
   Vent light and stereo sound come from the chimneys, and the ice ceiling shares its footprint
   with the floes seen from the air. The Blender scripts in `tools/blender/` build the rigged
-  dolphin, the oarfish and the branching elkhorn coral meshes used in the game.
+  dolphin, the oarfish and the branching elkhorn coral meshes used in the game. The dolphin
+  generator also accepts `-- --blend dolphin.blend` to save the editable rig and lighting scene.
+  `tools/blender/dolphin.mtlx` contains the OpenPBR skin and cornea for interchange.
 - Trees and grass are planted on the GPU once per patch, then drawn from cached records.
 - Sound is synthesized in `src/audio/`: wind that follows your speed and a generative score
   that follows the time of day. The recorded pieces in `assets/music/` are played by
@@ -152,7 +155,8 @@ must fail. `node tools/undersea-check.mjs` swims from the title through the home
 midnight zone, checks the journal, returns to flight and re-enters the water.
 `node tools/marine-life-check.mjs` follows the oarfish and dives into a charted blue hole.
 `node tools/polar-ice-check.mjs` tests a floe and its open lead, and `node tools/sea-sites-check.mjs`
-checks approaches to offshore landmarks and their foundations. `bench` times frames on this GPU.
+checks approaches to offshore landmarks and their foundations. `node tools/wildlife-crossing-check.mjs`
+follows the same wild animals across the surface and checks their detection range. `bench` times frames on this GPU.
 `npm run capture -- --out out/captures` saves screenshots. `npm run check:music` renders the
 audio offline and verifies that the parts join, that the music follows the land and the gallop,
 that the keys agree and that the game plays on without the recordings.

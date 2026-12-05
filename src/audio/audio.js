@@ -398,7 +398,7 @@ export function createAudio(options = {}) {
           const cd = {
             distance: clamp(num(d.distance, name === 'thunder' ? 2000 : 300), 0, 20000),
             pan: clamp(num(d.pan, 0), -1, 1),
-            pack: d.pack, sp: d.sp, size: clamp01(num(d.size, 0.5)),
+            pack: d.pack, sp: d.sp, size: clamp01(num(d.size, 0.5)), submerged: S.form === 'dolphin',
           };
           graph.creatures[name](cd, now);
           break;

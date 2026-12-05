@@ -75,6 +75,13 @@ void main() {
   float fresnel = .011 + .42 * pow(1. - facing, 4.4);
   vec3 env = reflection(ray, world, daylight, rough);
   col = col * (1. - fresnel * .45) + env * fresnel;
+  // Scattered blue skylight reaches the upper-facing wet skin after the
+  // focused caustics fade. It grows dimmer again farther down the water column.
+  float depth = max(-world.y, 0.);
+  float skylight = smoothstep(32.,120.,depth) * exp(-depth*.0043) * (1.-.79*uNight);
+  float window = smoothstep(-.4,.72,ray.y + .58*rough) * smoothstep(-.46,.65,n.y);
+  float sheen = .035 + .36*pow(1.-facing,2.15);
+  col += vec3(.14,.47,.68) * skylight * window * sheen;
   // Let light turn into the tissue across the shadow terminator, especially on
   // the pale, thinner chin and chest. The cape scatters much less through pigment.
   float pale = smoothstep(.15,.61,dot(base,vec3(.25,.56,.19)));
@@ -96,6 +103,8 @@ void main() {
   // Thin lobes pass a little warm light at the edge of a backlit fin.
   float fin = max(smoothstep(.36,.86,abs(vRest.x)),smoothstep(.48,.75,vRest.y));
   col += vec3(.52,.32,.19) * fin * (1.-facing) * max(-keyDot,0.) * daylight;
+  float thin = fin * (.24+.76*(1.-facing)) * (.30+.70*max(-keyDot,0.));
+  col += skylight * thin * vec3(.052,.185,.24);
   if (vEye == 1) {
     // The amber iris sits below the cornea. Its dark center remains visible
     // through a narrow reflection of the sky window and the tiny refracted sun.

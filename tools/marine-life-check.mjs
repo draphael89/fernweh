@@ -83,6 +83,49 @@ try {
     assert.ok(sounding.rim - sounding.floor > 140, 'the limestone shaft opens beneath the shelf');
     assert.equal(sounding.entry?.kind, 'blueHole');
     assert.equal(sounding.gl, 0);
+    // Stage the existing pod/serpent event chain in a clear part of the shaft.
+    // The real listener and journal decide which events the swimmer can perceive.
+    const encounter = await evaluate(`(() => {
+      const f = __fernweh, d = f.debug, life = d.living.life;
+      const x = -3240.57, z = 9359.68;
+      d.traveller.dive({ x, y: -90, z, yaw: 0, pitch: 0, speed: 4, quiet: true });
+      d.camera.snap();
+      for (let i = 0; i < 16; i++) d.traveller.aim(.03);
+      f.step(2);
+      const me = d.traveller.body();
+      const pod = life.spawn('dolphin', x+249, z), fish = life.spawn('fish', x, z-9);
+      const serpent = life.spawn('serpent', x-18, z+15);
+      const calls = [], original = d.audio.event;
+      d.audio.event = (name, data) => {
+        calls.push({name, ...data});
+        original(name, data);
+      };
+      try {
+        life.emit('howl', [{ id: -1, sp: 'wolf', x, z }]);
+        life.emit('scatter', [pod, serpent]);
+        const outOfRange = calls.length;
+        pod.x = x+18; pod.y = fish.y = serpent.y = me.y;
+        life.emit('scatter', [pod, serpent]);
+        const stories = () => d.living.stories.filter(s => s.title === 'Something below stirs').length;
+        const rise = () => {
+          const hunt = life.emit('seahunt', [pod, fish]);
+          const ball = life.emit('baitball', [fish, pod], {cause: hunt});
+          const frenzy = life.emit('frenzy', [pod], {cause: ball});
+          life.emit('rise', [serpent, pod], {cause: frenzy});
+        };
+        const before = stories();
+        rise();
+        const behind = stories();
+        serpent.x = x-4; serpent.z = z-22;
+        rise();
+        return {outOfRange, calls, behind: behind-before, seen: stories()-behind};
+      } finally { d.audio.event = original; }
+    })()`);
+    assert.equal(encounter.outOfRange, 0, 'shore voices and a surface pod outside 3D range stay quiet');
+    assert.ok(encounter.calls.find((c) => c.name === 'chitter')?.pan > 0.85, 'pod audible to starboard');
+    assert.ok(encounter.calls.find((c) => c.name === 'serpent')?.pan < -0.55, 'serpent audible to port');
+    assert.equal(encounter.behind, 0, 'an unseen rise stays out of the journal');
+    assert.equal(encounter.seen, 1, 'a witnessed marine hunt enters the journal');
     assert.deepEqual(
       logs.filter((line) => /^(exception|error):/.test(line)),
       [],
@@ -93,6 +136,9 @@ try {
       'm, with a behind-camera control.',
     );
     console.log('Swam into', sounding.site.name, 'above a', Math.round(-sounding.floor), 'm floor.');
+    console.log(
+      'Underwater pod and serpent calls had distinct bearings. Only the visible encounter was journaled.',
+    );
   });
 } finally {
   await server.close();

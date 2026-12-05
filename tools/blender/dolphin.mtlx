@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <geomcolor name="Pigment" type="color3">
+    <input name="index" type="integer" value="0" />
+  </geomcolor>
+  <geompropvalue name="HideRoughness" type="float">
+    <input name="geomprop" type="string" value="Rough" />
+    <input name="default" type="float" value="0.41" />
+  </geompropvalue>
+  <open_pbr_surface name="SwimmerHideSurface" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="Pigment" />
+    <input name="specular_roughness" type="float" nodename="HideRoughness" />
+    <input name="specular_ior" type="float" value="1.37" />
+    <input name="coat_weight" type="float" value="0.075" />
+    <input name="coat_roughness" type="float" value="0.192" />
+    <input name="coat_ior" type="float" value="1.33" />
+    <input name="subsurface_weight" type="float" value="0.135" />
+    <input name="subsurface_color" type="color3" nodename="Pigment" />
+    <input name="subsurface_radius" type="float" value="0.005" />
+    <input name="subsurface_radius_scale" type="color3" value="1, 0.56, 0.33" />
+  </open_pbr_surface>
+  <surfacematerial name="SwimmerHide" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SwimmerHideSurface" />
+  </surfacematerial>
+  <open_pbr_surface name="CorneaSurface" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="Pigment" />
+    <input name="specular_roughness" type="float" nodename="HideRoughness" />
+    <input name="specular_ior" type="float" value="1.37" />
+    <input name="coat_weight" type="float" value="0.3" />
+    <input name="coat_roughness" type="float" value="0.078" />
+    <input name="coat_ior" type="float" value="1.33" />
+  </open_pbr_surface>
+  <surfacematerial name="Cornea" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="CorneaSurface" />
+  </surfacematerial>
+</materialx>

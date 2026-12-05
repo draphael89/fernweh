@@ -267,7 +267,7 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
     const t = now + 0.02;
     // click train
     const n = noiseSrc(noise.white);
-    const hp = filt('highpass', 2500, 0.7);
+    const hp = filt('highpass', d.submerged ? 1200 : 2500, 0.7);
     const cg = gain(0);
     let tt = t;
     const clicks = 12 + Math.floor(rng() * 16);
@@ -285,7 +285,9 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
     const og = gain(0);
     let wt = t + 0.1;
     for (let k = 0; k < 2; k++) {
-      const f = 6000 + rng() * 3000;
+      // From inside the pod the lower contour of the call stays audible
+      // through the water-column filter, even below the sunlit shelf.
+      const f = (6000 + rng() * 3000) * (d.submerged ? 0.24 : 1);
       o.frequency.setValueAtTime(f, wt);
       o.frequency.exponentialRampToValueAtTime(f * 1.5, wt + 0.25);
       o.frequency.exponentialRampToValueAtTime(f * 1.1, wt + 0.45);

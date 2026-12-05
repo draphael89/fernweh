@@ -100,6 +100,7 @@ async function boot() {
   const traveller = createTraveller({ land, flight, camera, effects, seed });
   const living = createLiving({
     gl, seed, spawn, audio,
+    seafloor: (x, z) => land.heightAt(x, z),
     onStory: (s) => witness(s),
     onCaught: (by) => traveller.seize(by),
     onDanger: (by) => danger(by),
@@ -539,8 +540,9 @@ async function boot() {
     if (swimming || soundings.pulse || was.form === 'dolphin') {
       soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding);
     }
-    const active = mode === 'fly' && !traveller.caught && !swimming;
-    living.update(dt, { body: me, sky, immediate: loop.paused, present: active });
+    const present = mode === 'fly' && !traveller.caught;
+    const active = present && !swimming;
+    living.update(dt, { body: me, sky, immediate: loop.paused, present });
     mystery.update(dt, { body: me, sky, active });
     if (active) mystery.sing(dt, me);
     sleeper.update(dt, me, { calling: !!me.singing, sunUp: sky.sun[1], active });
@@ -599,7 +601,7 @@ async function boot() {
     const eye = mode === 'photo' ? camera.sample(alpha) : juice.apply(camera.sample(alpha));
     const submerged = me.form === 'dolphin';
     const daylight = clock.state();
-    const alive = submerged ? { sky: daylight, flash: 0, meteors: 0 } : living.view(alpha, eye, daylight);
+    const alive = living.view(alpha, eye, daylight, submerged);
     const sky = submerged ? daylight : mystery.under(alive.sky);
     const strange = mystery.view();
     strange.meteor = Math.max(strange.meteor, alive.meteors);

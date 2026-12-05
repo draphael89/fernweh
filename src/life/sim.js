@@ -270,7 +270,7 @@ export class Life {
     if (this.player) add(this.player);
   }
 
-  near(x, z, r, fn) {
+  near(x, z, r, fn, y = null) {
     const x0 = Math.floor((x - r) / BUCKET), x1 = Math.floor((x + r) / BUCKET);
     const z0 = Math.floor((z - r) / BUCKET), z1 = Math.floor((z + r) / BUCKET);
     const r2 = r * r;
@@ -279,7 +279,9 @@ export class Life {
         const cell = this.hash.get((i << 16) ^ (j & 0xffff));
         if (!cell) continue;
         for (const o of cell) {
-          const d2 = (o.x - x) ** 2 + (o.z - z) ** 2;
+          // A diving traveller can be far below a school in the same horizontal bucket.
+          const dy = y !== null && o === this.player && o.sp === 'dolphin' ? o.y - y : 0;
+          const d2 = (o.x - x) ** 2 + (o.z - z) ** 2 + dy * dy;
           if (d2 <= r2) fn(o, d2);
         }
       }
@@ -294,7 +296,7 @@ export class Life {
         best = o;
         bd = d2;
       }
-    });
+    }, c.y);
     return best;
   }
 
@@ -339,7 +341,7 @@ export class Life {
         level = v;
         best = o;
       }
-    });
+    }, c.y);
     return best ? { o: best, level } : null;
   }
 
@@ -698,7 +700,7 @@ export class Life {
     }
 
     if (c.state === 'defend') {
-      const o = this.byId.get(c.threat) || (this.player?.id === c.threat ? this.player : null);
+      const o = this.byId.get(c.threat) || (this.player?.id === c.threat && this.player.sp !== 'dolphin' ? this.player : null);
       const d = o ? Math.hypot(o.x - c.x, o.z - c.z) : 1e9;
       if (!o || !o.alive || d > 55 || c.fear < 0.25) this.setState(c, 'calm');
       else if (d < 20 && (o.sp !== 'wolf' || o.state === 'stalk' || o.state === 'chase' || d < 6)) {
@@ -863,7 +865,9 @@ export class Life {
     }
     if (g.hunt) {
       const prey = g.hunt.id === 0 ? this.player : this.byId.get(g.hunt.id);
-      if (!prey || !prey.alive || prey.hidden > this.time) { g.hunt = null; c.target = 0; return; }
+      if (!prey || !prey.alive || prey.hidden > this.time || (prey === this.player && prey.sp === 'dolphin')) {
+        g.hunt = null; c.target = 0; return;
+      }
       const dx = prey.x - c.x, dz = prey.z - c.z, d = Math.hypot(dx, dz);
       c.target = prey.id;
       c.huntEv = g.hunt.ev;
@@ -1301,14 +1305,18 @@ export class Life {
     const g = c.group;
     const f = this.frenzy;
     const p = this.player;
+    const quarry = (o) => o.alive && (o.sp === 'dolphin' || o.sp === 'flamingo') &&
+      (o !== p || (this.time > this.mercy && Math.abs(p.y - c.y) <= c.S.sight));
     if (c.state === 'rise' || c.state === 'chase') {
       let prey = c.target === 0 ? (p?.sp === 'bird' || p?.swimming ? p : null) : this.byId.get(c.target);
-      if (!prey || !prey.alive) prey = this.interactions ? this.closest(c, 90, (o) => o.alive && (o.sp === 'dolphin' || o.sp === 'flamingo')) : null;
+      if (prey && prey === p && p.sp === 'dolphin' && Math.abs(p.y - c.y) > c.S.sight) prey = null;
+      if (!prey || !prey.alive) prey = this.interactions ? this.closest(c, 90, quarry) : null;
       if (c.stateT > 34 || !prey) { this.setState(c, 'calm'); c.target = -1; c.cool = 60; return; }
       c.target = prey.id;
-      const d = Math.hypot(prey.x - c.x, prey.z - c.z);
+      const diving = prey === p && p.sp === 'dolphin';
+      const d = Math.hypot(prey.x - c.x, diving ? prey.y - c.y : 0, prey.z - c.z);
       this.go(c, prey.x, prey.z, c.S.run * (c.stateT < 3 ? 0.35 : 0.8));
-      c.alt = d < 16 ? 4.5 : -0.5;
+      c.alt = diving ? Math.max(this.land.height(c.x, c.z) + 3, prey.y) : d < 16 ? 4.5 : -0.5;
       if (c.stateT > 2.5 && d < 7 && c.cool <= 0) {
         c.cool = 5;
         c.anim = 'attack';
@@ -1328,10 +1336,10 @@ export class Life {
     // Commotion on the surface wakes it.
     let cause = null, target = null;
     if (this.interactions && f && this.time - f.t < 20 && Math.hypot(f.x - c.x, f.z - c.z) < 460) {
-      target = this.closest(c, 480, (o) => o.alive && o.sp === 'dolphin');
+      target = this.closest(c, 480, (o) => o.sp === 'dolphin' && quarry(o));
       cause = f.ev;
     } else if (this.interactions && c.hunger > 0.5) {
-      target = this.closest(c, 150, (o) => o.alive && (o.sp === 'dolphin' || o.sp === 'flamingo'));
+      target = this.closest(c, 150, quarry);
       if (target) cause = this.recent(target, 20);
     }
     if (!target && this.time > this.mercy && p?.sp === 'bird' && p.y < 9 && this.land.height(p.x, p.z) < -8 && Math.hypot(p.x - c.x, p.z - c.z) < 150 && this.rng() < 0.05) target = p;
@@ -1395,7 +1403,7 @@ export class Life {
         const l = Math.sqrt(d2), push = ((room - l) / l) * 0.35;
         c.x += (c.x - o.x) * push;
         c.z += (c.z - o.z) * push;
-      });
+      }, c.y);
       // In a tight crowd the pushes feed on one another and can fling a beast beyond reach,
       // where looking for its neighbours never ends. No tick moves it further than this.
       const far = Math.hypot(c.x - x0, c.z - z0);
@@ -1463,18 +1471,19 @@ export class Life {
 
   setPlayer(p) {
     if (!p) { this.player = null; return; }
-    const sp = p.form === 'human' ? 'human' : 'bird';
+    const sp = p.form === 'dolphin' || p.form === 'human' ? p.form : 'bird';
     if (!this.player) this.player = { id: 0, S: HUMAN, alive: true, hidden: 0, size: 1, stamina: 1, health: 1, cool: 0, cause: null, causeAt: -99, group: { hunt: null }, target: -1, state: 'calm', anim: 'idle' };
-    Object.assign(this.player, { sp, x: p.x, y: p.y, z: p.z, heading: p.heading, speed: p.speed, crouch: !!p.crouch, swimming: !!p.swimming });
+    Object.assign(this.player, { sp, S: sp === 'dolphin' ? SPECIES.dolphin : HUMAN, x: p.x, y: p.y, z: p.z, heading: p.heading, speed: p.speed, crouch: !!p.crouch, swimming: !!p.swimming });
     this.player.health = 1;
   }
 
   // Creature records for drawing, blended between the last two steps.
-  records(alpha, cx, cz, radius, out = []) {
+  records(alpha, cx, cz, radius, out = [], realm = null) {
     let n = 0;
     const r2 = radius * radius;
     for (const c of this.creatures) {
       if (c.gone || (c.hidden > this.time && c.alive)) continue;
+      if (realm && c.S.realm !== realm) continue;
       if ((c.x - cx) ** 2 + (c.z - cz) ** 2 > r2) continue;
       const o = out[n] || (out[n] = {});
       o.id = c.id;

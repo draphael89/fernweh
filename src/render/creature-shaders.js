@@ -3,6 +3,7 @@ import { COMMON } from '../shaders/common.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
 import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL } from '../shaders/world.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
+import { LIGHT as WATER_LIGHT } from '../shaders/undersea.js';
 
 // Per-species skeleton uniforms (uSk):
 //  0 hip F (xyz) + upper F    1 hip H (xyz) + upper H    2 neck base (xyz) + torso centre y
@@ -228,7 +229,11 @@ void main() {
   vec3 right = vec3(cos(heading), 0.0, sin(heading));
   vec3 origin = vec3(i0.x, i0.z, i0.y);
   float L = uSk[6].z;
+  #ifdef SUBMERGED
+  const bool planted = false;
+  #else
   bool planted = i7.x > 0.5;
+  #endif
   float lod = finestLod(origin.xz);
   float hc = planted ? terrainAt(origin.xz, lod).x : origin.y;
   float dist = distance(vec3(origin.x, planted ? hc : origin.y, origin.z), uCamPos);
@@ -256,9 +261,11 @@ void main() {
   vec3 nw = right * n.x + up * n.y + fwd * n.z;
   if (hidden) world = origin + up * uSk[3].y * s;
 
+  #ifndef SUBMERGED
   vec2 sh = shadeAt(origin.xz);
   float ground = terrainAt(origin.xz, 4.0).x;
   sun = horizonLight(world.y, max(ground, 0.0), sh.r) * cloudShadow(world);
+  #endif
 
   // Colour from the coat's palette.
   int coat = int(i1.z + 0.5) & 3;
@@ -335,6 +342,36 @@ void main() {
   col += albedo * vec3(0.020, 0.036, 0.064) * uNight * (1.0 + rim * 4.0);
   oColor = vec4(col, 1.0);
   oDist = dist;
+}`;
+
+// The same coat and moving body below the surface, under the reef's shared light.
+export const SWIMMER_FS = `
+${COMMON}
+${WATER_LIGHT}
+uniform vec3 uGlowCol;
+uniform float uSheen;
+in vec3 vRel;
+in vec3 vNormal;
+in vec3 vColor;
+in vec2 vLight;
+layout(location=0) out vec4 oColor;
+layout(location=1) out float oDist;
+void main() {
+  vec3 p = uCamPos + vRel;
+  if (p.y > 0.0) discard;
+  float d = length(vRel);
+  vec3 eye = -vRel / max(d, 0.001);
+  vec3 n = normalize(vNormal);
+  if (dot(n, eye) < 0.0) n = -n;
+  vec3 col = waterLight(vColor, n, p, 0.0);
+  float day = (1.0 - uNight * 0.85) * exp(min(0.0, p.y) * 0.026);
+  float rim = pow(1.0 - max(dot(n, eye), 0.0), 3.0);
+  vec3 halfVec = normalize(eye + normalize(vec3(-0.61, 0.86, -0.35)));
+  float glint = pow(max(dot(n, halfVec), 0.0), 46.0);
+  col += vec3(0.46, 0.77, 0.83) * uSheen * (glint * day * 0.37 + rim * 0.065);
+  col += uGlowCol * vLight.y * (0.15 + (1.0 - day) * 0.42);
+  oColor = vec4(col, 1.0);
+  oDist = d;
 }`;
 
 // Shadows draped on the land: a dark contact patch under the body and a long soft shape cast
