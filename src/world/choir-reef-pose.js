@@ -1,5 +1,6 @@
 import { clamp, smoothstep } from '../core/math.js';
 import { RIDGE_LENGTH } from './choir-ridge.js';
+import { poseGillVertex } from './choir-gill-pose.js';
 
 // Socket endpoints in the Blender rest pose. Each enters its swivelling head
 // at head-local (0, 1, -5) metres before the animal's individual scale.
@@ -69,6 +70,7 @@ export function poseReefVertex(data, i, reef, socketOffsets, out) {
     const s = data.axial[i];
     w += (ridgePressure(s,reef.waveAge)-w)*smoothstep(72,125,s);
   }
+  if (data.gill) return poseGillVertex(data,i,reef.gill,w,out);
   const socket = socketOffsets[data.motion[2*i]], follow = data.motion[2*i+1];
   for (let k=0; k<3; k++) out[k] = p[j+k]+delta[j+k]*w+(socket ? socket[k]*follow : 0);
   return out;

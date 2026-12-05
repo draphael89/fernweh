@@ -107,11 +107,14 @@ export function createSwimmer(land) {
     if (pitch > 0 && !s.surfacing) pitch *= smoothstep(0.5, 3.5, -s.pos[1]);
     s.pitch = damp(s.pitch, pitch, 2.9, dt);
     const [x, y, z] = s.pos, dir = forwardOf(s.course, s.pitch);
-    const dx = (dir[0] * s.speed + Math.cos(s.course) * slip) * dt;
-    const dz = (dir[2] * s.speed + Math.sin(s.course) * slip) * dt;
+    // Drift is relative to the rock. It does not change thrust, yaw or the
+    // dolphin's own speed through the water, and goes through full collision.
+    const current = mantle?.choirRidge?.gill?.velocity;
+    const dx = (dir[0] * s.speed + Math.cos(s.course) * slip + (current?.[0] ?? 0)) * dt;
+    const dz = (dir[2] * s.speed + Math.sin(s.course) * slip + (current?.[2] ?? 0)) * dt;
     // Spend the stroke on distance along the shelf. A rising bed takes some
     // of the forward travel, and pitching up lets the player climb steeper ribs.
-    const dy = dir[1] * s.speed * dt;
+    const dy = (dir[1] * s.speed + (current?.[1] ?? 0)) * dt;
     const flatStep2 = dx * dx + dz * dz, stride2 = flatStep2 + dy * dy;
     const stepCeiling = y + Math.max(.68 * s.speed * dt, dy);
     const floorAt = (f) => land.heightAt(x + dx * f, z + dz * f);

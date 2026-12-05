@@ -344,6 +344,36 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('ridgeLift',end+.25,nodes);
   }
 
+  // Water starts whispering through the teeth of the open gill. Its much
+  // larger cavity picks up the same low A heard outside on the lifting ridge.
+  function gillTurn(now, direction, range) {
+    if (voices.count('gillTurn')) return;
+    const level = 1/(1+range/95), end = now+5.8;
+    const side = pan(direction*.63), wash = src(noise.pink,.78);
+    const throat = filt('bandpass',710,.88), air = ctx.createGain();
+    wash.loop = true;
+    throat.frequency.setValueAtTime(710,now);
+    throat.frequency.exponentialRampToValueAtTime(215,now+2.9);
+    air.gain.setValueAtTime(.00001,now);
+    air.gain.linearRampToValueAtTime(.24*level,now+.95);
+    air.gain.exponentialRampToValueAtTime(.0001,end);
+    wash.connect(throat).connect(air).connect(side).connect(buses.near);
+    wash.start(now); wash.stop(end);
+    const nodes=[wash,throat,air,side];
+    for (const [i,hz] of [55.2,110.4,165.1].entries()) {
+      const reed=ctx.createOscillator(), gain=ctx.createGain(), start=now+.15*i;
+      reed.frequency.setValueAtTime(hz*1.035,start);
+      reed.frequency.exponentialRampToValueAtTime(hz,now+1.8+.13*i);
+      gain.gain.setValueAtTime(.00001,start);
+      gain.gain.linearRampToValueAtTime(level*.096/(1+i*.65),now+1.45+.22*i);
+      gain.gain.exponentialRampToValueAtTime(.00001,end);
+      reed.connect(gain).connect(side);
+      reed.start(start); reed.stop(end);
+      nodes.push(reed,gain);
+    }
+    voices.add('gillTurn',end+.25,nodes);
+  }
+
   // Close, slightly beating partials rise apart when the eye fixes on the
   // swimmer and collapse toward a single low note as the route folds.
   function abyssalEye(now, action, direction, choir) {
@@ -595,5 +625,5 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('ui', end + 0.05, [n, hp, g, o, og]);
   }
 
-  return { flap, gate, roll, splash, dolphinClick, abyssalEye, choirNote, reefBreath, ridgeLift, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
+  return { flap, gate, roll, splash, dolphinClick, abyssalEye, choirNote, reefBreath, ridgeLift, gillTurn, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
 }

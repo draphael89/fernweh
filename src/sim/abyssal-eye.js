@@ -3,6 +3,8 @@
 import { V, clamp, damp, smoothstep } from '../core/math.js';
 import { abyssalPod, nearbyAbyssalTerritories } from '../world/abyssal-eye.js';
 import { RIDGE_SPEED, RIDGE_RELEASE } from '../world/choir-reef-pose.js';
+import {GILL_PATH} from '../world/choir-gill.js';
+import {createGillBreath} from './choir-gill.js';
 import { RIDGE_CROWN } from '../world/choir-ridge.js';
 import { seaObstacleAt } from '../world/sea-sites.js';
 import { createOculusAwakening } from './oculus-awakening.js';
@@ -31,6 +33,7 @@ export function createAbyssalEye(seed, land) {
     leadIndex = -1;
   let awakening = null;
   const choirs = new Map();
+  const gill = createGillBreath();
   let clearEyes = [];
   let history = [],
     folding = null,
@@ -45,6 +48,7 @@ export function createAbyssalEye(seed, land) {
     closed = [];
     clearEyes = [];
     choirs.clear();
+    gill.reset();
     leadIndex = -1;
     history = [];
   }
@@ -102,6 +106,7 @@ export function createAbyssalEye(seed, land) {
     }
     if (!site) {
       view = awakening = null;
+      gill.reset();
       return;
     }
     if (!folding) {
@@ -193,6 +198,9 @@ export function createAbyssalEye(seed, land) {
     const fork = site.canyonRidge ? site : neighbours.find(other => other.canyonRidge);
     const forkClock = fork && choirs.get(fork.id);
     const choirRidge = !fork ? null : fork === deepBasin ? choirReef : reefPose(fork, forkClock, time);
+    if (choirRidge && ridgeArt?.gill?.loaded) {
+      choirRidge.gill = gill.step(dt,V.sub(body.pos,choirRidge.center),ready && !folding);
+    } else gill.reset();
     const breathing = site.choir && choirReef.witnessed &&
       (site.canyonRidge ? choirReef.waveAge < RIDGE_RELEASE : choirReef.phase < 1);
     // Pick an actual visible, open eye. The first light belongs to the
@@ -270,6 +278,10 @@ export function createAbyssalEye(seed, land) {
       grace,
     };
     if (!ready) return;
+    if (choirRidge?.gill?.turning) {
+      const center = V.add(choirRidge.center,GILL_PATH[3]);
+      emit('gillTurn',{center,range:V.dist(center,body.pos),choir:true});
+    }
     if (firstBreath) emit('reefBreath', view);
     if (choirRidge && choirRidge.waveAge >= CROWN_ARRIVAL && !forkClock.crownHeard) {
       forkClock.crownHeard = true;

@@ -1,37 +1,10 @@
 import { boxVisible, smoothstep } from '../core/math.js';
-import { mesh, stageProgram } from '../gl/gl.js';
+import { stageProgram } from '../gl/gl.js';
 import { reefSocketOffsets } from '../world/choir-reef-pose.js';
 import { RIDGE_BOUNDS } from '../world/choir-ridge.js';
+import { boundsOf, surface, distanceToBounds } from './choir-surface.js';
+import { ChoirGill } from './choir-gill.js';
 import { CHOIR_REEF_FS, CHOIR_REEF_VS } from '../shaders/choir-reef.js';
-
-function surface(gl, form) {
-  const attributes = [
-    { loc: 0, size: 3, data: form.position }, { loc: 1, size: 3, data: form.normal },
-    { loc: 2, size: 4, data: form.paint }, { loc: 3, size: 2, data: form.motion },
-    { loc: 4, size: 3, data: form.breathDelta }, { loc: 5, size: 3, data: form.breathNormal },
-  ];
-  if (form.axial) attributes.push({loc:6,size:1,data:form.axial});
-  return mesh(gl,attributes,form.index);
-}
-
-function boundsOf(form) {
-  const min = [Infinity,Infinity,Infinity], max = [-Infinity,-Infinity,-Infinity];
-  for (let j=0; j<form.position.length; j+=3) {
-    // The attachments can follow a swaying head through a half turn.
-    const slack = 18*form.motion[2*j/3+1];
-    for (let axis=0; axis<3; axis++) {
-      const rest = form.position[j+axis], top = rest+form.breathDelta[j+axis];
-      min[axis] = Math.min(min[axis],rest-slack,top-slack);
-      max[axis] = Math.max(max[axis],rest+slack,top+slack);
-    }
-  }
-  return {min,max};
-}
-
-function distanceToBounds({min,max}, x, y, z) {
-  return Math.hypot(Math.max(0,x+min[0],-x-max[0]), Math.max(0,y+min[1],-y-max[1]),
-                    Math.max(0,z+min[2],-z-max[2]));
-}
 
 class RidgeSection {
   constructor(reef, index) {
@@ -112,6 +85,7 @@ export class ChoirReef {
     this.socketUniform = new Float32Array(9);
     this.ridgeContacts = [null,null,null];
     this.sections = this.ridgeContacts.map((_,i) => new RidgeSection(this,i));
+    this.gill = new ChoirGill(gl,this.sections[2]);
   }
 
   get ridgeReady() {
@@ -150,9 +124,10 @@ export class ChoirReef {
     });
   }
 
-  update(frame, reef, members, planes, ridge) {
+  update(frame, reef, members, planes, ridge, calm = false) {
     this.shown = null;
     for (const section of this.sections) section.update(frame,ridge,planes);
+    this.gill.update(frame,ridge,planes,calm);
     if (!reef) return;
     this.prepare(frame.uTime);
     if (!this.loaded) return;
@@ -178,19 +153,21 @@ export class ChoirReef {
 
   draw(frame) {
     for (const section of this.sections) section.draw(frame);
+    this.gill.draw(frame);
     if (!this.shown) return;
     this.paint.use(frame,this.uniforms);
     this.shown.draw();
   }
 
   drawShadow(frame) {
-    if (!this.shown && !this.sections.some(s => s.shown && s.distance <= 153)) return;
+    if (!this.shown && !this.gill.casts && !this.sections.some(s => s.shown && s.distance <= 153)) return;
     // Several of the thin leaves are nearly edge-on to the raking light.
     // Move the caster into its slope to keep banded acne off the broad faces.
     const gl = this.gl;
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1.8,2);
     for (const section of this.sections) section.drawShadow(frame);
+    this.gill.drawShadow(frame);
     if (this.shown) {
       this.depth.use(frame,this.uniforms);
       this.shown.draw();

@@ -234,7 +234,7 @@ async function boot() {
     const me = traveller.body(), delta = V.sub(action === 'reefBreath' ? creature.choirReef.center : creature.center, me.pos);
     const pan = V.dot(delta, camera.right) / Math.max(1, V.len(delta));
     audio.event('abyssalEye', { action, pan, range: creature.range, choir: creature.choir, role: creature.choirRole, ridge: creature.wake !== undefined });
-    if (action === 'stir' || action === 'choirNote' || action === 'reefBreath' || action === 'ridgeLift') return;
+    if (action === 'stir' || action === 'choirNote' || action === 'reefBreath' || action === 'ridgeLift' || action === 'gillTurn') return;
     if (action === 'sighting') {
       if (wonders.found[creature.id]) return;
       wonders.discover({
@@ -588,7 +588,7 @@ async function boot() {
     camera.swimGarden = gardenContact(glassGarden.roots, renderer.undersea?.garden.ribs, was.pos);
     camera.swimMantle = was.form === 'dolphin' && abyssReady ? abyssalEye.view : null;
     const reefArt = renderer.undersea?.oculus.reef;
-    const reef = choirContact(reefArt?.contactData, camera.swimMantle, reefArt?.ridgeContacts);
+    const reef = choirContact(reefArt?.contactData, camera.swimMantle, reefArt?.ridgeContacts, reefArt?.gill?.contactData);
     camera.swimReef = reef;
     traveller.update(dt, cmd, {
       mantle: camera.swimMantle, gardenContact: camera.swimGarden, reef,

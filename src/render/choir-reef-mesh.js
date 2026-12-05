@@ -65,6 +65,19 @@ function decode(buffer, section) {
 export const decodeChoirReef = buffer => decode(buffer,false);
 export const decodeChoirRidge = buffer => decode(buffer,true);
 
+export function decodeChoirGill(buffer) {
+  const forms = decodeChoirRidge(buffer);
+  for (const data of [...forms,forms.contactData]) data.gill = true;
+  return forms;
+}
+
+export async function loadChoirGill() {
+  const url = new URL('../../assets/choir-gill.bin',import.meta.url);
+  const response = await fetch(url);
+  if (!response.ok) throw new Error('Cannot load the choir gill (HTTP '+response.status+')');
+  return decodeChoirGill(await response.arrayBuffer());
+}
+
 export async function loadChoirRidge(index) {
   if (!Number.isInteger(index) || index < 0 || index > 2) throw new RangeError('Unknown choir ridge section');
   const url = new URL('../../assets/choir-ridge-'+index+'.bin',import.meta.url);

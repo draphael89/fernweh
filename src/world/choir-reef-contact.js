@@ -2,6 +2,7 @@
 // the closed Blender shells; the gaps between arches and the soft baleen yield.
 import { V, clamp } from '../core/math.js';
 import { DOLPHIN_SECTIONS } from './sea-sites.js';
+import { GILL_FLUTTER_BOUND } from './choir-gill-pose.js';
 import { poseReefVertex, reefSocketOffsets, RIDGE_RELEASE } from './choir-reef-pose.js';
 
 const emptyBox = () => [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
@@ -67,7 +68,8 @@ function sectionContact(mesh) {
     for (const i of ids) {
       // Covers the full breath plus the sweep of the attachment behind the
       // eyes. This rejects whole solid shells before posing their vertices.
-      const margin = 19 * mesh.motion[2*i+1];
+      const follow = mesh.motion[2*i+1];
+      const margin = mesh.gill ? (mesh.motion[2*i] === 0 ? GILL_FLUTTER_BOUND * follow * follow : 0) : 19 * follow;
       for (let k=0; k<3; k++) {
         const a = mesh.position[3*i+k], b = a + mesh.breathDelta[3*i+k];
         box[k] = Math.min(box[k], a-margin, b-margin);
@@ -163,7 +165,7 @@ function sectionContact(mesh) {
     // Camera, hull and sonar share these posed triangles. Once the pulse
     // passes, the long fixed sections can reuse them for the rest of the dive.
     const age = pose.waveAge >= 0 && pose.waveAge < RIDGE_RELEASE ? pose.waveAge : -1;
-    if (!mesh.axial || age !== lastAge) tick++;
+    if (!mesh.axial || mesh.gill || age !== lastAge) tick++;
     lastAge = age;
     return collider;
   };
@@ -196,7 +198,7 @@ export function createChoirReefContact() {
       return best;
     },
   };
-  return (core,view,ridgeContacts) => {
+  return (core,view,ridgeContacts,gillContact) => {
     active.length = 0;
     if (core && view?.choirReef) {
       include(core,view.choirReef,reefSocketOffsets(view.choirReef,[view,...view.kin,...view.neighbours]));
@@ -204,6 +206,7 @@ export function createChoirReefContact() {
     if (view?.choirRidge && ridgeContacts) {
       for (const data of ridgeContacts) if (data) include(data,view.choirRidge,fixed);
     }
+    if (view?.choirRidge && gillContact) include(gillContact,view.choirRidge,fixed);
     return active.length > 1 ? whole : active[0] ?? null;
   };
 }

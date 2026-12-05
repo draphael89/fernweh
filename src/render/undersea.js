@@ -655,6 +655,7 @@ export class Undersea {
     this.oculus.drawWebs(frame, this.ventUniforms, post.world);
     if (this.garden.ribs) this.gardenSilt.draw(frame, this.view, post.world, this.viewPlanes);
     this.choirSilt.draw(frame, this.view, this.oculus.reef, post.world);
+    this.oculus.reef.gill.drawCurrent(frame,post.world);
     this.ventClouds.draw(frame, this.viewPlanes, post.world);
     this.silverDescent.drawFins(frame, post.world, this.ventUniforms);
     this.lanternfish.drawFins(frame, this, post.world);

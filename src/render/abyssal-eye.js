@@ -100,7 +100,7 @@ export class AbyssalEye {
     if (!state) { this.reef.update(frame,null,[],planes,null); return; }
     this.prepare(frame.uTime);
     const roster = [state, ...(state.kin ?? []), ...(state.neighbours ?? [])];
-    this.reef.update(frame,state.choirReef,roster,planes,state.choirRidge);
+    this.reef.update(frame,state.choirReef,roster,planes,state.choirRidge,view.calm);
     if (!this.loaded) return;
     const singers = new Map(roster.filter(animal => animal.choirRole === 0)
       .map(animal => [animal.choirId, animal]));

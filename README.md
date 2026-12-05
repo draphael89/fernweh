@@ -119,11 +119,15 @@ Swim past the eyes, rising a little over the reef. Hold **C** and turn the view 
 
 In the home canyon, follow the pale seam on the Choir’s western shoulder. It turns down a side passage. As the reef by the eyes settles, a ridge across the canyon lifts and sheds silt. Bank into the fork and swim over its crest. You can sound the shell with **R** while the canyon floor is still hundreds of metres below.
 
+There’s another way through the far ridge. Dive under its eastern lip to about 500 m and follow the luminous thread between the pillars. Let the dolphin coast and hold **C** to look up along the vault. Watch a fixed pillar as the suspended silt changes direction. **Shift** gives you the stroke to reach the blue opening on the far side.
+
 [Watch the seven-second descent with stereo sound](docs/ocean/unblinking-choir.mp4) · [Compare the eyes before and after the light](docs/ocean/unblinking-choir-study.jpg) · [Open the animated ensemble in Blender](art/blender/unblinking-choir.blend)
 
 [Watch the return swim and the reef’s breath](docs/ocean/choir-breath.mp4) · [Compare the reef at rest and at full inhale](docs/ocean/choir-reef-study.jpg) · [Explore the living reef in Blender](art/blender/choir-reef.blend)
 
 [Follow the breath down the canyon](docs/ocean/choir-ridge.mp4) · [See the ridge from the dolphin’s camera](docs/ocean/choir-ridge.jpg) · [Blender study](docs/ocean/choir-ridge-study.jpg) · [Open the animated canyon in Blender](art/blender/choir-ridge.blend)
+
+[Swim beneath the far ridge](docs/ocean/choir-gill.mp4) · [See the gill from the water](docs/ocean/choir-gill.jpg) · [Study the folds in Blender](docs/ocean/choir-gill-study.jpg) · [Open the editable gill](art/blender/choir-gill.blend)
 
 ## A living world
 
