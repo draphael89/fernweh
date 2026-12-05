@@ -13,6 +13,12 @@ const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? proces
 const [width, height] = arg('--size', has('--time') ? '2429x1366' : arg('--frames', null) ? '1280x720' : '800x450').split('x').map(Number);
 const frames = arg('--frames', null);
 const root = arg('--root', undefined);
+// Where the trip starts. It is where seed 42 woke when the route below and its bars were settled,
+// and the bird is put there before Take wing, so that the trip goes on judging the journey and not
+// wherever the game has since chosen to wake. (The address's at= would not do: it moves the survey
+// that lays the whole land out, and the arch, the mark and the stone with it.)
+const START = { x: 2169.5678925397833, y: 62, z: 2738.9680027786235, yaw: -2.9075431984873896 };
+const place = (p) => `x ${p.x.toFixed(1)}, y ${p.y.toFixed(1)}, z ${p.z.toFixed(1)}, yaw ${p.yaw.toFixed(3)}`;
 
 // Runs inside the page. Each frame it looks at where it is and holds the keys a person would.
 const BOT = `(() => {
@@ -215,6 +221,17 @@ try {
   await withPage({ width, height }, async ({ send, evaluate, waitFor, logs }) => {
     await send('Page.navigate', { url: `${server.url}index.html?seed=42&paused=1&mode=title&compass=0&quality=1` });
     await waitFor('window.__fernweh && window.__fernweh.ready', 'boot');
+    const woke = await evaluate(`(() => {
+      const flight = __fernweh.debug.flight, s = flight.state;
+      const woke = { x: s.pos[0], y: s.pos[1], z: s.pos[2], yaw: s.yaw };
+      flight.place(${JSON.stringify(START)});
+      return woke;
+    })()`);
+    // Not a bar: a moved start is no fault of the journey. It is said, so that nobody takes this
+    // trip for the game's own first minutes.
+    console.log(['x', 'y', 'z', 'yaw'].every((k) => woke[k] === START[k])
+      ? `note  the trip starts from the pinned place (${place(START)}), and the game still wakes there`
+      : `note  the trip starts from the pinned place (${place(START)}), but the game no longer wakes there: it wakes ${Math.hypot(woke.x - START.x, woke.y - START.y, woke.z - START.z).toFixed(1)} m away (${place(woke)}). This trip judges the journey from the old place, not from the game's own start`);
     await evaluate(`(window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter' })), window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Enter' })), true)`);
     await evaluate(BOT);
     // The no-wind control has only the climb to answer, and ends once it has.

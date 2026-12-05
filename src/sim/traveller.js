@@ -273,7 +273,13 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     const yaw = running ? w.heading : t.look.yaw;
     const pitch = running && v > 7 ? clamp(0.3 + w.slope * 0.8 + w.vy * 0.025, 0.12, 0.62) : 0.55;
     const speed = running ? clamp(v * 1.55 + 7, 23, WINGS) : 23;
-    t.launch = w.onGround ? { t: 0, from: walker.pose(1) } : null;
+    // The hooves keep the pace they had while the old shape gathers, though never more than
+    // the wings set off with, so that it cannot run out from under them.
+    const level = speed * Math.cos(pitch), onward = clamp(w.speed, -level, level);
+    t.launch = w.onGround ? {
+      t: 0, from: walker.pose(1), run: [Math.sin(w.heading) * onward, -Math.cos(w.heading) * onward],
+      was: 0, carried: 0,
+    } : null;
     flight.place({ x: at[0], y: at[1], z: at[2], yaw, pitch, speed });
     t.swoop = null;
     t.look.yaw = yaw;
@@ -342,6 +348,11 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
       // A second press calls the swoop off.
       else if (t.swoop) t.swoop = null;
       else if (t.form === 'bird' && t.lift < 0.6) comeDown(cmd);
+    }
+    // The wings fly from the tick of the press, so the hooves are carried on from it too.
+    if (t.launch) {
+      t.launch.was = t.launch.carried;
+      t.launch.carried += dt;
     }
 
     if (t.form === 'dolphin') swim(dt, held ? {} : cmd);
@@ -443,13 +454,21 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   t.figure = (alpha, breeze) => {
     if (t.form === 'human') return { ...walker.pose(alpha), breeze, appear: t.appear };
     if (!t.launch) return null;
-    const k = t.launch.t / PUSH_OFF, from = t.launch.from;
+    const L = t.launch, k = L.t / PUSH_OFF, from = L.from;
     const bird = flight.pose(alpha).pos;
     const spring = smoothstep(0.34, 1, k);
-    // The old shape stays planted while it gathers, then meets the rising pair of wings.
+    // The old shape gathers where its run carries it, then meets the rising pair of wings. The
+    // bird leaves at once and the eye goes with it: a horse left standing where the key was
+    // pressed slid out of the bottom of the picture from a gallop. It runs level, as a body
+    // about to leap does, or up with ground that rises under it, no steeper than one in one.
+    // From a standstill there is no run, and it gathers on the spot as it always did.
+    const since = lerp(L.was, L.carried, alpha);
+    const x = from.x + L.run[0] * since, z = from.z + L.run[1] * since;
+    const far = Math.hypot(x - from.x, z - from.z);
+    const y = Math.max(from.y, Math.min(ground(x, z), from.y + far));
     return {
-      ...from, x: lerp(from.x, bird[0], spring), z: lerp(from.z, bird[2], spring),
-      y: lerp(from.y, bird[1] - 1.1, spring), breeze, launching: true,
+      ...from, x: lerp(x, bird[0], spring), z: lerp(z, bird[2], spring),
+      y: lerp(y, bird[1] - 1.1, spring), breeze, launching: true,
       anim: spring > 0.05 ? 'jump' : from.anim, vy: spring * 5,
       gather: Math.sin(Math.PI * smoothstep(0, 0.78, k)), spring,
       appear: 1 - 0.55 * smoothstep(0.72, 1, k),

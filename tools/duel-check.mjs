@@ -15,6 +15,30 @@ const BREAKS = { idle: [2, 3, 4], nodamage: [3, 4, 5, 6, 7] };
 if (control && !BREAKS[control]) throw new Error(`no such control: ${control}`);
 const wanted = (...rows) => !control || rows.some((n) => BREAKS[control].includes(n));
 const GAME = 'index.html?seed=42&paused=1&quality=1&compass=0&mode=fly&hunt=a';
+// Where every fight here starts. It is where seed 42 woke when these rows and their numbers were
+// settled, and the bird is put there after the page is up, so that the rows go on judging the fight
+// and not wherever the game has since chosen to wake. (The address's at= would not do: it moves the
+// survey that lays the whole land out, and the wonders with it.)
+const START = { x: 2169.5678925397833, y: 62, z: 2738.9680027786235, yaw: -2.9075431984873896 };
+// In the page: put the bird at START, and say where the game itself had woken it.
+function pin(START) {
+  const flight = window.__fernweh.debug.flight, s = flight.state;
+  const woke = { x: s.pos[0], y: s.pos[1], z: s.pos[2], yaw: s.yaw };
+  flight.place(START);
+  return woke;
+}
+// Not a row: a moved start is no fault of the fight. It is said once, so that nobody takes these
+// numbers for the game's own first minute.
+const place = (p) => `x ${p.x.toFixed(1)}, y ${p.y.toFixed(1)}, z ${p.z.toFixed(1)}, yaw ${p.yaw.toFixed(3)}`;
+let noted = false;
+function note(woke) {
+  if (noted) return;
+  noted = true;
+  const same = ['x', 'y', 'z', 'yaw'].every((k) => woke[k] === START[k]);
+  console.log(same
+    ? `note      every fight starts from the pinned place (${place(START)}), and the game still wakes there`
+    : `note      every fight starts from the pinned place (${place(START)}), but the game no longer wakes there: it wakes ${Math.hypot(woke.x - START.x, woke.y - START.y, woke.z - START.z).toFixed(1)} m away (${place(woke)}). These rows judge the fight from the old place, not from the game's own start`);
+}
 
 // In the page: what the rows share. One tick is 1/120 s, and every loop over ticks runs here.
 function kit(control) {
@@ -214,6 +238,7 @@ try {
       await send('Page.navigate', { url: 'about:blank' });
       await send('Page.navigate', { url: `${server.url}${GAME}${duel ? '&duel=1' : ''}` });
       await waitFor('window.__fernweh && window.__fernweh.ready', 'boot', 240000);
+      note(await evaluate(`(${pin.toString()})(${JSON.stringify(START)})`));
       await evaluate('__fernweh.setTime(15), true');
       if (duel) await evaluate(`(${kit.toString()})(${JSON.stringify(control)})`);
     };
@@ -344,6 +369,7 @@ try {
     await withPage({ width: 2429, height: 1366 }, async ({ send, evaluate, waitFor }) => {
       await send('Page.navigate', { url: `${server.url}${GAME}&duel=1` });
       await waitFor('window.__fernweh && window.__fernweh.ready', 'boot', 240000);
+      await evaluate(`(${pin.toString()})(${JSON.stringify(START)})`);
       await evaluate('__fernweh.setTime(15), true');
       await evaluate(`(${kit.toString()})(null)`);
       await evaluate('__fernweh.tick(240), __fernweh.bench(30), true');

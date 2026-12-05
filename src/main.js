@@ -25,6 +25,7 @@ import { createFlight } from './sim/flight.js';
 import { createCamera } from './sim/camera.js';
 import { createInput } from './core/input.js';
 import { createLoop, STEP } from './core/loop.js';
+import { decide } from './core/pace.js';
 import { createSurvey } from './world/survey.js';
 import { FIGURES } from './mystery/lore.js';
 import { createUi } from './ui/ui.js';
@@ -684,40 +685,16 @@ async function boot() {
     frameTimes.push(dt);
     if (frameTimes.length < 80) return;
     const sorted = frameTimes.splice(0).sort((a, b) => a - b);
-    const typical = sorted[40];
     if (!autoQuality || document.hidden) return;
-    // A busy meadow gives up distant grass before the whole sky and horse lose resolution.
-    // Near blades keep their silhouette; the middle ring fades into the same coloured turf.
-    if (plants.stats.grass > 2000) {
-      const late = sorted[Math.floor(sorted.length * 0.95)];
-      if (late > 0.022) {
-        pace.meadowSteady = 0;
-        if (plants.grassTarget > 0.65) {
-          plants.grassTarget = Math.max(0.65, plants.grassTarget - 0.18);
-          return;
-        }
-      } else if (late < 0.0185 && typical < 0.0172 && quality >= 0.99) {
-        if (++pace.meadowSteady >= 6) {
-          plants.grassTarget = Math.min(1, plants.grassTarget + 0.12);
-          pace.meadowSteady = 0;
-        }
-      } else pace.meadowSteady = 0;
-    }
-    // Each change rebuilds the picture, so drop quickly and climb back only after a steady spell.
-    let next = quality;
-    if (++pace.since > 45) pace.ceiling = 1;
-    if (typical > 0.0215) {
-      if (pace.climbed) pace.ceiling = quality * 0.96;
-      next = Math.max(0.5, quality * 0.85);
-      pace.steady = 0;
-    } else if (typical < 0.0172 && ++pace.steady >= 5) {
-      next = Math.min(pace.ceiling, quality * 1.16);
-      pace.steady = 0;
-    } else if (typical >= 0.0172) pace.steady = 0;
-    if (Math.abs(next - quality) > 0.04) {
-      pace.climbed = next > quality;
-      if (!pace.climbed) pace.since = 0;
-      quality = next;
+    // What to give up and when to take it back is decided in core/pace.js, where it can be
+    // judged without a page. Here the window is measured and the answer applied.
+    const { quality: scale, grassTarget, ...kept } = decide({ ...pace, quality, grassTarget: plants.grassTarget }, {
+      typical: sorted[40], late: sorted[Math.floor(sorted.length * 0.95)], grass: plants.stats.grass,
+    });
+    Object.assign(pace, kept);
+    plants.grassTarget = grassTarget;
+    if (scale !== quality) {
+      quality = scale;
       pace.resizes++;
       resize();
     }
@@ -751,7 +728,9 @@ async function boot() {
     } else ui.clue();
     living.life.mercy = living.life.time + 60;
     input.wake();
-    input.script.releaseAll();
+    // The title never samples the keys, so whatever was pressed there is still waiting. None of
+    // it was meant for the bird: a tap of F would set it down three ticks into the flight.
+    input.clear();
     camera.snap();
     traveller.aim(STEP);
     renderer.resetHistory();
