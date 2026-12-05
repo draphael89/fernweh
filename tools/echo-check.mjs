@@ -76,6 +76,23 @@ body.yaw = Math.PI;
 assert.equal(targetAfterClick().id, arch.id, 'turn back toward the formation to hear it again');
 console.log('Sounded an uncharted pair, charted feature, moving target, two depths, floor and open water.');
 
+// Sound the same ridge twice. The hollow crown and the opened eye occupy the
+// same place and give different returns before the player learns its name.
+for (const [turn, expected] of [[0, 'glassGarden'], [.8, 'abyssalEye'], [undefined, 'abyssalEye']]) {
+  const beast = { id: 'oculus-home', visible: true, eyePosition: [0, -90, -21], turn };
+  const click = createEcholocation();
+  click.update(.01, true, { ...body, yaw: 0 }, [], [1,0,0], () => {}, {}, undefined, undefined, beast);
+  assert.equal(click.pulse.target.kind, expected);
+  assert.equal(click.pulse.target.id, beast.id);
+}
+for (const [light, expected] of [[0, 'veiledEye'], [1, 'abyssalEye']]) {
+  const beast = { id: 'oculus-choir', choir: true, visible: true, eyePosition: [0,-90,-21],
+    choirReveal: 1, kin: [{choirReveal:1},{choirReveal:light}] };
+  const click = createEcholocation();
+  click.update(.01, true, {...body,yaw:0}, [], [1,0,0], () => {}, {}, undefined, undefined, beast);
+  assert.equal(click.pulse.target.kind, expected);
+}
+
 // The scattering layer follows the same seeded moving ranks as the renderer.
 const { soundLanternSchool } = await import('../src/sim/shoal-echo.js');
 const { nearbyLanternSchools, lanternCenter } = await import('../src/world/lantern-layer.js');

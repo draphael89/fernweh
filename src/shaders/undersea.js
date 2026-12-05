@@ -2,6 +2,7 @@ import { CROSSING_WAVES } from './crossing-waves.js';
 import { COMMON } from './common.js';
 import { PROJECT_GLSL, WORLD_GLSL } from './world.js';
 import { SEA_ICE_GLSL } from './sea-ice.js';
+import { GARDEN_LIGHT } from './garden-light.js';
 import { BIOME_GLSL } from './biome.js';
 import { CUT_GLSL } from '../world/carving.js';
 
@@ -67,6 +68,7 @@ vec3 waterLight(vec3 albedo,vec3 n,vec3 p,float glow) {
 export const OCEAN_FLOOR_FS = `
 ${COMMON}
 ${LIGHT}
+${GARDEN_LIGHT}
 uniform float uPolar;
 in vec3 vWorld;
 in vec2 vCoast;
@@ -142,7 +144,7 @@ void main(){
   }
   float vein=exp(-abs(strata+broken*2.7+fleck*0.47)*18.0)*smoothstep(0.02,0.47,broad)*deep;
   vein*=smoothstep(0.02,0.24,geology)*smoothstep(0.10,0.72,broken+0.4);
-  col=waterLight(col,n,p,0.0)+vein*vec3(0.041,0.34,0.38);
+  col=waterLight(col,n,p,0.0)+col*glassIrradiance(p-uCamPos,n)+vein*vec3(0.041,0.34,0.38);
   oColor=vec4(col,max(acoustic,vein));oDist=length(p-uCamPos);
 }`;
 // uKind: static rock, fan, plates, kelp, lantern, fish, manta, jelly, tube sponge.
@@ -328,6 +330,7 @@ ${SEA_ICE_GLSL}
 ${ECHO_GLSL}
 uniform vec3 uCamRight,uCamUp,uCamFwd,uCamPos,uSunDir,uMoonDir;
 uniform float uPolar, uSilt, uOchre, uDeepSuspension, uKelpCanopy;
+uniform vec4 uChoirWater;    // camera-relative centre of the dark basin, presence
 uniform vec2 uTan,uJitter;
 uniform float uTime,uNight;
 ${VENT_LIGHT}
@@ -505,6 +508,22 @@ vec3 deepWaterLight(vec3 rd,float dist,vec3 behind) {
   source*=1.0-0.18*uNight;
   return mix(behind,source,1.0-exp(-total));
 }
+
+// Integrate a soft density profile across the portion of this sightline
+// inside the basin. A nearer wall cuts the column short; looking back toward
+// the reef shows the actual blue water beyond the lip.
+float basinColumn(vec3 ray,float distanceToHit) {
+  vec3 axes=vec3(88.,57.,104.);
+  vec3 d=ray/axes, origin=-uChoirWater.xyz/axes;
+  float a=dot(d,d), mid=-dot(origin,d)/a;
+  vec3 closest=origin+d*mid;
+  float peak=1.-dot(closest,closest);
+  if(peak<=0.) return 0.;
+  float radius=sqrt(peak/a);
+  float lo=max(-radius,-mid), hi=min(radius,distanceToHit-mid);
+  if(hi<=lo) return 0.;
+  return (hi-lo)*max(0.,peak-a*(lo*lo+hi*lo+hi*hi)/3.);
+}
 void main(){
   vec2 ndc=vUv*2.0-1.0-uJitter;
   vec3 rd=normalize(uCamFwd+uCamRight*ndc.x*uTan.x+uCamUp*ndc.y*uTan.y);
@@ -656,6 +675,13 @@ void main(){
   if(uDeepSuspension>0.0 && dist>16.0) {
     result=mix(result,deepWaterLight(rd,dist,result),
                uDeepSuspension*smoothstep(16.0,28.0,dist));
+  }
+  if(uChoirWater.w>0.) {
+    float column=basinColumn(rd,dist)*uChoirWater.w;
+    float extinction=1.-exp(-.043*column);
+    float luminous=opaqueHit ? clamp(opaque.a-1.,0.,1.) : 0.;
+    vec3 blackwater=result*vec3(.14,.19,.25)+vec3(.0003,.0008,.0022)*up;
+    result=mix(result,blackwater,extinction*(1.-.91*luminous));
   }
   if (uEcho.w >= 0.0) {
     // The wave picks out a ridge as it wraps around it. Head-on, return the
