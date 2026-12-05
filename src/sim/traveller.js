@@ -274,7 +274,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
       t.lift = 1.0;
       t.look.yaw = s.yaw;
       camera.blend(0.55);
-      burst([s.pos[0], 0.3, s.pos[2]]);
+      burst([s.pos[0], 0.3, s.pos[2]], s.yaw, Math.max(28, s.speed));
       t.events.push(['splash', { strength: 0.85 }], ['transform', { to: 'bird' }]);
     }
   }
