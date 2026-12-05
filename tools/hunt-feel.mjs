@@ -1,23 +1,23 @@
 // G2, G3 and G4: the strike answers the hand, every verb from every hand, and calm holds.
-//   node tools/hunt-feel.mjs [--box a]
+//   node tools/hunt-feel.mjs
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
 
-const box = process.argv.includes('--box') ? process.argv[process.argv.indexOf('--box') + 1] : 'a';
+if (process.argv.includes('--box')) throw new Error('--box is gone: box B was removed, and this judges the one hunt there is');
 const server = await startServer({ quiet: true });
 const PAGE = async (calm) => {
   let out;
   await withPage({ width: 640, height: 360 }, async ({ send, evaluate, waitFor, logs }) => {
-    await send('Page.navigate', { url: `${server.url}index.html?seed=42&paused=1&mode=fly&quality=1&at=3500,200,1500,0&hunt=${box}${calm ? '&calm=1' : ''}` });
+    await send('Page.navigate', { url: `${server.url}index.html?seed=42&paused=1&mode=fly&quality=1&at=3500,200,1500,0&hunt=a${calm ? '&calm=1' : ''}` });
     await waitFor('window.__fernweh && window.__fernweh.ready', 'boot', 240000);
-    out = await evaluate(`(${inPage.toString()})(${JSON.stringify(box)})`);
+    out = await evaluate(`(${inPage.toString()})()`);
     const bad = logs.filter((l) => /^(exception|error)/.test(l));
     if (bad.length) console.log(bad.slice(0, 5).join('\n'));
   });
   return out;
 };
 
-function inPage(box) {
+function inPage() {
   const f = window.__fernweh, d = f.debug, H = f.hunt, w = H.w, life = w.life, flight = d.flight;
   const sounds = [];
   let tick = 0;
@@ -90,8 +90,8 @@ function inPage(box) {
 
   // ---- G3: each verb from each hand.
   const air = () => { w.beast = null; d.traveller.reset(); flight.place({ x: 3500, z: 1500, y: 500, yaw: 0, pitch: 0, speed: 60 }); step(150); };
-  // Box A stands as a person; box B has only the horse on the ground, and no skins to change.
-  const foot = () => { f.walk({ x: 3560, z: 1450 }); if (box === 'a') { w.become('person'); Object.assign(H.rules, { plain: 'person', wearing: null, shift: null, raw: null, torn: 0 }); } step(30); };
+  // On the ground you stand as a person.
+  const foot = () => { f.walk({ x: 3560, z: 1450 }); w.become('person'); Object.assign(H.rules, { plain: 'person', wearing: null, shift: null, raw: null, torn: 0 }); step(30); };
   const verbs = {};
   for (const hand of ['key', 'mouse', 'pad']) {
     usePad(hand === 'pad');
@@ -123,15 +123,10 @@ function inPage(box) {
       step(2);
       return back;
     };
-    if (box !== 'a') {
-      v.lookBack = lookBack();
-      verbs[hand] = v;
-      continue;
-    }
     // wear: a skin already yours
-    H.rules.skins?.clear(); H.rules.raw = null;
+    H.rules.skins.clear(); H.rules.raw = null;
     foot();
-    H.rules.skins?.set('deer', 'set');
+    H.rules.skins.set('deer', 'set');
     log0 = H.log.length;
     if (hand === 'key') key('keydown', 'KeyZ');
     if (hand === 'mouse') dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }));
@@ -168,7 +163,7 @@ function inPage(box) {
   // Every body must move under real keys: walk, run and hop, three seconds each.
   usePad(false);
   const moved = {};
-  for (const kind of box === 'a' ? ['person', 'hare', 'deer', 'wolf', 'bear', 'aurochs', 'horse'] : ['horse']) {
+  for (const kind of ['person', 'hare', 'deer', 'wolf', 'bear', 'aurochs', 'horse']) {
     f.walk({ x: 3560, z: 1450, heading: 0 });
     if (kind !== 'horse') w.become(kind);
     step(30);
@@ -183,19 +178,16 @@ function inPage(box) {
     step(60);
   }
 
-  // The two that only the hunt has must be able to take you, and not break the game doing it.
+  // The one that only the hunt has, the Follower, must be able to take you, and not break the game doing it.
   const taken = {};
   {
     f.walk({ x: 3560, z: 1450, heading: 0 });
-    if (box === 'a') { w.become('wolf'); H.rules.wearing = 'wolf'; H.rules.plain = 'person'; }
+    w.become('wolf'); H.rules.wearing = 'wolf'; H.rules.plain = 'person';
     step(30);
-    const me = w.body();
-    if (box === 'a') {
-      key('keydown', 'ArrowUp'); for (let i = 0; i < 20; i++) { key('keydown', 'ArrowLeft'); step(30); key('keyup', 'ArrowLeft'); step(210); } key('keyup', 'ArrowUp');
-      H.rules.follow = { lag: 25, at: null, skin: 'wolf', told: 0 };
-    } else H.rules.gleaner = { x: me.x + 60, z: me.z, body: { x: me.x, z: me.z, meat: 3 }, t: 0 };
+    key('keydown', 'ArrowUp'); for (let i = 0; i < 20; i++) { key('keydown', 'ArrowLeft'); step(30); key('keyup', 'ArrowLeft'); step(210); } key('keyup', 'ArrowUp');
+    H.rules.follow = { lag: 25, at: null, skin: 'wolf', told: 0 };
     const n = H.log.length;
-    for (let i = 0; i < 600 && !taken[box === 'a' ? 'follower' : 'gleaner']; i++) {
+    for (let i = 0; i < 600 && !taken.follower; i++) {
       step(30);
       for (const e of H.log.slice(n)) if (e.type === 'caught' || e.type === 'torn') taken[e.by] = true;
     }

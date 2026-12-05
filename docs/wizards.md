@@ -44,8 +44,8 @@ Health belongs to the wizard and carries across every form. A hit takes health. 
 
 ## What this replaces
 
-- The Follower and the Gleaner go. The rival does their job, which is to make sure no form is safe.
-- Box B (`?hunt=b`) goes once the duel lands.
+- The Follower and the Gleaner go. The rival does their job, which is to make sure no form is safe. The Gleaner went with box B. The Follower still walks where there is no rival.
+- Box B (`?hunt=b`) is gone, now that the duel has landed. Its rule is kept only as the other arm of the bots' study (`tools/hunt-model/table.js`).
 - The plan's three decisions are settled. This becomes the game. The person is the wizard. A catch costs health, and a defeat costs the run.
 
 ## Playing against a person, later

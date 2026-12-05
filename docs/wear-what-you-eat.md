@@ -2,9 +2,9 @@
 
 **The spine, in one sentence: wear what you eat, and the world hunts you as it.**
 
-This is the plan for the survival game inside Fernweh. Nothing here is built for real, merged or deployed. Two grey
-boxes can be played now behind `?hunt=a` (this plan) and `?hunt=b` (the runner-up); box A is also the second button
-on the title screen (milestone 1, sections 13 and 16). The numbers say what bots did, not whether the game is frightening or lovely; five strangers have to say that (`docs/hunter/playtest.md`). The working is
+This is the plan for the survival game inside Fernweh. Nothing here is built for real, merged or deployed. One grey
+box can be played now behind `?hunt` (this plan, box A); it is also the second button
+on the title screen (milestone 1, sections 13 and 16). The runner-up, box B (`?hunt=b`), was removed when the duel landed (`docs/wizards.md`); what this page says of it is a record. The numbers say what bots did, not whether the game is frightening or lovely; five strangers have to say that (`docs/hunter/playtest.md`). The working is
 in `docs/hunter/`: facts, strip-down, seven directions saved as they came, two attacks, targets written first, results.
 
 Several rows miss. The three that matter most: **running straight away from a pack costs nothing** (19 of 20 staged
@@ -355,20 +355,20 @@ one, whether the person is missed, whether a stranger tells the three stories an
 
 ## 16. The grey boxes
 
-Both run from this branch:
+Box A runs from this branch. Box B has been removed, and what follows about it is a record:
 
 ```bash
 npm run play
 ```
 
 - **A:** <http://127.0.0.1:4377/?hunt=a&seed=42&at=3500,150,1500,2>. `?hunt` alone is A as well.
-- **B:** <http://127.0.0.1:4377/?hunt=b&seed=42&at=3500,150,1500,2>
+- **B:** removed. It was `?hunt=b`, which now opens A as any `?hunt` does.
 - **A from the title:** <http://127.0.0.1:4377/> with no parameter: the second, quieter button under Take wing is
   **Hunt**. It loads the layer, turns the verbs on and begins; Take wing is today's game and touches none of it.
   `?hunt` and the button are two doors to one function in `src/main.js`.
 
 The place is the shore 1.9 km east of waking: hares, deer, wolves, flamingos, aurochs, an eagle, deep water. You start
-in the air facing the land; the loop judge finds all seven steps from here in both boxes.
+in the air facing the land; the loop judge finds all seven steps from here (and did in box B while it stood).
 
 **Play A first.** It proves or disproves the spine: does a stranger connect *what I put on* with *what came for me*,
 and does the change feel like one. Dive on a hare (G as you arrive), F to land by it, hold G to eat, and listen; Z
@@ -377,7 +377,7 @@ bites, left bites and eats on foot, the wheel wears, the side button goes plain 
 right button held looks back. A strike needs speed: over 45 m/s
 for a hare, so dive. The eye comes about 75 s after your first wear.
 
-**B proves the other question:** is the meal the weak moment, and is getting away with it the tension? Dive on a hare
+**B asked the other question** (as it played before it was removed): is the meal the weak moment, and is getting away with it the tension? Dive on a hare
 or deer, F to land, hold G to eat most of it on the horse (a hare takes 4 s, a deer 16), take wing and stay clear for
 45 s; the meal is then yours and gives one
 thing (hare: crouch still and they lose you; deer: Q and E throw you sideways). It was picked as the runner-up because
@@ -450,8 +450,8 @@ Each system taken out in turn. If nothing else breaks, it is cut.
 
 **Evidence that would change my mind.**
 
-- Fewer than three of five strangers can say why they were hunted: the spine is not legible. Go to box B's rule, once
-  its second mouth works.
+- Fewer than three of five strangers can say why they were hunted: the spine is not legible. Go to box B's rule
+  (kept in `tools/hunt-model/table.js`), once its second mouth works.
 - The free run cannot be fixed (still over 20% free on new worlds): wearing cannot carry a chase.
 - Tactics still stand over 60% of skilled after the eagles can catch: the web needs a scarcity rule this plan lacks.
 - Strangers ask for the horse back, or call the person slow or wrong: cut the person.
@@ -473,5 +473,5 @@ Each system taken out in turn. If nothing else breaks, it is cut.
 
 - Today's game: being carried off empties the land behind you (fact 10); a stampede ignores height (fact 5); eagles
   cannot catch a gliding bird.
-- The box imported its rules from `tools/hunt-model/`. They now live in `src/hunt/rules/` (milestone 1).
+- The box imported its rules from `tools/hunt-model/`. Box A's now live in `src/hunt/rules/` (milestone 1). Box B's went back to `tools/hunt-model/table.js` when the box was removed.
 - Today's wolves howl only in the dark or over a kill, never as they set out after you. The box adds that howl.
