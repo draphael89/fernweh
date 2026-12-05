@@ -6,6 +6,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 
 #loading { position: absolute; inset: 0; display: grid; place-items: center; background: #0b1018; letter-spacing: 0.24em; text-transform: uppercase; font-size: 12px; transition: opacity 1.2s ease; }
 #loading.gone { opacity: 0; }
+#recovery { max-width: min(82vw, 32em); box-sizing: border-box; padding: 24px; color: #f6efe2; background: #15202e; border: 1px solid #697077; font-family: Georgia, serif; }
+#recovery::backdrop { background: #0b1018e6; }
+#recovery h2 { margin: 0; font-weight: 400; }
+#recovery button { min-height: 44px; padding: 0 16px; font: inherit; cursor: pointer; }
 #loading p { opacity: 0.72; max-width: 88ch; text-align: center; white-space: pre-wrap; padding: 0 24px; }
 
 #title { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 8vw; background: linear-gradient(90deg, rgba(8, 14, 24, 0.55), rgba(8, 14, 24, 0.12) 52%, transparent 74%); transition: opacity 1.4s ease; }
@@ -87,4 +91,53 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 }
 @media (prefers-reduced-motion: reduce) {
   #region, #found, #title, #loading, #hud { transition-duration: 0.2s; }
+}
+
+.touch-only { display: none; }
+.touch-ui, .touch-ui body { overscroll-behavior: none; }
+.touch-ui #world, .touch-ui #ui { height: 100dvh; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.touch-ui #ui { --top: max(10px, env(safe-area-inset-top)); --bottom: max(12px, env(safe-area-inset-bottom)); --left: max(12px, env(safe-area-inset-left)); --right: max(12px, env(safe-area-inset-right)); }
+.touch-ui .touch-only { display: block; }
+.touch-ui #title .small, .touch-ui #clue, .touch-ui #keys dl, .touch-ui .key-ways, .touch-ui #journal .small { display: none; }
+.touch-intro { max-width: 25em; font-size: 15px; text-shadow: 0 1px 8px #161b25; }
+.touch-ui #title { padding-left: max(8vw, calc(var(--left) + 12px)); padding-right: var(--right); }
+.touch-ui #compass { top: var(--top); max-width: min(50vw, 460px); }
+.touch-ui #gauge { left: var(--left); bottom: var(--bottom); gap: 12px; }
+.touch-ui #breath { bottom: var(--bottom); width: min(16vw, 110px); }
+.touch-ui #prompt, .touch-ui #found { bottom: calc(var(--bottom) + 154px); }
+.touch-ui #chime { bottom: calc(var(--bottom) + 200px); }
+.touch-ui #witness { top: calc(var(--top) + 60px); right: var(--right); }
+.touch-ui #warn { top: calc(var(--top) + 58px); }
+.touch-ui #toast { top: calc(var(--top) + 54px); }
+
+#touch button, .touch-ui .sheet button, .touch-ui #photo button {
+  pointer-events: auto; box-sizing: border-box; min-height: 44px; min-width: 44px; padding: 5px 9px;
+  border: 1px solid rgba(255, 244, 224, .38); border-radius: 5px;
+  background: rgba(13, 20, 33, .62); color: #f6efe2; font: inherit; font-size: 14px;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+#touch button:active, #touch button.pressed, .touch-ui .sheet button:active, .touch-ui #photo button:active { background: #f6efe2; color: #172030; }
+#touch .tools, #touch .verbs { position: absolute; }
+#touch .tools { top: var(--top); left: var(--left); right: var(--right); display: flex; justify-content: space-between; }
+#touch .verbs { bottom: var(--bottom); right: var(--right); display: grid; grid-template-columns: repeat(2, minmax(66px, auto)); gap: 5px; }
+#touch .verbs button { touch-action: none; }
+#touch [data-action="transform"], #touch [data-action="flap"] { grid-column: 2; }
+#touch [data-action="dive"] { grid-column: 1; }
+.rein {
+  position: absolute; bottom: calc(var(--bottom) + 29px); left: calc(var(--left) + 14px); width: 58px; height: 58px;
+  display: grid; place-items: center; border: 1px solid rgba(255,244,224,.4); border-radius: 50%; background: rgba(13,20,33,.24);
+}
+.rein.tracking { bottom: auto; transform: translate(-50%, -50%); }
+.rein:not(.tracking) { left: calc(var(--left) + 14px) !important; top: auto !important; }
+.rein i { width: 15px; height: 15px; border-radius: 50%; background: rgba(255,244,224,.58); }
+.touch-ui .sheet { max-width: calc(100% - var(--left) - var(--right)); max-height: calc(100% - var(--top) - var(--bottom)); padding: 16px 18px; overscroll-behavior: contain; }
+.touch-ui .sheet .close { float: right; margin-left: 10px; position: sticky; top: 0; }
+.touch-ui .sheet h2 { font-size: 25px; min-height: 38px; margin-bottom: 4px; }
+.touch-ui .sheet .spread { gap: 14px; }
+.touch-ui #photo { bottom: var(--bottom); padding: 0; background: transparent; border: 0; }
+.touch-ui #hud.quiet { opacity: 1; }
+.touch-ui #hud.quiet #compass, .touch-ui #hud.quiet #gauge { opacity: .25; }
+@media (orientation: landscape) and (max-height: 500px) {
+  .touch-ui #prompt { bottom: calc(var(--bottom) + 24px); max-width: 42vw; }
+  .touch-ui #found { bottom: calc(var(--bottom) + 70px); }
 }

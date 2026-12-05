@@ -363,15 +363,15 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
     }
   };
 
-  m.prompt = (body) => {
+  m.readable = body => body.form === 'human' && nearest(body, REACH);
+  m.prompt = (body, stone = m.readable(body), touch = false) => {
     if (m.phase === 'watching' && m.attention > 0.16) {
-      if (body.form !== 'human') return m.read.length ? 'F — come down, and be still' : 'It sees you flying';
+      if (body.form !== 'human') return m.read.length ? (touch ? 'Set down, and be still' : 'F — come down, and be still') : 'It sees you flying';
       return body.speed > 0.35 ? 'Be still' : null;
     }
-    if (body.form !== 'human') return null;
-    const s = nearest(body, REACH);
-    if (!s) return null;
-    if (m.read[0] === s.id) return m.phase === 'watching' ? 'R (hold) — call to the first stone' : 'E — read  ·  R (hold) — call';
+    if (!stone) return null;
+    if (touch) return m.read[0] === stone.id ? 'Hold Call to sing to the first stone' : 'Read the standing stone';
+    if (m.read[0] === stone.id) return m.phase === 'watching' ? 'R (hold) — call to the first stone' : 'E — read  ·  R (hold) — call';
     return 'E — read the stone';
   };
 

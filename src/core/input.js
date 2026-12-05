@@ -9,7 +9,7 @@ const KEYS = {
   KeyF: 'transform', KeyC: 'crouch', KeyR: 'sing',
 };
 
-export function createInput(canvas) {
+export function createInput(canvas, touch) {
   const held = new Set();
   const scripted = new Map();   // action -> ticks left
   const taps = new Set();
@@ -40,10 +40,15 @@ export function createInput(canvas) {
     // Another key may still hold the same action.
     held.delete(action);
   });
-  addEventListener('blur', () => {
+  function clearLive() {
     held.clear();
+    taps.clear();
     mouse.buttons.clear();
-  });
+    mouse.dx = mouse.dy = stick.x = stick.y = 0;
+    touch.reset();
+  }
+  addEventListener('blur', clearLive);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clearLive(); });
   addEventListener('mousemove', (e) => {
     if (document.pointerLockElement !== canvas) return;
     mouse.dx += e.movementX;
@@ -57,16 +62,19 @@ export function createInput(canvas) {
   addEventListener('mouseup', (e) => mouse.buttons.delete(e.button));
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  const down = (a) => held.has(a) || scripted.has(a);
+  const down = (a) => held.has(a) || scripted.has(a) || touch.held.has(a) || touch.taps.has(a);
+  const tapped = (a) => taps.has(a) || touch.taps.has(a);
 
   return {
+    clearLive,
     onKey: (fn) => listeners.push(fn),
     get idle() { return idle; },
     wake() { idle = 0; },
     toggleInvert() { invert = !invert; return invert; },
     set sensitivity(v) { sensitivity = v; },
     takeLook() {
-      const out = [mouse.dx, mouse.dy];
+      const out = [mouse.dx + touch.dx, mouse.dy + touch.dy];
+      touch.dx = touch.dy = 0;
       mouse.dx = 0;
       mouse.dy = 0;
       return out;
@@ -83,17 +91,17 @@ export function createInput(canvas) {
       const ease = Math.exp(-dt * 1.35);
       stick.x *= ease;
       stick.y *= ease;
-      let x = stick.x + (down('right') ? 1 : 0) - (down('left') ? 1 : 0);
-      let y = stick.y + (down('up') ? 1 : 0) - (down('down') ? 1 : 0) * 1;
+      let x = stick.x + touch.x + (down('right') ? 1 : 0) - (down('left') ? 1 : 0);
+      let y = stick.y + touch.y * (!freeLook && invert ? -1 : 1) + (down('up') ? 1 : 0) - (down('down') ? 1 : 0) * 1;
       let flap = down('flap') || mouse.buttons.has(0);
       let dive = down('dive') || mouse.buttons.has(2);
       let hurry = down('hurry');
-      let rollLeft = taps.has('rollLeft'), rollRight = taps.has('rollRight');
+      let rollLeft = tapped('rollLeft'), rollRight = tapped('rollRight');
       // On foot.
-      let transform = taps.has('transform');
-      let jump = taps.has('flap');
+      let transform = tapped('transform');
+      let jump = tapped('flap');
       let run = down('dive');
-      let crouch = down('crouch');
+      let crouch = down('crouch') || (freeLook && touch.steering && Math.hypot(touch.x, touch.y) < 0.5);
       let sing = down('sing');
       let lookX = 0, lookY = 0;
       const pad = navigator.getGamepads?.().find((p) => p && p.connected);
@@ -121,7 +129,8 @@ export function createInput(canvas) {
         pad.buttons.forEach((b, i) => { if (b.pressed) padWas.add(i); });
         if (ax || ay || flap || dive || lookX || lookY || transform) idle = 0;
       }
-      if (held.size || mouse.buttons.size || scripted.size) idle = 0;
+      if (held.size || mouse.buttons.size || scripted.size || touch.held.size || touch.x || touch.y || touch.dx || touch.dy || touch.taps.size) idle = 0;
+      touch.taps.clear();
       for (const [a, n] of scripted) {
         if (n <= 1) scripted.delete(a);
         else scripted.set(a, n - 1);

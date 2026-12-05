@@ -8,9 +8,8 @@ export function createContext(canvas) {
     powerPreference: 'high-performance',
   });
   if (!gl) throw new Error('This world needs WebGL2.');
-  for (const name of ['EXT_color_buffer_float', 'OES_texture_float_linear']) {
-    if (!gl.getExtension(name)) throw new Error(`This browser is missing ${name}.`);
-  }
+  if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('This browser is missing EXT_color_buffer_float.');
+  gl.floatLinear = !!gl.getExtension('OES_texture_float_linear');
   gl.getExtension('EXT_float_blend');
   gl.emptyVao = gl.createVertexArray();
   return gl;
@@ -115,6 +114,7 @@ const FORMATS = (gl) => ({
   r8: [gl.R8, gl.RED, gl.UNSIGNED_BYTE],
   r32f: [gl.R32F, gl.RED, gl.FLOAT],
   rg32f: [gl.RG32F, gl.RG, gl.FLOAT],
+  rg16f: [gl.RG16F, gl.RG, gl.HALF_FLOAT],
   rgba16f: [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT],
   rgba32f: [gl.RGBA32F, gl.RGBA, gl.FLOAT],
   depth32f: [gl.DEPTH_COMPONENT32F, gl.DEPTH_COMPONENT, gl.FLOAT],
@@ -157,21 +157,22 @@ export function generateMips(gl, t) {
 }
 
 // colors: textures, or [texture, layer] pairs. depth: true for a private depth buffer.
-export function target(gl, colors, { depth = false } = {}) {
+export function target(gl, colors, { depth = false, first = 0, optional = false } = {}) {
   const fb = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
   let w = 0, h = 0;
-  const bufs = [];
+  const bufs = Array(first).fill(gl.NONE);
   colors.forEach((c, i) => {
     const [t, layer] = Array.isArray(c) ? c : [c, null];
     w = t.w;
     h = t.h;
-    const at = gl.COLOR_ATTACHMENT0 + i;
+    const at = gl.COLOR_ATTACHMENT0 + first + i;
     if (layer === null) gl.framebufferTexture2D(gl.FRAMEBUFFER, at, gl.TEXTURE_2D, t.tex, 0);
     else gl.framebufferTextureLayer(gl.FRAMEBUFFER, at, t.tex, 0, layer);
     bufs.push(at);
   });
   gl.drawBuffers(bufs);
+  if (first) gl.readBuffer(gl.COLOR_ATTACHMENT0 + first);
   let rb = null;
   if (depth) {
     rb = gl.createRenderbuffer();
@@ -180,8 +181,13 @@ export function target(gl, colors, { depth = false } = {}) {
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
   }
   const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-  if (status !== gl.FRAMEBUFFER_COMPLETE) throw new Error(`Framebuffer incomplete: 0x${status.toString(16)}`);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  if (status !== gl.FRAMEBUFFER_COMPLETE) {
+    gl.deleteFramebuffer(fb);
+    if (rb) gl.deleteRenderbuffer(rb);
+    if (optional && status === gl.FRAMEBUFFER_UNSUPPORTED) return null;
+    throw new Error(`Framebuffer incomplete: 0x${status.toString(16)}`);
+  }
   return { fb, w, h, rb };
 }
 

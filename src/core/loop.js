@@ -2,7 +2,7 @@
 export const STEP = 1 / 120;
 
 export function createLoop({ update, draw }) {
-  let paused = false, acc = 0, last = null, tick = 0, raf = 0;
+  let paused = false, acc = 0, last = null, tick = 0, raf = null;
   const run = () => {
     update(STEP);
     tick++;
@@ -20,13 +20,20 @@ export function createLoop({ update, draw }) {
       n++;
     }
     if (n === 8) acc = 0;
-    draw(acc / STEP, dt);
+    // Deterministic draws may force immediate GPU reads. Live draws use the default
+    // and pass the unclamped RAF timestamp through for the optional profiler.
+    draw(acc / STEP, dt, undefined, now);
   };
   return {
     get tick() { return tick; },
     get paused() { return paused; },
-    start() { raf = requestAnimationFrame(frame); },
-    stop() { cancelAnimationFrame(raf); },
+    start() { if (raf === null) raf = requestAnimationFrame(frame); },
+    stop() {
+      if (raf !== null) cancelAnimationFrame(raf);
+      raf = null;
+      last = null;
+      acc = 0;
+    },
     pause(on = true) {
       paused = on;
       last = null;

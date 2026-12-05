@@ -126,8 +126,10 @@ export class TerrainMap {
     this.carved = this.seed === 42;     // off only to judge what the cut does
     this.gen = program(gl, 'terrain-gen', null, TERRAIN_GEN_FS);
     this.bake = program(gl, 'terrain-shade', null, SHADE_FS);
-    this.height = texture(gl, { w: SIZE, h: SIZE, d: LEVELS, array: true, format: 'rgba32f' });
-    this.shade = texture(gl, { w: SIZE, h: SIZE, d: LEVELS, array: true, format: 'rg32f' });
+    // Half floats are linearly filterable in core WebGL2. The independent
+    // nearest-filtered collision, placement and habitat probes retain full precision.
+    this.height = texture(gl, { w: SIZE, h: SIZE, d: LEVELS, array: true, format: gl.floatLinear ? 'rgba32f' : 'rgba16f' });
+    this.shade = texture(gl, { w: SIZE, h: SIZE, d: LEVELS, array: true, format: gl.floatLinear ? 'rg32f' : 'rg16f' });
     this.heightTargets = [];
     this.shadeTargets = [];
     for (let l = 0; l < LEVELS; l++) {
