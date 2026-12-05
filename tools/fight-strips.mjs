@@ -26,6 +26,9 @@ const out = arg('--out', 'out/fight-strips');
 const only = arg('--only', 'headon,landed,stoop,taken').split(',');
 const GAME = 'index.html?seed=42&paused=1&quality=1&compass=0&mode=fly&hunt=a&duel=1';
 const W = 1280, H = 720;
+// Where every scene starts: the place tools/duel-check.mjs pins its fights to, for the reason given
+// there. A strip made after the game's start has moved still shows the same fight.
+const START = { x: 2169.5678925397833, y: 62, z: 2738.9680027786235, yaw: -2.9075431984873896 };
 // Ticks before and after the hit at which a frame is kept. Even, since play draws every second tick.
 const AROUND = [-12, -8, -4, -2, 0, 2, 4, 8, 12, 18, 26, 40];
 
@@ -156,6 +159,7 @@ try {
       await send('Page.navigate', { url: 'about:blank' });
       await send('Page.navigate', { url: `${server.url}${GAME}` });
       await waitFor('window.__fernweh && window.__fernweh.ready', 'boot', 240000);
+      await evaluate(`(__fernweh.debug.flight.place(${JSON.stringify(START)}), true)`);
       await evaluate('__fernweh.setTime(15), true');
       await evaluate(`(${kit.toString()})()`);
     };
