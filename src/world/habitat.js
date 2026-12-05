@@ -46,15 +46,22 @@ export class Habitat {
   update(x, z, immediate = false) {
     const { gl } = this;
     if (this.pending) {
-      const s = gl.clientWaitSync(this.pending.sync, 0, 0);
-      if (immediate || s === gl.ALREADY_SIGNALED || s === gl.CONDITION_SATISFIED) {
-        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
-        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.data);
-        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      const pc = this.pending.centre;
+      if (immediate && (Math.abs(x - pc[0]) >= RECENTRE || Math.abs(z - pc[1]) >= RECENTRE)) {
+        // Relocation will overwrite this window immediately; skip draining the stale PBO.
         gl.deleteSync(this.pending.sync);
-        this.publish(this.pending.origin, this.pending.centre);
         this.pending = null;
-      } else return;
+      } else {
+        const s = gl.clientWaitSync(this.pending.sync, 0, 0);
+        if (immediate || s === gl.ALREADY_SIGNALED || s === gl.CONDITION_SATISFIED) {
+          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+          gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.data);
+          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+          gl.deleteSync(this.pending.sync);
+          this.publish(this.pending.origin, this.pending.centre);
+          this.pending = null;
+        } else return;
+      }
     }
     if (this.centre && Math.abs(x - this.centre[0]) < RECENTRE && Math.abs(z - this.centre[1]) < RECENTRE) return;
     const centre = [Math.round(x / HAB_TEXEL) * HAB_TEXEL, Math.round(z / HAB_TEXEL) * HAB_TEXEL];
@@ -79,6 +86,40 @@ export class Habitat {
     this.origin = origin;
     this.centre = centre;
     this.version++;
+  }
+
+  // One-off CPU snapshot of height and forest around (x, z), reusing this map's shader and FBO
+  // without disturbing its live window or allocating a second GPU Habitat.
+  snapshot(x, z) {
+    const { gl } = this;
+    const centreX = Math.round(x / HAB_TEXEL) * HAB_TEXEL;
+    const centreZ = Math.round(z / HAB_TEXEL) * HAB_TEXEL;
+    const ox = centreX - (HAB_SIZE / 2 + 0.5) * HAB_TEXEL;
+    const oz = centreZ - (HAB_SIZE / 2 + 0.5) * HAB_TEXEL;
+    bindTarget(gl, this.target);
+    this.program.use({ uSeed: this.seed, uHabOrigin: [ox, oz] });
+    fullscreen(gl);
+    const raw = new Float32Array(HAB_SIZE * HAB_SIZE * 4);
+    gl.readPixels(0, 0, HAB_SIZE, HAB_SIZE, gl.RGBA, gl.FLOAT, raw);
+    const hf = new Float32Array(HAB_SIZE * HAB_SIZE * 2);
+    for (let i = 0, j = 0; j < hf.length; i += 4, j += 2) {
+      hf[j] = raw[i];
+      hf[j + 1] = raw[i + 1];
+    }
+    return {
+      height(a, b) {
+        const fx = (a - ox) / HAB_TEXEL - 0.5, fz = (b - oz) / HAB_TEXEL - 0.5;
+        if (!(fx >= 0 && fz >= 0 && fx < HAB_SIZE - 1 && fz < HAB_SIZE - 1)) return -80;
+        const i = fx | 0, j = fz | 0, u = fx - i, v = fz - j;
+        const k = (j * HAB_SIZE + i) * 2, c = k + HAB_SIZE * 2;
+        return (hf[k] * (1 - u) + hf[k + 2] * u) * (1 - v) + (hf[c] * (1 - u) + hf[c + 2] * u) * v;
+      },
+      forest(a, b) {
+        const i = Math.round((a - ox) / HAB_TEXEL - 0.5);
+        const j = Math.round((b - oz) / HAB_TEXEL - 0.5);
+        return i < 1 || j < 1 || i >= HAB_SIZE - 1 || j >= HAB_SIZE - 1 ? 0 : hf[(j * HAB_SIZE + i) * 2 + 1];
+      },
+    };
   }
 
   index(x, z) {

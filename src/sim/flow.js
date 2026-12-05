@@ -285,8 +285,9 @@ export function createFlow() {
       }
     },
 
-    drain: () => events.splice(0),
+    drain: () => (events.length ? events.splice(0) : EMPTY_EVENTS),
   };
 
   return flow;
 }
+const EMPTY_EVENTS = Object.freeze([]);

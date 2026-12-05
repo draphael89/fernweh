@@ -103,7 +103,8 @@ function keyed(t, column) {
 
 // Heights and wood round a point, kept for good so that the pose never depends on where the
 // traveller happens to be. With a graphics context it is the same map the animals use.
-function survey(land, seed, x, z) {
+function survey(land, seed, x, z, habitat) {
+  if (habitat) return habitat.snapshot(x, z);
   if (land.gl) {
     const map = new Habitat(land.gl, seed);
     map.update(x, z, true);
@@ -349,9 +350,9 @@ function chooseCarvings(field, seed, spawn, site, loopAt, avoid) {
 // ----------------------------------------------------------------
 
 // avoid: what already stands in the country, [{ x, z, r }], to be neither lain on nor cut over.
-export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }) {
+export function createSleeper({ land, seed, spawn, persist = false, avoid = [], habitat = null }) {
   const site = chooseSite(land, seed, spawn, avoid);
-  const field = survey(land, seed, site.x, site.z);
+  const field = survey(land, seed, site.x, site.z, habitat);
   const ground = field.height;
   const headSide = site.side;
 
@@ -606,6 +607,8 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
     put(joints.withers, 0, y + Math.sin(f) * TO_WITHERS, z + Math.cos(f) * TO_WITHERS);
   }
 
+  let asleepLimbsValid = false;
+
   // Lying, getting up, or (run backwards) lying down. tau seconds into getting up; stir is how
   // far it has already stirred; breath is 0..1.
   function poseRising(tau, stir, breath) {
@@ -614,27 +617,33 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
     const up = smoothstep(LOW, HIGH, (hb + hf) / 2);
     const swell = (breath + stir * 0.5) * (1 - smoothstep(0, 8, tau));
 
-    for (let i = 0; i < 4; i++) {
-      feet[i][0] = plants[i][0];
-      feet[i][1] = plants[i][1];
-      feet[i][2] = plants[i][2];
-      under[i] = plants[i][1];
+    if (tau !== 0 || !asleepLimbsValid) {
+      for (let i = 0; i < 4; i++) {
+        feet[i][0] = plants[i][0];
+        feet[i][1] = plants[i][1];
+        feet[i][2] = plants[i][2];
+        under[i] = plants[i][1];
+      }
+      const low = standing();
+      const sp = clamp((hf - hb) / 245, -0.62, 0.62);
+      body.fx = Math.sin(place.yaw);
+      body.fz = -Math.cos(place.yaw);
+      body.pitch = Math.asin(sp);
+      body.roll = lean;
+      body.x = place.x + body.fx * shift;
+      body.z = place.z + body.fz * shift;
+      body.y = low - 5 + hb + 45 * Math.cos(body.pitch) + 135 * sp;
+      risen[0] = risen[1] = smoothstep(0.1, 0.72, (hf - LOW) / (HIGH - LOW));
+      risen[2] = risen[3] = smoothstep(0.1, 0.72, (hb - LOW) / (HIGH - LOW));
+      bound();
+      shape(up, swell);
+      spine(up, swell);
+      limbs();
+      asleepLimbsValid = tau === 0;
+    } else {
+      shape(up, swell);
+      spine(up, swell);
     }
-    const low = standing();
-    const sp = clamp((hf - hb) / 245, -0.62, 0.62);
-    body.fx = Math.sin(place.yaw);
-    body.fz = -Math.cos(place.yaw);
-    body.pitch = Math.asin(sp);
-    body.roll = lean;
-    body.x = place.x + body.fx * shift;
-    body.z = place.z + body.fz * shift;
-    body.y = low - 5 + hb + 45 * Math.cos(body.pitch) + 135 * sp;
-    risen[0] = risen[1] = smoothstep(0.1, 0.72, (hf - LOW) / (HIGH - LOW));
-    risen[2] = risen[3] = smoothstep(0.1, 0.72, (hb - LOW) / (HIGH - LOW));
-    bound();
-    shape(up, swell);
-    spine(up, swell);
-    limbs();
 
     // The head stays down while the body goes up under it, and is lifted last.
     const raise = clamp((tau - NECK_UP[0]) / (NECK_UP[1] - NECK_UP[0]));
@@ -653,6 +662,7 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
 
   // w seconds into the walk.
   function poseWalking(w, breath) {
+    asleepLimbsValid = false;
     const s = gone(w), phase = s / stride;
     const env = smoothstep(0, 14, w) * smoothstep(WALK, WALK - 14, w);
     let fore = 0, lean = 0, shift = 0;
@@ -953,10 +963,21 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
     }
   }
 
+  let poseDirty = false;
+  let lastTravX = spawn.x, lastTravZ = spawn.z;
+
+  function ensurePose() {
+    if (!poseDirty) return;
+    poseDirty = false;
+    pose();
+  }
+
   function update(dt, traveller, ctx = {}) {
     if (!enabled) return;
     const active = ctx.active !== false;
     human = traveller.form === 'human';
+    lastTravX = traveller.pos ? traveller.pos[0] : traveller.x;
+    lastTravZ = traveller.pos ? traveller.pos[2] : traveller.z;
 
     const was = breaths;
     const period = state.phase === 'asleep' ? BREATH[Math.min(quarter, 4)] : state.phase === 'stirring' ? 7 : 12;
@@ -981,13 +1002,23 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
       if (state.phase === 'stirring' && state.t >= STIR) enter('asleep');
     } else if (state.phase === 'rising') {
       // The two great heaves.
-      if ((before < 14 && state.t >= 14) || (before < 32 && state.t >= 32)) tell('step', joints[before < 14 ? 'footBL' : 'footFL'], { strength: 0.7, heave: true });
+      if ((before < 14 && state.t >= 14) || (before < 32 && state.t >= 32)) {
+        poseDirty = true;
+        ensurePose();
+        tell('step', joints[before < 14 ? 'footBL' : 'footFL'], { strength: 0.7, heave: true });
+      }
       if (state.t >= RISE) enter('walking');
     } else if (state.phase === 'walking') {
+      poseDirty = true;
+      ensurePose();
       footfalls(before, Math.min(state.t, WALK));
       if (state.t >= WALK) enter('settling');
     } else if (state.phase === 'settling') {
-      if ((before < RISE - 32 && state.t >= RISE - 32) || (before < RISE - 13 && state.t >= RISE - 13)) tell('step', joints[state.t < RISE - 20 ? 'kneeFL' : 'kneeBL'], { strength: 1, heave: true });
+      if ((before < RISE - 32 && state.t >= RISE - 32) || (before < RISE - 13 && state.t >= RISE - 13)) {
+        poseDirty = true;
+        ensurePose();
+        tell('step', joints[state.t < RISE - 20 ? 'kneeFL' : 'kneeBL'], { strength: 1, heave: true });
+      }
       if (state.t >= RISE) enter('asleep');
     }
     if (active) study(dt, traveller);
@@ -995,7 +1026,7 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
     if ((state.phase === 'asleep' || state.phase === 'stirring') && Math.floor(breaths - 0.5) > Math.floor(was - 0.5)) {
       tell('breath', joints.snout, { strength: state.phase === 'stirring' ? 0.8 : 0.25 + quarter * 0.18, deep: false });
     }
-    pose();
+    poseDirty = true;
     mired(traveller);
   }
 
@@ -1031,10 +1062,16 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
   function mired(t) {
     buriedX = t.pos[0];
     buriedZ = t.pos[2];
-    if (t.form !== 'human' || Math.abs(t.pos[0] - joints.back[0]) > 1300 || Math.abs(t.pos[2] - joints.back[2]) > 1300) {
+    if (t.form !== 'human') {
       buried = false;
       return;
     }
+    if (state.phase !== 'asleep') ensurePose();
+    if (Math.abs(t.pos[0] - joints.back[0]) > 1300 || Math.abs(t.pos[2] - joints.back[2]) > 1300) {
+      buried = false;
+      return;
+    }
+    ensurePose();
     let within = 0, deep = 0;
     for (let i = 0; i < bones.length; i++) {
       const bone = bones[i], a = bone[0], b = bone[1];
@@ -1053,8 +1090,10 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
   // claims to be a little way in, so it is nudged out over many ticks and never thrown.
   function obstacles(pos) {
     if (!enabled) return EMPTY;
+    if (state.phase !== 'asleep') ensurePose();
     const mid = joints.back;
     if (Math.abs(pos[0] - mid[0]) > 1300 || Math.abs(pos[2] - mid[2]) > 1300) return EMPTY;
+    ensurePose();
     const pool = pools[(turnOfPool = (turnOfPool + 1) & 3)];
     const out = pool.out;
     let n = 0;
@@ -1090,7 +1129,9 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
 
   // Air rising under the belly while it stands, dying away well short of it.
   function lift(x, y, z) {
-    if (!enabled || state.wake < 0.35) return 0;
+    if (!enabled || state.phase === 'asleep' || state.phase === 'stirring') return 0;
+    ensurePose();
+    if (state.wake < 0.35) return 0;
     const b = joints.back;
     const dx = x - b[0], dz = z - b[2];
     if (dx * dx + dz * dz > 90000) return 0;
@@ -1111,6 +1152,7 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
     buried = false;
     breaths = t / BREATH[0];
     state.breath = 0.5 - 0.5 * Math.cos(breaths * TAU);
+    poseDirty = false;
     pose();
   }
 
@@ -1122,7 +1164,12 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
     state,
     clues,
     update,
-    skeleton: () => skeleton,
+    skeleton: () => {
+      if (poseDirty && (state.phase !== 'asleep' || Math.hypot(lastTravX - place.x, lastTravZ - place.z) <= 5000)) {
+        ensurePose();
+      }
+      return skeleton;
+    },
     obstacles,
     lift,
     force,

@@ -2,6 +2,9 @@
 // and leaves black ground behind. Pure data; the ground shaders read the bytes.
 export const FIRE_SIZE = 192;
 export const FIRE_CELL = 8;
+const DI = [1, -1, 0, 0, 1, 1, -1, -1];
+const DJ = [0, 0, 1, -1, 1, -1, 1, -1];
+const D_INV = [1, 1, 1, 1, Math.SQRT1_2, Math.SQRT1_2, Math.SQRT1_2, Math.SQRT1_2];
 
 export class Fire {
   constructor(rng, land) {
@@ -12,6 +15,10 @@ export class Fire {
     this.bytes = new Uint8Array(FIRE_SIZE * FIRE_SIZE * 4);  // r burnt, g burning
     this.origin = null;
     this.burning = [];
+    this.bMinI = FIRE_SIZE;
+    this.bMaxI = -1;
+    this.bMinJ = FIRE_SIZE;
+    this.bMaxJ = -1;
     this.clock = 0;
     this.version = 0;
     this.scars = new Set();     // every burnt cell of the world, "i,j", kept for good
@@ -26,6 +33,10 @@ export class Fire {
     this.state.fill(0);
     this.bytes.fill(0);
     this.burning.length = 0;
+    this.bMinI = FIRE_SIZE;
+    this.bMaxI = -1;
+    this.bMinJ = FIRE_SIZE;
+    this.bMaxJ = -1;
     // Old burns that fall inside the new window come back black.
     for (const key of this.scars) {
       const [i, j] = key.split(',').map(Number);
@@ -95,6 +106,11 @@ export class Fire {
     this.left[k] = 9 + fuel * 18 + this.rng() * 6;
     this.cause[k] = ev;
     this.burning.push(k);
+    const ci = k % FIRE_SIZE, cj = (k - ci) / FIRE_SIZE;
+    if (ci < this.bMinI) this.bMinI = ci;
+    if (ci > this.bMaxI) this.bMaxI = ci;
+    if (cj < this.bMinJ) this.bMinJ = cj;
+    if (cj > this.bMaxJ) this.bMaxJ = cj;
     this.bytes[k * 4 + 1] = 255;
     this.version++;
   }
@@ -107,7 +123,12 @@ export class Fire {
     const next = [];
     const front = this.burning;
     this.burning = next;
-    for (const k of front) {
+    const ox = this.origin[0], oz = this.origin[1];
+    const wx = wind[0], wz = wind[1];
+    const spreadScale = t * 0.05 * (1 - rain);
+    const gustPush = 1.4 + gust * 1.6;
+    for (let fIdx = 0; fIdx < front.length; fIdx++) {
+      const k = front[fIdx];
       this.left[k] -= t * (1 + rain * 5);
       if (this.left[k] <= 0) {
         this.state[k] = 2;
@@ -122,33 +143,78 @@ export class Fire {
       this.bytes[k * 4] = Math.max(this.bytes[k * 4], 150);
       if (rain > 0.55) continue;
       for (let n = 0; n < 8; n++) {
-        const di = [1, -1, 0, 0, 1, 1, -1, -1][n], dj = [0, 0, 1, -1, 1, -1, 1, -1][n];
+        const di = DI[n], dj = DJ[n];
         const m = k + dj * FIRE_SIZE + di;
         const i = m % FIRE_SIZE, j = (m - i) / FIRE_SIZE;
         if (i < 1 || j < 1 || i >= FIRE_SIZE - 1 || j >= FIRE_SIZE - 1 || this.state[m]) continue;
-        const along = (di * wind[0] + dj * wind[1]) / Math.hypot(di, dj);
-        const push = 0.35 + Math.max(0, along) * (1.4 + gust * 1.6);
-        const [x, z] = this.cellCentre(m);
-        const f = this.fuel(x, z);
-        if (f > 0.12 && this.rng() < t * 0.05 * push * f * (1 - rain)) this.light(m, this.cause[k], f);
+        const along = (di * wx + dj * wz) * D_INV[n];
+        const push = 0.35 + Math.max(0, along) * gustPush;
+        const f = this.fuel(ox + (i + 0.5) * FIRE_CELL, oz + (j + 0.5) * FIRE_CELL);
+        if (f > 0.12 && this.rng() < spreadScale * push * f) this.light(m, this.cause[k], f);
       }
     }
     // A blaze never runs forever.
     if (this.burning.length > 520) this.burning.splice(0, this.burning.length - 520).forEach((k) => { this.state[k] = 2; this.bytes[k * 4 + 1] = 0; this.bytes[k * 4] = 255; });
+    let minI = FIRE_SIZE, maxI = -1, minJ = FIRE_SIZE, maxJ = -1;
+    const b = this.burning;
+    for (let idx = 0; idx < b.length; idx++) {
+      const k = b[idx], ci = k % FIRE_SIZE, cj = (k - ci) / FIRE_SIZE;
+      if (ci < minI) minI = ci;
+      if (ci > maxI) maxI = ci;
+      if (cj < minJ) minJ = cj;
+      if (cj > maxJ) maxJ = cj;
+    }
+    this.bMinI = minI; this.bMaxI = maxI; this.bMinJ = minJ; this.bMaxJ = maxJ;
     this.version++;
   }
 
   // The nearest burning cell within r of a point.
   near(x, z, r) {
-    if (!this.burning.length) return null;
-    let best = null, bd = r * r;
-    for (const k of this.burning) {
-      const cx = this.origin[0] + ((k % FIRE_SIZE) + 0.5) * FIRE_CELL;
-      const cz = this.origin[1] + (Math.floor(k / FIRE_SIZE) + 0.5) * FIRE_CELL;
-      const d = (cx - x) ** 2 + (cz - z) ** 2;
-      if (d < bd) { bd = d; best = { x: cx, z: cz, d: 0, ev: this.cause[k] }; }
+    const bLen = this.burning.length;
+    if (!bLen || !this.origin) return null;
+    const ox = this.origin[0], oz = this.origin[1];
+    let i0 = Math.ceil((x - r - ox) / FIRE_CELL - 0.5);
+    let i1 = Math.floor((x + r - ox) / FIRE_CELL - 0.5);
+    if (i0 < this.bMinI) i0 = this.bMinI;
+    if (i1 > this.bMaxI) i1 = this.bMaxI;
+    if (i0 > i1) return null;
+    let j0 = Math.ceil((z - r - oz) / FIRE_CELL - 0.5);
+    let j1 = Math.floor((z + r - oz) / FIRE_CELL - 0.5);
+    if (j0 < this.bMinJ) j0 = this.bMinJ;
+    if (j1 > this.bMaxJ) j1 = this.bMaxJ;
+    if (j0 > j1) return null;
+
+    let bestK = -1, bestX = 0, bestZ = 0, bd = r * r;
+    const area = (i1 - i0 + 1) * (j1 - j0 + 1);
+    if (area <= bLen * 2) {
+      const state = this.state;
+      for (let j = j0; j <= j1; j++) {
+        const row = j * FIRE_SIZE;
+        const cz = oz + (j + 0.5) * FIRE_CELL;
+        const dz = cz - z;
+        const dz2 = dz * dz;
+        for (let i = i0; i <= i1; i++) {
+          const k = row + i;
+          if (state[k] !== 1) continue;
+          const cx = ox + (i + 0.5) * FIRE_CELL;
+          const dx = cx - x;
+          const d = dx * dx + dz2;
+          if (d < bd) { bd = d; bestK = k; bestX = cx; bestZ = cz; }
+        }
+      }
+    } else {
+      const b = this.burning;
+      for (let idx = 0; idx < bLen; idx++) {
+        const k = b[idx];
+        const ci = k % FIRE_SIZE;
+        const cj = (k - ci) / FIRE_SIZE;
+        const cx = ox + (ci + 0.5) * FIRE_CELL;
+        const cz = oz + (cj + 0.5) * FIRE_CELL;
+        const dx = cx - x, dz = cz - z;
+        const d = dx * dx + dz * dz;
+        if (d < bd) { bd = d; bestK = k; bestX = cx; bestZ = cz; }
+      }
     }
-    if (best) best.d = Math.sqrt(bd);
-    return best;
+    return bestK >= 0 ? { x: bestX, z: bestZ, d: Math.sqrt(bd), ev: this.cause[bestK] } : null;
   }
 }

@@ -64,6 +64,24 @@ class Probe {
     this.origin = null;
     this.pending = null;
     this.version = 0;
+    this.maxHeight = Infinity;
+  }
+
+  _updateMax() {
+    const d = this.data;
+    let m = -Infinity;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i] > m) m = d[i];
+    }
+    this.maxHeight = m;
+  }
+
+  coversRect(minX, minZ, maxX, maxZ) {
+    if (!this.origin) return false;
+    const x0 = this.origin[0] + 0.5 * this.texel;
+    const z0 = this.origin[1] + 0.5 * this.texel;
+    const span = (this.size - 1) * this.texel;
+    return minX >= x0 && minZ >= z0 && maxX < x0 + span && maxZ < z0 + span;
   }
 
   update(x, z, immediate) {
@@ -75,6 +93,7 @@ class Probe {
       gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.data);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       gl.deleteSync(this.pending.sync);
+      this._updateMax();
       this.origin = this.pending.origin;
       this.pending = null;
       this.version++;
@@ -89,6 +108,7 @@ class Probe {
       if (this.pending) gl.deleteSync(this.pending.sync);
       this.pending = null;
       gl.readPixels(0, 0, size, size, gl.RGBA, gl.FLOAT, this.data);
+      this._updateMax();
       this.origin = origin;
       this.version++;
     } else {
@@ -99,6 +119,19 @@ class Probe {
       this.pending = { origin, sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) };
       gl.flush();
     }
+  }
+
+  // Zero-alloc bilinear sample of channel 0 (height), or NaN outside the window.
+  sampleHeight(x, z) {
+    if (!this.origin) return NaN;
+    const { size, texel, data } = this;
+    const fx = (x - this.origin[0]) / texel - 0.5;
+    const fz = (z - this.origin[1]) / texel - 0.5;
+    if (fx < 0 || fz < 0 || fx >= size - 1 || fz >= size - 1) return NaN;
+    const i = Math.floor(fx), j = Math.floor(fz);
+    const u = fx - i, v = fz - j;
+    const a = (j * size + i) * 4, c = a + size * 4;
+    return (data[a] * (1 - u) + data[a + 4] * u) * (1 - v) + (data[c] * (1 - u) + data[c + 4] * u) * v;
   }
 
   // Bilinear sample of all four channels, or null outside the window.
@@ -233,8 +266,9 @@ export class TerrainMap {
 
   // Land height under a point (may be below sea level).
   heightAt(x, z) {
-    const s = this.fine.sample(x, z) || this.wide.sample(x, z);
-    return s ? s[0] - this.cutAt(x, z) : -50;
+    let h = this.fine.sampleHeight(x, z);
+    if (h !== h) h = this.wide.sampleHeight(x, z);
+    return h === h ? h - this.cutAt(x, z) : -50;
   }
 
   // How deep the carved trench is under a point (src/world/carving.js).

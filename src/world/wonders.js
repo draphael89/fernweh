@@ -4,6 +4,7 @@ import { V, TAU, clamp } from '../core/math.js';
 import { dominantBiome } from './biomes.js';
 
 const CELL = 6200;
+const EMPTY = Object.freeze([]);
 
 const FIRST = ['Pale', 'Sleeping', 'Gilded', 'Weeping', 'Elder', 'Silent', 'Hollow', 'Singing', 'Drowned', 'Wandering', 'Patient', 'Far', 'Morrow', 'Lantern', 'Salt', 'Ember', 'Thousand-Year', 'Last'];
 const NOUN = {
@@ -249,6 +250,6 @@ export class Wonders {
   }
 
   drain() {
-    return this.events.splice(0);
+    return this.events.length ? this.events.splice(0) : EMPTY;
   }
 }

@@ -101,8 +101,7 @@ async function boot() {
   const input = createInput(canvas);
   const audio = createAudio({ seed, music: params.get('music') });
   activeAudio = audio;
-  const bird = await Bird.load(gl);
-  const horse = await HorseView.load(gl);
+  const [bird, horse] = await Promise.all([Bird.load(gl), HorseView.load(gl)]);
   perf.mark('assets');
   const effects = new Effects(gl, bird, land, seed);
   const plants = new Vegetation(gl, land, device);
@@ -139,7 +138,7 @@ async function boot() {
   for (let i = 0; i < 30; i++) mystery.sites.update(spawn.x, spawn.z, 1);
   // The tall one, asleep as a hill (docs/sleeper.md). It keeps clear of what is already there.
   const sleeper = createSleeper({
-    land, seed, spawn, persist: !stepped,
+    land, seed, spawn, persist: !stepped, habitat: living.habitat,
     avoid: [
       ...mystery.sites.figures.map((f) => ({ x: f.x, z: f.z, r: f.r })),
       ...mystery.sites.stones.map((s) => ({ x: s.x, z: s.z, r: 20 })),
@@ -199,6 +198,17 @@ async function boot() {
   const trail = [];
   const wake = new Float32Array(24 * 4);
   let wakeTimer = 0;
+  let wakeDirty = false;
+  let flockTime = 0;
+  const marksCache = [];
+  let marksAt = -1;
+  const surfaceAtFn = (x, z) => land.surfaceAt(x, z);
+  const heightAtFn = (x, z) => land.heightAt(x, z);
+  const audioState = {
+    speed: 0, dive: 0, flapping: 0, agl: 0, height: 0, overWater: false, skim: 0, cloud: 0,
+    bank: 0, timeOfDay: 0, sunElevation: 0, biome: 'verdant', title: false, form: 'bird',
+    surface: 'grass', flow: 0, gust: 0, rain: 0, storm: 0, fire: 0, dread: 0, hush: 0,
+  };
 
   // What the journal remembers about this flight.
   const log = { flown: 0, walked: 0, track: [], lands: [], trackTimer: 0 };
@@ -300,6 +310,9 @@ async function boot() {
     traveller.wake({ x, y: land.surfaceAt(x, z) + 380, z, yaw: Math.atan2(sky.sun[0], -sky.sun[2]), pitch: -0.05, speed: 43 });
     effects.clear();
     trail.length = 0;
+    wake.fill(0);
+    wakeDirty = false;
+    marksAt = -1;
     wonderView.stream(flight.state.pos, true);
     living.relocate(x, z);
     renderer.resetHistory();
@@ -488,7 +501,10 @@ async function boot() {
     if (active) mystery.sing(dt, me);
     sleeper.update(dt, me, { calling: !!me.singing, sunUp: sky.sun[1], active });
     for (const [name, data] of sleeper.drain()) giant(name, data);
-    wonderView.updateFlocks(dt, me, simTime);
+    if (loop.stepping) {
+      wonderView.updateFlocks(dt, me, simTime);
+      flockTime = simTime;
+    }
     effects.update(dt, traveller.pose(1), human ? { pos: me.pos, yaw: me.heading, speed: me.speed, roll: 0, skim: 0, boost: 0, agl: me.agl, run: me.run, skid: me.skid, feet: me.y } : flight.state, climate, sky.night);
     gates.since += dt;
 
@@ -496,22 +512,28 @@ async function boot() {
     wakeTimer -= dt;
     const stir = human ? (me.swimming && me.speed > 0.5 ? 0.35 : 0) : me.skim > 0.06 ? me.skim : 0;
     if (stir && wakeTimer <= 0 && land.heightAt(me.pos[0], me.pos[2]) < -0.4) {
-      trail.unshift({ x: me.pos[0], z: me.pos[2], age: 0, strength: stir });
-      trail.length = Math.min(trail.length, 24);
+      const slot = trail.length >= 24 ? trail.pop() : { x: 0, z: 0, age: 0, strength: 0 };
+      slot.x = me.pos[0];
+      slot.z = me.pos[2];
+      slot.age = 0;
+      slot.strength = stir;
+      trail.unshift(slot);
       wakeTimer = human ? 0.3 : 0.085;
     }
-    wake.fill(0);
-    trail.forEach((p, i) => {
-      p.age += dt;
-      wake.set([p.x, p.z, p.age, p.strength * Math.max(0, 1 - p.age / 2.6)], i * 4);
-    });
+    if (trail.length) {
+      for (let i = 0; i < trail.length; i++) trail[i].age += dt;
+      wakeDirty = true;
+    }
 
     traveller.aim(dt, {
       title: mode === 'title', sunYaw: Math.atan2(sky.sun[0], -sky.sun[2]),
       solids: wonders.obstacles(camera.pos), focus: human ? mystery.focus(me) : null,
     });
     flash = Math.max(0, flash - dt * 0.9);
-    for (const [name, data] of [...flight.drain(), ...wonders.drain()]) handle(name, data);
+    const fEv = flight.drain();
+    for (let i = 0; i < fEv.length; i++) handle(fEv[i][0], fEv[i][1]);
+    const wEv = wonders.drain();
+    for (let i = 0; i < wEv.length; i++) handle(wEv[i][0], wEv[i][1]);
     for (const [name, data] of traveller.drain()) travel(name, data);
     for (const [name, data] of mystery.drain()) mysterious(name, data);
     if (mode !== 'title') calls.update(dt, traveller.body(), simTime);
@@ -523,22 +545,33 @@ async function boot() {
       water: (x, z) => land.heightAt(x, z) < 0, solids: standing(body.pos), events: happened,
       light: calls.light, wake: calls.stars().creature,
     });
-    happened = [];
+    happened.length = 0;
     for (const [name, data] of flow.drain()) { juice.event(name, data); audio.event(name, data); }
     flight.state.flow = flow.value;
     juice.update(dt, body, flow.value);
-    prompts(me);
-    if (hunt && mode === 'fly' && !sheet) {
-      hunt.after(dt);
-      const line = hunt.prompt(traveller.body());
-      if (line) ui.prompt(line);
-    }
+    if (hunt && mode === 'fly' && !sheet) hunt.after(dt);
   }
 
   function draw(alpha, dt, immediate = loop.paused, immediatePlants = immediate) {
     if (contextLost) return;
     const me = traveller.body();
     const walking = traveller.form === 'human';
+    if (simTime > flockTime) {
+      wonderView.updateFlocks(simTime - flockTime, me, simTime);
+      flockTime = simTime;
+    }
+    if (wakeDirty) {
+      wake.fill(0);
+      for (let i = 0; i < trail.length; i++) {
+        const p = trail[i];
+        const o = i * 4;
+        wake[o] = p.x;
+        wake[o + 1] = p.z;
+        wake[o + 2] = p.age;
+        wake[o + 3] = p.strength * Math.max(0, 1 - p.age / 2.6);
+      }
+      wakeDirty = false;
+    }
     // Photographs hold still: no kick or shake in them.
     const eye = mode === 'photo' ? camera.sample(alpha) : juice.apply(camera.sample(alpha));
     const alive = living.view(alpha, eye, clock.state());
@@ -570,7 +603,7 @@ async function boot() {
       creatures: shown ? shown.creatures : alive.creatures,
       wanderer,
       mount,
-      heightAt: (x, z) => land.heightAt(x, z),
+      heightAt: heightAtFn,
       hideBird: walking,
       playerPos: feet,
       ground: alive.ground,
@@ -586,28 +619,71 @@ async function boot() {
     };
     hunt?.view(picture, alpha);
     renderer.render(picture);
+    prompts(me);
+    if (hunt && mode === 'fly' && !sheet) {
+      const line = hunt.prompt(me);
+      if (line) ui.prompt(line);
+    }
     if (immediate || loop.paused || stepped) return;
-    const heard = living.sounds(me);
-    audio.update({
-      speed: me.speed, dive: me.tuck, flapping: me.flapEffort, agl: me.agl, height: me.pos[1],
-      overWater: land.heightAt(me.pos[0], me.pos[2]) < 0, skim: me.skim, cloud: clamp((renderer.insideCloud || 0) * 1.6),
-      bank: me.roll, timeOfDay: clock.hours, sunElevation: Math.asin(clamp(sky.sun[1], -1, 1)),
-      biome: region.biome || 'verdant', title: mode === 'title',
-      form: walking ? 'human' : 'bird', surface: me.surface, flow: flow.value,
-      gust: Math.min(1, windAt(me.pos[0], me.pos[1], me.pos[2], simTime, (x, z) => land.surfaceAt(x, z)).strength / 1.3), rain: heard.rain, storm: heard.storm, fire: heard.fire, dread: strange.dread, hush: mystery.hush,
-    }, dt);
+    if (audio.needsUpdate()) {
+      const heard = living.sounds(me);
+      audioState.speed = me.speed;
+      audioState.dive = me.tuck;
+      audioState.flapping = me.flapEffort;
+      audioState.agl = me.agl;
+      audioState.height = me.pos[1];
+      audioState.overWater = land.heightAt(me.pos[0], me.pos[2]) < 0;
+      audioState.skim = me.skim;
+      audioState.cloud = clamp((renderer.insideCloud || 0) * 1.6);
+      audioState.bank = me.roll;
+      audioState.timeOfDay = clock.hours;
+      audioState.sunElevation = Math.asin(clamp(sky.sun[1], -1, 1));
+      audioState.biome = region.biome || 'verdant';
+      audioState.title = mode === 'title';
+      audioState.form = walking ? 'human' : 'bird';
+      audioState.surface = me.surface;
+      audioState.flow = flow.value;
+      audioState.gust = Math.min(1, windAt(me.pos[0], me.pos[1], me.pos[2], simTime, surfaceAtFn).strength / 1.3);
+      audioState.rain = heard.rain;
+      audioState.storm = heard.storm;
+      audioState.fire = heard.fire;
+      audioState.dread = strange.dread;
+      audioState.hush = mystery.hush;
+      audio.update(audioState, dt);
+    }
     if (mode === 'fly') hud();
     adapt(dt);
   }
 
-  function marks() {
+  function marks(force = false) {
+    if (!force && marksAt >= 0 && simTime - marksAt < 0.1) return marksCache;
+    marksAt = simTime;
     const p = traveller.body().pos;
-    return [...wonders.list, wonders.whale, ...mystery.places(p[0], p[2]).map((s) => ({ ...s, pos: [s.x, 0, s.z] }))]
-      .map((w) => {
-        const dx = w.pos[0] - p[0], dz = w.pos[2] - p[2];
-        return { x: w.pos[0], z: w.pos[2], kind: w.kind, name: w.name, found: w.found, distance: Math.hypot(dx, dz), bearing: Math.atan2(dx, -dz) };
-      })
-      .filter((m) => m.distance < (m.kind === 'whale' && !m.found ? 6000 : 26000));
+    const px = p[0], pz = p[2];
+    const out = marksCache;
+    let n = 0;
+    const pushMark = (x, z, kind, name, found) => {
+      const dx = x - px, dz = z - pz;
+      const distance = Math.hypot(dx, dz);
+      if (distance >= (kind === 'whale' && !found ? 6000 : 26000)) return;
+      const m = out[n] || (out[n] = { x: 0, z: 0, kind: '', name: '', found: false, distance: 0, bearing: 0 });
+      m.x = x; m.z = z; m.kind = kind; m.name = name; m.found = found; m.distance = distance; m.bearing = Math.atan2(dx, -dz);
+      n++;
+    };
+    const wList = wonders.list;
+    for (let i = 0; i < wList.length; i++) {
+      const w = wList[i];
+      pushMark(w.pos[0], w.pos[2], w.kind, w.name, w.found);
+    }
+    const wh = wonders.whale;
+    pushMark(wh.pos[0], wh.pos[2], wh.kind, wh.name, wh.found);
+    const places = mystery.places(px, pz);
+    for (let i = 0; i < places.length; i++) {
+      const s = places[i];
+      pushMark(s.x, s.z, s.kind, s.name, s.found);
+    }
+    out.length = n;
+    return out;
   }
 
   function hud() {
@@ -702,7 +778,11 @@ async function boot() {
     } catch { /* keyboard flight still works */ }
   }
 
-  const sound = () => audio.start().catch((e) => console.warn('No sound:', e.message));
+  let audioWanted = false;
+  const sound = () => {
+    audioWanted = true;
+    return audio.start().catch((e) => console.warn('No sound:', e.message));
+  };
 
   function begin() {
     // While the hunt is loading the choice is made: Take wing must not start today's game under it.
@@ -736,7 +816,7 @@ async function boot() {
       stories: living.stories.slice(0, 30).map((s) => (s.x === undefined ? s : { ...s, text: `${s.text} ${whereFrom(s)}` })), signs: mystery.journal(),
       entries: Object.values(wonders.found).sort((a, b) => a.at - b.at),
       stars: calls.stars(),
-      marks: marks().filter((m) => m.found || m.distance < 12000),
+      marks: marks(true).filter((m) => m.found || m.distance < 12000),
     } : null);
     if (next) document.exitPointerLock?.();
     input.wake();
@@ -817,7 +897,14 @@ async function boot() {
   });
 
   ui.onBegin(begin);
-  ui.onHunt(() => startHunt('a').then(begin, (e) => console.warn('The hunt did not load:', e.message)));
+  ui.onHunt(() => {
+    // Unlock AudioContext synchronously in the click stack before async import() for iOS Safari.
+    sound();
+    startHunt('a').then(begin, (e) => console.warn('The hunt did not load:', e.message));
+  });
+  const wakeAudio = () => { if (audioWanted && !document.hidden) sound(); };
+  addEventListener('pointerdown', wakeAudio, { passive: true });
+  addEventListener('touchstart', wakeAudio, { passive: true });
   canvas.addEventListener('click', () => {
     if (mode === 'fly' && !sheet && document.pointerLockElement !== canvas) lockPointer();
   });
@@ -847,7 +934,22 @@ async function boot() {
     resize();
     if (loop.paused) draw(1, STEP);
   });
-  document.addEventListener('visibilitychange', () => audio.setPaused(document.hidden || mode === 'photo'));
+  let hiddenPaused = false;
+  function onVisibility(hidden) {
+    audio.setPaused(hidden || mode === 'photo', { hidden });
+    if (hidden) {
+      if (!loop.paused) {
+        hiddenPaused = true;
+        loop.pause(true);
+      }
+    } else if (hiddenPaused) {
+      hiddenPaused = false;
+      loop.resume();
+    }
+  }
+  document.addEventListener('visibilitychange', () => onVisibility(document.hidden));
+  addEventListener('pagehide', () => onVisibility(true));
+  addEventListener('pageshow', () => onVisibility(document.hidden));
 
   resize();
   camera.update(STEP, flight.pose(1), flight.state, { title: mode === 'title', sunYaw: Math.atan2(clock.state().sun[0], -clock.state().sun[2]) });
@@ -903,6 +1005,9 @@ async function boot() {
       flight.place({ x: p[0], y: p[1], z: p[2], ...to });
       effects.clear();
       trail.length = 0;
+      wake.fill(0);
+      wakeDirty = false;
+      marksAt = -1;
       const q = flight.state.pos;
       land.update(q[0], q[2], clock.state().key, { all: true, immediate: true });
       wonderView.stream(q, true);
@@ -931,6 +1036,7 @@ async function boot() {
       }
       traveller.reset();
       effects.clear();
+      marksAt = -1;
       juice.still();
       traveller.arrive(x, z, at.heading ?? me.yaw, { quiet: true });
       if (at.pitch !== undefined) traveller.look.pitch = at.pitch;

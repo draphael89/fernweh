@@ -44,9 +44,22 @@ const LEVEL = 0.53;   // about 3 LU over the wind and the generated score, by of
 const AHEAD = 15;     // decode a part this long before it is needed
 const DEFAULT_BASE = new URL('../../assets/music/', import.meta.url).href;
 
+function supportsOggOpus() {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return true;
+  try {
+    const a = document.createElement('audio');
+    if (!a || typeof a.canPlayType !== 'function') return true;
+    return a.canPlayType('audio/ogg; codecs="opus"') !== '';
+  } catch {
+    return true;
+  }
+}
+
 export function createSongs(ctx, out, rng, options = {}) {
   const only = PIECES[options.only] ? options.only : null;
   const base = options.base || DEFAULT_BASE;
+  const ahead = options.mobile ? 5 : AHEAD;
+  const playAhead = options.mobile ? 5 : 8;
   const nodes = [];
   const keep = (n) => (nodes.push(n), n);
   const G = (v) => { const g = keep(ctx.createGain()); g.gain.value = v; return g; };
@@ -80,7 +93,7 @@ export function createSongs(ctx, out, rng, options = {}) {
   };
 
   let manifest = null;
-  let off = typeof fetch !== 'function';
+  let off = typeof fetch !== 'function' || !supportsOggOpus();
   let cur = null;
   let restUntil = null;
   let quietUntil = 0;
@@ -109,9 +122,20 @@ export function createSongs(ctx, out, rng, options = {}) {
   function load(inst, i) {
     wait(Promise.all(inst.layers.map((layer) => fetch(`${base}${inst.id}/${layer}-${i}.ogg`)
       .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); })
-      .then((data) => ctx.decodeAudioData(data))))
+      .then((data) => ctx.decodeAudioData(data).catch((err) => {
+        const e = err instanceof Error ? err : new Error(String(err));
+        e.isDecodeError = true;
+        throw e;
+      }))))
       .then((buffers) => { inst.ready.set(i, buffers); failures = 0; })
-      .catch(() => { inst.failed = true; }));
+      .catch((err) => {
+        inst.failed = true;
+        if (err && (err.isDecodeError || err.name === 'EncodingError')) {
+          inst.codecFailed = true;
+          off = true;
+          drop(inst);
+        }
+      }));
   }
 
   function begin(id, now) {
@@ -200,15 +224,19 @@ export function createSongs(ctx, out, rng, options = {}) {
   function pump(inst, now) {
     const { chunk } = manifest;
     if (inst.failed) {
+      const unsupported = inst.codecFailed;
       drop(inst);
+      if (unsupported) { off = true; return; }
       restUntil = now + TIMING.retry;
       // a browser that cannot decode these, or files that are gone, will not improve
       if (++failures >= TIMING.tries) off = true;
       return;
     }
-    while (inst.nextLoad < inst.meta.chunks
-      && (inst.startAt === null ? inst.nextLoad === inst.from : inst.startAt + inst.nextLoad * chunk < now + AHEAD)) {
-      load(inst, inst.nextLoad++);
+    if (!inst.leaving) {
+      while (inst.nextLoad < inst.meta.chunks
+        && (inst.startAt === null ? inst.nextLoad === inst.from : inst.startAt + inst.nextLoad * chunk < now + ahead)) {
+        load(inst, inst.nextLoad++);
+      }
     }
     if (inst.startAt === null) {
       if (!inst.ready.has(inst.from)) return;
@@ -218,7 +246,8 @@ export function createSongs(ctx, out, rng, options = {}) {
       inst.fade.gain.setValueAtTime(0, now);
       inst.fade.gain.linearRampToValueAtTime(1, now + (inst.from ? 7 : 2.5));
     }
-    while (inst.nextPlay < inst.meta.chunks && inst.ready.has(inst.nextPlay) && inst.startAt + inst.nextPlay * chunk < now + 8) {
+    while (inst.nextPlay < inst.meta.chunks && inst.ready.has(inst.nextPlay) && inst.startAt + inst.nextPlay * chunk < now + playAhead) {
+      if (inst.leaving && inst.startAt + inst.nextPlay * chunk >= inst.goneAt - 0.1) break;
       play(inst, inst.nextPlay++, now);
     }
   }
