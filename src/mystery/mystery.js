@@ -155,6 +155,9 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
   // How strongly this body, doing this, catches the eye (per second).
   function conspicuous(body, singingHeart) {
     if (weather.rain > 0.28) return -0.6;
+    // A bird coming down to land is doing what is asked. It is not still yet, so nothing is
+    // forgiven, but nothing more is counted until it is on its feet or pulls out.
+    if (body.landing) return 0;
     if (body.form !== 'human') return 0.17;
     if (singingHeart) return -0.5;
     const still = body.speed < 0.35 && !body.airborne;
@@ -388,6 +391,8 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
 
   m.prompt = (body) => {
     if (m.phase === 'watching' && m.attention > 0.16) {
+      // Already coming down: F would only call the landing off, so nothing is asked.
+      if (body.landing) return null;
       if (body.form !== 'human') return m.read.length ? 'F — come down, and be still' : 'It sees you flying';
       return body.speed > 0.35 ? 'Be still' : null;
     }

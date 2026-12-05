@@ -443,7 +443,8 @@ async function boot() {
       if (me.surfacing) return ui.prompt('Rising to the surface');
       return ui.prompt(simTime - changedAt < 12 ? 'S dive  ·  W rise  ·  Shift sprint  ·  R echolocate  ·  F surface' : null);
     }
-    if (traveller.swoop) return ui.prompt('F — pull out');
+    // Under the eye, coming down is what it asks: it has the word, and never 'pull out'.
+    if (traveller.swoop) return ui.prompt(mystery.phase === 'watching' ? mystery.prompt(me) : 'F — pull out');
     const hunted = simTime - dangerAt < 10;
     const strange = mystery.prompt(me);
     if (strange) return ui.prompt(strange);

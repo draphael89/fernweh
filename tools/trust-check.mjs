@@ -1,0 +1,102 @@
+// Trust checks: the places where the game told the player one thing and did another.
+// Stepped runs in the real page. Each row has a control that breaks one thing and must fail.
+//   node tools/trust-check.mjs [--root DIR]     DIR: another copy of the game to judge instead
+import { resolve } from 'node:path';
+import { startServer } from './serve.mjs';
+import { withPage } from './browser.mjs';
+
+const at = process.argv.indexOf('--root');
+// Everything a row reads (the page, its words, the README) comes from this copy, over the server.
+const ROOT = at > 0 ? resolve(process.argv[at + 1]) : undefined;
+const SEED = 42;
+// A hillside in world 42, well inland: dry ground under a bird that comes down from here.
+const HILL = { x: -400, z: 6000, yaw: 0 };
+console.log(`world ${SEED}${ROOT ? `, judging ${ROOT}` : ''}`);
+
+const results = [];
+const row = (name, passed, control, detail) => {
+  const ok = passed && !control;
+  results.push(ok);
+  console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}  ${detail}${control ? '  (the control also passed, so this row is broken)' : ''}`);
+};
+
+const server = await startServer({ quiet: true, root: ROOT });
+// A fresh page for each run, so nothing one run did is left for the next.
+async function session(run) {
+  return withPage({ width: 960, height: 540 }, async (page) => {
+    await page.send('Page.navigate', { url: `${server.url}index.html?seed=${SEED}&paused=1` });
+    await page.waitFor('window.__fernweh && window.__fernweh.ready', 'boot');
+    return run(page);
+  });
+}
+const inPage = (fn, ...args) => `(${fn})(${args.map((a) => JSON.stringify(a)).join(', ')})`;
+
+// Runs in the page. A bird `agl` metres over the hill, the eye open on it (or not) with its
+// attention at `a0`, and F pressed (or not). Ticks until hooves touch, or the bird is taken.
+// With `pullAt`, F is pressed a second time that many ticks in, and the run stops soon after.
+function descend({ hill, agl, eye, a0, press, pullAt = -1 }) {
+  const F = __fernweh, D = F.debug, m = D.mystery, t = D.traveller;
+  F.teleport({ ...hill, y: 900, pitch: 0, speed: 45 });
+  const ground = D.land.heightAt(hill.x, hill.z);
+  F.teleport({ ...hill, y: ground + agl, pitch: 0, speed: 45 });
+  F.tick(2);
+  if (eye) {
+    F.visit('watching');
+    m.t = 5;                        // past the few seconds' grace while the lid lifts
+    m.attention = a0;
+  }
+  const shown = () => document.getElementById('prompt').dataset.text || '';
+  const r = { ground, rain: D.living.weather.rain, highest: eye ? a0 : 0, taken: -1, landed: -1, down: 0, pullOut: 0, anyF: 0, said: {}, trace: [] };
+  if (press) F.input.tap('transform');
+  for (let i = 0; i < 3600; i++) {
+    if (i === pullAt) F.input.tap('transform');
+    F.tick(1);
+    // On hooves the count is the horse's own (a trot is seen), so the measure ends here.
+    if (t.form === 'human') { r.landed = i + 1; break; }
+    r.highest = Math.max(r.highest, m.attention);
+    if (pullAt >= 0) r.trace.push(m.attention);
+    if (t.caught && r.taken < 0) r.taken = i + 1;
+    if (r.taken >= 0 || (pullAt >= 0 && i >= pullAt)) break;
+    // Still on the way down: what is the player being told?
+    if (t.swoop || t.form === 'landing') {
+      const line = shown();
+      r.down++;
+      r.said[line] = (r.said[line] || 0) + 1;
+      if (line.includes('pull out')) r.pullOut++;
+      if (line.includes('F —')) r.anyF++;
+    }
+  }
+  return r;
+}
+
+try {
+  // ---- 1. The eye, and a bird that is doing what it asks.
+  // At 0.17 a second a flying bird at 0.5 is taken in under three seconds; the way down from
+  // 300 m takes about nine.
+  const A0 = 0.5, AGL = 300;
+  const fall = (extra) => session(({ evaluate }) => evaluate(inPage(descend, { hill: HILL, agl: AGL, eye: true, a0: A0, press: true, ...extra })));
+  const obeying = await fall();
+  const flying = await fall({ press: false });
+  const unwatched = await fall({ eye: false });
+  const lines = (r) => Object.entries(r.said).map(([line, n]) => `"${line}" for ${n}`).join(', ') || 'nothing';
+  row('a bird coming down to land under the eye is not counted',
+    obeying.landed > 0 && obeying.taken < 0 && obeying.highest <= A0 && obeying.ground > 1 && obeying.rain === 0,
+    flying.taken < 0,
+    `attention ${A0} went no higher than ${obeying.highest.toFixed(3)} (bar ${A0}); ${obeying.taken > 0 ? `taken at tick ${obeying.taken}` : `on hooves at tick ${obeying.landed}, not taken`}; control: the same bird flying on is ${flying.taken > 0 ? `taken at tick ${flying.taken}` : 'not taken'}`);
+  row('on the way down under the eye, no line asks for F',
+    obeying.down > 0 && obeying.anyF === 0,
+    unwatched.pullOut === 0,
+    `over ${obeying.down} ticks coming down: ${lines(obeying)} (${obeying.pullOut} say "pull out", bar 0); control: with no eye, ${lines(unwatched)}`);
+
+  const PULL = 240;
+  const pulled = await fall({ pullAt: PULL });
+  const held = pulled.trace[PULL - 2] - A0, stayed = pulled.trace[PULL - 1] - pulled.trace[PULL - 2], after = pulled.trace[PULL] - pulled.trace[PULL - 1];
+  row('pulling out of the swoop is counted again at once',
+    pulled.trace.length === PULL + 1 && held === 0 && after > 0.001,
+    stayed > 0.001,
+    `held for ${PULL - 1} ticks coming down (rose ${held.toFixed(4)}, bar 0), then F: attention rose ${after.toFixed(4)} in that tick (0.17 a second is 0.0014); control: the tick before, still coming down, it rose ${stayed.toFixed(4)}`);
+} finally {
+  await server.close();
+}
+console.log(`${results.filter(Boolean).length}/${results.length} rows ok`);
+if (results.some((ok) => !ok)) process.exitCode = 1;
