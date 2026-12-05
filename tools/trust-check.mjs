@@ -95,6 +95,43 @@ function byTheSleeper() {
   return { asleep, stirring, far, watched };
 }
 
+// Runs in the page. A low bird over the hill presses F with one key held (or none) and keeps
+// it held: the speed as the hooves touch and a second later, from each speed. Then once more
+// with nothing of the bird's speed handed on to the hooves, which is the control.
+function landings({ hill, speeds }) {
+  const F = __fernweh, D = F.debug, t = D.traveller;
+  const KEYS = { Shift: 'dive', W: 'up', S: 'down', 'no key': null };
+  const low = (speed) => {
+    F.input.releaseAll();
+    F.teleport({ ...hill, y: 900, pitch: 0, speed });
+    F.teleport({ ...hill, y: D.land.heightAt(hill.x, hill.z) + 20, pitch: 0, speed });
+  };
+  // First the hint itself, as a slow low bird that has never changed shape is shown it.
+  low(30);
+  F.tick(2);
+  const prompt = document.getElementById('prompt').dataset.text || '';
+  const help = document.getElementById('keys').textContent;
+  const land = (from, key) => {
+    low(from);
+    if (KEYS[key]) F.input.hold(KEYS[key]);
+    F.input.tap('transform');
+    F.tick(1);
+    // Straight into the last glide at the speed asked for, not by way of a swoop that changes it.
+    const direct = t.form === 'landing' && Math.abs(t.landing.speed0 - from) < 0.5;
+    for (let i = 0; i < 1200 && t.form !== 'human'; i++) F.tick(1);
+    const touch = t.body().speed;
+    F.tick(120);
+    return { direct: direct && t.form === 'human', touch, after: t.body().speed };
+  };
+  const table = {}, bare = {};
+  for (const key of Object.keys(KEYS)) table[key] = speeds.map((from) => land(from, key));
+  t.handoff = false;
+  for (const key of Object.keys(KEYS)) bare[key] = land(speeds[1], key);
+  t.handoff = true;
+  F.input.releaseAll();
+  return { prompt, help, table, bare };
+}
+
 try {
   // ---- 1. The eye, and a bird that is doing what it asks.
   // At 0.17 a second a flying bird at 0.5 is taken in under three seconds; the way down from
@@ -131,6 +168,26 @@ try {
       && watched.own === CALL && watched.shown === 'Be still',
     asleep.shown === CALL || far.shown === CALL,
     `stirring, ${stirring.off.toFixed(0)} m from the place (bar 60): shown "${stirring.shown}" (bar "${CALL}"); with the eye on a horse walking there at ${watched.speed.toFixed(1)} m/s, danger first: "${watched.shown}"; control: asleep "${asleep.shown}", stirring but ${far.off.toFixed(0)} m off "${far.shown}"`);
+
+  // ---- 3. Which key keeps your speed as you set down, and whether the words name it.
+  const SPEEDS = [30, 60, 100];
+  const set = await session(async ({ evaluate }) => ({
+    ...await evaluate(inPage(landings, { hill: HILL, speeds: SPEEDS })),
+    readme: await evaluate(`fetch('/README.md').then((r) => r.text())`),
+  }));
+  const keys = Object.keys(set.table);
+  // The key that leaves the most speed a second after the touch.
+  const most = (cells) => keys.reduce((a, b) => (cells[b].after > cells[a].after ? b : a));
+  const kept = SPEEDS.map((_, i) => most(Object.fromEntries(keys.map((k) => [k, set.table[k][i]]))));
+  const named = (text) => text.match(/hold (\w+) to (?:keep|run on with) your speed/i)?.[1] ?? 'no key';
+  const words = { 'the prompt': named(set.prompt), 'the help sheet': named(set.help), 'the README': named(set.readme) };
+  const direct = keys.every((k) => set.table[k].every((c) => c.direct));
+  const list = (pick) => keys.map((k) => `${k} ${set.table[k].map((c) => pick(c).toFixed(1)).join(' / ')}`).join(', ');
+  row('the landing hint names the key that keeps your speed',
+    direct && kept.every((k) => k === kept[0]) && Object.values(words).every((k) => k === kept[0]),
+    most(set.bare) === kept[0],
+    `m/s a second after landing from ${SPEEDS.join(' / ')}: ${list((c) => c.after)} (as the hooves touch: ${list((c) => c.touch)}); ${kept[0]} keeps the most; `
+      + `${Object.entries(words).map(([where, k]) => `${where} names ${k}`).join(', ')} (bar ${kept[0]}); control: with no speed handed on, ${most(set.bare)} keeps the most (${keys.map((k) => `${k} ${set.bare[k].after.toFixed(1)}`).join(', ')})`);
 } finally {
   await server.close();
 }

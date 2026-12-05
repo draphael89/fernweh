@@ -459,7 +459,7 @@ async function boot() {
       return ui.prompt('F — plunge into the sea');
     }
     const low = traveller.form === 'bird' && changes < 2 && !drifting && me.agl < 40 && me.speed < 80 && land.heightAt(me.x, me.z) > 0.4;
-    ui.prompt(low ? 'F — set down and run  (hold W to keep your speed, S to halt)' : null);
+    ui.prompt(low ? 'F — set down and run  (hold Shift to keep your speed, S to halt)' : null);
   }
 
   function update(dt) {
