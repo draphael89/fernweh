@@ -11,7 +11,7 @@ export const SWIM_ENTRY = -1.65;
 const WALK_OUT = -1.05;   // a separate threshold keeps a wading body from changing back and forth
 
 export function createSwimmer(land) {
-  const s = { pos: [0, -2, 0], yaw: 0, course: 0, pitch: 0, roll: 0, speed: CRUISE, swimPhase: 0,
+  const s = { pos: [0, -2, 0], yaw: 0, course: 0, pitch: 0, contourPitch: 0, roll: 0, speed: CRUISE, swimPhase: 0,
     effort: .32, turnRate: 0, rollAngle: 0, rollStart: 0, rollSign: 0, rollTime: 0, rollPressed: false,
     bed: -2, surfacing: false };
   const snapshot = () => ({ ...s, pos: [...s.pos] });
@@ -26,7 +26,7 @@ export function createSwimmer(land) {
     lead = null;
     leadRetry = 0;
     Object.assign(s, { pos: [x, clamp(y, bed + BELLY, WATERLINE), z], yaw, course: yaw, pitch, speed: clamp(speed, 4, BURST),
-      roll: 0, swimPhase: 0, effort: .32, turnRate: 0, rollAngle: 0, rollStart: 0, rollSign: 0, rollTime: 0, rollPressed: false,
+      contourPitch: 0, roll: 0, swimPhase: 0, effort: .32, turnRate: 0, rollAngle: 0, rollStart: 0, rollSign: 0, rollTime: 0, rollPressed: false,
       bed, surfacing: false });
     previous = snapshot();
     return true;
@@ -92,20 +92,32 @@ export function createSwimmer(land) {
     const [x, y, z] = s.pos, dir = forwardOf(s.course, s.pitch);
     const dx = (dir[0] * s.speed + Math.cos(s.course) * slip) * dt;
     const dz = (dir[2] * s.speed + Math.sin(s.course) * slip) * dt;
-    // Follow a rising shelf, but a steep underwater cliff must stop horizontal travel
-    // instead of pulling the body instantly to whatever stands on top of it.
-    const stepCeiling = y + (12 + s.speed * 0.82) * dt;
+    // Spend the stroke on distance along the shelf. A rising bed takes some
+    // of the forward travel, and pitching up lets the player climb steeper ribs.
+    const dy = dir[1] * s.speed * dt;
+    const flatStep2 = dx * dx + dz * dz, stride2 = flatStep2 + dy * dy;
+    const stepCeiling = y + Math.max(.68 * s.speed * dt, dy);
     const floorAt = (f) => land.heightAt(x + dx * f, z + dz * f);
-    let go = 1, bed = floorAt(1);
-    if (bed + BELLY > stepCeiling) {
+    const supportAt = (f, bed) => {
+      if (bed + BELLY < y - 5) return bed + BELLY;
+      const nose = land.heightAt(x + dx * f + dir[0] * 3.5, z + dz * f + dir[2] * 3.5);
+      return Math.max(bed + BELLY, nose < bed + 5 ? Math.min(nose + BELLY, stepCeiling) : bed + BELLY);
+    };
+    const fitsStep = (f, support) => {
+      const rise = Math.max(0, support - y);
+      return support <= stepCeiling + 1e-8 && f * f * flatStep2 + rise * rise <= stride2 + 1e-8;
+    };
+    let go = 1, bed = floorAt(1), floor = supportAt(1, bed);
+    if (!fitsStep(1, floor)) {
       let lo = 0, hi = 1;
       for (let i = 0; i < 7; i++) {
         const k = (lo + hi) * 0.5;
-        if (floorAt(k) + BELLY > stepCeiling) hi = k;
-        else lo = k;
+        if (fitsStep(k, supportAt(k, floorAt(k)))) lo = k;
+        else hi = k;
       }
       go = lo;
       bed = floorAt(go);
+      floor = supportAt(go, bed);
     }
     // At a floe's lip, dip under its keel before taking the remaining
     // horizontal step. Keeping this separate from the bed permits both limits.
@@ -123,6 +135,7 @@ export function createSwimmer(land) {
       }
       go = lo;
       bed = floorAt(go);
+      floor = supportAt(go, bed);
       dip = true;
     }
     const nx = x + dx * go, nz = z + dz * go;
@@ -130,10 +143,7 @@ export function createSwimmer(land) {
       s.pos = [nx, Math.max(y, bed + BELLY), nz];
       return 'shore';
     }
-    const futureBed = land.heightAt(nx + dir[0] * 3.5, nz + dir[2] * 3.5);
-    const shelf = futureBed < bed + 5 ? Math.min(futureBed + BELLY, stepCeiling) : bed + BELLY;
-    const floor = Math.max(bed + BELLY, shelf);
-    const ny = Math.max(y + (dip ? -12 : dir[1] * s.speed) * dt, floor);
+    const ny = Math.max(y + (dip ? -12 * dt : dy), floor);
     const roof = ny > -4 ? roofAt(go) : WATERLINE;
     // Only the narrow intertidal strip can be shallower than a dolphin's belly.
     s.pos = [nx, Math.max(bed + BELLY, Math.min(roof, ny)), nz];
@@ -147,13 +157,20 @@ export function createSwimmer(land) {
       const ice = s.pos[1] > -4 ? land.iceDraftAt?.(s.pos[0], s.pos[2]) || 0 : 0;
       s.pos[1] = clamp(s.pos[1] + hit.ny * hit.depth, s.bed + BELLY, ice ? -ice - BELLY : WATERLINE);
     }
+    // Pitch the animal into terrain-guided movement, keeping its commanded
+    // course level when the controls are released beyond the crest.
+    const rise = s.pos[1] - y;
+    const correction = smoothstep(.05, 1, Math.abs(rise - dy) / dt);
+    const trackPitch = Math.atan2(rise, Math.hypot(s.pos[0] - x, s.pos[2] - z));
+    s.contourPitch = damp(s.contourPitch, (trackPitch - s.pitch) * correction, correction ? 15 : 9, dt);
     if (s.surfacing && s.pos[1] >= WATERLINE - 0.06 && openWaterAt(land, s.pos[0], s.pos[2])) return 'breach';
     return null;
   }
 
   function pose(alpha) {
     const pos = V.lerp(previous.pos, s.pos, alpha);
-    const yaw = lerp(previous.yaw, s.yaw, alpha), pitch = lerp(previous.pitch, s.pitch, alpha), bank = lerp(previous.roll, s.roll, alpha);
+    const yaw = lerp(previous.yaw, s.yaw, alpha), bank = lerp(previous.roll, s.roll, alpha);
+    const pitch = lerp(previous.pitch + previous.contourPitch, s.pitch + s.contourPitch, alpha);
     const roll = bank + lerp(previous.rollAngle, s.rollAngle, alpha);
     return {
       form: 'dolphin', pos, yaw, pitch, roll, bank, quat: Q.euler(yaw, pitch, roll), depth: -pos[1], surfacing: s.surfacing,

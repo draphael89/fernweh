@@ -10,6 +10,7 @@ export const CAMERA_MODES = ['chase', 'eyes', 'wide'];
 
 const TURN = 5.5;             // the fastest the view turns, rad/s (315°/s, shake comes on top)
 const CALM_ZOOM = 0.004;      // the most a calm view widens or narrows in a tick, radians
+const SWIM_PROBES = [0.02, 0.055, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
 
 // A critically damped spring: no overshoot, and no step in how fast it moves.
 function spring(s, to, rate, dt) {
@@ -287,9 +288,12 @@ export function createCamera(land) {
 
   function wetLimit(from, arm) {
     const open = p => land.heightAt(p[0], p[2]) + 0.24 <= p[1] && !seaObstacleAt(land.seed, ...p, land);
-    for (let i = 1; i <= 10; i++) {
-      if (open(wetPoint(from, arm, i / 10))) continue;
-      let lo = (i - 1) / 10, hi = i / 10;
+    let lo = 0;
+    // A swimmer grazing a shaft can leave and re-enter open water before
+    // the first metre. Include two short probes close to its shoulder.
+    for (const fraction of SWIM_PROBES) {
+      if (open(wetPoint(from, arm, fraction))) { lo = fraction; continue; }
+      let hi = fraction;
       for (let k = 0; k < 5; k++) {
         const mid = (lo + hi) / 2;
         if (open(wetPoint(from, arm, mid))) lo = mid;
@@ -307,7 +311,7 @@ export function createCamera(land) {
 
   // When a cliff folds the chase arm onto the dolphin, swing around its side.
   // Check the swept arm as it moves, including while returning to the open sea.
-  let swimReach = 1, swivel = 0, detour = 0, nextProbe = 0;
+  let swimReach = 1, swivel = 0, detour = 0, nextProbe = 0, closeUntil = 0;
   function swimEye(from, wanted, dt) {
     const arm = V.sub(wanted, from);
     const turned = angle => {
@@ -359,9 +363,15 @@ export function createCamera(land) {
         detour = swivel;
         route = turned(swivel);
         limit = wetLimit(from, route);
+        // Move to the closest point on that clear ray. Reframe with the eye
+        // when a sharp correction would leave the player outside the picture.
+        const projection = V.dot(V.sub(c.pos, from), route) / V.dot(route, route);
+        swimReach = Math.min(swimReach, Math.max(bodyRoom, projection));
+        if (Math.abs(hi * correction) > 0.18) held = null;
       }
     }
-    swimReach = Math.min(limit, damp(swimReach, limit, 4.8, dt));
+    const closing = c.time < closeUntil;
+    swimReach = Math.min(limit, damp(swimReach, closing ? Math.min(limit, 0.5) : limit, closing ? 20 : 4.8, dt));
     return wetPoint(from, route, swimReach);
   }
 
@@ -369,7 +379,13 @@ export function createCamera(land) {
     walking = false;
     if (!underwater || !c.ready) {
       swimReach = 1;
-      swivel = detour = nextProbe = 0;
+      swivel = detour = nextProbe = closeUntil = 0;
+    } else if (pose.speed > 42 && subject) {
+      // On a sprint into a wall the swimmer slides before the trailing eye
+      // reaches it. Draw in during those few metres to shorten the correction.
+      const travel = Math.hypot(pose.pos[0] - subject[0], pose.pos[2] - subject[2]);
+      const expected = pose.speed * Math.cos(pose.pitch) * dt;
+      if (travel > 1e-5 && travel < expected * 0.7) closeUntil = c.time + 0.30;
     }
     underwater = true;
     const before = c.ready ? snap() : null;
@@ -410,9 +426,12 @@ export function createCamera(land) {
       ease(dt);
       c.pos = wetEye(subject, c.pos);
     }
+    // The two shoulder views can sit on opposite sides of a narrow pillar.
+    // A straight interpolation between them would put one render frame in the rock.
+    const continuous = held !== null;
     steady(dt);
     if (before && before.pos[1] > -0.16) before.pos = wetEye(subject, before.pos);
-    prev = before || snap();
+    prev = continuous && before ? before : snap();
   }
 
   function leaveWater(before) {
