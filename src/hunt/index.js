@@ -233,6 +233,8 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     if (cmd.change === 'horse' && !onFoot) cmd.change = null;
     if (cmd.change && flying) cmd.change = null;
     state.back = h.back;
+    // Looking back is a hand on the view: the fight camera's lean gives it up while the key is held.
+    camera.looking = h.back;
     if (w.beast) {
       // A skin's breath runs out like anything else's.
       cmd.run = cmd.run && !w.beast.winded;

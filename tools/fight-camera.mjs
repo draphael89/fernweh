@@ -158,7 +158,7 @@ function kit() {
 
     // Rows 7 to 9: both seats idle, you 300 m over the ground, and the rival set down 120 m ahead
     // and 30 degrees to your right, flying as you fly. Then, in turn: the look-back key is held for
-    // a second; the camera is told a hand is on a look control (camera.looking) for a second; a
+    // a second; camera.looking is set by hand for a second (the hunt, which owns it, sets it back at once); a
     // hand turns the eye itself (camera.look) and holds it for a second; you turn hard away from
     // the rival for a second and a half; the fight is switched off for two seconds, so that the camera is told
     // of no other wizard, and on again with the rival where it was; and the rival is set down 120 m
@@ -454,13 +454,11 @@ try {
       let apart = m.behind - 1;
       for (let i = m.behind; i < l.ticks; i++) if (!same(a, b, i)) apart = i;
       const gone = apart - m.behind + 2, since = l.ticks - apart - 1;
-      row(7, on.fought && settled >= SETTLED && left(m.told) < 0.1 && left(m.hand) < 0.1 && left(m.away, AWAY) < 0.1 && gone <= GONE && since >= HZ,
+      row(7, on.fought && settled >= SETTLED && left(m.key) < 0.1 && left(m.hand) < 0.1 && left(m.away, AWAY) < 0.1 && gone <= GONE && since >= HZ,
         !(settled > 1e-6) ? `giving way: for a rival 120 m ahead and 30 degrees to one side the view leans ${num(settled, 3)} rad (bar ${SETTLED}): there is no lean to give way`
-        : `giving way: for a rival 120 m ahead and 30 degrees to one side the view leans ${num(settled, 3)} rad (bar ${SETTLED}). (a) Told a hand is on a look control (camera.looking), ${num(100 * left(m.told))}% of that is left a second later (bar 10; a tenth after ${num(tenth(m.told), 0)} ticks); a hand turning the eye itself (camera.look), ${num(100 * left(m.hand))}% (bar 10; a tenth after ${num(tenth(m.hand), 0)} ticks). You turning hard away from it, ${num(100 * left(m.away, AWAY))}% is left after ${AWAY} ticks (bar 10; ${num(100 * left(m.away))}% after a second). (b) The rival behind you: the lean is nothing after ${gone} ticks (bar ${GONE}), and for the ${since} ticks after that every number of the camera is what it is with the lean switched off`);
-      // Printed, not judged: no row can pass on a key the camera cannot see.
-      if (wanted(7)) {
-        console.log(`      7  the look-back key, held for a second (F.input.hold('back')): ${!(settled > 1e-6) ? 'there is no lean to judge it by' : `${num(100 * left(m.key))}% of the lean is left. ${left(m.key) < 0.1 ? 'The key reaches the camera' : 'The key does not reach the camera: nothing outside src/sim/camera.js sets camera.looking yet'}`}`);
-      }
+        : `giving way: for a rival 120 m ahead and 30 degrees to one side the view leans ${num(settled, 3)} rad (bar ${SETTLED}). (a) The look-back key held (F.input.hold('back'), which the hunt passes on as camera.looking), ${num(100 * left(m.key))}% of that is left a second later (bar 10; a tenth after ${num(tenth(m.key), 0)} ticks); a hand turning the eye itself (camera.look), ${num(100 * left(m.hand))}% (bar 10; a tenth after ${num(tenth(m.hand), 0)} ticks). You turning hard away from it, ${num(100 * left(m.away, AWAY))}% is left after ${AWAY} ticks (bar 10; ${num(100 * left(m.away))}% after a second). (b) The rival behind you: the lean is nothing after ${gone} ticks (bar ${GONE}), and for the ${since} ticks after that every number of the camera is what it is with the lean switched off`);
+      // (The hunt sets camera.looking from the key every tick, beside state.back in
+      // src/hunt/index.js, so setting it by hand, as yields() still does once, changes nothing.)
     }
 
     // ---- row 8: no lurch, and a level horizon

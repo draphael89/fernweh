@@ -137,8 +137,13 @@ function kit(control) {
     },
 
     // Row 14: the mark on the screen, with the rival 120 m ahead, 120 m behind, and then stooping.
+    // The view's lean toward the rival is switched off for this row and the next (it is absent in a
+    // build without one). Both set the rival down and look at once, and a view still leaning toward
+    // where the rival was puts "dead ahead" off the middle. The lean has a judge of its own,
+    // tools/fight-camera.mjs; these two rows judge the mark and the body.
     mark() {
       const el = document.getElementById('rival'), has = (c) => el.classList.contains(c);
+      F.debug.camera.framing = false;
       D.reset();
       F.tick(1);
       D.drive(0, 'idle');
@@ -159,6 +164,7 @@ function kit(control) {
         if (D.wizards[1].phase === 'stoop') waited = i;
       }
       F.step(1);
+      F.debug.camera.framing = true;
       return { ahead, behind, waited, stoop: has('stoop') && D.wizards[1].phase === 'stoop' };
     },
 
@@ -166,6 +172,7 @@ function kit(control) {
     // rival 25 m ahead of you, with the duel off (which leaves it out), and with it off again. What
     // counts is how many pixels changed by more than a tenth of full brightness.
     body() {
+      F.debug.camera.framing = false;
       D.reset();
       F.tick(1);
       D.drive(0, 'idle');
@@ -192,6 +199,7 @@ function kit(control) {
       };
       const shown = grab(true), hidden = grab(false), again = grab(false);
       D.on = true;
+      F.debug.camera.framing = true;
       return { there: D.wizards[1].shown, body: changed(shown, hidden), still: changed(hidden, again), size: [copy.width, copy.height] };
     },
 
