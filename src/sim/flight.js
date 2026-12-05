@@ -57,9 +57,9 @@ export function createFlight(land) {
 
   const settle = () => Object.assign(s, { surge: 0, surging: 0, scrub: 0, kick: 0, hop: 0, side: 0, steer: 0, cush: 0, clear: 1 });
 
-  function place({ x, y, z, yaw = s.yaw, pitch = 0, speed = CRUISE }) {
+  function place({ x, y, z, yaw = s.yaw, pitch = 0, roll = 0, speed = CRUISE }) {
     s.pos = [x, y, z];
-    Object.assign(s, { yaw, pitch, speed, roll: 0, spin: 0, spinDir: 0, boost: 0, tuck: 0, wall: 0, updraft: 0 });
+    Object.assign(s, { yaw, pitch, speed, roll, spin: 0, spinDir: 0, boost: 0, tuck: 0, wall: 0, updraft: 0 });
     settle();
     stroke = 1;
     queuedStroke = heldWing = false;

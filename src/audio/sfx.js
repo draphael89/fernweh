@@ -3,6 +3,7 @@
 // Every voice registers its nodes with the voice tracker and has a cap.
 
 import { clamp, clamp01, lerp, mtof, smoothstep } from './util.js';
+import { REEF_BREATH_SECONDS } from '../sim/unblinking-choir.js';
 
 // Little notes are asked for in bursts: a wisp chase, a ring of singing stones, links of the
 // tailwind landing together. They are set on one slow pulse, so that a chase comes out as a
@@ -33,12 +34,16 @@ export function scaleStep(step, top = 9) {
 const hardWall = { taps: [0, .026], high: 2080, low: 620, tail: .025 };
 const softBed = { taps: [0], high: 880, low: 270, tail: .058 };
 const reflections = {
+  glassGarden: { taps: [0, .083, .21], high: 1270, low: 1190, tail: .29 },
   rockFace: hardWall, seabed: softBed, floor: softBed,
   reefArch: { taps: [0, .086], high: 1730, low: 470, tail: .042 },
   choirPillars: { taps: [0, .037, .079, .13], high: 2240, low: 570, tail: .028 },
   fossilReef: { taps: [0, .028, .058, .091, .129, .173], high: 1570, low: 430, tail: .028 },
   ventField: { taps: [0, .041, .104], high: 1230, low: 305, tail: .045 },
   blueHole: { taps: [0, .146], high: 1060, low: 315, tail: .057 },
+  abyssalEye: { taps: [0,.131,.324], high: 790, low: 168, tail: .083 },
+  veiledEye: { taps: [0], high: 354, low: 211, tail: .20 },
+  lanternfish: { high: 2180, low: 780, tail: .019 },
   oarfish: { taps: [0, .018, .044], high: 2660, low: 1120, tail: .021 },
 };
 const usualReturn = { taps: [0, .039, .095], high: 1430, low: 450, tail: .042 };
@@ -174,18 +179,19 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     rush(now, 0.2, 0.95, -0.85 * side, 0.85 * side, 380, 2200);
   }
 
-  function splash(strength, now) {
+  function splash(strength, now, kind) {
     if (voices.count('splash') >= 3) return;
+    const breach = kind === 'breach';
     const s = clamp(strength, 0.05, 1);
     const t = now + 0.005;
     const dur = 0.35 + 0.6 * s;
     const n = src(noise.white, 1);
     const hp = filt('highpass', 900, 0.6);
-    hp.frequency.setValueAtTime(700, t);
-    hp.frequency.exponentialRampToValueAtTime(2400, t + dur);
+    hp.frequency.setValueAtTime(breach ? 950 : 1550, t);
+    hp.frequency.exponentialRampToValueAtTime(breach ? 3600 : 450, t + dur);
     const g = ctx.createGain();
     g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(0.28 * s, t + 0.012);
+    g.gain.linearRampToValueAtTime((breach ? 0.19 : 0.28) * s, t + 0.012);
     g.gain.setTargetAtTime(0, t + 0.012, dur / 4);
     n.connect(hp).connect(g).connect(buses.near);
     // plunge
@@ -194,7 +200,7 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     o.frequency.setValueAtTime(140, t);
     o.frequency.exponentialRampToValueAtTime(48, t + 0.22);
     og.gain.setValueAtTime(0, t);
-    og.gain.linearRampToValueAtTime(0.14 * s, t + 0.015);
+    og.gain.linearRampToValueAtTime((breach ? 0.035 : 0.14) * s, t + 0.015);
     og.gain.setTargetAtTime(0, t + 0.015, 0.06);
     o.connect(og).connect(buses.near);
     // droplets: one oscillator, many tiny rising blips
@@ -203,9 +209,9 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     const dp = pan((rng() * 2 - 1) * 0.4);
     dg.gain.value = 0;
     const drops = 5 + Math.floor(9 * s);
-    let tt = t + 0.04;
+    let tt = t + (breach ? 0.18 : 0.04);
     for (let k = 0; k < drops; k++) {
-      const f0 = 900 + rng() * 2200;
+      const f0 = breach ? 1400 + rng() * 1700 : 390 + 750 * k / drops + rng() * 340;
       const len = 0.025 + rng() * 0.035;
       d.frequency.setValueAtTime(f0, tt);
       d.frequency.exponentialRampToValueAtTime(f0 * 1.6, tt + len);
@@ -226,19 +232,20 @@ export function createSfx(ctx, buses, noise, rng, voices) {
   }
 
   // A short broadband click train, followed by a softer, lower return in stereo.
-  function dolphinClick(now, returning = false, direction = 0, range = 0, kind) {
+  function dolphinClick(now, returning = false, direction = 0, range = 0, kind, scatter) {
     if (voices.count('dolphin') >= 3) return;
     const panner = pan(direction);
     panner.connect(returning ? buses.near : buses.ui);
     const nodes = [panner];
     const profile = returning ? reflections[kind] ?? usualReturn : outgoingClick;
     let end = now;
-    for (const offset of profile.taps) {
+    for (const offset of (kind === 'lanternfish' ? scatter ?? [0] : profile.taps)) {
       const at = now + .006 + offset;
       const osc = ctx.createOscillator(), gain = ctx.createGain();
       osc.frequency.setValueAtTime(profile.high, at);
       osc.frequency.exponentialRampToValueAtTime(profile.low, at + .014);
-      const strength = returning ? .28 * Math.exp(-5 * offset) / (1 + range / 130) : .14;
+      const amplitude = kind === 'lanternfish' ? .10 : kind === 'glassGarden' ? .085 : .28;
+      const strength = returning ? amplitude * Math.exp(-5 * offset) / (1 + range / 130) : .14;
       gain.gain.setValueAtTime(.00001, at);
       gain.gain.exponentialRampToValueAtTime(strength, at + .0015);
       gain.gain.exponentialRampToValueAtTime(.00001, at + profile.tail);
@@ -249,6 +256,169 @@ export function createSfx(ctx, buses, noise, rng, voices) {
       nodes.push(osc, gain);
     }
     voices.add('dolphin', end + .04, nodes);
+  }
+
+  // The centre sings a bowed A. A fifth arrives from one side, then the
+  // other watcher adds a near-unison whose overtones beat against both.
+  function choirNote(now, role, direction) {
+    if (voices.count('choirNote') >= 3) return;
+    const fundamental = [110, 164.8, 111.7][role];
+    if (!fundamental) return;
+    const output = pan(direction);
+    output.connect(buses.far);
+    const nodes = [output];
+    const duration = role === 0 ? 4.8 : 3.4;
+    for (const [i, multiple] of [1, 2, 3, 4.01].entries()) {
+      const voice = ctx.createOscillator(), gain = ctx.createGain();
+      const hz = fundamental * multiple, start = now + .06 * i;
+      const peak = (role === 0 ? .098 : .071) / (1 + .85 * i);
+      voice.frequency.setValueAtTime(hz * .987, start);
+      voice.frequency.exponentialRampToValueAtTime(hz, start + .65);
+      gain.gain.setValueAtTime(.0001, start);
+      gain.gain.exponentialRampToValueAtTime(peak, start + .47);
+      gain.gain.exponentialRampToValueAtTime(peak * .60, start + duration * .57);
+      gain.gain.exponentialRampToValueAtTime(.0001, start + duration);
+      voice.connect(gain).connect(output);
+      voice.start(start); voice.stop(start + duration);
+      nodes.push(voice, gain);
+    }
+    voices.add('choirNote', now + duration + .21, nodes);
+  }
+
+  // The eye chord has a much lower fundamental. Only the moving reef
+  // sounds it. Offset its harmonics across the basin like water in long pipes.
+  function reefBreath(now, direction) {
+    if (voices.count('reefBreath')) return;
+    const nodes = [], end = now + REEF_BREATH_SECONDS;
+    for (const [i, hz] of [27.5, 55.2, 82.1, 137.4].entries()) {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      const side = pan(.52 * direction + [-.11,.19,-.48,.54][i]);
+      const at = now + i * .23, peak = [.115,.085,.051,.028][i];
+      osc.frequency.setValueAtTime(hz * 1.04, at);
+      osc.frequency.exponentialRampToValueAtTime(hz * .967, now + 4.5);
+      osc.frequency.exponentialRampToValueAtTime(hz, end);
+      gain.gain.setValueAtTime(.0001, at);
+      gain.gain.linearRampToValueAtTime(peak, now + 3.9 + i * .16);
+      gain.gain.exponentialRampToValueAtTime(peak * .35, now + 6.8);
+      gain.gain.exponentialRampToValueAtTime(.0001, end);
+      osc.connect(gain).connect(side).connect(buses.far);
+      osc.start(at); osc.stop(end);
+      nodes.push(osc, gain, side);
+    }
+    const wash = src(noise.pink, .72), throat = filt('bandpass', 175, .78);
+    const gust = ctx.createGain(), side = pan(direction * .3);
+    wash.loop = true;
+    throat.frequency.setValueAtTime(160, now);
+    throat.frequency.exponentialRampToValueAtTime(480, now + 5.9);
+    throat.frequency.exponentialRampToValueAtTime(115, end);
+    gust.gain.setValueAtTime(.0001, now);
+    gust.gain.linearRampToValueAtTime(.10, now + 3);
+    gust.gain.linearRampToValueAtTime(.025, now + 4.5);
+    gust.gain.linearRampToValueAtTime(.17, now + 6.2);
+    gust.gain.exponentialRampToValueAtTime(.0001, end);
+    wash.connect(throat).connect(gust).connect(side).connect(buses.far);
+    wash.start(now); wash.stop(end);
+    voices.add('reefBreath', end + .3, [...nodes, wash, throat, gust, side]);
+  }
+
+  // The far valve carries the same low A as the first breath. Its thin shell
+  // brings out the upper partials as it lifts, audible even on small speakers.
+  function ridgeLift(now, direction, range) {
+    if (voices.count('ridgeLift')) return;
+    const strength = (1-smoothstep(400,520,range))/(1+range/260);
+    const output = pan(direction), nodes = [output];
+    output.connect(buses.far);
+    const end = now + 5.6;
+    for (const [i,hz] of [55.2,137.4,220.8,222.3].entries()) {
+      const voice = ctx.createOscillator(), gain = ctx.createGain();
+      const start = now+.14*i, peak = [.12,.083,.051,.028][i]*strength;
+      voice.frequency.setValueAtTime(hz*.987,start);
+      voice.frequency.exponentialRampToValueAtTime(hz,now+2.8);
+      gain.gain.setValueAtTime(.00001,start);
+      gain.gain.linearRampToValueAtTime(peak,now+2.4+.12*i);
+      gain.gain.exponentialRampToValueAtTime(.00001,end);
+      voice.connect(gain).connect(output);
+      voice.start(start); voice.stop(end);
+      nodes.push(voice,gain);
+    }
+    voices.add('ridgeLift',end+.25,nodes);
+  }
+
+  // Water starts whispering through the teeth of the open gill. Its much
+  // larger cavity picks up the same low A heard outside on the lifting ridge.
+  function gillTurn(now, direction, range) {
+    if (voices.count('gillTurn')) return;
+    const level = 1/(1+range/95), end = now+5.8;
+    const side = pan(direction*.63), wash = src(noise.pink,.78);
+    const throat = filt('bandpass',710,.88), air = ctx.createGain();
+    wash.loop = true;
+    throat.frequency.setValueAtTime(710,now);
+    throat.frequency.exponentialRampToValueAtTime(215,now+2.9);
+    air.gain.setValueAtTime(.00001,now);
+    air.gain.linearRampToValueAtTime(.24*level,now+.95);
+    air.gain.exponentialRampToValueAtTime(.0001,end);
+    wash.connect(throat).connect(air).connect(side).connect(buses.near);
+    wash.start(now); wash.stop(end);
+    const nodes=[wash,throat,air,side];
+    for (const [i,hz] of [55.2,110.4,165.1].entries()) {
+      const reed=ctx.createOscillator(), gain=ctx.createGain(), start=now+.15*i;
+      reed.frequency.setValueAtTime(hz*1.035,start);
+      reed.frequency.exponentialRampToValueAtTime(hz,now+1.8+.13*i);
+      gain.gain.setValueAtTime(.00001,start);
+      gain.gain.linearRampToValueAtTime(level*.096/(1+i*.65),now+1.45+.22*i);
+      gain.gain.exponentialRampToValueAtTime(.00001,end);
+      reed.connect(gain).connect(side);
+      reed.start(start); reed.stop(end);
+      nodes.push(reed,gain);
+    }
+    voices.add('gillTurn',end+.25,nodes);
+  }
+
+  // Close, slightly beating partials rise apart when the eye fixes on the
+  // swimmer and collapse toward a single low note as the route folds.
+  function abyssalEye(now, action, direction, choir) {
+    if (voices.count('abyssalEye') >= 3) return;
+    if (action === 'stir') {
+      // A low breath through the crown. Long, nearly coincident upper
+      // partials first sound like the glass on the ridge, then open apart.
+      const output = pan(direction);
+      output.connect(buses.far);
+      const nodes = [output];
+      for (const [i,hz] of [76,153,229,461.5,466].entries()) {
+        const start = now + .055*i, duration = 2.45-.13*i;
+        const voice = ctx.createOscillator(), gain = ctx.createGain();
+        voice.frequency.setValueAtTime(hz*.94,start);
+        voice.frequency.exponentialRampToValueAtTime(hz*(1.015+i*.007),start+duration*.72);
+        gain.gain.setValueAtTime(.0001,start);
+        gain.gain.exponentialRampToValueAtTime(.093/(1+i*.45),start+.36+.04*i);
+        gain.gain.exponentialRampToValueAtTime(.0001,start+duration);
+        voice.connect(gain).connect(output);
+        voice.start(start); voice.stop(start+duration);
+        nodes.push(voice,gain);
+      }
+      voices.add('abyssalEye',now+2.52,nodes);
+      return;
+    }
+    const fold=action==='fold', blink=action==='break';
+    const duration=blink ? .70 : fold ? 1.75 : 2.3;
+    const panner=pan(direction);
+    panner.connect(buses.far);
+    const nodes=[panner];
+    const tones=choir ? [54,81,116,167] : [49,75.3,123];
+    for (const [i,hz] of tones.entries()) {
+      const start=now+.013+i*(blink?.022:.064), end=start+duration;
+      const oscillator=ctx.createOscillator(), gain=ctx.createGain();
+      oscillator.type=i===0 ? 'sine' : 'triangle';
+      oscillator.frequency.setValueAtTime(hz*(blink?1.45:1),start);
+      oscillator.frequency.exponentialRampToValueAtTime(fold?38+i*2.3:blink?hz*1.82:hz*(1.12+i*.018),end);
+      gain.gain.setValueAtTime(.0001,start);
+      gain.gain.exponentialRampToValueAtTime((fold?.21:blink?.10:.136)/(1+i*.8),start+duration*(blink?.10:.31));
+      gain.gain.exponentialRampToValueAtTime(.0001,end);
+      oscillator.connect(gain).connect(panner);
+      oscillator.start(start); oscillator.stop(end);
+      nodes.push(oscillator,gain);
+    }
+    voices.add('abyssalEye',now+duration+.38,nodes);
   }
 
   // A thump as heavy as the blow: a brush is a soft pat, a full strike has weight under it.
@@ -455,5 +625,5 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('ui', end + 0.05, [n, hp, g, o, og]);
   }
 
-  return { flap, gate, roll, splash, dolphinClick, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
+  return { flap, gate, roll, splash, dolphinClick, abyssalEye, choirNote, reefBreath, ridgeLift, gillTurn, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
 }

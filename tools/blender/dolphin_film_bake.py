@@ -84,7 +84,7 @@ def send(port, endpoint, operation, data):
     return result['data']
 
 
-def bake(engine, archive, output):
+def bake(engine, archive, output, masks=author_masks, atlas_name='dolphin-film.png'):
     output.mkdir(exist_ok=True, parents=True)
     completed = queue.Queue()
     class Callback(http.server.BaseHTTPRequestHandler):
@@ -99,7 +99,7 @@ def bake(engine, archive, output):
 
     with tempfile.TemporaryDirectory(dir=output) as tmp, http.server.HTTPServer(('127.0.0.1', 0), Callback) as server:
         folder = Path(tmp)
-        source = author_masks(folder)
+        source = masks(folder)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
@@ -143,10 +143,20 @@ def bake(engine, archive, output):
                         rms = ImageStat.Stat(delta).rms[0]
                     print(f'{field.stem}: native range {low}–{high}/255, input-to-output RMS {rms:.2f}/255')
                     baked.save(output / field.name)
+            pack_runtime_atlas(output, atlas_name)
         finally:
             process.terminate()
             process.wait(timeout=10)
             server.shutdown()
+
+
+def pack_runtime_atlas(folder, atlas_name):
+    """Pack the linear coverage and roughness fields; both flanks share the atlas."""
+    fields = []
+    for name in ('coverage', 'roughness'):
+        with Image.open(folder / (name + '.png')) as image:
+            fields.append(image.convert('L').resize((256, 96), Image.Resampling.BOX))
+    Image.merge('RGB', (*fields, Image.new('L', fields[0].size))).save(folder / atlas_name)
 
 
 if __name__ == '__main__':

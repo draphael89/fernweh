@@ -3,14 +3,20 @@
   <geompropvalue name="Pigment" type="color3">
     <input name="geomprop" type="string" value="displayColor" />
   </geompropvalue>
+  <geompropvalue name="CoatRoughness" type="float">
+    <input name="geomprop" type="string" value="CoatRoughness" />
+  </geompropvalue>
+  <geompropvalue name="CoatCoverage" type="float">
+    <input name="geomprop" type="string" value="CoatCoverage" />
+  </geompropvalue>
   <geompropvalue name="SkinRoughness" type="float">
     <input name="geomprop" type="string" value="Rough" />
   </geompropvalue>
   <open_pbr_surface name="SwimmerHideSurface" type="surfaceshader">
     <input name="base_color" type="color3" nodename="Pigment" />
     <input name="coat_ior" type="float" value="1.5" />
-    <input name="coat_roughness" type="float" value="0.192" />
-    <input name="coat_weight" type="float" value="0.075" />
+    <input name="coat_roughness" type="float" nodename="CoatRoughness" />
+    <input name="coat_weight" type="float" nodename="CoatCoverage" />
     <input name="specular_ior" type="float" value="1.37" />
     <input name="specular_roughness" type="float" nodename="SkinRoughness" />
     <input name="subsurface_color" type="color3" nodename="Pigment" />

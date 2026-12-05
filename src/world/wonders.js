@@ -228,7 +228,9 @@ export class Wonders {
     this.found[w.id] = { name: w.name, kind: w.kind, line: w.line, x: Math.round(w.pos[0]), z: Math.round(w.pos[2]), at: Object.keys(this.found).length };
     if (Number.isFinite(w.depth)) this.found[w.id].depth = w.depth;
     this.save();
-    this.events.push(['discover', { kind: w.kind, name: w.name, line: w.line }]);
+    const entry = { kind: w.kind, name: w.name, line: w.line };
+    if (w.quiet) entry.quiet = true;
+    this.events.push(['discover', entry]);
   }
 
   update(dt, bird, previous) {

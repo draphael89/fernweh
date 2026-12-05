@@ -1,7 +1,7 @@
 // Draws view.creatures and view.wanderer. See docs/living-world.md for the record formats.
 // Every species is a lofted mesh at two levels of detail, drawn instanced; joint angles come
 // from creature-pose.js and the vertex shader plants grounded animals on the terrain.
-import { program } from '../gl/gl.js';
+import { program, stageProgram } from '../gl/gl.js';
 import { boxVisible } from '../core/math.js';
 import { SPECIES, SPECIES_NAMES } from '../life/species.js';
 import { buildSpecies, QUADRUPEDS, BIRDS } from './creature-mesh.js';
@@ -325,8 +325,12 @@ export class CreatureView {
     if (view.wanderer && cam.mode !== 'eyes') this.wanderer.draw(frame, view, dt, time);
   }
 
+  prepareUnderwater() {
+    return this.waterShader ??= stageProgram(this.gl, 'submerged-wildlife', '#define SUBMERGED\n' + CREATURE_VS, SWIMMER_FS);
+  }
+
   drawUnderwater(frame, view, planes, water) {
-    this.waterProgram ??= program(this.gl, 'submerged-wildlife', '#define SUBMERGED\n' + CREATURE_VS, SWIMMER_FS);
+    this.waterProgram ??= this.prepareUnderwater()();
     this.makeReady(frame, view, planes);
     this.drawBodies(frame, this.waterProgram, { ...water, uLodMin: 0 });
   }

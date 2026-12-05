@@ -2,7 +2,7 @@
 
 Model facing -Y with +Z up, metres, feet on the origin. Apply modifiers first. The mesh needs
 a point-domain colour attribute (linear RGB, alpha = baked occlusion, default "Col"), and may
-carry a point-domain float "Rough". Vertex groups named like bones give the weights; the
+carry a point-domain float "Rough" and two optional coating fields. Vertex groups named like bones give the weights; the
 material slot of a vertex's first face becomes its material id.
 
     import hero_io
@@ -25,7 +25,7 @@ def _pad(b):
     return b + b"\0" * (-len(b) % 4)
 
 
-def export(path, obj, armature, name, color_attr="Col", rough_attr="Rough"):
+def export(path, obj, armature, name, color_attr="Col", rough_attr="Rough", coat_attrs=()):
     mesh = obj.data
     mesh.calc_loop_triangles()
     world = obj.matrix_world
@@ -99,6 +99,10 @@ def export(path, obj, armature, name, color_attr="Col", rough_attr="Rough"):
     extra = np.zeros((count, 4), np.uint8)
     extra[:, 0] = material
     extra[:, 1] = np.clip(rough * 255, 0, 255)
+    for channel, attr_name in enumerate(coat_attrs, start=2):
+        values = np.empty(count, np.float32)
+        mesh.attributes[attr_name].data.foreach_get("value", values)
+        extra[:, channel] = np.clip(np.rint(values * 255), 0, 255)
     indices = np.array([vi for tri in mesh.loop_triangles for vi in tri.vertices], np.uint32)
 
     sections = [
