@@ -65,8 +65,9 @@ Keep implementation out of the map. Name only player paths, stable handles, the 
 
 These are in the game and have no recipe. A proof that needs one of them should add it here first.
 
-- The sea: `Enter the sea` on the title, plunging in with F over open water, the dolphin (swimming, diving, echolocation), the three depths, and the wonders on the sea bed. `node tools/undersea-check.mjs` is the repository's own judge for it.
+- The sea: `Enter the sea` on the title, plunging in with F over open water, the dolphin (swimming, diving, looking around with C, sounding with R), the depths, the sea ice and its leads, the wonders and creatures of the sea bed, and the journal's seabed chart and soundings. The repository's own judges for it are the `tools/*-check.mjs` scripts that came with the sea: `undersea-check`, `swim-controller-check`, `swim-look-check`, `echo-check`, `dive-chart-check`, `sea-sites-check` and more.
 - Rolling aside (Q, E), hurrying the sun (T), the view (V), the compass (N), silence (M), inverting pitch (I), and the picture scale (`-`, `=`).
+- Choosing on the title with a gamepad's d-pad or left stick.
 - On hooves: spurring (Shift), leaping, creeping, calling, and reading a standing stone.
 - Wind rings, the tailwind, and the smaller places (lights, leaf columns, spouts, singing rings).
 - The living world's stories, being taken, the standing stones' secret, and the sleeper.

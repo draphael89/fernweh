@@ -47,10 +47,10 @@ Preconditions:
   node .claude/skills/verify-fernweh/fernweh.mjs drive wing-1 click '#begin' , until "__fernweh.info().mode === 'fly'" 5000 , expect "document.getElementById('title').classList.contains('gone')" , text '#height' , expect "!last.hidden && last.text.endsWith(' m') && num(last.text) > 0" , text '#pace' , expect "!last.hidden && last.text.endsWith(' km/h') && num(last.text) > 0"
   ```
 
-- **Beat with Space** (`wing-beat`). Read `#pace`. Hold Space for four tenths of a second of game and release, which is too short for the sprint to begin. `#pace` reads at least 10 km/h more, and the game's `sprint` is still 0.
+- **Beat with Space** (`wing-beat`). Read `#pace`. Hold Space for a fifth of a second of game and release, which is far too short for the sprint to begin. `#pace` reads at least 5 km/h more, and the game's `sprint` is still 0.
 
   ```bash
-  node .claude/skills/verify-fernweh/fernweh.mjs drive wing-1 text '#pace' , keep pace , down Space , ticks 48 , up Space , text '#pace' , expect "num(last.text) >= num(kept.pace.text) + 10" , expect "__fernweh.debug.flight.state.sprint === 0"
+  node .claude/skills/verify-fernweh/fernweh.mjs drive wing-1 text '#pace' , keep pace , down Space , ticks 24 , up Space , text '#pace' , expect "num(last.text) >= num(kept.pace.text) + 5" , expect "__fernweh.debug.flight.state.sprint === 0"
   ```
 
 - **Sprint** (`wing-sprint`). Hold Space for three seconds of game. The gauge reads at least 10 m higher and at least half again as fast as before, and while it was held the `sprint` was on.
@@ -96,7 +96,8 @@ Preconditions:
 
 - In a live run the bird flies itself behind the title, so where it is when you begin differs from run to run. Assert changes (higher, faster, turned), never exact positions. A stepped run starts from the same place every time.
 - The title's words take 1.6 seconds of wall clock to leave. A `shot` straight after beginning still shows them fading. Go by `mode`, or `wait 1700` first.
-- A beat held for a little over half a second becomes a sprint, and the sprint adds far more speed than the beat. A long hold therefore says nothing about the beat itself: `Beat with Space` holds for 0.4 seconds, which adds about 20 km/h.
+- A beat held for a little over half a second becomes a sprint, and the sprint adds far more speed than the beat. A long hold therefore says nothing about the beat itself: `Beat with Space` holds for 0.2 seconds, which adds 10 to 19 km/h, where a beat with no thrust adds nothing.
+- On a busy machine the game can run more ticks than `ticks` asked for before the key is released: 63 for 48 has been seen. The sprint needs 66 ticks of holding, so keep a short beat far below that.
 - The bird has breath. Sprinting for much longer than three seconds winds it (a bar appears at the foot of the screen) and the speed stops rising.
 - The bird keeps banking for a moment after a turn key is released, so `yaw` goes on changing. Read it again before the next turn, as the recipe does.
 - `yaw` is not wrapped: it keeps growing past 6.28 as the bird turns right.

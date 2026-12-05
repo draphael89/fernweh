@@ -151,7 +151,7 @@ A stepped run is the nearest thing here to a dry run, so know what it leaves out
 node .claude/skills/verify-fernweh/fernweh.mjs prove-all
 ```
 
-Runs every recipe in `features/` exactly as written, each in runs of its own, and writes one report. Name features to run only those (`prove-all photo horse`). It takes three and a half to four and a half minutes, which is longer than most tool timeouts: run it in the background, or with a timeout of fifteen minutes.
+Runs every recipe in `features/` exactly as written, each in runs of its own, and writes one report. Name features to run only those (`prove-all photo horse`). It takes three and a half to four and a half minutes on a quiet machine and has taken twenty-three on a busy one, which is longer than most tool timeouts: run it in the background.
 
 What it does, in order:
 

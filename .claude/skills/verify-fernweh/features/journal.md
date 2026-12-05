@@ -76,5 +76,5 @@ Preconditions:
 - The banner lasts 8 seconds of wall clock. Read `#found` and take the picture in the same call as the `fly`.
 - The star count is not always `1 of 7` for the first wonder: smaller places passed on the way count too. Assert the words, not the number.
 - While a sheet is open the bird flies itself and the gauge dims. Close the sheet before the next acting step.
-- At 1280x720 the help sheet is taller than the window: the picture shows its first ten rows of sixteen, and the view, photo mode, the journal and the gamepad are below the foot. Scrolling the sheet is not driven here.
+- At 1280x720 the help sheet is taller than the window: the picture shows eight of its seventeen rows whole and the ninth cut through, and everything from reading a stone to the gamepad is below the foot. Scrolling the sheet is not driven here.
 - The chart and the star figures are drawn on canvases (`#chart`, `#figures`), so `text` cannot read them. Judge them from the picture.
