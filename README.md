@@ -9,7 +9,7 @@ sky. Plunge into the sea and you become a dolphin. In the home bay, swim between
 and under the coral arch. Where the last kelp thins out, silver hatchetfish tip over the shelf.
 Bank left and dive with them through the fossil coral of the Ribbed Vault. Beyond its last arch,
 a cloud of minerals hangs over the canyon. Follow it down to the Ember Vents. At night your flukes and the
-passing pods stir blue sea sparkle. Beyond the arch the sand falls away into a canyon of lantern jellies
+passing pods stir blue sea sparkle. Below the vents, a lone amber eye hangs in the midnight water. Beyond the arch the sand falls away into a canyon of lantern jellies
 and volcanic vents. Nothing is lost when
 you are taken; you wake on the wing somewhere else.
 
@@ -96,6 +96,14 @@ Golden rings give a gust of speed. Leave the controls alone for 45 seconds and t
 carries you.
 
 [Watch the dusk migration](docs/ocean/lantern-layer.mp4) · [Study the firebrow in Blender](docs/ocean/firebrow-study.jpg) · [Compare the dolphin’s iris in three light levels](docs/ocean/dolphin-iris.jpg)
+
+### Below the Ember Vents
+
+Follow the canyon beyond the vents and dive toward 285 m. **The Oculus Below** turns its whole mantle toward the dolphin before its pupil narrows. Sound **R** while it is watching to close the eye, or turn away and sprint past. Hold its gaze and the dolphin retraces the last few seconds of its own swim. The journal keeps the sighting after you escape.
+
+Farther along the slope, around 370 m down, **The Unblinking Choir** hangs in the water at three different heights. Sound one eye and another can take over. Other deep basins have their own solitary animals and choirs.
+
+[Watch the encounter from the dolphin’s camera](docs/ocean/oculus-below.mp4) · [See the eye open and closed](docs/ocean/oculus-sculpt.jpg) · [Open the original sculpt in Blender](art/blender/oculus.blend)
 
 ## A living world
 

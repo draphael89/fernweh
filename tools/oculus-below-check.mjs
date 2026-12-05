@@ -113,18 +113,24 @@ try {
     const contact = await evaluate(`(async()=>{
       const { mantleContact } = await import('/src/world/abyssal-eye.js');
       const { forwardOf } = await import('/src/sim/flight.js');
-      let nose = 0, eye = 0, distance = Infinity;
+      let nose = 0, eye = 0, distance = Infinity, fullyLoaded = true, drawnAtClosest = false;
       for (let i=0; i<80; i++) {
         game.tick(1);
         const pod=d.abyssalEye.view, b=d.traveller.body(), axis=forwardOf(b.yaw,b.pitch);
         const tip=b.pos.map((n,k)=>n+2.28*axis[k]);
         nose=Math.max(nose,mantleContact(pod,...tip)?.depth||0);
         eye=Math.max(eye,mantleContact(pod,...d.camera.sample(1).pos)?.depth||0);
-        distance=Math.min(distance,pod.distance);
+        fullyLoaded &&= d.renderer.undersea.oculusReady;
+        if (pod.distance < distance) {
+          distance = pod.distance;
+          game.step(0);
+          drawnAtClosest = d.renderer.undersea.oculus.visible.length > 0;
+        }
       }
-      return { nose, eye, distance };
+      return { nose, eye, distance, fullyLoaded, drawnAtClosest };
     })()`);
-    assert.ok(contact.distance < 12 && contact.nose < .08 && contact.eye < .08, JSON.stringify(contact));
+    assert.ok(contact.fullyLoaded && contact.drawnAtClosest && contact.distance < 12 && contact.nose < .08 && contact.eye < .08, JSON.stringify(contact));
+    console.log('Loaded sprint contact', contact);
     assert.deepEqual([view.error, calm.error], [0,0]);
     assert.deepEqual(logs.filter(l => /^(error|exception):/.test(l)), []);
     console.log('Eye and lens pixels', view.bodyPixels, view.lensPixels, '· reduced motion', calm.bodyPixels, calm.lensPixels,
