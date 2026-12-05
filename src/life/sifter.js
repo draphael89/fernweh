@@ -38,6 +38,11 @@ export const STORIES = [
   { key: 'traveller', title: 'Because you walked there', chain: ['alarm', 'hunt', 'kill'], when: ([a]) => a.sp.includes('human'), tell: ([, , k]) => `You startled them, and ${n(k, 0)} was quick to notice. ${Cap(n(k, 1))} paid for it.` },
   { key: 'gaze-trample', title: 'The panic', chain: ['turned', 'panic', 'stampede', 'trample'], tell: () => 'Every beast turned to face the same empty place, and then ran from it, over one another.' },
   { key: 'relentless', title: 'Twice hunted', chain: ['hunt', 'giveup', 'hunt', 'kill'], tell: ([, , , k]) => `The pack gave up, gathered itself, and came again. The second time ${n(k, 1)} had nothing left.` },
+  { key: 'fend-pack', title: 'Hooves in the dark', chain: ['hunt', 'fend', 'giveup'], tell: () => 'The pack closed in, took a kick from your horse, and broke off into the trees.' },
+  { key: 'fend-bear', title: 'Stood your ground', chain: ['charge', 'fend', 'giveup'], tell: () => 'A bear charged you, met your horse’s rear-kick, and lumbered back into cover.' },
+  { key: 'fend-interrupt', title: 'Too close to fly', chain: ['hunt', 'interrupt', 'fend'], tell: () => 'A predator lunged as you gathered to take wing, and your hooves drove it back.' },
+  { key: 'rescue', title: 'Out of the sky', chain: ['hunt', 'alarm', 'rescue'], tell: ([h, , r]) => `You plunged low over ${n(h, 0)}, scattering the chase before ${n(r, 2)} could fall.` },
+  { key: 'herded', title: 'Turned the herd', chain: ['call', 'alarm', 'stampede'], when: ([c]) => c.sp.includes('human'), tell: () => 'Your sharp call sent the herd thundering away across the valley.' },
 ];
 
 export class Sifter {
@@ -86,7 +91,8 @@ export class Sifter {
         if (x.type === 'lightning' || x.type === 'ignite') systems.add('weather');
         if (x.type === 'turned' || x.type === 'panic') systems.add('unearthly');
       }
-      if (systems.size < 2) continue;
+      const rivalPacks = story.key === 'war' && picked.some((x) => x.who.length >= 2 && x.who[0] !== x.who[1]);
+      if (systems.size < 2 && !rivalPacks) continue;
       if (story.when && !story.when(picked)) continue;
       const key = `${story.key}:${picked[0].id}`;
       if (this.seen.has(key)) continue;

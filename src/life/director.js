@@ -25,14 +25,27 @@ export function createDirector({ life, weather, seed }) {
     }
   });
 
-  // A great herd crossing the land upwind, with hunters on its trail.
-  d.migrate = (x, z) => {
+  // A great herd crossing the land ahead of the traveller's heading cone, with hunters on its trail.
+  d.migrate = (x, z, yaw = null) => {
     const sp = rng() < 0.6 ? 'aurochs' : 'deer';
-    for (let tries = 0; tries < 14; tries++) {
-      const a = rng() * TAU;
-      const sx = x + Math.cos(a) * 620, sz = z + Math.sin(a) * 620;
-      const tx = x - Math.cos(a) * 520 + rng.range(-200, 200), tz = z - Math.sin(a) * 520 + rng.range(-200, 200);
-      if (life.land.height(sx, sz) < 4 || life.land.height((sx + x) / 2, (sz + z) / 2) < 3) continue;
+    const heading = yaw ?? life.player?.yaw ?? life.player?.heading ?? null;
+    for (let tries = 0; tries < 16; tries++) {
+      let ang, dist;
+      if (heading !== null && tries < 10) {
+        ang = heading + rng.range(-0.6, 0.6);
+        dist = rng.range(550, 850);
+      } else if (heading !== null && tries < 14) {
+        ang = heading + rng.range(-1.35, 1.35);
+        dist = rng.range(550, 850);
+      } else {
+        ang = rng() * TAU;
+        dist = rng.range(550, 850);
+      }
+      const sx = x + Math.sin(ang) * dist, sz = z - Math.cos(ang) * dist;
+      const cross = ang + (rng() < 0.5 ? 1 : -1) * rng.range(1.05, 1.95);
+      const span = rng.range(620, 920);
+      const tx = sx + Math.sin(cross) * span, tz = sz - Math.cos(cross) * span;
+      if (life.land.height(sx, sz) < 4 || life.land.height((sx + tx) / 2, (sz + tz) / 2) < 3) continue;
       const before = life.groups.length;
       life.caps[sp] = Math.max(life.caps[sp] || 0, (life.counts[sp] || 0) + 40);
       const placed = life.settle(sp, sp === 'aurochs' ? 34 : 24, sx, sz, 90);
@@ -46,7 +59,7 @@ export function createDirector({ life, weather, seed }) {
       if (!life.removed.has('wolf')) {
         const k = life.groups.length;
         life.caps.wolf = Math.max(life.caps.wolf || 0, (life.counts.wolf || 0) + 6);
-        life.settle('wolf', 4, sx + Math.cos(a) * 110, sz + Math.sin(a) * 110, 50);
+        life.settle('wolf', 4, sx - Math.sin(cross) * 110, sz + Math.cos(cross) * 110, 50);
         for (const g of life.groups.slice(k)) { g.gx = sx; g.gz = sz; g.next = life.time + 25; for (const w of g.members) w.hunger = 0.55; }
       }
       life.emit('migration', [life.groups[before].members[0]], { by: 'director', data: { sp, n: placed } });
@@ -71,14 +84,14 @@ export function createDirector({ life, weather, seed }) {
     for (const w of best.members) w.hunger = Math.max(w.hunger, 0.5);
   }
 
-  d.update = (dt, { x, z, night = 0 }) => {
+  d.update = (dt, { x, z, yaw = null, night = 0 }) => {
     d.quiet += dt;
     d.tension = Math.max(0, d.tension - dt / 40);
     d.nextMigration -= dt;
     d.nextStorm -= dt;
     d.nextMeteors -= dt;
     if (d.nextMigration <= 0) {
-      d.nextMigration = d.migrate(x, z) ? rng.range(260, 420) : 40;
+      d.nextMigration = d.migrate(x, z, yaw) ? rng.range(260, 420) : 40;
     }
     if (d.nextStorm <= 0 && d.tension < 0.3) {
       d.nextStorm = rng.range(380, 640);

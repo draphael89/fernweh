@@ -6,19 +6,20 @@ import { clamp, damp, smoothstep, TAU } from '../core/math.js';
 export function createWeather(seed) {
   const rng = createRng(hashInts(seed, 0x57012));
   const w = {
-    phase: 'clear', t: 0, length: 240, target: 0,
+    phase: 'clear', t: 0, length: 240, target: 0, dry: false,
     gloom: 0, rain: 0, wet: 0, storm: 0.1, rainbow: 0, flash: 0,
     nextBolt: 6, bolts: [],
     events: [],
   };
 
-  // The director, or the passage of time, brews a storm.
-  w.brew = (strength = 1, by = 'weather') => {
+  // The director, or the passage of time, brews a storm. 35% are dry-lightning storms.
+  w.brew = (strength = 1, by = 'weather', opts = {}) => {
     if (w.phase === 'gathering' || w.phase === 'storm') return false;
     w.phase = 'gathering';
     w.t = 0;
     w.length = 35;
     w.target = clamp(strength, 0.4, 1);
+    w.dry = opts.dry !== undefined ? !!opts.dry : rng() < 0.35;
     w.by = by;
     return true;
   };
@@ -28,6 +29,7 @@ export function createWeather(seed) {
     w.t = 0;
     w.length = rng.range(220, 520);
     w.target = 0;
+    w.dry = false;
   };
 
   function strike(x, z, near) {
@@ -55,7 +57,8 @@ export function createWeather(seed) {
     const k = w.t / w.length;
     const gloom = w.phase === 'gathering' ? w.target * smoothstep(0, 1, k) : w.phase === 'storm' ? w.target : w.phase === 'passing' ? w.target * (1 - smoothstep(0, 1, k)) : 0;
     w.gloom = damp(w.gloom, gloom, 0.8, dt);
-    const rain = w.phase === 'storm' ? w.target * smoothstep(0, 0.12, k) : w.phase === 'passing' ? w.target * (1 - smoothstep(0, 0.45, k)) : 0;
+    const wetTarget = w.dry ? Math.min(w.target * 0.38, 0.32) : w.target;
+    const rain = w.phase === 'storm' ? wetTarget * smoothstep(0, 0.12, k) : w.phase === 'passing' ? wetTarget * (1 - smoothstep(0, 0.45, k)) : 0;
     w.rain = damp(w.rain, rain, 0.9, dt);
     w.storm = damp(w.storm, 0.1 + w.gloom * 0.9, 0.7, dt);
     w.wet = clamp(w.wet + (w.rain > 0.15 ? dt * 0.06 * w.rain : -dt / 110));
@@ -64,7 +67,7 @@ export function createWeather(seed) {
     if ((w.phase === 'storm' || (w.phase === 'gathering' && k > 0.7)) && w.target > 0.5) {
       w.nextBolt -= dt;
       if (w.nextBolt <= 0) {
-        w.nextBolt = rng.range(3.5, 13) / w.target;
+        w.nextBolt = (w.dry ? rng.range(3.0, 10.5) : rng.range(3.5, 13)) / w.target;
         const bolt = strike(x, z, rng() < 0.4);
         const d = Math.hypot(bolt.x - x, bolt.z - z);
         w.flash = Math.max(w.flash, clamp(1.1 - d / 1100, 0.12, 1));

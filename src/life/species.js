@@ -22,7 +22,7 @@ export const SPECIES = {
     sight: 85, fov: 3.6, hearing: 75, smell: 320, group: [1, 1],
   },
   eagle: {
-    realm: 'air', mass: 6, length: 1.0, height: 0.4, span: 2.6, walk: 11, trot: 18, run: 48, stamina: 12,
+    realm: 'air', mass: 6, length: 1.0, height: 0.4, span: 2.6, walk: 11, trot: 18, run: 48, stoop: 85, stamina: 12,
     sight: 320, fov: 4.2, hearing: 80, smell: 0, group: [1, 2],
   },
   raven: {

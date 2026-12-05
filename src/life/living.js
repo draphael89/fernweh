@@ -4,6 +4,7 @@ import { texture } from '../gl/gl.js';
 import { Habitat } from '../world/habitat.js';
 import { createWeather, underWeather } from '../world/weather.js';
 import { Life, SIM_DT } from './sim.js';
+import { SPECIES } from './species.js';
 import { createPopulation } from './world.js';
 import { Fire, FIRE_SIZE } from './fire.js';
 import { Sifter } from './sifter.js';
@@ -19,12 +20,12 @@ const VOICES = {
   alarm: ['alarm', 240, 1.2], flush: ['alarm', 450, 3], ravens: ['caw', 450, 4], mob: ['caw', 450, 3], follow: ['caw', 300, 5],
   stoop: ['cry', 450, 3], stampede: ['stampede', 700, 5], migration: ['stampede', 1100, 8], kill: ['kill', 130, 1.5],
   baitball: ['chitter', 350, 5], frenzy: ['chitter', 450, 5], scatter: ['chitter', 260, 8], rise: ['serpent', 1700, 8],
-  podReply: ['podWhistle', 100, 3],
+  podReply: ['podWhistle', 100, 3], fend: ['growl', 180, 1.2], rescue: ['cry', 280, 2],
 };
 
 const HUNTING = new Set(['hunt', 'charge', 'stoop', 'rise']);
 
-export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefAt, onStory, onCaught, onDanger, onMoment }) {
+export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefAt, onStory, onCaught, onDanger, onMoment, onInterrupt }) {
   const habitat = new Habitat(gl, seed);
   habitat.update(spawn.x, spawn.z, true);
   const life = new Life({ seed, land: habitat, seafloor, iceDraft, reefAt });
@@ -60,37 +61,50 @@ export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefA
   for (let i = 0; i < 360; i++) life.step(SIM_DT);
   life.mercy = life.time + 40;
 
-  // Could the traveller have seen a thing at (x, z)? In front, near enough, no hill between.
-  function sighted(x, z, sourceY) {
+  // Could the traveller have genuinely seen a thing at (x, z)? Scaled by creature angular size,
+  // forest cover, fog/light, camera frustum, and terrain/canopy line of sight.
+  function sighted(x, z, sourceY, lastEv = null) {
     const underwater = sourceY !== undefined;
-    const dx = x - listener.x, dz = z - listener.z, dy = underwater ? sourceY - listener.y : 0;
-    const d = Math.hypot(dx, dy, dz);
-    if (underwater && d > 105) return false;
-    if (d > 520) return false;
-    if (!underwater && d < 45) return true;
-    if ((dx * listener.forward[0] + dy * listener.forward[1] + dz * listener.forward[2]) < 0.45 * d) return false;
+    const sp = lastEv?.sp?.[0];
+    const S = sp ? SPECIES[sp] : null;
+    const macro = lastEv && (lastEv.type === 'stampede' || lastEv.type === 'fire_flee' || sp === 'serpent');
+    const size = macro ? 4.6 : Math.max(S?.length ?? 1.8, S?.span ?? 0);
+    let maxRange = underwater ? 105 : clamp(size * 95, 110, macro ? 440 : 380);
+    if (!underwater) {
+      const targetForest = habitat.covers(x, z) ? habitat.forest(x, z) : 0;
+      const canopy = macro ? 0.25 : 0.48;
+      maxRange *= (1 - canopy * targetForest) * (1 - 0.45 * life.fog) * (0.45 + 0.55 * life.light);
+    }
     const y = sourceY ?? Math.max(habitat.height(x, z), 0) + 1.5;
+    const dx = x - listener.x, dy = y - listener.y, dz = z - listener.z;
+    const d = Math.hypot(dx, dy, dz);
+    if (d > maxRange) return false;
+    if (!underwater && d < 18) return true;
+    if (d > 0.01 && (dx * listener.forward[0] + dy * listener.forward[1] + dz * listener.forward[2]) < 0.52 * d) return false;
+    let canopyHits = 0;
     for (let k = 1; k < 12; k++) {
       const t = k / 12;
       const px = listener.x + dx * t, pz = listener.z + dz * t;
       if (!habitat.covers(px, pz)) continue;
+      const rayY = listener.y + dy * t;
       const bed = underwater && seafloor ? seafloor(px, pz) : habitat.height(px, pz);
-      if (bed > listener.y + (y - listener.y) * t + 1) return false;
+      if (bed > rayY + 1) return false;
+      if (!underwater && !macro && rayY < bed + 14 && habitat.forest(px, pz) > 0.65 && ++canopyHits >= 3) return false;
     }
     return true;
   }
 
   const sifter = new Sifter(life, {
     onStory: (s) => {
+      const last = life.eventById.get(s.events.at(-1));
       let sourceY;
       if (listener.submerged) {
-        const last = life.eventById.get(s.events.at(-1));
         const source = last && life.byId.get(last.who[0]);
         if (source?.S.realm !== 'water') return;
         sourceY = source.y;
       }
       const d = Math.hypot(s.x - listener.x, s.z - listener.z);
-      const saw = sighted(s.x, s.z, sourceY) || (!listener.submerged && s.involvesPlayer);
+      const saw = sighted(s.x, s.z, sourceY, last) || (!listener.submerged && s.involvesPlayer);
       // What was only close enough to hear is written down as heard.
       if (!saw && (listener.submerged || d > 140)) return;
       stories.unshift({ title: s.title, text: s.text, at: clock, x: Math.round(s.x), z: Math.round(s.z), saw });
@@ -107,13 +121,21 @@ export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefA
       if (e.who[1] === 0) onCaught?.(e.sp[0]);
       return;
     }
+    if (e.type === 'interrupt') {
+      if (e.who[1] === 0) onInterrupt?.(e.sp[0]);
+      const height = life.byId.get(e.who[0])?.y;
+      sound('growl', e.x, e.z, { sp: e.sp[0] }, height, 180);
+      return;
+    }
     if (e.who.length > 1 && e.who[1] === 0 && HUNTING.has(e.type)) onDanger?.(e.sp[0]);
     const v = VOICES[e.type];
     if (!v) return;
     const [name, range, gap] = v;
     if (clock - (heard[name] ?? -99) < gap) return;
-    const height = life.byId.get(e.who[0])?.y;
-    if (sound(name, e.x, e.z, { sp: e.sp[0], pack: 3, size: clamp((e.data?.n || 16) / 30) }, height, range)) heard[name] = clock;
+    const actor = life.byId.get(e.who[0]);
+    const height = actor?.y;
+    const pack = e.data?.pack ?? (e.sp[0] === 'wolf' ? (actor?.group?.alive || 3) : 3);
+    if (sound(name, e.x, e.z, { sp: e.sp[0], pack, size: clamp((e.data?.n || 16) / 30) }, height, range)) heard[name] = clock;
   });
 
   let burning = 0;
@@ -140,13 +162,13 @@ export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefA
       if (name !== 'lightning') continue;
       const ev = life.emit('lightning', [], { x: bolt.x, z: bolt.z, by: weather.by === 'director' ? 'director' : 'weather' });
       life.lightning(bolt.x, bolt.z, ev);
-      if (habitat.covers(bolt.x, bolt.z) && fire.fuel(bolt.x, bolt.z) > 0.15 && rng() < 0.55) {
+      if (habitat.covers(bolt.x, bolt.z) && fire.fuel(bolt.x, bolt.z) > 0.15 && rng() < (weather.dry ? 0.78 : 0.55)) {
         fire.ignite(bolt.x, bolt.z, life.emit('ignite', [], { cause: ev, x: bolt.x, z: bolt.z }), 1);
       }
       sound('thunder', bolt.x, bolt.z);
     }
     fire.update(dt, { wind: life.wind, rain: weather.rain, gust: weather.storm });
-    director.update(dt, { x: body.x, z: body.z, night: sky.night });
+    director.update(dt, { x: body.x, z: body.z, yaw: body.yaw ?? body.heading ?? 0, night: sky.night });
     for (const [name] of director.drain()) {
       if (name === 'meteor') {
         audio.event('meteor', {});
@@ -194,15 +216,72 @@ export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefA
       creatures,
       ground: { scorch, scorchMap: fire.map, wet: weather.wet, storm: weather.storm },
       elements: { fire, bolts: weather.bolts, rain: weather.rain, ground: (x, z) => habitat.height(x, z) },
+      ecoVfx: vfx(),
       flash: weather.flash * 0.3,
       meteors: clamp(director.meteors / 5),
     };
   }
+
+  // Sky-legible ecological VFX cues for stampeding herds, dolphin frenzies/serpents, and kill-circling ravens.
+  function vfx() {
+    const dust = [];
+    const foam = [];
+    const ravens = [];
+    const now = life.time;
+    const seenCarcass = new Set();
+    for (const g of life.groups) {
+      if (!g.alive) continue;
+      if (g.sp === 'aurochs' || g.sp === 'deer') {
+        let running = 0;
+        for (const c of g.members) if (c.alive && c.speed > c.S.trot * 0.9) running++;
+        const stampeding = !!g.stampede || running >= 4;
+        const marching = g.march > now && g.alive >= 6;
+        if (stampeding || marching) {
+          const y = Math.max(habitat.height(g.x, g.z), 0);
+          const weight = g.sp === 'aurochs' ? 1.2 : 0.85;
+          const strength = clamp(((stampeding ? running : g.alive * 0.5) / 14) * weight, 0.25, 1);
+          dust.push({ x: g.x, y, z: g.z, strength });
+        }
+      } else if (g.sp === 'dolphin') {
+        if (g.frenzy && now - g.frenzy.t < 24) {
+          const fade = clamp(1 - (now - g.frenzy.t) / 24, 0.2, 1);
+          foam.push({ x: g.frenzy.x, z: g.frenzy.z, strength: clamp(0.65 + fade * 0.35, 0.3, 1) });
+        } else if (g.hunt?.ball && now - g.hunt.t < 35) {
+          foam.push({ x: g.x, z: g.z, strength: 0.55 });
+        }
+      } else if (g.sp === 'serpent') {
+        for (const c of g.members) {
+          if (c.alive && (c.state === 'rise' || c.state === 'chase') && c.y > -12) {
+            foam.push({ x: c.x, z: c.z, strength: clamp(1 - Math.max(0, -c.y) / 14, 0.35, 1) });
+          }
+        }
+      } else if (g.sp === 'raven') {
+        let gathering = 0, rx = 0, ry = 0, rz = 0;
+        for (const c of g.members) {
+          if (c.alive && c.state === 'gather') {
+            gathering++;
+            rx += c.x; ry += c.y; rz += c.z;
+          }
+        }
+        if (gathering >= 2) {
+          const key = `${Math.round(rx / gathering / 16)},${Math.round(rz / gathering / 16)}`;
+          if (!seenCarcass.has(key)) {
+            seenCarcass.add(key);
+            ravens.push({ x: rx / gathering, y: ry / gathering, z: rz / gathering });
+          }
+        }
+      }
+    }
+    return { dust, foam, ravens };
+  }
+
+  const thermalAt = (x, z, y = null) => fire.thermalAt(x, z, y);
+  const sleeperPulse = (x, z, radius = 280) => life.sleeperPulse(x, z, radius);
 
   function sounds(body) {
     const f = fire.near(body.x, body.z, 240);
     return { rain: weather.rain, storm: weather.gloom, fire: f ? clamp(1 - f.d / 240) : 0 };
   }
 
-  return { life, habitat, weather, fire, director, sifter, population, stories, update, relocate, view, sounds, sound };
+  return { life, habitat, weather, fire, director, sifter, population, stories, update, relocate, view, sounds, sound, vfx, thermalAt, sleeperPulse };
 }
