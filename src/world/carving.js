@@ -103,16 +103,21 @@ float cutDrop(vec2 p) {
   vec3 k = cutStroke(p);
   return k.y > 0.0 ? k.y * cutSection(k.x, k.z) : 0.0;
 }
-// How much grass grows: none on the stone, thin and short at the lip.
-float cutGrass(vec2 p) {
-  vec3 k = cutStroke(p);
-  float grass = k.y > 0.0 ? mix(1.0, smoothstep(CUT_HALF + 0.45, CUT_HALF + 2.2, cutReach(k.x, k.z)), k.y) : 1.0;
+// The herd kept clear of grass beside the cut: 0 inside its lines, 1 everywhere else.
+// The planting pass already holds the stroke it found, so it asks for this part alone.
+float cutHerd(vec2 p) {
   vec2 d = p - CUT_CENTRE;
-  if (uSeed != 42u || dot(d, d) > CUT_R * CUT_R) return grass;
+  if (uSeed != 42u || dot(d, d) > CUT_R * CUT_R) return 1.0;
   // Looking across the lip, see the neighbouring turn and the beasts that face it.
   const float co = ${Math.cos(CUT.turn).toFixed(7)}, si = ${Math.sin(CUT.turn).toFixed(7)};
   vec2 q = vec2(co * d.x + si * d.y, -si * d.x + co * d.y) / CUT_R;
   q += vec2(gnoise(p / 23.0), gnoise(p / 23.0 + 7.0)) * 0.011;
-  return min(grass, smoothstep(0.020, 0.041, carvedHerd(q)));
+  return smoothstep(0.020, 0.041, carvedHerd(q));
+}
+// How much grass grows: none on the stone, thin and short at the lip, none in the herd.
+float cutGrass(vec2 p) {
+  vec3 k = cutStroke(p);
+  float grass = k.y > 0.0 ? mix(1.0, smoothstep(CUT_HALF + 0.45, CUT_HALF + 2.2, cutReach(k.x, k.z)), k.y) : 1.0;
+  return min(grass, cutHerd(p));
 }
 `;

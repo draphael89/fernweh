@@ -194,7 +194,8 @@ void main() {
                 * (1.0 - smoothstep(snowLine - 60.0, snowLine + 40.0, t.x));
   // Under the grove the sward thins to moss; the path is bare, its edges worn.
   density *= (1.0 - 0.68 * shade) * smoothstep(1.05, 2.1, grove.y);
-  float thin = cut.y > 0.0 ? mix(1.0, smoothstep(CUT_HALF + 0.45, CUT_HALF + 2.2, cutFrom), cut.y) : 1.0;
+  // cutGrass(wp), with the stroke this pass already found.
+  float thin = min(cut.y > 0.0 ? mix(1.0, smoothstep(CUT_HALF + 0.45, CUT_HALF + 2.2, cutFrom), cut.y) : 1.0, cutHerd(wp));
   float stand = meadowStand(wp, t.x, n2);
   density *= mix(0.51, 0.98, stand);
   if (r.z > density * thin) return;
