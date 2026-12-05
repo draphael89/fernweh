@@ -8,6 +8,23 @@ import { seaObstacleAt } from '../world/sea-sites.js';
 
 export const CAMERA_MODES = ['chase', 'eyes', 'wide'];
 
+// Clamp an Air-Fight look-back camera cleanly above terrain ridges so Y look-back never clips.
+export function clampLookBack(eye, land, clearance = 3.5) {
+  if (!eye || !eye.pos || !land?.surfaceAt) return eye;
+  const minClear = typeof clearance === 'number' ? clearance : 3.5;
+  const pos = [...eye.pos];
+  const floor = land.surfaceAt(pos[0], pos[2]) + minClear;
+  if (pos[1] < floor) pos[1] = floor;
+  if (eye.forward) {
+    for (const d of [3, 7]) {
+      const px = pos[0] + eye.forward[0] * d, pz = pos[2] + eye.forward[2] * d;
+      const ridge = land.surfaceAt(px, pz) + minClear * 0.6;
+      if (pos[1] < ridge) pos[1] = ridge;
+    }
+  }
+  return pos[1] === eye.pos[1] ? eye : { ...eye, pos };
+}
+
 const TURN = 5.5;             // the fastest the view turns, rad/s (315°/s, shake comes on top)
 const CALM_ZOOM = 0.004;      // the most a calm view widens or narrows in a tick, radians
 const SWIM_PROBES = [0.02, 0.055, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
@@ -43,7 +60,7 @@ function spring(s, to, rate, dt) {
 
 export function createCamera(land) {
   const c = {
-    mode: 'chase', calm: false,
+    mode: 'chase', calm: false, reducedMotion: false,
     pos: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, -1],
     fov: 1.05, yaw: 0, pitch: 0, roll: 0, dist: 15, time: 0, ready: false,
     look: [0, 0], orbit: 0,
@@ -60,6 +77,8 @@ export function createCamera(land) {
   let held = null;                  // the last view without shake
   let cut = true;                   // a change of scene, not a movement
   let was = null;                   // last fov
+  let freeLookUsed = false;         // true once Alt/middle-mouse flight free-look moves c.look
+  let freeLooking = false;          // true while flight free-look is actively held
 
   function level(forward, up) {
     const right = V.norm(V.cross(forward, up));
@@ -106,7 +125,11 @@ export function createCamera(land) {
     // The old view travels along with the one it watched, so nothing stops dead.
     mix.rel ||= V.sub(from.pos, subject);
     c.pos = V.lerp(V.add(subject, mix.rel), c.pos, k);
-    Object.assign(c, level(V.norm(V.lerp(from.forward, c.forward, k)), V.lerp(from.up, c.up, k)), { fov: from.fov + (c.fov - from.fov) * k });
+    if (!underwater) c.pos[1] = Math.max(c.pos[1], land.surfaceAt(c.pos[0], c.pos[2]) + 0.5);
+    // Avoid vector collapse when blending across a wide angle (e.g., title orbit to flight chase).
+    let fwd = V.lerp(from.forward, c.forward, k);
+    if (V.len(fwd) < 1e-3) fwd = V.add(fwd, from.right || [1, 0, 0]);
+    Object.assign(c, level(V.norm(fwd), V.lerp(from.up, c.up, k)), { fov: from.fov + (c.fov - from.fov) * k });
   }
 
   // Last of all: however it was asked for, the view comes round no faster than TURN.
@@ -131,9 +154,11 @@ export function createCamera(land) {
 
   // Shake is laid over the steadied view, and does not stay in it.
   function buffet(amount, rate, seed) {
-    if (c.calm || amount < 0.00005) return;
+    const scale = c.calm ? 0 : c.reducedMotion ? 0.15 : 1;
+    const mag = amount * scale;
+    if (mag < 0.00005) return;
     const t = c.time * rate;
-    const forward = V.norm(V.add(c.forward, V.add(V.scale(c.right, noise3(t, 0, 0, seed) * amount), V.scale(c.up, noise3(0, t, 0, seed + 1) * amount))));
+    const forward = V.norm(V.add(c.forward, V.add(V.scale(c.right, noise3(t, 0, 0, seed) * mag), V.scale(c.up, noise3(0, t, 0, seed + 1) * mag))));
     Object.assign(c, level(forward, c.up));
   }
 
@@ -181,6 +206,43 @@ export function createCamera(land) {
     return at;
   }
 
+  // Push a point cleanly outside any solid ellipsoid it sits inside (for saddle/photo lenses),
+  // without pushing downward into the terrain.
+  function solidClear(point, solids, pad = 0.5) {
+    if (!solids?.length) return point;
+    const p = [...point];
+    for (const o of solids) {
+      const squash = o.r / (o.ry || o.r), r = o.r + pad;
+      const dx = p[0] - o.c[0], dy = (p[1] - o.c[1]) * squash, dz = p[2] - o.c[2];
+      const l = Math.hypot(dx, dy, dz);
+      if (l >= r) continue;
+      if (l < 1e-4) {
+        p[1] = o.c[1] + (o.ry || o.r) + pad;
+      } else {
+        const push = r / l;
+        const ny = o.c[1] + (dy * push) / squash;
+        const floor = land.surfaceAt(o.c[0] + dx * push, o.c[2] + dz * push) + pad;
+        if (ny < floor) {
+          const horiz = Math.hypot(dx, dz);
+          const safeY = Math.max(p[1], floor);
+          const yOff = (safeY - o.c[1]) * squash;
+          const needH = Math.sqrt(Math.max(0, r * r - yOff * yOff));
+          if (horiz > 1e-3 && needH > 0) {
+            p[0] = o.c[0] + (dx / horiz) * needH;
+            p[2] = o.c[2] + (dz / horiz) * needH;
+            p[1] = safeY;
+          } else {
+            p[1] = o.c[1] + (o.ry || o.r) + pad;
+          }
+        } else {
+          p[0] = o.c[0] + dx * push;
+          p[1] = ny;
+          p[2] = o.c[2] + dz * push;
+        }
+      }
+    }
+    return p;
+  }
   // How much of the arm is free of the standing wonders, if its end lies inside one.
   function armLength(solids, from, eye) {
     let free = 1;
@@ -230,7 +292,8 @@ export function createCamera(land) {
     let a = past(side, keep[0]), e = past(Math.atan2(y, Math.hypot(x, z)), keep[1]);
     // To look up the eye must sink, and it will not sink into the ground.
     if (e > 0) e = Math.min(e, (Math.max(0, c.pos[1] - land.surfaceAt(c.pos[0], c.pos[2]) - HEADROOM) * 0.5) / arm);
-    let k = Math.min(1, (LEAN * (stoop ? 1 : LEAN_EASY)) / (Math.hypot(a, e) || 1)) * (c.calm ? LEAN_CALM : 1);
+    const gentle = c.calm || c.reducedMotion;
+    let k = Math.min(1, (LEAN * (stoop ? 1 : LEAN_EASY)) / (Math.hypot(a, e) || 1)) * (gentle ? LEAN_CALM : 1);
     // Not for one behind you (the mark on the screen is for that), nor one too near or too far.
     k *= 1 - smoothstep(REACH[0], REACH[1], Math.acos(clamp(z / far, -1, 1)));
     k *= smoothstep(TOO_NEAR[0], TOO_NEAR[1], far) * (1 - smoothstep(TOO_FAR[0], TOO_FAR[1], far));
@@ -246,7 +309,7 @@ export function createCamera(land) {
     // You turn away from it: the bird's heading runs ahead of the view on the side it is not.
     k *= 1 - smoothstep(AWAY[0], AWAY[1], -turn * clamp(side / 0.2, -1, 1));
     // A hand on the view has it.
-    k *= c.looking ? 0 : 1 - smoothstep(BY_HAND[0], BY_HAND[1], Math.hypot(c.look[0], c.look[1]));
+    k *= c.looking || freeLooking ? 0 : 1 - smoothstep(BY_HAND[0], BY_HAND[1], Math.hypot(c.look[0], c.look[1]));
     return [a * k, e * k];
   }
 
@@ -259,10 +322,11 @@ export function createCamera(land) {
     // Each way on a spring, so the lean starts and stops without a step, and never faster than LEAN_RATE.
     const was = [across.x, upward.x];
     const giving = Math.hypot(to[0], to[1]) < Math.hypot(was[0], was[1]);
-    const rate = giving ? LEAN_OUT : (foe?.phase === 'stoop' ? LEAN_STOOP : LEAN_IN) * (c.calm ? LEAN_CALM : 1);
+    const gentle = c.calm || c.reducedMotion;
+    const rate = giving ? LEAN_OUT : (foe?.phase === 'stoop' ? LEAN_STOOP : LEAN_IN) * (gentle ? LEAN_CALM : 1);
     spring(across, to[0], rate, dt);
     spring(upward, to[1], rate, dt);
-    const step = [across.x - was[0], upward.x - was[1]], most = LEAN_RATE * (c.calm ? LEAN_CALM : 1) * dt;
+    const step = [across.x - was[0], upward.x - was[1]], most = LEAN_RATE * (gentle ? LEAN_CALM : 1) * dt;
     const over = Math.hypot(step[0], step[1]) / most;
     if (over > 1) {
       Object.assign(across, { x: was[0] + step[0] / over, v: step[0] / over / dt });
@@ -304,11 +368,13 @@ export function createCamera(land) {
   }
 
   // With the horse: behind and a little above, drawing back and opening up as it runs; or
-  // from the saddle between its ears. Near something worth reading, it steps aside.
+  // from the saddle looking over the horse's neck and ears. Near something worth reading, it steps aside.
   let aside = 0;
   function follow(dt, who, { yaw, pitch }, { focus = null, solids = null } = {}) {
     walking = true;
     underwater = false;
+    freeLooking = false;
+    if (freeLookUsed) { c.look[0] = c.look[1] = 0; freeLookUsed = false; }
     unlean();
     const before = c.ready ? snap() : null;
     unshaken();
@@ -316,14 +382,16 @@ export function createCamera(land) {
     c.ready = true;
     c.yaw = yaw;
     c.pitch = pitch;
-    c.roll = damp(c.roll, (who.lean || 0) * 0.24, 5, dt);
+    const motion = c.calm ? 0 : c.reducedMotion ? 0.2 : 1;
+    const rollScale = c.reducedMotion ? 0.25 : 1;
+    c.roll = damp(c.roll, (who.lean || 0) * 0.24 * rollScale, 5, dt);
     const quick = smoothstep(3, 17, Math.abs(who.speed));
     // Past a flat gallop the pace has no top, so the eye answers its doublings: each one opens
     // the view a little further, toward a limit it never reaches, and comes in a little closer
     // behind so the wider view does not shrink the horse away.
-    const more = (1 - Math.exp(-0.45 * Math.log2(Math.max(1, Math.abs(who.speed) / 21)))) * (c.calm ? 0.4 : 1);
+    const more = (1 - Math.exp(-0.45 * Math.log2(Math.max(1, Math.abs(who.speed) / 21)))) * (c.calm || c.reducedMotion ? 0.4 : 1);
     const beat = who.gait === 'trot' ? 2 : 1;
-    const bounce = c.calm ? 0 : { walk: 0.018, trot: 0.045, canter: 0.085, gallop: 0.07 }[who.gait] || 0;
+    const bounce = motion * ({ walk: 0.018, trot: 0.045, canter: 0.085, gallop: 0.07 }[who.gait] || 0);
     const bob = who.anim === 'move' ? Math.sin(who.phase * Math.PI * 2 * beat) * bounce : 0;
     const swim = who.anim === 'swim';
     const head = [who.x, Math.max(who.y + 2.05, swim ? 0.75 : -1e9) + bob, who.z];
@@ -333,10 +401,18 @@ export function createCamera(land) {
     const near = focus ? 1 - smoothstep(4, 10, Math.hypot(focus.x - who.x, focus.z - who.z)) : 0;
     aside = damp(aside, near, 3, dt);
     if (c.mode === 'eyes') {
-      const saddle = V.add(head, [Math.sin(who.heading) * 0.25, 0.38, -Math.cos(who.heading) * 0.25]);
-      c.pos = saddle;
-      aim(saddle, V.add(saddle, dir), c.roll);
-      c.fov = damp(c.fov, 1.08 + quick * 0.2 + more * 0.34, 4, dt);
+      // Mounted rider saddle eye height looking cleanly over the horse's neck, mane, and ears.
+      const fwdShift = -0.08 + quick * 0.14;
+      const desired = [
+        who.x + Math.sin(who.heading) * fwdShift,
+        Math.max(who.y + 2.36 - quick * 0.08, swim ? 1.05 : -1e9) + bob * 0.75,
+        who.z - Math.cos(who.heading) * fwdShift,
+      ];
+      const clamped = solidClear(V.mad(head, V.sub(desired, head), armLength(solids, head, desired)), solids, 0.35);
+      clamped[1] = Math.max(clamped[1], land.surfaceAt(clamped[0], clamped[2]) + 0.45);
+      c.pos = clamped;
+      aim(clamped, V.add(clamped, dir), c.roll);
+      c.fov = damp(c.fov, 1.08 + quick * (c.reducedMotion ? 0.1 : 0.2) + more * 0.34, 4, dt);
     } else {
       const wide = c.mode === 'wide';
       const far = wide ? 15 : 4.9;
@@ -351,14 +427,15 @@ export function createCamera(land) {
       let at = V.add(V.mad(V.mad(head, right, shoulder * 0.28), dir, wide ? 12 : 7), [0, 0.1 - quick * 0.5, 0]);
       if (aside > 0.01 && focus) at = V.lerp(at, [focus.x, (focus.y ?? who.y) + 1.5, focus.z], aside * 0.34);
       aim(eye, at, c.roll);
-      c.fov = damp(c.fov, 0.98 + quick * 0.27 + more * 0.36, 3.2, dt);
+      c.fov = damp(c.fov, 0.98 + quick * (c.reducedMotion ? 0.14 : 0.27) + more * 0.36, 3.2, dt);
     }
     ease(dt);
     leaveWater(before);
     steady(dt);
     // Hooves jar the view at a gallop.
-    const jolt = quick * quick * (who.anim === 'move' ? 0.0026 + more * 0.0022 : 0);
-    if (!c.calm && jolt > 0.0001) {
+    const joltScale = c.calm ? 0 : c.reducedMotion ? 0.15 : 1;
+    const jolt = quick * quick * (who.anim === 'move' ? 0.0026 + more * 0.0022 : 0) * joltScale;
+    if (jolt > 0.0001) {
       c.forward = V.norm(V.add(c.forward, V.scale(c.up, noise3(c.time * 23, 0, 0, 5) * jolt)));
       c.up = V.cross(c.right, c.forward);
     }
@@ -368,7 +445,7 @@ export function createCamera(land) {
   // Places the eye for the bird, and says how hard the air is buffeting it.
   // `foe` is the other wizard while a fight is on (hunt/duel.js foe()), or null: the view from
   // behind leans to keep it in the picture (frame, above). Your own eyes and the title do not.
-  function move(dt, pose, bird, { title = false, sunYaw = null, solids = null, foe = null } = {}) {
+  function move(dt, pose, bird, { title = false, sunYaw = null, solids = null, foe = null, freeLook = null } = {}) {
     c.time += dt;
     const speed = bird.speed;
     const rush = smoothstep(45, 160, speed);
@@ -380,6 +457,23 @@ export function createCamera(land) {
     const turn = Math.atan2(Math.sin(pose.yaw - c.yaw), Math.cos(pose.yaw - c.yaw));
     c.yaw += turn * (1 - Math.exp(-dt * 4.3));
     c.pitch = damp(c.pitch, pose.pitch * 0.86, 3.6, dt);
+
+    if (!title && freeLook) {
+      c.look[0] = clamp(c.look[0] + freeLook[0], -Math.PI, Math.PI);
+      c.look[1] = clamp(c.look[1] + freeLook[1], -1.15, 1.15);
+      freeLookUsed = true;
+      freeLooking = true;
+    } else {
+      freeLooking = false;
+      if (freeLookUsed) {
+        c.look[0] = damp(c.look[0], 0, 5.5, dt);
+        c.look[1] = damp(c.look[1], 0, 5.5, dt);
+        if (Math.hypot(c.look[0], c.look[1]) < 1e-4) {
+          c.look[0] = c.look[1] = 0;
+          freeLookUsed = false;
+        }
+      }
+    }
 
     if (title) {
       // Looking partway toward the low sun, with the bird off to the right of the words.
@@ -396,16 +490,25 @@ export function createCamera(land) {
       return 0;
     }
 
+    const lookMag = Math.hypot(c.look[0], c.look[1]);
     if (c.mode === 'eyes') {
-      // A calm view keeps its own horizon through a barrel roll.
-      const quat = c.calm ? Q.euler(pose.yaw, pose.pitch, bird.roll) : pose.quat;
-      const head = V.add(pose.pos, Q.rotate(quat, [0, 0.75, -2.1]));
+      // A calm or reduced-motion view keeps a steady horizon through barrel rolls.
+      const baseQuat = c.calm ? Q.euler(pose.yaw, pose.pitch, bird.roll)
+        : c.reducedMotion ? Q.euler(pose.yaw, pose.pitch, bird.roll * 0.25) : pose.quat;
+      const head = V.add(pose.pos, Q.rotate(baseQuat, [0, 0.75, -2.1]));
       head[1] = Math.max(head[1], land.surfaceAt(head[0], head[2]) + 0.3);
       c.pos = head;
-      c.forward = Q.rotate(quat, [0, 0, -1]);
-      c.right = Q.rotate(quat, [1, 0, 0]);
-      c.up = Q.rotate(quat, [0, 1, 0]);
-      c.fov = damp(c.fov, 1.12 + rush * 0.38, 3, dt);
+      if (lookMag > 1e-4) {
+        const glanceQuat = Q.mul(baseQuat, Q.euler(c.look[0], c.look[1], 0));
+        c.forward = Q.rotate(glanceQuat, [0, 0, -1]);
+        c.right = Q.rotate(glanceQuat, [1, 0, 0]);
+        c.up = Q.rotate(glanceQuat, [0, 1, 0]);
+      } else {
+        c.forward = Q.rotate(baseQuat, [0, 0, -1]);
+        c.right = Q.rotate(baseQuat, [1, 0, 0]);
+        c.up = Q.rotate(baseQuat, [0, 1, 0]);
+      }
+      c.fov = damp(c.fov, 1.12 + rush * (c.reducedMotion ? 0.18 : 0.38), 3, dt);
       unlean();
     } else {
       const wide = c.mode === 'wide';
@@ -415,11 +518,14 @@ export function createCamera(land) {
       const lift = (wide ? 11 : 3.9) - rush * 0.7;
       // Never let the ground swallow the view.
       const eye = place(dt, pose.pos, V.add(V.mad(pose.pos, dir, -c.dist), [0, lift, 0]), solids, 1.7);
-      const target = V.add(V.mad(pose.pos, forwardOf(c.yaw, c.pitch), wide ? 26 : 13), [0, wide ? 1 : 2.15, 0]);
+      let target = V.add(V.mad(pose.pos, forwardOf(c.yaw, c.pitch), wide ? 26 : 13), [0, wide ? 1 : 2.15, 0]);
+      if (freeLookUsed && lookMag > 0.15) {
+        target = V.lerp(target, V.add(pose.pos, [0, wide ? 1 : 1.6, 0]), smoothstep(0.15, 0.85, lookMag));
+      }
       c.pos = eye;
-      c.roll = damp(c.roll, clamp(bird.roll, -1.3, 1.3) * 0.3, 3.2, dt);
+      c.roll = damp(c.roll, clamp(bird.roll, -1.3, 1.3) * 0.3 * (c.reducedMotion ? 0.25 : 1), 3.2, dt);
       aim(eye, target, c.roll);
-      c.fov = damp(c.fov, 0.98 + rush * 0.46 + bird.skim * 0.09, 2.6, dt);
+      c.fov = damp(c.fov, 0.98 + rush * (c.reducedMotion ? 0.22 : 0.46) + bird.skim * (c.reducedMotion ? 0.04 : 0.09), 2.6, dt);
       frame(dt, pose, foe, turn, solids);
     }
 
@@ -525,6 +631,8 @@ export function createCamera(land) {
 
   function swim(dt, pose, look = [0, 0]) {
     walking = false;
+    freeLooking = false;
+    if (freeLookUsed) { c.look[0] = c.look[1] = 0; freeLookUsed = false; }
     if (!underwater || !c.ready) {
       swimReach = 1;
       swivel = detour = nextProbe = closeUntil = 0;
@@ -548,7 +656,7 @@ export function createCamera(land) {
     const bank = pose.bank ?? pose.roll;
     c.yaw += turn * (1 - Math.exp(-dt * (4.6 + .9 * Math.abs(bank))));
     c.pitch = damp(c.pitch, pose.pitch * 0.87, 4.4, dt);
-    c.roll = damp(c.roll, bank * (c.calm ? 0.08 : 0.20), 4, dt);
+    c.roll = damp(c.roll, bank * (c.calm ? 0.08 : c.reducedMotion ? 0.06 : 0.20), 4, dt);
     const rush = smoothstep(16, 73, pose.speed), wide = c.mode === 'wide';
     // A single pointer event can cover half the screen. Move the camera arm
     // around the animal at the same bounded rate as the view itself.
@@ -578,7 +686,7 @@ export function createCamera(land) {
       c.pos = swimEye(subject, wanted, dt);
       aim(c.pos, V.add(V.mad(subject, dir, wide ? 8 : 2.6 + rush), [0, 0.1, 0]), c.roll);
     }
-    c.fov = damp(c.fov, 0.94 + rush * (c.calm ? 0.12 : 0.27), 2.8, dt);
+    c.fov = damp(c.fov, 0.94 + rush * (c.calm || c.reducedMotion ? 0.12 : 0.27), 2.8, dt);
     if (mix) {
       ease(dt);
       c.pos = wetEye(subject, c.pos);
@@ -597,12 +705,26 @@ export function createCamera(land) {
     if (before) before.pos[1] = Math.max(before.pos[1], 0.08);
   }
 
-  // A still orbit around the traveller, for photographs.
-  c.hold = (pose, orbit) => {
+  // A still orbit around the traveller, for photographs. Clamps cleanly against terrain and solids.
+  c.hold = (pose, orbit, solids = null) => {
     const dir = forwardOf(orbit.yaw, orbit.pitch);
-    let eye = V.mad(pose.pos, dir, -orbit.distance);
-    if (pose.form === 'dolphin') eye = wetEye(pose.pos, eye);
-    else eye[1] = Math.max(eye[1], land.surfaceAt(eye[0], eye[2]) + 0.9);
+    const wanted = V.mad(pose.pos, dir, -orbit.distance);
+    let eye = wanted;
+    if (pose.form === 'dolphin') {
+      eye = wetEye(pose.pos, wanted);
+    } else {
+      const arm = V.sub(wanted, pose.pos);
+      const free = armLength(solids, pose.pos, wanted);
+      eye = V.mad(pose.pos, arm, free);
+      let lift = 0;
+      for (const f of [0.45, 0.75, 1]) {
+        const p = V.mad(pose.pos, arm, f * free);
+        lift = Math.max(lift, (land.surfaceAt(p[0], p[2]) + (f === 1 ? 0.9 : 0.45) - p[1]) / f);
+      }
+      eye[1] += lift;
+      eye = solidClear(eye, solids, 0.45);
+      eye[1] = Math.max(eye[1], land.surfaceAt(eye[0], eye[2]) + 0.9);
+    }
     c.pos = eye;
     aim(eye, V.add(pose.pos, [0, 0.6, 0]), 0);
     c.fov = 0.9;
@@ -611,13 +733,14 @@ export function createCamera(land) {
     unlean();
     prev = snap();
   };
+  c.clampLookBack = (eye, clearance = 3.5) => clampLookBack(eye, land, clearance);
   c.update = update;
   c.follow = follow;
   c.swim = swim;
   c.sample = sample;
   // A passage from the view as it is now to whatever comes next: a movement, not a cut.
   c.blend = (seconds) => {
-    mix = { from: snap(), fromWater: underwater, rel: null, t: 0, seconds };
+    mix = { from: snap(), fromWater: underwater, rel: subject ? V.sub(c.pos, subject) : null, t: 0, seconds };
     cut = false;
   };
   c.cycle = () => {
@@ -625,6 +748,10 @@ export function createCamera(land) {
     c.blend(0.45);
     return c.mode;
   };
-  c.snap = () => { c.ready = false; c.dist = 13.2; c.roll = 0; mix = null; cut = true; unlean(); };
+  c.snap = () => {
+    c.ready = false; c.dist = 13.2; c.roll = 0; mix = null; cut = true; unlean();
+    freeLooking = false;
+    if (freeLookUsed) { c.look[0] = c.look[1] = 0; freeLookUsed = false; }
+  };
   return c;
 }

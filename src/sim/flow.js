@@ -149,8 +149,26 @@ export function createFlow() {
         lose(clamp(0.3 + 0.4 * (data?.strength ?? 0.5), 0, 0.75));
         break;
       case 'splash':
-        // A hard strike on the water is a blunder; a horse splashing about is not.
-        if (b.form !== 'human' && (data?.strength ?? 0) > 0.3) lose(0.3);
+        // A hard strike on the water in bird form is a blunder; horse splashes, plunges, and breaches are not.
+        if (b.form === 'bird' && !data?.breach && (data?.strength ?? 0) > 0.3) lose(0.3);
+        break;
+      case 'breach':
+        gain(0.14);
+        link('breach');
+        break;
+      case 'breachDive':
+        gain(0.16);
+        link('breach');
+        break;
+      case 'swimRoll':
+        if (b.speed > 10) { gain(0.06); open = Math.max(open, CHAIN_HOLD); }
+        break;
+      case 'dolphinEcho':
+        if (data?.target) grace = Math.max(grace, 5);
+        break;
+      case 'duelDeflect':
+        gain(0.18);
+        link('deflect');
         break;
       case 'caught':
         sore = 0;
@@ -204,8 +222,18 @@ export function createFlow() {
     value: 0,
     enabled: true,
 
-    update(dt, body, ctx) {
-      if (!this.enabled || body.form === 'dolphin') {
+    // Directly feeds flow from external impulses (breaches, reef arches, vent plumes, pod drafting).
+    pulse(amount = 0.1, source = null) {
+      if (!this.enabled || !amount) return;
+      if (amount > 0) {
+        gain(amount);
+        if (source) link(source);
+        else open = Math.max(open, CHAIN_HOLD);
+      }
+    },
+
+    update(dt, body, ctx = {}) {
+      if (!this.enabled) {
         if (this.value || step || last.set) wipe();
         last.set = false;
         events.length = 0;
@@ -239,6 +267,41 @@ export function createFlow() {
         if (body.speed > 15.5) {
           gain(GALLOP_RATE * dt);
           source = body.surface === 'water' ? 'ford' : 'gallop';
+        }
+      } else if (body.form === 'dolphin') {
+        // Underwater Slipstream Flow: stays alive across dive/breach and feeds on vents,
+        // pod drafting, reef arches, contour skimming, and hydrodynamic speed.
+        forgetFlight();
+        const vent = ctx.ventCurrent;
+        const ventMag = Array.isArray(vent) ? Math.hypot(vent[0] || 0, vent[1] || 0, vent[2] || 0) : (vent || 0);
+        if (ventMag > 0.4) {
+          gain(0.065 * clamp(ventMag / 8, 0.25, 1.5) * dt);
+          source = 'vent';
+        }
+        const pod = typeof ctx.podDraft === 'number' ? clamp(ctx.podDraft) : ctx.podDraft ? 1 : 0;
+        if (pod > 0.05) {
+          gain(0.055 * pod * dt);
+          source = source || 'pod';
+        }
+        if (ctx.reefArch) {
+          gain(0.09 * dt);
+          source = source || 'arch';
+        }
+        if (body.airborne) {
+          gain(0.09 * dt);
+          source = source || 'breach';
+        }
+        if (body.agl !== undefined && body.agl < 5.5 && body.speed > 13) {
+          gain(0.048 * smoothstep(5.5, 1.4, body.agl) * smoothstep(13, 26, body.speed) * dt);
+          source = source || 'reef';
+        }
+        if ((body.skim || 0) > 0.25 && body.speed > 14) {
+          gain(0.042 * body.skim * dt);
+          source = source || 'skim';
+        }
+        if (body.speed > 16) {
+          gain(0.036 * smoothstep(16, 34, body.speed) * dt);
+          source = source || 'slipstream';
         }
       } else if (!first) {
         const p = proximity(body, ctx);

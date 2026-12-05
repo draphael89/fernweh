@@ -21,12 +21,15 @@ const SKIM = [22, 34];            // m/s over which deep water stops taking it a
 const SMOOTH = [30, 90];          // m/s over which it stops feeling every stone and rides the lie of the land
 const STEEP = 1.6;                // the most a stride climbs for each metre it covers
 const STRIDE = 0.45;              // the least distance a climb is judged over, however slow
+const KICK_COST = 0.08;           // wind spent on a rear-kick stagger
+const KICK_WINDOW = 0.45;         // seconds rearKick stagger stays active
+const KICK_COOLDOWN = 0.85;       // seconds between rear-kicks
 const SEES = 0.34;                // seconds ahead it minds a face or a trunk, and starts round it
 const EARLY = 0.15, LATE = 0.12;  // how soon before landing, or after the edge, a leap still takes
 const HELD = 0.74, CUT = 1.3;     // gravity on the way up with the leap held, or let go
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
-export function createMount(land) {
+export function createMount(land, initOpts = {}) {
   const m = {
     x: 0, y: 0, z: 0, vy: 0, heading: 0, speed: 0, gait: 'stand', phase: 0, lean: 0, turn: 0,
     anim: 'idle', t: 0, onGround: true, swimming: false, wading: 0, crouch: false, surface: 'grass', slope: 0,
@@ -40,11 +43,36 @@ export function createMount(land) {
     footing: 0,         // how long since leaving the ground a leap still counts
     leapt: false,       // in the air because it jumped, not because the ground fell away
     stagger: 0,         // speed a hard landing has still to take
+    wind: 1,            // 0..1 endurance for rear-kicks and sustained effort
+    breathScale: 1,     // 1..1.5 endurance scale from World Trees
+    kickTimer: 0,       // active rear-kick stagger window
+    kickCooldown: 0,    // cooldown before another rear-kick
+    rearKick: false,    // true during a rear-kick stagger window
+    onDeck: null,       // active walkable wonder deck ({ h, nx, ny, nz, kind, id }) or null
   };
-  const ground = (x, z) => land.footingAt?.(x, z) ?? land.heightAt(x, z);
+  const api = { state: m, deckAt: initOpts.deckAt ?? null, capSpeed: initOpts.capSpeed ?? null };
+  let activeDeck = null;
+  const terrain = (x, z) => land.footingAt?.(x, z) ?? land.heightAt(x, z);
+  const deckInfo = (x, z, refY = m.y) => {
+    const fn = activeDeck || api.deckAt;
+    if (!fn) return null;
+    const d = fn(x, z, refY);
+    if (!d || !Number.isFinite(d.h) || d.h > refY + 2.6) return null;
+    return d;
+  };
+  const ground = (x, z, refY = m.y) => {
+    const h = terrain(x, z);
+    const d = deckInfo(x, z, refY);
+    return d && d.h > h ? d.h : h;
+  };
   const snapshot = () => ({ x: m.x, y: m.y, z: m.z, heading: m.heading, speed: m.speed, phase: m.phase, lean: m.lean, turn: m.turn });
 
   function surfaceAt(x, z, h) {
+    const d = deckInfo(x, z, Math.max(m.y, h));
+    if (d && Math.abs(d.h - h) < 0.45) {
+      if (d.kind === 'isles') return 'grass';
+      return 'rock';
+    }
     if (h < 0.15) return land.iceDraftAt?.(x, z) ? 'snow' : 'water';
     if (land.cutAt?.(x, z) > 0.2) return 'rock';
     const info = land.infoAt(x, z);
@@ -55,15 +83,34 @@ export function createMount(land) {
     return info.moist > 0.62 ? 'forest' : 'grass';
   }
 
-  function place({ x, z, heading = m.heading, speed = 0 }) {
-    const h = ground(x, z);
+  function place({ x, z, y, heading = m.heading, speed = 0 }) {
+    const refY = y !== undefined ? y : terrain(x, z);
+    const d = deckInfo(x, z, refY);
+    const th = terrain(x, z);
+    const h = d && d.h > th ? d.h : th;
     // Pulling back to land means halting, not backing off, until the rein is let go.
-    Object.assign(m, { x, z, y: Math.max(h, -1.3), vy: 0, heading, speed, onGround: h >= -1.3, swimming: h < -1.3, busy: 0, held: speed > 6 ? 2 : 0, still: 0, turn: 0, lean: 0, braced: speed < 0.5, asked: 0, footing: 0, leapt: false, stagger: 0, skid: 0, shaken: 0, sprung: 0, rung: speed > RUNG ? Math.floor(Math.log2(speed / RUNG)) : -1 });
+    Object.assign(m, {
+      x, z, y: Math.max(h, -1.3), vy: 0, heading, speed, onGround: h >= -1.3, swimming: h < -1.3,
+      busy: 0, held: speed > 6 ? 2 : 0, still: 0, turn: 0, lean: 0, braced: speed < 0.5,
+      asked: 0, footing: 0, leapt: false, stagger: 0, skid: 0, shaken: 0, sprung: 0,
+      kickTimer: 0, kickCooldown: 0, rearKick: false, onDeck: d && d.h >= th ? d : null,
+      rung: speed > RUNG ? Math.floor(Math.log2(speed / RUNG)) : -1,
+    });
     m.gait = gaitFor(speed, speed > 11 ? 'gallop' : speed > 6 ? 'canter' : speed > 2.7 ? 'trot' : 'stand');
     m.surface = surfaceAt(x, z, h);
     m.phase = 0; // first bearing hoof lands on contact; subsequent feet follow the gait
     setAnim(m.swimming ? 'swim' : m.gait === 'stand' ? 'idle' : 'move');
     m.prev = snapshot();
+  }
+
+  // Passive stamina recovery while in bird or dolphin form.
+  function recoverWind(dt, scale = m.breathScale || 1) {
+    const sc = clamp(scale, 1, 1.5);
+    m.breathScale = sc;
+    m.wind = clamp(m.wind + (dt / 8) * sc);
+    m.kickTimer = Math.max(0, m.kickTimer - dt);
+    m.kickCooldown = Math.max(0, m.kickCooldown - dt);
+    m.rearKick = false;
   }
 
   // A moment given to something else: reading with the head down, calling, reeling.
@@ -81,16 +128,27 @@ export function createMount(land) {
 
   // Whether going that way asks more than a stride can climb. Judged over a stride's length
   // at least, so that creeping at a face gets no further up it than charging it.
-  const tooSteep = (x, z) => {
+  const tooSteep = (x, z, limit = STEEP) => {
     const d = Math.hypot(x - m.x, z - m.z) || 1e-6, far = Math.max(d, STRIDE);
     const there = ground(m.x + ((x - m.x) / d) * far, m.z + ((z - m.z) / d) * far);
-    return there - Math.max(ground(m.x, m.z), -1.3) > far * STEEP && there > m.y + 0.1;
+    return there - Math.max(ground(m.x, m.z), -1.3) > far * limit && there > m.y + 0.1;
+  };
+
+  // Whether a 3D blocker ellipsoid is vertically clear of the horse (e.g., an arch overhead
+  // or a Floating Isle / Spire terrace supporting the hooves from beneath).
+  const skipsBlocker = (b) => {
+    if (b.y === undefined) return false;
+    const ry = b.ry ?? b.r;
+    if (b.y + ry <= m.y + 0.85) return true;
+    if (b.y - ry >= m.y + 2.4) return true;
+    if (m.onDeck && b.y + ry <= m.onDeck.h + 2.0) return true;
+    return false;
   };
 
   // Which hand a face already falls away on: +1 to the right. Turning that way only makes
   // it more so, so the choice never dithers.
   function falls(x, z) {
-    const gx = ground(x + 0.6, z) - ground(x - 0.6, z), gz = ground(x, z + 0.6) - ground(x, z - 0.6);
+    const gx = ground(x + 0.8, z) - ground(x - 0.8, z), gz = ground(x, z + 0.8) - ground(x, z - 0.8);
     return gx * -Math.cos(m.heading) - gz * Math.sin(m.heading) >= 0 ? 1 : -1;
   }
 
@@ -107,7 +165,7 @@ export function createMount(land) {
       break;
     }
     for (const b of blockers) {
-      if (b.y !== undefined && Math.abs(b.y - m.y) > (b.ry ?? b.r) + 2.4) continue;
+      if (skipsBlocker(b)) continue;
       const dx = b.x - m.x, dz = b.z - m.z, min = b.r + 0.6;
       const along = dx * fx + dz * fz, across = dx * -fz + dz * fx;
       if (along <= 0 || along > look + min || Math.abs(across) >= min) continue;
@@ -117,15 +175,30 @@ export function createMount(land) {
     return seen;
   }
 
-  // The part of a step that does not go into the face ahead: along it, not up it.
+  // Smooth contour slope-sliding (like wanderer.js): project the step along the slope's
+  // contour line rather than dead-stopping on steep hills, with a downhill bias in concave folds.
   function alongFace(dx, dz) {
     const x = m.x + dx, z = m.z + dz;
-    const gx = ground(x + 0.6, z) - ground(x - 0.6, z), gz = ground(x, z + 0.6) - ground(x, z - 0.6);
+    const gx = 0.5 * ((ground(x + 0.8, z) - ground(x - 0.8, z)) + (ground(m.x + 0.8, m.z) - ground(m.x - 0.8, m.z)));
+    const gz = 0.5 * ((ground(x, z + 0.8) - ground(x, z - 0.8)) + (ground(m.x, m.z + 0.8) - ground(m.x, m.z - 0.8)));
     const g = Math.hypot(gx, gz);
     if (g < 1e-4) return [0, 0];
-    const into = Math.max(0, (dx * gx + dz * gz) / g);
-    const sx = dx - (gx / g) * into, sz = dz - (gz / g) * into;
-    return Math.hypot(sx, sz) < 1e-5 || tooSteep(m.x + sx, m.z + sz) ? [0, 0] : [sx, sz];
+    const nx = gx / g, nz = gz / g;
+    const step = Math.hypot(dx, dz);
+    const into = Math.max(0, dx * nx + dz * nz);
+    let sx = dx - nx * into, sz = dz - nz * into;
+    // Meeting a slope almost square-on: slide gently along whichever hand the contour falls away.
+    if (Math.hypot(sx, sz) < step * 0.16 && step > 1e-4) {
+      const side = falls(x, z);
+      const tx = -nz * side, tz = nx * side;
+      sx = tx * step * 0.48;
+      sz = tz * step * 0.48;
+    }
+    if (Math.hypot(sx, sz) >= 1e-5 && !tooSteep(m.x + sx, m.z + sz, STEEP * 1.18)) return [sx, sz];
+    // Concave gully: mix a touch of downhill direction so the hooves glide out cleanly.
+    const bx = sx - nx * step * 0.28, bz = sz - nz * step * 0.28;
+    if (Math.hypot(bx, bz) >= 1e-5 && !tooSteep(m.x + bx, m.z + bz, STEEP * 1.25)) return [bx, bz];
+    return [0, 0];
   }
 
   // Something met at speed. `into` is the speed straight at it. What gives way is gone through
@@ -187,7 +260,7 @@ export function createMount(land) {
     for (const reach of [0.75, -0.55]) {
       const ox = fx * reach, oz = fz * reach;
       for (const b of blockers) {
-        if (b.gone || (b.y !== undefined && Math.abs(b.y - m.y) > (b.ry ?? b.r) + 2.4)) continue;
+        if (b.gone || skipsBlocker(b)) continue;
         const dx = nx + ox - b.x, dz = nz + oz - b.z, d = Math.hypot(dx, dz), min = b.r + 0.42;
         if (d >= min || d < 1e-3) continue;
         // Met chest first at a run: a blow. A tree goes down before enough of it.
@@ -216,7 +289,11 @@ export function createMount(land) {
     m.z = nz;
 
     const fast = Math.abs(m.speed);
-    const bed = ground(m.x, m.z), floor = lie(m.x, m.z, fast);
+    const dHere = deckInfo(m.x, m.z, m.y);
+    const thHere = terrain(m.x, m.z);
+    const bed = dHere && dHere.h > thHere ? dHere.h : thHere;
+    const floor = lie(m.x, m.z, fast);
+    m.onDeck = dHere && dHere.h >= thHere && m.y >= dHere.h - 0.8 ? dHere : null;
     // Fast enough, deep water has no time to take it: it runs on the top.
     const skim = smoothstep(SKIM[0], SKIM[1], fast);
     const float = lerp(-1.3, -0.06, skim);
@@ -262,12 +339,19 @@ export function createMount(land) {
     return bed;
   }
 
-  // cmd: x, y relative to the eyes; run (urge it on), jump, lift (the leap held), crouch (creep), sing.
-  function update(dt, cmd, camYaw, blockers = []) {
+  // cmd: x, y relative to the eyes; run (Shift spur), walk (Z/Alt pace), jump, lift (leap held), crouch, sing, kick.
+  // opts: { capSpeed?, breathScale?, nearThreat?, deckAt? }
+  function update(dt, cmd, camYaw, blockers = [], opts = {}) {
+    activeDeck = opts.deckAt ?? null;
+    const breathScale = clamp(opts.breathScale ?? m.breathScale ?? 1, 1, 1.5);
+    m.breathScale = breathScale;
+    const capSpeed = opts.capSpeed ?? api.capSpeed ?? null;
     m.prev = snapshot();
     m.t += dt;
     m.busy = Math.max(0, m.busy - dt);
     m.shaken = Math.max(0, m.shaken - dt);
+    m.kickTimer = Math.max(0, m.kickTimer - dt);
+    m.kickCooldown = Math.max(0, m.kickCooldown - dt);
     m.crouch = !!cmd.crouch && m.onGround && !m.swimming;
     let ix = cmd.x || 0, iy = cmd.y || 0;
     if (m.busy > 0) ix = iy = 0;
@@ -276,6 +360,9 @@ export function createMount(land) {
       else m.braced = false;
     }
     const urged = !!cmd.run && m.busy <= 0;
+    // Passive stamina recovery (slower during a fire-spurred runaway run).
+    const windRegen = urged && m.speed > PACE.gallop ? 0.04 : 0.14;
+    m.wind = clamp(m.wind + windRegen * breathScale * dt);
     // Urged with no hand on the rein, it keeps the pace it has and goes where the eyes go.
     const keeping = urged && Math.hypot(ix, iy) <= 0.18 && m.speed > 6 && !m.braced;
     if (keeping) iy = 1;
@@ -284,25 +371,41 @@ export function createMount(land) {
     m.held = going ? m.held + dt : 0;
 
     // What the rider asks.
-    const backing = going && iy < -0.7 && Math.abs(ix) < 0.45 && m.speed < 1.0;
+    // Pressing S (iy < -0.55) at speed cleanly reins back / brakes to a halt instead of
+    // whipping a 180° U-turn; from standstill it backs up cleanly.
+    const straightBack = going && iy < -0.55 && Math.abs(ix) < 0.5;
+    const reining = straightBack && m.speed > 0.35;
+    const backing = straightBack && m.speed <= 0.35;
     let turnWant = 0;
-    if (going && !backing) turnWant = wrap(camYaw + Math.atan2(ix, iy) - m.heading);
-    // Asked to turn right round at speed, it pulls up first.
-    const pulling = Math.abs(turnWant) > 2.2 && m.speed > 3;
-    // `free` is the run itself: asked for a pace and already past it, it only goes faster.
+    if (going && !backing && !reining) turnWant = wrap(camYaw + Math.atan2(ix, iy) - m.heading);
+    // Asked to turn right round at speed (e.g., pressing W while looking backward), pull up first.
+    const pulling = !reining && !backing && Math.abs(turnWant) > 2.2 && m.speed > 3;
+    // `free` is the Shift-gated fire-run: plain W stays a natural grounded walk/trot/canter/gallop
+    // (<= 18.5 m/s), while holding Shift (urged) unleashes unbounded runaway acceleration.
     let want = 0, free = false;
     if (backing) want = PACE.back;
+    else if (reining) want = 0;
     else if (pulling) want = 2.5;
     else if (going) {
       if (m.crouch) want = PACE.creep;
-      else if (keeping) want = m.speed;
-      else if (push < 0.55 && !urged) want = PACE.walk;
-      // It starts out at a trot, and down on the carved flags it picks its way, unless urged.
-      else if (!urged && (land.cutAt?.(m.x, m.z) > 0.25 || (m.held < 1.1 && m.speed < 5))) want = PACE.trot;
+      else if (keeping) want = capSpeed > 0 ? Math.min(m.speed, capSpeed) : m.speed;
+      else if ((cmd.walk || push < 0.55) && !urged) want = PACE.walk;
+      // Plain W builds naturally through trot -> canter -> grounded gallop (<= 18.5 m/s).
+      else if (!urged && (land.cutAt?.(m.x, m.z) > 0.25 || (m.held < 1.0 && m.speed < 5))) want = PACE.trot;
+      else if (!urged && m.held < 2.6 && m.speed < 10.5) want = PACE.canter;
+      else if (!urged) want = PACE.gallop;
       else {
-        want = urged ? PACE.gallop : PACE.canter;
-        free = true;
+        want = PACE.gallop;
+        free = !(capSpeed > 0);
       }
+    }
+    if (capSpeed > 0) {
+      if (urged && going && !m.crouch && !reining && !backing && !pulling && !m.swimming) {
+        want = Math.min(capSpeed, Math.max(want, capSpeed));
+      } else {
+        want = Math.min(want, capSpeed);
+      }
+      free = false;
     }
 
     // Slopes: slower climbing, no walls. Water drags at the legs until it is run over.
@@ -322,15 +425,20 @@ export function createMount(land) {
     if (m.onGround || m.swimming) {
       const v = m.speed, over = Math.max(0, v - SURE);
       if (free && v >= want) {
-        // The run: the faster, the faster. A fall of ground gives a little, and a hill takes
-        // most of it but never all: while it runs it is always gaining.
+        // The fire-run (Shift held): the faster, the faster. A fall of ground gives a little,
+        // and a hill takes most of it but never all: while spurred it is always gaining.
         const hill = m.slope / Math.hypot(1, m.slope);
-        const gather = (GATHER + RUNAWAY * v) * (urged ? SPUR : 1) * grade;
+        const gather = (GATHER + RUNAWAY * v) * SPUR * grade;
         m.speed += Math.max(gather * CLIMB, gather - GRAVITY * hill) * dt;
       } else {
-        const rate = want > v ? (v < 8 ? 8.4 : 9.8) : going ? 9.5 + REIN * over : 5.2 + EASE * over;
+        const braking = reining || pulling;
+        const rate = want > v ? (v < 8 ? 8.4 : 9.8) : braking ? 11.0 + REIN * over : 5.2 + EASE * over;
         m.speed += clamp(want - v, -rate * dt, rate * dt);
-        if (going && want < v - 1) m.skid = clamp(over / 25);
+        if (reining && m.speed <= 0.35) {
+          m.speed = 0;
+          m.braced = true;
+        }
+        if (braking && v > 5.5) m.skid = clamp((v - 5) / 18);
       }
     }
 
@@ -342,7 +450,7 @@ export function createMount(land) {
     // Turn, tighter when slow, leaning into it when fast: at a run it comes round in a wide arc.
     const fast = Math.abs(m.speed);
     const rate = fast < 2 ? 2.8 : fast < 6 ? 2.5 : fast < 11 ? 1.95 : Math.min(1.3, 26 / fast + 0.45);
-    let turn = going && !backing && !(pulling && fast > SURE) && (m.onGround || m.swimming) ? clamp(turnWant * 3.6, -rate, rate) : 0;
+    let turn = going && !backing && !reining && !(pulling && fast > SURE) && (m.onGround || m.swimming) ? clamp(turnWant * 3.6, -rate, rate) : 0;
     // Stepping round what is coming, whatever the rein says, and easing off a little for it:
     // but only at a horse's pace. At a run nothing is seen in time, and it is for the rider.
     const wits = 1 - smoothstep(WITS[0], WITS[1], fast);
@@ -359,9 +467,28 @@ export function createMount(land) {
     m.heading = wrap(m.heading + m.turn * dt);
     m.lean = damp(m.lean, clamp(Math.atan((m.speed * m.turn) / 12), -0.42, 0.42), 6, dt);
 
+    // Rear-kick stagger (X key, or Space while standing/slow/near threat) vs running leap.
+    const wantKick = !m.swimming && m.onGround && m.busy <= 0 && m.kickCooldown <= 0
+      && (cmd.kick || (cmd.jump && (opts.nearThreat || (fast < 2.0 && (!going || iy < -0.3)))));
+    if (wantKick) {
+      const cost = KICK_COST / breathScale;
+      if (m.wind >= cost * 0.5) {
+        m.wind = clamp(m.wind - cost);
+        m.kickTimer = KICK_WINDOW;
+        m.kickCooldown = KICK_COOLDOWN;
+        m.asked = 0;
+        m.vy = Math.max(m.vy, 2.8);
+        m.sprung = m.vy;
+        m.onGround = false;
+        m.leapt = true;
+        m.events.push(['kick', { x: m.x, y: m.y, z: m.z, heading: m.heading, strength: 1 }]);
+      }
+    }
+    m.rearKick = m.kickTimer > 0;
+
     // A leap asked for a moment early waits for the ground; a moment late still has it. The
     // faster the run the longer the leap, and only a little higher.
-    m.asked = cmd.jump ? EARLY : Math.max(0, m.asked - dt);
+    m.asked = !wantKick && cmd.jump ? EARLY : Math.max(0, m.asked - dt);
     if (m.onGround) m.leapt = false;
     m.footing = m.onGround ? LATE : Math.max(0, m.footing - dt);
     if (m.asked > 0 && (m.onGround || (m.footing > 0 && !m.leapt)) && !m.swimming && m.busy <= 0) {
@@ -406,6 +533,7 @@ export function createMount(land) {
     else if (moving) setAnim('move');
     else if (cmd.sing) setAnim('sing');
     else setAnim(m.still > 7 && !m.crouch && floor > 0.4 ? 'graze' : 'idle');
+    activeDeck = null;
   }
 
   function pose(alpha) {
@@ -415,8 +543,9 @@ export function createMount(land) {
       x: mix('x'), y: mix('y'), z: mix('z'), heading: a.heading + wrap(b.heading - a.heading) * alpha,
       speed: mix('speed'), phase: mix('phase'), lean: mix('lean'), turn: mix('turn'),
       gait: m.gait, anim: m.anim, t: m.t, vy: m.vy, slope: m.slope, crouch: m.crouch, skid: m.skid,
+      rearKick: m.rearKick,
     };
   }
 
-  return { state: m, update, place, pose, hold, drain: () => m.events.splice(0) };
+  return Object.assign(api, { update, place, pose, hold, recoverWind, drain: () => m.events.splice(0) });
 }

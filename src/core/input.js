@@ -26,16 +26,23 @@ const HUNT = {
 
 export function createInput(canvas) {
   const held = new Set();
-  const scripted = new Map();   // action -> ticks left
+  const actionCodes = new Map(); // action -> Set of currently held key codes (fixes W+ArrowUp release)
+  const scripted = new Map();    // action -> ticks left
   const taps = new Set();
   const padWas = new Set();
   const stick = { x: 0, y: 0 };
-  const mouse = { buttons: new Set(), dx: 0, dy: 0, glanceX: 0, glanceY: 0 };
+  const mouse = { buttons: new Set(), dx: 0, dy: 0, glanceX: 0, glanceY: 0, freeX: 0, freeY: 0 };
   const listeners = [];
+  const settings = {
+    directSteer: false,
+    reticle: false,
+    sensitivity: 1,
+    invert: false,
+    reducedMotion: false,
+  };
   let idle = 0;
-  let invert = false;
-  let sensitivity = 1;
-  let inWater = false, padActive = false;
+  let inWater = false, inFlight = false, padActive = false;
+  let altHeld = false, walkToggle = false;
   let titleStick = 0, acceptHeld = false;
 
   const emit = (key) => listeners.forEach((fn) => fn(key));
@@ -43,41 +50,79 @@ export function createInput(canvas) {
   // nothing until it is let go, so the Space that begins the flight is not also a wingbeat.
   const pressed = new Set(), spent = new Set();
 
+  function holdCode(code, action) {
+    let set = actionCodes.get(action);
+    if (!set) actionCodes.set(action, (set = new Set()));
+    set.add(code);
+    held.add(action);
+  }
+  function releaseCode(code, action) {
+    const set = actionCodes.get(action);
+    if (set) {
+      set.delete(code);
+      if (set.size > 0) return;
+      actionCodes.delete(action);
+    }
+    held.delete(action);
+  }
+
   addEventListener('keydown', (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey) return;
     padActive = false;
-    // Title choices retain native Tab, Enter and Space activation.
-    if (document.querySelector('#title:not([hidden]):not(.gone)') &&
-        (e.code === 'Tab' || (e.target instanceof HTMLButtonElement && (e.code === 'Enter' || e.code === 'Space')))) return;
+    const onTitle = !!document.querySelector('#title:not([hidden]):not(.gone)');
+    if (e.code === 'AltLeft' || e.code === 'AltRight') {
+      altHeld = true;
+      idle = 0;
+      if (!onTitle) e.preventDefault();
+      return;
+    }
     const action = KEYS[e.code];
+    if (e.altKey && !action) return;
+    // Title choices retain native Tab, Enter and Space activation.
+    if (onTitle && (e.code === 'Tab' || (e.target instanceof HTMLButtonElement && (e.code === 'Enter' || e.code === 'Space')))) return;
     if (action || e.code === 'Tab') e.preventDefault();
     pressed.add(e.code);
     idle = 0;
     if (!e.repeat) emit(e.code);
     if (spent.has(e.code)) return;
+    if (!e.repeat && !onTitle && !hunting) {
+      if (e.code === 'KeyZ') walkToggle = !walkToggle;
+      else if (e.code === 'KeyX') taps.add('kick');
+    }
     if (action && !e.repeat) taps.add(action);
-    if (action) held.add(action);
+    if (action) holdCode(e.code, action);
   });
   addEventListener('keyup', (e) => {
+    if (e.code === 'AltLeft' || e.code === 'AltRight') {
+      altHeld = false;
+      return;
+    }
     pressed.delete(e.code);
     spent.delete(e.code);
     const action = KEYS[e.code];
     if (!action) return;
-    // Another key may still hold the same action.
-    held.delete(action);
+    // Keep the action held while another key bound to it is still down.
+    releaseCode(e.code, action);
   });
   addEventListener('blur', () => {
     pressed.clear();
     spent.clear();
     held.clear();
+    actionCodes.clear();
     taps.clear();
     mouse.buttons.clear();
+    mouse.freeX = mouse.freeY = 0;
+    altHeld = false;
   });
   addEventListener('mousemove', (e) => {
+    if (!e.altKey) altHeld = false;
     const locked = document.pointerLockElement === canvas;
     if (inWater && held.has('crouch') && (locked || e.target === canvas)) {
       mouse.glanceX += e.movementX;
       mouse.glanceY += e.movementY;
+    } else if (inFlight && (altHeld || mouse.buttons.has(1)) && (locked || e.target === canvas)) {
+      mouse.freeX += e.movementX;
+      mouse.freeY += e.movementY;
     } else if (locked) {
       mouse.dx += e.movementX;
       mouse.dy += e.movementY;
@@ -86,6 +131,7 @@ export function createInput(canvas) {
     idle = 0;
   });
   canvas.addEventListener('mousedown', (e) => {
+    if (e.button === 1) e.preventDefault();
     padActive = false;
     mouse.buttons.add(e.button);
     if (e.button === 0) taps.add('wingClick');
@@ -172,9 +218,11 @@ export function createInput(canvas) {
       for (const code of pressed) spent.add(code);
       scripted.clear();
       held.clear();
+      actionCodes.clear();
       taps.clear();
       mouse.buttons.clear();
-      stick.x = stick.y = mouse.dx = mouse.dy = 0;
+      stick.x = stick.y = mouse.dx = mouse.dy = mouse.freeX = mouse.freeY = 0;
+      altHeld = false;
       const pad = navigator.getGamepads?.().find((p) => p?.connected);
       padWas.clear();
       pad?.buttons.forEach((b, i) => { if (b.pressed) padWas.add(i); });
@@ -187,11 +235,23 @@ export function createInput(canvas) {
     },
     get idle() { return idle; },
     get usingPad() { return padActive; },
+    get stick() { return [stick.x, stick.y]; },
+    get settings() { return settings; },
+    applySettings(patch = {}) {
+      if (patch.directSteer !== undefined) settings.directSteer = !!patch.directSteer;
+      if (patch.reticle !== undefined) settings.reticle = !!patch.reticle;
+      if (patch.sensitivity !== undefined) settings.sensitivity = clamp(Number(patch.sensitivity) || 1, 0.2, 3);
+      if (patch.invert !== undefined) settings.invert = !!patch.invert;
+      if (patch.reducedMotion !== undefined) settings.reducedMotion = !!patch.reducedMotion;
+      return settings;
+    },
     wake() { idle = 0; },
-    toggleInvert() { invert = !invert; return invert; },
-    set sensitivity(v) { sensitivity = v; },
+    toggleInvert() { settings.invert = !settings.invert; return settings.invert; },
+    get sensitivity() { return settings.sensitivity; },
+    set sensitivity(v) { settings.sensitivity = clamp(Number(v) || 1, 0.2, 3); },
     takeLook() {
-      const out = [mouse.dx, mouse.dy];
+      const sens = clamp(Number(settings.sensitivity) || 1, 0.2, 3);
+      const out = [mouse.dx * sens, mouse.dy * sens * (settings.invert ? -1 : 1)];
       mouse.dx = 0;
       mouse.dy = 0;
       return out;
@@ -200,21 +260,45 @@ export function createInput(canvas) {
     sample(dt, { freeLook = false, swimming = false, title = false } = {}) {
       idle += dt;
       inWater = swimming;
+      inFlight = !freeLook && !swimming && !title;
+      const sens = clamp(Number(settings.sensitivity) || 1, 0.2, 3);
+      const inv = !!settings.invert;
       const pad = navigator.getGamepads?.().find((p) => p && p.connected);
       const glance = swimming && (down('crouch') || !!pad?.buttons[11]?.pressed);
+      const flightFreeLook = inFlight && (altHeld || mouse.buttons.has(1));
       if (glance) {
         stick.x = stick.y = 0;
       } else if (!freeLook) {
-        stick.x = clamp(stick.x + mouse.dx * 0.0032 * sensitivity, -1, 1);
-        stick.y = clamp(stick.y - mouse.dy * 0.0032 * sensitivity * (invert ? -1 : 1), -1, 1);
-        mouse.dx = 0;
-        mouse.dy = 0;
+        if (flightFreeLook) {
+          mouse.dx = 0;
+          mouse.dy = 0;
+          const ease = Math.exp(-dt * 1.35);
+          stick.x *= ease;
+          stick.y *= ease;
+        } else if (settings.directSteer) {
+          const fastEase = Math.exp(-dt * 14);
+          stick.x = clamp(stick.x * fastEase + mouse.dx * 0.011 * sens, -1, 1);
+          stick.y = clamp(stick.y * fastEase - mouse.dy * 0.011 * sens * (inv ? -1 : 1), -1, 1);
+          mouse.dx = 0;
+          mouse.dy = 0;
+        } else {
+          stick.x = clamp(stick.x + mouse.dx * 0.0032 * sens, -1, 1);
+          stick.y = clamp(stick.y - mouse.dy * 0.0032 * sens * (inv ? -1 : 1), -1, 1);
+          mouse.dx = 0;
+          mouse.dy = 0;
+          const ease = Math.exp(-dt * 1.35);
+          stick.x *= ease;
+          stick.y *= ease;
+        }
+      } else {
+        const ease = Math.exp(-dt * 1.35);
+        stick.x *= ease;
+        stick.y *= ease;
       }
-      const ease = Math.exp(-dt * 1.35);
-      stick.x *= ease;
-      stick.y *= ease;
       let x = stick.x + (down('right') ? 1 : 0) - (down('left') ? 1 : 0);
-      let y = stick.y + (down('up') ? 1 : 0) - (down('down') ? 1 : 0) * 1;
+      const keyY = (down('up') ? 1 : 0) - (down('down') ? 1 : 0);
+      // Invert Pitch flips W/S pitch in flight and swimming, while W always rides forward on horseback.
+      let y = stick.y + (freeLook ? keyY : keyY * (inv ? -1 : 1));
       let flap = taps.has('flap') || down('flap') || mouse.buttons.has(0) || (!freeLook && taps.has('wingClick'));
       let dive = down('dive') || mouse.buttons.has(2);
       let hurry = down('hurry');
@@ -225,12 +309,13 @@ export function createInput(canvas) {
       let run = down('dive');
       let crouch = down('crouch');
       let sing = down('sing');
-      let lookX = 0, lookY = 0, titleAction = null;
+      let kick = taps.has('kick');
+      let lookX = 0, lookY = 0, titleAction = null, padRollRight = false;
       if (pad) {
         const dead = (v) => (Math.abs(v) < 0.14 ? 0 : v);
         const ax = dead(pad.axes[0] || 0), ay = dead(pad.axes[1] || 0);
         x += ax;
-        y += ay * (invert ? 1 : -1);
+        y += ay * (freeLook ? -1 : inv ? 1 : -1);
         const pressed = (i) => !!pad.buttons[i]?.pressed;
         const fresh = (i) => pressed(i) && !padWas.has(i);
         const axis = Math.abs(ay) > Math.abs(ax) ? ay : ax;
@@ -246,8 +331,10 @@ export function createInput(canvas) {
         // thrust, so a swimmer can sprint down a slope or hold a level course.
         flap ||= (!acceptHeld && pressed(0)) || (!swimming && pad.buttons[7]?.value > 0.3);
         dive ||= !!(pad.buttons[6]?.value > 0.3);
-        rollLeft ||= !!pad.buttons[4]?.pressed;
-        rollRight ||= !!pad.buttons[5]?.pressed;
+        // Edge-trigger LB/RB so holding a bumper never spams rolls or reads.
+        rollLeft ||= fresh(4);
+        padRollRight = fresh(5);
+        rollRight ||= padRollRight;
         hurry ||= !!pad.buttons[3]?.pressed;
         transform ||= fresh(1);
         jump ||= !acceptHeld && fresh(0);
@@ -256,7 +343,7 @@ export function createInput(canvas) {
         crouch ||= pressed(11);
         sing ||= pressed(8);
         lookX = dead(pad.axes[2] || 0);
-        lookY = dead(pad.axes[3] || 0);
+        lookY = dead(pad.axes[3] || 0) * (inv ? -1 : 1);
         padWas.clear();
         pad.buttons.forEach((b, i) => { if (b.pressed) padWas.add(i); });
         if (ax || ay || lookX || lookY || padWas.size) {
@@ -268,12 +355,14 @@ export function createInput(canvas) {
         titleStick = 0;
         padWas.clear();
       }
+      if (run) walkToggle = false;
+      const walk = down('walk') || altHeld || (!hunting && walkToggle);
       let hunt = null;
       if (hunting) {
         hunt = huntVerbs(dt, freeLook, pad);
         // The mouth is the left button on foot and the pad's X: neither also beats a wing or reads.
         if (freeLook && hunting.buttons.has(0)) flap = false;
-        if (pad?.buttons[2]?.pressed && !pad.buttons[5]?.pressed) rollRight = false;
+        if (pad?.buttons[2]?.pressed && !padRollRight) rollRight = false;
         if (Object.values(hunt).some(Boolean)) idle = 0;
       }
       if (held.size || mouse.buttons.size || scripted.size) idle = 0;
@@ -282,11 +371,16 @@ export function createInput(canvas) {
         else scripted.set(a, n - 1);
       }
       taps.clear();
-      const cmd = { x: clamp(x, -1, 1), y: clamp(y, -1, 1), flap, dive, hurry, rollLeft, rollRight, transform, jump, run, crouch, sing, lookX, lookY, titleAction };
+      const flightLook = flightFreeLook ? [
+        mouse.freeX * 0.0032 * sens,
+        -mouse.freeY * 0.0028 * sens * (inv ? -1 : 1),
+      ] : null;
+      mouse.freeX = mouse.freeY = 0;
+      const cmd = { x: clamp(x, -1, 1), y: clamp(y, -1, 1), flap, dive, hurry, rollLeft, rollRight, transform, jump, run, walk, crouch, sing, kick, lookX, lookY, flightLook, titleAction };
       if (glance) {
         cmd.glance = [
-          (mouse.dx + mouse.glanceX) * .0024 * sensitivity + clamp(cmd.x + lookX, -1, 1) * dt * 2.35,
-          -(mouse.dy + mouse.glanceY) * .002 * sensitivity * (invert ? -1 : 1) + clamp(cmd.y - lookY, -1, 1) * dt * 1.65,
+          (mouse.dx + mouse.glanceX) * .0024 * sens + clamp(cmd.x + lookX, -1, 1) * dt * 2.35,
+          -(mouse.dy + mouse.glanceY) * .002 * sens * (inv ? -1 : 1) + clamp(cmd.y - lookY, -1, 1) * dt * 1.65,
         ];
         mouse.dx = mouse.dy = 0;
         cmd.x = cmd.y = cmd.lookX = cmd.lookY = 0;
@@ -307,7 +401,9 @@ export function createInput(canvas) {
       releaseAll: () => {
         scripted.clear();
         held.clear();
+        actionCodes.clear();
         stick.x = stick.y = 0;
+        altHeld = false;
       },
     },
   };

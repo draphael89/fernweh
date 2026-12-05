@@ -18,6 +18,9 @@ const SETTLE = 280;           // how fast the lift of a cushion dies away, m/s e
 const FACE = 0.2;             // seconds from a face too tall to clear at which speed into it is let off
 const DODGE = 2.3;            // the fastest it turns itself away from a wall, rad/s
 const SURGE = 46, SURGE_RATE = 105;
+const ROLL_COST = 0.12;       // breath spent on a barrel roll
+const ROLL_COOLDOWN = 0.85;   // seconds between barrel rolls
+const DEFLECT_WINDOW = 0.22;  // tight Perfect Deflect window at the start of a barrel roll
 const STEP_CAP = 1.3;         // the most the speed may change in one tick, m/s
 const STROKE_TOP = -0.12 * TAU; // the raised-wing pose in bird-pose.js
 
@@ -32,6 +35,13 @@ export function createFlight(land) {
     pos: [0, 120, 0], yaw: 0, pitch: 0, roll: 0, speed: CRUISE,
     spin: 0, spinDir: 0, tuck: 0, flapPhase: 0, flapAmp: 0.1, flapEffort: 0,
     agl: 120, skim: 0, updraft: 0, boost: 0, wall: 0, glideTimer: 3, sprint: 0, breath: 1, blown: false, beating: 0,
+    breathScale: 1,             // 1..1.5 endurance scale from World Trees
+    rollCooldown: 0,            // seconds before another barrel roll may begin
+    deflectTimer: 0,            // remaining Perfect Deflect window on a timed barrel roll
+    deflecting: false,          // true during the first 0.22 s of a barrel roll
+    swooping: false,            // true during a fast low tucked dive (scatters predators)
+    thermal: 0,                 // active wildfire / thermal updraft, m/s
+    slipstream: 0,              // active Arch / Sky Whale slipstream strength
     flow: 0,                    // 0..1, the tailwind, set from outside
     surge: 0, surging: 0,       // speed a ring still owes, and for how long it has been paying
     scrub: 0,                   // speed a knock has still to take
@@ -59,11 +69,26 @@ export function createFlight(land) {
 
   function place({ x, y, z, yaw = s.yaw, pitch = 0, speed = CRUISE }) {
     s.pos = [x, y, z];
-    Object.assign(s, { yaw, pitch, speed, roll: 0, spin: 0, spinDir: 0, boost: 0, tuck: 0, wall: 0, updraft: 0 });
+    Object.assign(s, {
+      yaw, pitch, speed, roll: 0, spin: 0, spinDir: 0, boost: 0, tuck: 0, wall: 0, updraft: 0,
+      rollCooldown: 0, deflectTimer: 0, deflecting: false, swooping: false, thermal: 0, slipstream: 0,
+    });
     settle();
     stroke = 1;
     queuedStroke = heldWing = false;
     s.prev = snapshot();
+  }
+
+  // Passive breath recovery while in horseback or dolphin form.
+  function recoverBreath(dt, scale = s.breathScale || 1) {
+    const sc = clamp(scale, 1, 1.5);
+    s.breathScale = sc;
+    s.breath = clamp(s.breath + (dt / 10) * sc);
+    if (s.breath > 0.35) s.blown = false;
+    s.rollCooldown = Math.max(0, s.rollCooldown - dt);
+    s.deflectTimer = Math.max(0, s.deflectTimer - dt);
+    s.deflecting = false;
+    s.swooping = false;
   }
 
   // How badly a wall stands across a heading: nothing if pulling up would clear it all.
@@ -261,7 +286,7 @@ export function createFlight(land) {
     s.pos = [x + v[0] * dt * go, ny, z + v[2] * dt * go];
   }
 
-  function update(dt, cmd, obstacles = [], now = 0) {
+  function update(dt, cmd, obstacles = [], now = 0, env = {}) {
     // A deliberate plunge feels the bed below the water. Skimming and unattended
     // flight still ride the waterline. The traveller changes shape at contact.
     plunging = !!cmd.plunge;
@@ -270,12 +295,17 @@ export function createFlight(land) {
     const surface = land.surfaceAt(s.pos[0], s.pos[2]);
     s.agl = s.pos[1] - surface;
     const k = 1 + FLOW_GAIN * clamp(s.flow || 0);
+    const breathScale = clamp(env?.breathScale ?? s.breathScale ?? 1, 1, 1.5);
+    s.breathScale = breathScale;
+    const storm = clamp(env?.storm || 0, 0, 1);
 
-    // Wings.
+    // Wings. Pressing Space (flap) takes priority over Shift (dive) so Space+Shift does not
+    // open the wings while simultaneously forcing the nose into the dirt.
     const pressed = !!cmd.flap && !cmd.auto;
+    const diving = !!cmd.dive && !pressed;
     if (pressed && !heldWing) queuedStroke = true;
     heldWing = pressed;
-    if (cmd.auto || cmd.held || (cmd.dive && !pressed)) {
+    if (cmd.auto || cmd.held || (diving && !pressed)) {
       stroke = 1;
       queuedStroke = false;
     }
@@ -290,7 +320,7 @@ export function createFlight(land) {
     const previousStroke = stroke;
     if (stroking) stroke = Math.min(1, stroke + dt * (2.15 + s.sprint * 0.75));
     const load = stroking && stroke < 0.57 ? Math.sin(Math.PI * stroke / 0.57) : 0;
-    const wantTuck = cmd.dive ? 1 : smoothstep(-0.35, -1.0, s.pitch) * 0.55;
+    const wantTuck = diving ? 1 : smoothstep(-0.35, -1.0, s.pitch) * 0.55;
     s.tuck = damp(s.tuck, powering ? 0 : wantTuck, 5, dt);
 
     // Attitude. The bird banks into a turn and the turn follows the bank.
@@ -300,8 +330,10 @@ export function createFlight(land) {
     s.yaw += s.roll * agility * 0.96 * dt;
 
     let pitchRate = cmd.y * (cmd.y > 0 ? 1.15 : 1.05);
-    if (cmd.dive && cmd.y <= 0.15) pitchRate += clamp(-0.92 - s.pitch, -1.2, 0) * 1.3;
-    else if (Math.abs(cmd.y) < 0.08) pitchRate += ((cmd.flap ? 0.17 : -0.015) - s.pitch) * (cmd.flap ? 1.5 : 0.85);
+    // When slow and unpowered (or blown), upward pitch authority fades into a stall.
+    if (cmd.y > 0 && (!powering || s.blown) && s.speed < 27) pitchRate *= smoothstep(17, 27, s.speed);
+    if (diving && cmd.y <= 0.15) pitchRate += clamp(-0.92 - s.pitch, -1.2, 0) * 1.3;
+    else if (Math.abs(cmd.y) < 0.08) pitchRate += ((cmd.flap && !s.blown ? 0.17 : -0.015) - s.pitch) * (cmd.flap && !s.blown ? 1.5 : 0.85);
     s.pitch += pitchRate * dt;
     if (Math.abs(s.roll) > 0.4) s.pitch += (Math.abs(s.roll) - 0.4) * cmd.y * 0.25 * dt;
     // Something else guiding the approach (setting down from high up).
@@ -310,12 +342,20 @@ export function createFlight(land) {
       s.pitch = toward(s.pitch, cmd.assist.pitch, 2.2 * dt);
     }
 
-    // Barrel roll.
-    if (!s.spinDir && (cmd.rollLeft || cmd.rollRight)) {
+    // Barrel roll: spends breath, obeys a 0.85 s cooldown, and opens a 0.22 s Perfect Deflect window.
+    s.rollCooldown = Math.max(0, s.rollCooldown - dt);
+    s.deflectTimer = Math.max(0, s.deflectTimer - dt);
+    const rollCost = ROLL_COST / breathScale;
+    if (!s.spinDir && s.rollCooldown <= 0 && !s.blown && s.breath >= rollCost * 0.5 && (cmd.rollLeft || cmd.rollRight)) {
       s.spinDir = cmd.rollLeft ? -1 : 1;
       s.spin = 0;
-      s.events.push(['roll']);
+      s.breath = clamp(s.breath - rollCost);
+      if (s.breath <= 0.02) s.blown = true;
+      s.rollCooldown = ROLL_COOLDOWN;
+      s.deflectTimer = DEFLECT_WINDOW;
+      s.events.push(['roll', { dir: s.spinDir }]);
     }
+    s.deflecting = s.deflectTimer > 0;
     let sidestep = 0;
     if (s.spinDir) {
       const left = TAU - Math.abs(s.spin);
@@ -328,12 +368,15 @@ export function createFlight(land) {
     }
 
     // Energy. A tailwind deepens every stroke and lets the air go by more easily.
+    // Below-cruise assist fades out when pitching up so steep climbs genuinely bleed speed.
     const drag = lerp(DRAG_OPEN, DRAG_TUCKED, s.tuck) * (s.boost > 0 ? 0.5 : 1) / k;
     let accel = -GRAVITY * Math.sin(s.pitch) - drag * s.speed * s.speed;
-    accel += Math.max(CRUISE - s.speed, 0) * 0.62 + 1.1;
+    const levelAssist = smoothstep(0.18, -0.05, s.pitch);
+    accel += Math.max(CRUISE - s.speed, 0) * 0.62 * levelAssist + 1.1 * smoothstep(0.32, 0.08, s.pitch);
     if (powering) {
       // Give the loaded downstroke the thrust; preserve mean power across a full cycle.
-      const thrust = stroking ? 0.18 + load * 2.26 : 1;
+      // Throttle down to 25% when winded (blown) so climbs require momentum, breath, or lift.
+      const thrust = (stroking ? 0.18 + load * 2.26 : 1) * (s.blown ? 0.25 : 1);
       accel += 15 * k * thrust * (1 - smoothstep(55 * k, 92 * k, s.speed));
     }
     // Keep beating and the stroke deepens into a sprint, for as long as the breath lasts.
@@ -341,11 +384,37 @@ export function createFlight(land) {
     if (s.breath <= 0.02) s.blown = true;
     else if (s.breath > 0.35) s.blown = false;
     s.sprint = damp(s.sprint, s.beating > 0.55 && !s.blown ? 1 : 0, 5.5, dt);
-    s.breath = clamp(s.breath + (s.sprint > 0.5 ? -dt / 8.5 : cmd.flap ? dt / 30 : dt / 11));
+    s.breath = clamp(s.breath + (s.sprint > 0.5 ? -dt / (8.5 * breathScale) : cmd.flap ? dt / 30 : (dt / 11) * breathScale));
     accel += s.sprint * 25 * k * (1 - smoothstep(92 * k, 116 * k, s.speed));
     if (Math.abs(s.roll) > 0.5) accel -= (Math.abs(s.roll) - 0.5) * 2.2;
     s.skim = smoothstep(17, 2.5, s.agl) * smoothstep(32, 62, s.speed);
     accel += s.skim * 5.5;
+
+    // Optional world slipstreams (Arches & Sky Whale wake) add lift and forward surge.
+    let slipLift = 0;
+    const slip = env?.slipstreamAt?.(s.pos);
+    if (slip) {
+      slipLift = slip.lift || 0;
+      const rawSurge = slip.surge || 0;
+      if (rawSurge > 0) {
+        let align = 1;
+        if (slip.dir) {
+          const f0 = forwardOf(s.yaw, s.pitch);
+          const d = slip.dir;
+          align = d.length === 2
+            ? clamp(f0[0] * d[0] + f0[2] * d[1], 0.25, 1)
+            : clamp(f0[0] * d[0] + f0[1] * d[1] + f0[2] * d[2], 0.25, 1);
+        }
+        const push = rawSurge <= 1.5 ? rawSurge * 24 : Math.min(rawSurge, 45);
+        accel += push * align;
+        s.slipstream = damp(s.slipstream, clamp(push / 24), 6, dt);
+      } else {
+        s.slipstream = damp(s.slipstream, clamp(slipLift / 18), 6, dt);
+      }
+    } else {
+      s.slipstream = damp(s.slipstream, 0, 5, dt);
+    }
+
     s.speed += accel * dt;
     // Guided down: the air is braked, or leaned into, toward the pace the approach wants.
     if (cmd.assist) s.speed = toward(s.speed, cmd.assist.speed, (s.speed > cmd.assist.speed ? 45 : 20) * dt);
@@ -368,25 +437,42 @@ export function createFlight(land) {
     if (s.speed > top) s.speed = Math.max(top, s.speed - 60 * dt);
     s.speed = Math.max(s.speed, 17);
     s.boost = Math.max(0, s.boost - dt);
-    if (s.speed < 27) s.pitch -= (27 - s.speed) * 0.055 * dt;
+    // Stall nose-drop: stronger when climbing too slow without active breath-backed flapping.
+    const stallAt = powering && !s.blown ? 25 : 29;
+    if (s.speed < stallAt) {
+      const rate = s.pitch > 0 ? (powering && !s.blown ? 0.08 : 0.155) : 0.06;
+      s.pitch -= (stallAt - s.speed) * rate * dt;
+    }
 
-    // Rising air: gently in the breeze, hard when a gust comes through, hardly at all in the
-    // lee of higher ground. Anything else that lifts (set from outside) adds to it.
+    // Rising air: gently in the breeze, hard when a gust or storm comes through, hardly at all in the
+    // lee of higher ground. Anything else that lifts (Breaths, Spouts, thermals, slipstreams) adds to it.
     s.air = windAt(s.pos[0], s.pos[1], s.pos[2], now, surfaceAt);
-    const lift = ridgeLiftAt(s.pos[0], s.pos[1], s.pos[2], surfaceAt, s.air);
+    const lift = ridgeLiftAt(s.pos[0], s.pos[1], s.pos[2], surfaceAt, s.air) * (1 + 0.8 * storm);
     const more = api.lifts ? api.lifts(s.pos[0], s.pos[1], s.pos[2]) || 0 : 0;
-    s.updraft = damp(s.updraft, lift + s.air.gust * smoothstep(90, 10, s.agl) * 2.2 + more, 2.4, dt);
+    const thermal = Math.max(0, env?.thermalAt?.(s.pos[0], s.pos[2], s.pos[1]) || 0);
+    s.thermal = damp(s.thermal, thermal, 4, dt);
+    s.updraft = damp(s.updraft, lift + s.air.gust * smoothstep(90, 10, s.agl) * 2.2 + more + thermal + slipLift, 2.4, dt);
     if (s.air.gust > 0.05) s.speed += s.air.gust * 3.2 * dt;
 
     // Look ahead and ease the nose up before the ground arrives.
+    // Over smooth water or flat meadows at level pitch (|pitch| < 0.14), soften the spring so
+    // 1.5–3.5 m skimming stays crisp while rising terrain or dives keep full pull-up safety.
     const f = forwardOf(s.yaw, s.pitch);
+    const levelPitch = !cmd.auto ? 1 - smoothstep(0.09, 0.14, Math.abs(s.pitch)) : 0;
     let urgency = 0;
     for (const t of [0.22, 0.5, 0.95, 1.5]) {
       const d = s.speed * t;
       const x = s.pos[0] + f[0] * d, z = s.pos[2] + f[2] * d;
       const y = s.pos[1] + f[1] * d;
-      const need = surfaceAt(x, z) + (cmd.y < -0.5 || cmd.assist ? 1.6 : 4.5) + t * (cmd.assist ? 1 : 5);
-      urgency = Math.max(urgency, clamp((need - y) / (14 + t * 34)) * (1.5 - t * 0.55));
+      const h = surfaceAt(x, z);
+      const rising = Math.max(0, h - surface) / Math.max(d, 1);
+      const smoothSkim = levelPitch * (1 - smoothstep(0.05, 0.16, rising));
+      const baseNeed = (cmd.y < -0.5 || cmd.assist ? 1.6 : 4.5) + t * (cmd.assist ? 1 : 5);
+      const skimNeed = 1.45 + t * 0.75;
+      const need = h + lerp(baseNeed, skimNeed, smoothSkim);
+      let u = clamp((need - y) / (14 + t * 34)) * (1.5 - t * 0.55);
+      if (smoothSkim > 0 && y > h + 1.55) u *= lerp(1, 0.3, smoothSkim * smoothstep(1.45, 2.1, y - h));
+      urgency = Math.max(urgency, u);
     }
     s.pitch += urgency * 3.1 * dt;
     s.wall = Math.max(0, s.wall - dt);
@@ -399,10 +485,11 @@ export function createFlight(land) {
     s.hop = damp(s.hop, s.kick, 18, dt);
     const fw = forwardOf(s.yaw, s.pitch);
     const side = [Math.cos(s.yaw) * sidestep, 0, Math.sin(s.yaw) * sidestep];
+    const windScale = 1.2 * (1 + 0.5 * storm);
     const path = [
-      fw[0] * s.speed + side[0] + wind[0] * 1.2,
+      fw[0] * s.speed + side[0] + wind[0] * windScale,
       fw[1] * s.speed + s.updraft + s.hop - Math.max(32 - s.speed, 0) * 0.35,
-      fw[2] * s.speed + side[2] + wind[1] * 1.2,
+      fw[2] * s.speed + side[2] + wind[1] * windScale,
     ];
     const { v, touch } = bend(dt, path, obstacles);
     if (touch && touch.press > 0) {
@@ -419,6 +506,8 @@ export function createFlight(land) {
     // Whatever lift the ground gave beyond what was foreseen is momentum too: it dies away.
     s.cush = clamp((s.pos[1] - y0) / dt - path[1], s.cush, Math.max(28, s.speed * 0.9));
     s.speed = clamp(s.speed, speedWas - STEP_CAP, speedWas + STEP_CAP);
+    s.agl = s.pos[1] - land.surfaceAt(s.pos[0], s.pos[2]);
+    s.swooping = s.tuck > 0.5 && s.agl < 28 && s.speed > 65;
 
     // Wingbeats: strong when asked, lazy and occasional while gliding.
     s.glideTimer -= dt;
@@ -441,7 +530,10 @@ export function createFlight(land) {
   function guide(dt, { pos, yaw, pitch, speed, flap }) {
     s.prev = snapshot();
     s.pos = pos;
-    Object.assign(s, { yaw, pitch, speed, roll: damp(s.roll, 0, 5, dt), spin: 0, spinDir: 0, tuck: damp(s.tuck, 0, 8, dt), skim: 0 });
+    Object.assign(s, {
+      yaw, pitch, speed, roll: damp(s.roll, 0, 5, dt), spin: 0, spinDir: 0, tuck: damp(s.tuck, 0, 8, dt), skim: 0,
+      deflectTimer: 0, deflecting: false, swooping: false,
+    });
     settle();
     s.agl = pos[1] - surfaceAt(pos[0], pos[2]);
     s.flapAmp = damp(s.flapAmp, flap, 7, dt);
@@ -449,11 +541,11 @@ export function createFlight(land) {
     s.flapPhase += dt * TAU * 2.4;
   }
 
-  // A burst of wind, from flying through one of the old rings. It arrives over half a second.
-  function surge() {
-    s.surge = Math.min(s.surge + SURGE, Math.max(0, TOP_SPEED * (1 + FLOW_GAIN * clamp(s.flow || 0)) - s.speed));
+  // A burst of wind, from flying through one of the old rings or a Perfect Deflect counter-surge.
+  function surge(amount = SURGE) {
+    s.surge = Math.min(s.surge + amount, Math.max(0, TOP_SPEED * (1 + FLOW_GAIN * clamp(s.flow || 0)) - s.speed));
     s.surging = 0;
-    s.boost = 4;
+    s.boost = Math.max(s.boost, 4);
   }
 
   // Smoothed pose between the last two ticks, for drawing.
@@ -488,5 +580,5 @@ export function createFlight(land) {
   }
 
   place({ x: 0, y: 120, z: 0 });
-  return Object.assign(api, { update, pose, place, guide, surge, autopilot, drain: () => s.events.splice(0) });
+  return Object.assign(api, { update, pose, place, guide, surge, recoverBreath, autopilot, drain: () => s.events.splice(0) });
 }
