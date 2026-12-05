@@ -1,7 +1,7 @@
 // Draws the creature that has come down from a whole figure (src/world/constellations.js): its
 // seven stars leave the sky, the animal is drawn out between them, it goes by trailing its wake,
 // and comes apart into stars again. It is posed here from its own clock; nothing is kept.
-import { program, mesh, texture } from '../gl/gl.js';
+import { program, mesh, texture, bindTarget } from '../gl/gl.js';
 import { PROJECT_GLSL } from '../shaders/world.js';
 import { COMMON } from '../shaders/common.js';
 import { clamp, smoothstep } from '../core/math.js';
@@ -347,6 +347,37 @@ export class BeastView {
     this.buffers = null;
   }
 
+  release() {
+    const old = this.buffers;
+    if (!old) return;
+    const { gl } = this;
+    gl.deleteFramebuffer(old.many);
+    gl.deleteRenderbuffer(old.colour);
+    gl.deleteRenderbuffer(old.depth);
+    for (const c of old.copies) {
+      gl.deleteFramebuffer(c.fb);
+      gl.deleteTexture(c.tex.tex);
+    }
+    this.buffers = null;
+    this.size = [0, 0];
+    this.screen = [0, 0];
+  }
+
+  // Query supported MSAA sample count for RGBA16F renderbuffers; fall back to 0 (non-MSAA).
+  sampleCount() {
+    const { gl } = this;
+    let samples = 0;
+    try {
+      const supported = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES);
+      if (supported && supported.length) {
+        for (let i = supported.length - 1; i >= 0; i--) {
+          if (supported[i] >= 2 && supported[i] <= 4) { samples = supported[i]; break; }
+        }
+      }
+    } catch { samples = 0; }
+    return samples;
+  }
+
   // A picture of its own, as large as the part of the screen it covers, a few samples to a
   // pixel so its edges are smooth, and hiding itself. It only grows, in large steps.
   target(w, h, screen) {
@@ -356,37 +387,44 @@ export class BeastView {
     const { gl } = this;
     const step = (v, most, was) => Math.min(most, Math.max(was, Math.ceil(v / 256) * 256));
     const wide = step(w, screen[0], same ? this.size[0] : 0), tall = step(h, screen[1], same ? this.size[1] : 0);
-    if (old) {
-      gl.deleteFramebuffer(old.many);
-      gl.deleteRenderbuffer(old.colour);
-      gl.deleteRenderbuffer(old.depth);
-      for (const c of old.copies) {
-        gl.deleteFramebuffer(c.fb);
-        gl.deleteTexture(c.tex.tex);
+    if (old) this.release();
+    const buildMain = (samples) => {
+      const colour = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, colour);
+      if (samples >= 2) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA16F, wide, tall);
+      else gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA16F, wide, tall);
+      const depth = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+      if (samples >= 2) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, wide, tall);
+      else gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, wide, tall);
+      const many = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, many);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, colour);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      if (!ok) {
+        gl.deleteFramebuffer(many);
+        gl.deleteRenderbuffer(colour);
+        gl.deleteRenderbuffer(depth);
+        return null;
       }
-    }
-    const samples = Math.min(2, gl.getParameter(gl.MAX_SAMPLES));
-    const colour = gl.createRenderbuffer();
-    gl.bindRenderbuffer(gl.RENDERBUFFER, colour);
-    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA16F, wide, tall);
-    const depth = gl.createRenderbuffer();
-    gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
-    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, wide, tall);
-    const many = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, many);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, colour);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      return { many, colour, depth, samples };
+    };
+    const requested = this.sampleCount();
+    const main = (requested >= 2 && buildMain(requested)) || buildMain(0);
+    if (!main) throw new Error('Beast framebuffer incomplete');
     // The resolved picture and ever smaller copies of it, for the light it spills.
     const copies = [1, 2, 4, 8, 16].map((k) => {
       const tex = texture(gl, { w: Math.max(1, Math.floor(wide / k)), h: Math.max(1, Math.floor(tall / k)), format: 'rgba16f' });
       const fb = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex.tex, 0);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('Beast copy framebuffer incomplete');
       return { fb, tex };
     });
     this.size = [wide, tall];
     this.screen = [...screen];
-    this.buffers = { many, colour, depth, copies };
+    this.buffers = { ...main, copies };
     return this.buffers;
   }
 
@@ -462,7 +500,10 @@ export class BeastView {
   // Called with premultiplied blending on; leaves it on.
   draw(frame, view, common) {
     const b = view.stars?.beast;
-    if (!b) return;
+    if (!b) {
+      if (this.buffers) this.release();
+      return;
+    }
     const { gl, programs } = this;
     const cam = view.camera.pos;
     const look = LOOKS[b.index];
@@ -495,9 +536,9 @@ export class BeastView {
     }
 
     if (b.form > 0.004) {
-      const viewport = gl.getParameter(gl.VIEWPORT);
-      const into = gl.getParameter(gl.FRAMEBUFFER_BINDING);
-      const [w, h] = [viewport[2], viewport[3]];
+      const prevTarget = gl._target;
+      const w = prevTarget ? prevTarget.w : gl.drawingBufferWidth;
+      const h = prevTarget ? prevTarget.h : gl.drawingBufferHeight;
       const box = this.box(frame, offset, basis, 150 / h);
       const x = Math.floor((box[0] * 0.5 + 0.5) * w), y = Math.floor((box[1] * 0.5 + 0.5) * h);
       const wide = Math.min(w - x, Math.ceil((box[2] * 0.5 + 0.5) * w) - x), tall = Math.min(h - y, Math.ceil((box[3] * 0.5 + 0.5) * h) - y);
@@ -531,8 +572,7 @@ export class BeastView {
           gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, copies[i].fb);
           gl.blitFramebuffer(0, 0, a.w, a.h, 0, 0, c.w, c.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
         }
-        gl.bindFramebuffer(gl.FRAMEBUFFER, into);
-        gl.viewport(viewport[0], viewport[1], w, h);
+        bindTarget(gl, prevTarget);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         programs.lay.use({ uColor: copies[0].tex, uNear: copies[2].tex, uWide: copies[4].tex, uBox: box, uAt: [x, y], uSpill: 0.55 + 0.4 * view.sky.night });

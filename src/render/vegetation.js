@@ -1,8 +1,8 @@
 // Forests, meadows and the small things at your feet. A patch of ground is planted once, on
 // the GPU, the first time it comes within range; the result is kept and only the plants that
 // took are drawn. The same plants are drawn again from the sun to cast their shadows.
-import { program, texture, target, bindTarget, fullscreen } from '../gl/gl.js';
-import { PLANT_PASS_FS, TREE_VS, TREE_DEPTH_VS, GRASS_VS, PLANT_DEPTH_FS, plantFs, BATCH_WIDTH, MOTE_VS, MOTE_FS, MOTE_SIDE } from '../shaders/plants.js';
+import { program, prelink, texture, target, bindTarget, fullscreen } from '../gl/gl.js';
+import { PLANT_PASS_FS, TREE_VS, TREE_DEPTH_VS, GRASS_VS, PLANT_DEPTH_FS, plantFs, GRASS_OPAQUE_FS, GRASS_CUT_FS, BATCH_WIDTH, MOTE_VS, MOTE_FS, MOTE_SIDE } from '../shaders/plants.js';
 import { boxVisible } from '../core/math.js';
 import { SPECIES, CLUTTER, TRUNK_RADIUS, FLOATS, grassClump, layGrove } from './plant-meshes.js';
 
@@ -23,15 +23,17 @@ const GRASS_RINGS = [
 const CLEAR = { uClear: 1 };
 
 export class Vegetation {
-  constructor(gl, land) {
-    Object.assign(this, { gl, land });
+  constructor(gl, land, device = null) {
+    Object.assign(this, { gl, land, device });
     this.felled = [];             // trees run down, by where they stood
     this.sow = program(gl, 'planting', null, PLANT_PASS_FS);
     this.tree = program(gl, 'tree', TREE_VS, plantFs(false, false));
     this.nearTree = program(gl, 'near-tree', TREE_VS, plantFs(true, true));
-    this.grass = program(gl, 'grass', GRASS_VS, plantFs(true, false));
+    this.grass = program(gl, 'grass', GRASS_VS, GRASS_OPAQUE_FS);
+    this.grassCut = program(gl, 'grass-cut', GRASS_VS, GRASS_CUT_FS);
     this.depth = program(gl, 'plant-shadow', TREE_DEPTH_VS, PLANT_DEPTH_FS);
     this.motes = program(gl, 'fireflies', MOTE_VS, MOTE_FS);
+    prelink(gl, [this.sow, this.tree, this.nearTree, this.grass, this.grassCut, this.depth]);
     this.out = [0, 1, 2, 3].map(() => texture(gl, { w: WIDTH, h: ROWS, format: 'rgba32f', filter: 'nearest' }));
     this.outTarget = target(gl, this.out);
     this.tileTex = texture(gl, { w: WIDTH, h: 1, format: 'rg32f', filter: 'nearest' });
@@ -46,11 +48,24 @@ export class Vegetation {
     this.read = [0, 1, 2, 3].map(() => new Float32Array(CELLS * 4));
     this.clock = 0;
 
-    this.rings = [...TREE_RINGS, CLUTTER_RING, ...GRASS_RINGS].map((spec, index) => {
+    const grassRings = [
+      { ...GRASS_RINGS[0], outer: device?.grassFineOuter ?? GRASS_RINGS[0].outer },
+      {
+        ...GRASS_RINGS[1],
+        inner: device?.grassCoarseInner ?? GRASS_RINGS[1].inner,
+        outer: device?.grassCoarseOuter ?? GRASS_RINGS[1].outer,
+        margin: device?.grassCoarseMargin ?? GRASS_RINGS[1].margin,
+      },
+    ];
+    const fineCap = device?.grassFineCap ?? 16384;
+    const coarseCap = device?.grassCoarseCap ?? 56000;
+    const farCap = device?.farTreeCap ?? 40000;
+    this.rings = [...TREE_RINGS, CLUTTER_RING, ...grassRings].map((spec, index) => {
       let kinds;
-      if (spec.grass) kinds = [this.kind(grassClump(spec.fine), spec.fine ? 60000 : 90000, 16)];
-      else if (spec.clutter) kinds = CLUTTER.map((f) => this.kind(f(), 6000, 12));
-      else kinds = SPECIES.map((s) => this.kind(s[spec.detail](), spec.detail === 'far' ? 60000 : 16000, 12, spec.alt ? s[spec.alt]() : null));
+      if (spec.grass) kinds = [this.kind(grassClump(spec.fine), spec.fine ? fineCap : coarseCap, 16)];
+      else if (spec.clutter) kinds = CLUTTER.map((f) => this.kind(f(), 2400, 12));
+      else if (spec.alt) kinds = SPECIES.map((s) => this.kind(s[spec.detail](), 640, 12, s[spec.alt](), 2400));
+      else kinds = SPECIES.map((s) => this.kind(s[spec.detail](), spec.detail === 'far' ? farCap : 8192, 12));
       return { ...spec, index, kinds, cache: new Map() };
     });
     this.clutterRing = this.rings.findIndex((r) => r.clutter);
@@ -71,29 +86,29 @@ export class Vegetation {
     this.stats = { trees: 0, grass: 0, clutter: 0 };
   }
 
-  // A mesh drawn many times. Each way of looking at it (the eye, and each shadow map) keeps
-  // its own buffer of plant records.
-  kind(data, capacity, stride, alt = null) {
+  // A mesh drawn many times. Eye and shadow maps each keep their own GPU instance buffer
+  // (shadows share one scratch GPU buffer across cascades and reuse the main CPU scratch array).
+  kind(data, capacity, stride, alt = null, altCapacity = capacity) {
     const { gl } = this;
     const shape = (mesh) => {
       const buffer = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mesh), gl.STATIC_DRAW);
-      return { buffer, vertices: mesh.length / FLOATS };
+      return { buffer, vertices: mesh.length / FLOATS, opaque: mesh.opaque || 0 };
     };
-    const kind = { capacity, stride, shape: shape(data), alt: alt ? shape(alt) : null, shadow: [null, null, null] };
+    const kind = { capacity, altCapacity, stride, shape: shape(data), alt: alt ? shape(alt) : null, shadow: null };
     kind.main = this.view(kind);
     return kind;
   }
 
-  view(kind) {
+  view(kind, sharedRecords = null, sharedAltRecords = null) {
     const { gl } = this;
-    const { capacity, stride } = kind;
-    const records = new Float32Array(capacity * stride);
+    const { capacity, altCapacity, stride } = kind;
+    const records = sharedRecords || new Float32Array(capacity * stride);
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, records.byteLength, gl.DYNAMIC_DRAW);
-    const vaoFor = (mesh) => {
+    gl.bufferData(gl.ARRAY_BUFFER, capacity * stride * 4, gl.DYNAMIC_DRAW);
+    const vaoFor = (mesh, instBuf) => {
       const vao = gl.createVertexArray();
       gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
@@ -101,7 +116,7 @@ export class Vegetation {
         gl.enableVertexAttribArray(loc);
         gl.vertexAttribPointer(loc, size, gl.FLOAT, false, FLOATS * 4, at * 4);
       });
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
       for (let i = 0; i < stride / 4; i++) {
         gl.enableVertexAttribArray(3 + i);
         gl.vertexAttribPointer(3 + i, 4, gl.FLOAT, false, stride * 4, i * 16);
@@ -110,15 +125,28 @@ export class Vegetation {
       gl.bindVertexArray(null);
       return vao;
     };
-    return { records, buffer, count: 0, vao: vaoFor(kind.shape), altVao: kind.alt ? vaoFor(kind.alt) : null };
+    let altRecords = null, altBuffer = null, altVao = null;
+    if (kind.alt) {
+      altRecords = sharedAltRecords || new Float32Array(altCapacity * stride);
+      altBuffer = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, altBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, altCapacity * stride * 4, gl.DYNAMIC_DRAW);
+      altVao = vaoFor(kind.alt, altBuffer);
+    }
+    return { records, buffer, count: 0, total: 0, vao: vaoFor(kind.shape, buffer), altRecords, altBuffer, altCount: 0, altVao };
+  }
+
+  uploadBuf(buffer, records, count, stride, capacity, orphan = false) {
+    if (!count) return;
+    const { gl } = this;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    if (orphan) gl.bufferData(gl.ARRAY_BUFFER, capacity * stride * 4, gl.STREAM_DRAW);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, records, 0, count * stride);
   }
 
   upload(view, count, stride) {
-    const { gl } = this;
     view.count = count;
-    if (!count) return;
-    gl.bindBuffer(gl.ARRAY_BUFFER, view.buffer);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, view.records, 0, count * stride);
+    this.uploadBuf(view.buffer, view.records, count, stride, count, false);
   }
 
   // Run the planting pass over a batch of tiles from one ring.
@@ -198,11 +226,20 @@ export class Vegetation {
       for (const r of mine) counts[r.kind]++;
       const data = counts.map((c) => (c ? new Float32Array(c * stride) : null));
       const at = ring.kinds.map(() => 0);
+      const R0 = this.read[0], R1 = this.read[1], R2 = this.read[2], R3 = this.read[3];
       for (let k = t * per; k < (t + 1) * per; k++) {
-        if (A[k * 4 + 3] <= 0) continue;
+        const k4 = k * 4;
+        if (A[k4 + 3] <= 0) continue;
         const s = kindOf(k);
-        for (let a = 0; a < attachments; a++) data[s].set(this.read[a].subarray(k * 4, k * 4 + 4), at[s] + a * 4);
-        at[s] += stride;
+        const dst = data[s];
+        const o = at[s];
+        dst[o] = R0[k4]; dst[o + 1] = R0[k4 + 1]; dst[o + 2] = R0[k4 + 2]; dst[o + 3] = R0[k4 + 3];
+        dst[o + 4] = R1[k4]; dst[o + 5] = R1[k4 + 1]; dst[o + 6] = R1[k4 + 2]; dst[o + 7] = R1[k4 + 3];
+        dst[o + 8] = R2[k4]; dst[o + 9] = R2[k4 + 1]; dst[o + 10] = R2[k4 + 2]; dst[o + 11] = R2[k4 + 3];
+        if (attachments === 4) {
+          dst[o + 12] = R3[k4]; dst[o + 13] = R3[k4 + 1]; dst[o + 14] = R3[k4 + 2]; dst[o + 15] = R3[k4 + 3];
+        }
+        at[s] = o + stride;
       }
       for (const r of mine) {
         data[r.kind].set(r.record, at[r.kind]);
@@ -299,56 +336,131 @@ export class Vegetation {
     const cam = view.camera.pos;
     this.frame = { uSeed: frame.uSeed, uHeight: frame.uHeight, uClip: frame.uClip };
     this.clock++;
-    const was = gl.getParameter(gl.FRAMEBUFFER_BINDING);
-    const viewport = gl.getParameter(gl.VIEWPORT);
-    this.collect(view.immediate);
+    const prevTarget = gl._target;
+    const immediate = view.immediate && view.immediatePlants !== false;
+    this.collect(immediate);
     const above = cam[1] - this.land.surfaceAt(cam[0], cam[2]);
     const visible = this.rings.map((ring) => (ring.ceiling && above > ring.ceiling ? [] : this.around(ring, cam)));
 
-    // Plant what is missing: everything at once when stepping, else one batch a frame for
-    // whichever ring has the gap closest in, measured against its own reach.
-    gl.disable(gl.DEPTH_TEST);
+    // Plant what is missing: everything at once when stepping/desktop boot, else async PBO batches
+    // for whichever ring has the gap closest in, measured against its own reach.
+    let planted = false;
     const gaps = this.rings.map((ring, i) => {
-      const missing = visible[i].filter((t) => !t.data && (view.immediate || !t.asked)).sort((a, b) => a.near - b.near);
+      const missing = visible[i].filter((t) => !t.data && (immediate || !t.asked)).sort((a, b) => a.near - b.near);
       return { ring, missing, urgency: missing.length ? 1 - missing[0].near / (ring.outer + 60) + Math.min(missing.length, 400) / 4000 : -1 };
     });
-    if (view.immediate) {
+    if (immediate) {
       for (const { ring, missing } of gaps) {
+        if (!missing.length) continue;
+        if (!planted) { gl.disable(gl.DEPTH_TEST); planted = true; }
         const batch = Math.floor(CELLS / (ring.n * ring.n));
         for (let at = 0; at < missing.length; at += batch) this.plant(ring, missing.slice(at, at + batch), null);
       }
     } else {
-      const slot = this.slots.find((s) => !s.job);
-      // Each ring gets a turn now and then, so none can crowd out the others.
-      const turn = gaps[this.clock % gaps.length];
-      const pick = this.clock % 2 && turn.missing.length ? turn : gaps.reduce((a, b) => (b.urgency > a.urgency ? b : a));
-      if (slot && pick.missing.length) this.plant(pick.ring, pick.missing.slice(0, Math.floor(CELLS / (pick.ring.n * pick.ring.n))), slot);
+      // On smooth mobile startup, allow up to 2 async PBO batches/frame while filling initial gaps.
+      const limit = view.smoothPlant && this.clock <= 20 ? 2 : 1;
+      for (let step = 0; step < limit; step++) {
+        const slot = this.slots.find((s) => !s.job);
+        if (!slot) break;
+        const turn = gaps[(this.clock + step) % gaps.length];
+        const pick = (this.clock + step) % 2 && turn.missing.length ? turn : gaps.reduce((a, b) => (b.urgency > a.urgency ? b : a));
+        if (!pick.missing.length) break;
+        if (!planted) { gl.disable(gl.DEPTH_TEST); planted = true; }
+        const take = Math.floor(CELLS / (pick.ring.n * pick.ring.n));
+        const batch = pick.missing.splice(0, take);
+        this.plant(pick.ring, batch, slot);
+        pick.urgency = pick.missing.length ? 1 - pick.missing[0].near / (pick.ring.outer + 60) + Math.min(pick.missing.length, 400) / 4000 : -1;
+      }
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, was);
-    gl.viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+    if (planted) bindTarget(gl, prevTarget);
     this.visible = visible;
     // Forget patches long out of reach.
     if (this.clock % 120 === 0) for (const ring of this.rings) for (const [key, t] of ring.cache) if (this.clock - t.seen > 240) ring.cache.delete(key);
   }
 
   // Gathers the records of one ring that fall inside the planes into one set of buffers.
-  gather(ring, tiles, cam, planes, viewOf) {
+  gather(ring, tiles, cam, planes, viewOf, { split = false, intoAlt = false, orphan = false } = {}) {
     const top = ring.grass ? 2 : ring.clutter ? 8 : 30;
     const views = ring.kinds.map(viewOf);
-    for (const v of views) v.count = 0;
+    for (const v of views) { v.count = 0; v.altCount = 0; v.total = 0; }
+    if (split) {
+      const splitD = ring.split, blend = 45;
+      const lo2 = (splitD - 0.1) * (splitD - 0.1);
+      const hi2 = (splitD + blend + 0.1) * (splitD + blend + 0.1);
+      const max2 = (ring.outer + blend + 0.1) * (ring.outer + blend + 0.1);
+      for (const t of tiles) {
+        if (!t.data || t.hi < t.lo) continue;
+        if (!boxVisible(planes, t.x - cam[0] - 9, t.lo - 4 - cam[1], t.z - cam[2] - 9, t.x + t.size - cam[0] + 9, t.hi + top - cam[1], t.z + t.size - cam[2] + 9)) continue;
+        for (let s = 0; s < t.data.length; s++) {
+          const records = t.data[s];
+          if (!records) continue;
+          const kind = ring.kinds[s], view = views[s], stride = kind.stride;
+          view.total += records.length / stride;
+          const nearRec = view.records, closeRec = view.altRecords;
+          for (let k = 0; k < records.length; k += stride) {
+            if (records[k + 3] <= 0) continue;
+            const dx = records[k] - cam[0], dz = records[k + 2] - cam[2];
+            const d2 = dx * dx + dz * dz;
+            if (d2 > max2) continue;
+            let inNear = false, inClose = false;
+            if (d2 < lo2) inNear = true;
+            else if (d2 > hi2) inClose = true;
+            else {
+              const d = Math.sqrt(d2);
+              const x = records[k + 11] * 17.3;
+              const cut = splitD + (x - Math.floor(x)) * blend;
+              inNear = d <= cut + 0.05;
+              inClose = d >= cut - 0.05;
+            }
+            if (inNear && view.count < kind.capacity) {
+              const o = view.count * 12;
+              nearRec[o] = records[k]; nearRec[o + 1] = records[k + 1]; nearRec[o + 2] = records[k + 2]; nearRec[o + 3] = records[k + 3];
+              nearRec[o + 4] = records[k + 4]; nearRec[o + 5] = records[k + 5]; nearRec[o + 6] = records[k + 6]; nearRec[o + 7] = records[k + 7];
+              nearRec[o + 8] = records[k + 8]; nearRec[o + 9] = records[k + 9]; nearRec[o + 10] = records[k + 10]; nearRec[o + 11] = records[k + 11];
+              view.count++;
+            }
+            if (inClose && view.altCount < kind.altCapacity) {
+              const o = view.altCount * 12;
+              closeRec[o] = records[k]; closeRec[o + 1] = records[k + 1]; closeRec[o + 2] = records[k + 2]; closeRec[o + 3] = records[k + 3];
+              closeRec[o + 4] = records[k + 4]; closeRec[o + 5] = records[k + 5]; closeRec[o + 6] = records[k + 6]; closeRec[o + 7] = records[k + 7];
+              closeRec[o + 8] = records[k + 8]; closeRec[o + 9] = records[k + 9]; closeRec[o + 10] = records[k + 10]; closeRec[o + 11] = records[k + 11];
+              view.altCount++;
+            }
+          }
+        }
+      }
+      views.forEach((v, s) => {
+        const k = ring.kinds[s];
+        this.uploadBuf(v.buffer, v.records, v.count, k.stride, k.capacity, orphan);
+        this.uploadBuf(v.altBuffer, v.altRecords, v.altCount, k.stride, k.altCapacity, orphan);
+      });
+      return views;
+    }
     for (const t of tiles) {
       if (!t.data || t.hi < t.lo) continue;
       if (!boxVisible(planes, t.x - cam[0] - 9, t.lo - 4 - cam[1], t.z - cam[2] - 9, t.x + t.size - cam[0] + 9, t.hi + top - cam[1], t.z + t.size - cam[2] + 9)) continue;
-      t.data.forEach((records, s) => {
-        if (!records) return;
+      for (let s = 0; s < t.data.length; s++) {
+        const records = t.data[s];
+        if (!records) continue;
         const kind = ring.kinds[s], view = views[s];
         const n = records.length / kind.stride;
-        if (view.count + n > kind.capacity) return;
-        view.records.set(records, view.count * kind.stride);
-        view.count += n;
-      });
+        if (intoAlt) {
+          if (view.altCount + n > kind.altCapacity) continue;
+          view.altRecords.set(records, view.altCount * kind.stride);
+          view.altCount += n;
+        } else {
+          if (view.count + n > kind.capacity) continue;
+          view.records.set(records, view.count * kind.stride);
+          view.count += n;
+        }
+        view.total += n;
+      }
     }
-    views.forEach((v, s) => this.upload(v, v.count, ring.kinds[s].stride));
+    views.forEach((v, s) => {
+      const k = ring.kinds[s];
+      if (intoAlt) this.uploadBuf(v.altBuffer, v.altRecords, v.altCount, k.stride, k.altCapacity, orphan);
+      else this.uploadBuf(v.buffer, v.records, v.count, k.stride, k.capacity, orphan);
+    });
     return views;
   }
 
@@ -389,23 +501,25 @@ export class Vegetation {
     const rings = cascade < 2 ? [0, this.clutterRing] : [0];
     for (const i of rings) {
       const ring = this.rings[i];
-      const views = this.gather(ring, this.visible[i], cam, planes, (k) => (k.shadow[cascade] ||= this.view(k)));
+      const split = !ring.clutter && !!ring.split && cascade < 2;
+      const intoAlt = !ring.clutter && !!ring.split && cascade === 2;
+      const views = this.gather(ring, this.visible[i], cam, planes, (k) => (k.shadow ||= this.view(k, k.main.records, k.main.altRecords)), { split, intoAlt, orphan: cascade > 0 });
       ring.kinds.forEach((kind, s) => {
         const v = views[s];
-        if (!v.count) return;
         // In the middle map flowers and mushrooms are too small to matter.
         if (ring.clutter && cascade > 0 && (s === 2 || s === 3)) return;
-        const draw = (vao, shape, uInner, uOuter) => {
+        const draw = (vao, shape, count, uInner, uOuter) => {
+          if (!count) return;
           this.depth.use(frame, { uGroup: ring.clutter ? 1 : 0, uInner, uOuter, uBlend: ring.clutter ? 0 : 45 });
           gl.bindVertexArray(vao);
-          gl.drawArraysInstanced(gl.TRIANGLES, 0, shape.vertices, v.count);
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, shape.vertices, count);
         };
-        if (ring.clutter) draw(v.vao, kind.shape, 0, ring.outer);
-        else if (!kind.alt) draw(v.vao, kind.shape, ring.inner, ring.outer);
-        else if (cascade === 2) draw(v.altVao, kind.alt, 0, ring.outer);
+        if (ring.clutter) draw(v.vao, kind.shape, v.count, 0, ring.outer);
+        else if (!kind.alt) draw(v.vao, kind.shape, v.count, ring.inner, ring.outer);
+        else if (cascade === 2) draw(v.altVao, kind.alt, v.altCount, 0, ring.outer);
         else {
-          draw(v.vao, kind.shape, ring.inner, ring.split);
-          draw(v.altVao, kind.alt, ring.split, ring.outer);
+          draw(v.vao, kind.shape, v.count, ring.inner, ring.split);
+          draw(v.altVao, kind.alt, v.altCount, ring.split, ring.outer);
         }
       });
     }
@@ -419,28 +533,51 @@ export class Vegetation {
     if (!this.visible) this.makeReady(frame, view);
     this.stats.trees = this.stats.grass = this.stats.clutter = 0;
     this.rings.forEach((ring, i) => {
-      const views = this.gather(ring, this.visible[i], cam, planes, (k) => k.main);
+      const split = !!ring.split;
+      const views = this.gather(ring, this.visible[i], cam, planes, (k) => k.main, { split });
       ring.kinds.forEach((kind, s) => {
         const v = views[s];
+        if (split) {
+          this.stats.trees += v.total;
+          if (v.count) {
+            this.nearTree.use(frame, CLEAR, { uOuter: ring.split, uInner: ring.inner, uSoft: 0.45, uGroup: 0, uBlend: 45, uPixelLit: 1 });
+            gl.bindVertexArray(v.vao);
+            gl.drawArraysInstanced(gl.TRIANGLES, 0, kind.shape.vertices, v.count);
+          }
+          if (v.altCount) {
+            if (v.count) this.nearTree.use({ uOuter: ring.outer, uInner: ring.split });
+            else this.nearTree.use(frame, CLEAR, { uOuter: ring.outer, uInner: ring.split, uSoft: 0.45, uGroup: 0, uBlend: 45, uPixelLit: 1 });
+            gl.bindVertexArray(v.altVao);
+            gl.drawArraysInstanced(gl.TRIANGLES, 0, kind.alt.vertices, v.altCount);
+          }
+          return;
+        }
         if (!v.count) return;
         if (ring.grass) {
-          this.grass.use(frame, { uOuter: ring.outer, uInner: ring.inner, uSoft: 0.7, uFine: ring.fine ? 1 : 0, uClear: 0 });
+          const grassU = { uOuter: ring.outer, uInner: ring.inner, uSoft: 0.7, uFine: ring.fine ? 1 : 0, uClear: 0 };
           this.stats.grass += v.count;
-        } else if (ring.clutter) {
+          gl.bindVertexArray(v.vao);
+          const opaque = kind.shape.opaque;
+          if (opaque > 0) {
+            this.grass.use(frame, grassU);
+            gl.drawArraysInstanced(gl.TRIANGLES, 0, opaque, v.count);
+          }
+          const cutVerts = kind.shape.vertices - opaque;
+          if (cutVerts > 0) {
+            this.grassCut.use(frame, grassU);
+            gl.drawArraysInstanced(gl.TRIANGLES, opaque, cutVerts, v.count);
+          }
+          return;
+        }
+        if (ring.clutter) {
           this.nearTree.use(frame, CLEAR, { uOuter: ring.outer, uInner: 0, uSoft: 0.55, uGroup: 1, uBlend: 0, uPixelLit: 1 });
           this.stats.clutter += v.count;
         } else {
-          const near = ring.detail === 'near';
-          (near ? this.nearTree : this.tree).use(frame, CLEAR, { uOuter: ring.split || ring.outer, uInner: ring.inner, uSoft: 0.45, uGroup: 0, uBlend: 45, uPixelLit: near ? 1 : 0 });
+          this.tree.use(frame, CLEAR, { uOuter: ring.outer, uInner: ring.inner, uSoft: 0.45, uGroup: 0, uBlend: 45, uPixelLit: 0 });
           this.stats.trees += v.count;
         }
         gl.bindVertexArray(v.vao);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, kind.shape.vertices, v.count);
-        if (kind.alt) {
-          this.nearTree.use({ uOuter: ring.outer, uInner: ring.split });
-          gl.bindVertexArray(v.altVao);
-          gl.drawArraysInstanced(gl.TRIANGLES, 0, kind.alt.vertices, v.count);
-        }
       });
     });
     this.drawSet(this.nearTree, frame, cam, { uClear: 0, uSoft: 0.35, uPixelLit: 1 }, false);

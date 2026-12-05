@@ -89,5 +89,7 @@ export function bakeNoise(gl, seed) {
     generateMips(gl, tex);
     return tex;
   };
-  return { weather, body: volume(96, 1), detail: volume(32, 2) };
+  const out = { weather, body: volume(96, 1), detail: volume(32, 2) };
+  prog.destroy();
+  return out;
 }

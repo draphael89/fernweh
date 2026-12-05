@@ -200,6 +200,36 @@ float gathering() {
   return uAppear * 1.25 - 0.12 - n * 0.9 - vRest.y * 0.04 + 0.1;
 }`;
 
+const SHADOW_VS = `
+${PROJECT_GLSL}
+${SKIN_GLSL}
+uniform vec3 uOffset;
+uniform float uTime;
+uniform float uStir;
+uniform float uSkipHair;
+out vec3 vRest;
+out vec2 vCard;
+flat out int vKind;
+flat out int vByte;
+void main() {
+  int kind = int(aExtra.x * 255.0 + 0.5);
+  if (uSkipHair > 0.5 && kind == 3) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec3 p = aPos;
+  if (kind == 3 && aPos.y > 0.3 && aExtra.y * 255.0 < 191.5) {
+    float u = aExtra.z;
+    float seed = aExtra.y * 255.0 * 1.7 + dot(floor(aPos * 11.0), vec3(1.3, 3.7, 2.1));
+    p.x += sin(uTime * (5.0 + uStir * 6.0) + seed + u * 7.0) * u * u * (0.006 + 0.016 * uStir);
+    p.y += cos(uTime * (4.1 + uStir * 5.0) + seed * 1.3 + u * 6.0) * u * u * (0.003 + 0.008 * uStir);
+  }
+  mat4 skin = skinMatrix();
+  vec3 rel = uOffset + (skin * vec4(p, 1.0)).xyz;
+  vRest = aPos;
+  vCard = aExtra.zw;
+  vKind = kind;
+  vByte = int(aExtra.y * 255.0 + 0.5);
+  gl_Position = project(rel);
+}`;
+
 const SHADOW_FS = `
 ${CUT_GLSL_HORSE}
 void main() {
@@ -396,7 +426,7 @@ export class HorseView {
   constructor(gl, hero) {
     this.gl = gl;
     this.program = program(gl, 'horse', VS, FS);
-    this.depth = program(gl, 'horse-shadow', VS, SHADOW_FS);
+    this.depth = program(gl, 'horse-shadow', SHADOW_VS, SHADOW_FS);
     this.hero = new HeroMesh(gl, hero);
     const a = strandAtlas();
     this.strands = texture(gl, { w: a.w, h: a.h, data: a.data, filter: 'linear', mips: true });
@@ -477,7 +507,7 @@ export class HorseView {
   warm(shader, frame) {
     if (this.warmed.has(shader)) return;
     this.warmed.add(shader);
-    shader.use(frame, { uBones: this.hero.bones, uStrands: this.strands, uOffset: [0, -1000, 0], uAppear: 0, uStir: 0, uWetCoat: 0 }, { uBirdShade: 0 });
+    shader.use(frame, { uBones: this.hero.bones, uStrands: this.strands, uOffset: [0, -1000, 0], uAppear: 0, uStir: 0, uWetCoat: 0, uSkipHair: 0 }, { uBirdShade: 0 });
     this.hero.draw();
   }
 
@@ -491,10 +521,11 @@ export class HorseView {
     this.render(this.program, frame, view, { uBirdShade: 0, uBellyOn: 0, uHooves: NONE });
   }
 
-  drawShadow(frame, view) {
-    if (!view.mount) return this.warm(this.depth, frame);
+  drawShadow(frame, view, planes, cascade = 0) {
+    if (!view.mount) return cascade === 0 ? this.warm(this.depth, frame) : undefined;
+    if (cascade >= 2) return;
     this.prepare(view);
     this.warmed.add(this.depth);
-    this.render(this.depth, frame, view, {});
+    this.render(this.depth, frame, view, { uSkipHair: cascade >= 1 ? 1 : 0 });
   }
 }

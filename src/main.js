@@ -1,4 +1,4 @@
-import { createContext } from './gl/gl.js';
+import { createContext, warmPrograms } from './gl/gl.js';
 import { Renderer } from './render/renderer.js';
 import { Bird, OtherBird } from './render/bird.js';
 import { HorseView } from './render/horse.js';
@@ -25,7 +25,10 @@ import { createFlight } from './sim/flight.js';
 import { createCamera } from './sim/camera.js';
 import { createInput } from './core/input.js';
 import { createLoop, STEP } from './core/loop.js';
+import { createPerfMonitor } from './core/perf.js';
+import { detectDevice, isLikelyMobile, computeCanvasSize } from './core/device.js';
 import { createUi } from './ui/ui.js';
+import { createTouch } from './ui/touch.js';
 import { createAudio } from './audio/audio.js';
 import { createCalls } from './world/calls.js';
 import { createSleeper } from './world/sleeper.js';
@@ -39,6 +42,8 @@ import { createRng, hashInts } from './core/rng.js';
 // What the journal calls the things that can take you.
 const TAKERS = { wolf: 'The wolves', bear: 'A bear', eagle: 'An eagle', serpent: 'The thing in the deep', eye: 'The eye', fire: 'The fire', aurochs: 'The thundering herd', deer: 'The running herd', wizard: 'The other wizard' };
 const THREATS = { wolf: 'Wolves have your scent', bear: 'The bear has seen you', eagle: 'An eagle is falling toward you', serpent: 'Something is rising beneath you' };
+// Under the sea the weather above is not heard.
+const STILL_WEATHER = Object.freeze({ rain: 0, storm: 0, fire: 0 });
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('world');
@@ -46,29 +51,54 @@ const ui = createUi();
 const breathe = () => new Promise((r) => setTimeout(r, 30));
 
 async function boot() {
+  const perfOn = params.get('perf') === '1';
+  const perf = createPerfMonitor({ enabled: perfOn, overlay: perfOn });
+  perf.mark('start');
+
   const seed = Number(params.get('seed') ?? 42) >>> 0;
   const stepped = params.get('paused') === '1';
+
+  // Register context-loss/recovery handlers before context creation and heavy boot work.
+  let activeLoop = null, activeAudio = null, contextLost = false;
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    contextLost = true;
+    activeLoop?.stop();
+    activeAudio?.setPaused(true);
+    ui.toast('Graphics paused — restoring…');
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    if (!contextLost) return;
+    contextLost = false;
+    if (!stepped) location.reload();
+  });
 
   // For finding one's way by the land alone: ?compass=0, or the N key.
   let needle = params.get('compass') !== '0';
   ui.compass(needle);
   ui.loading('Raising the mountains');
   await breathe();
-  const gl = createContext(canvas);
-  const renderer = new Renderer(gl, seed);
+  const gl = createContext(canvas, { isMobile: isLikelyMobile(params) });
+  const device = detectDevice(gl, params);
+  gl._defines = device.isMobile ? '#define MOBILE_TIER 1\n' : '';
+  perf.attachGL(gl);
+  perf.mark('context');
+  const renderer = new Renderer(gl, seed, device);
+  perf.mark('renderer');
   const land = renderer.land;
   const clock = createClock(Number(params.get('time') ?? 17.9));
 
   ui.loading('Finding a place to wake');
   await breathe();
   const first = clock.state();
-  land.update(0, 0, first.key, { all: true, immediate: true });
+  // findSpawn uses land.query() directly and does not read clipmaps, so update clipmaps once at spawn.
   let spawn = findSpawn(land, first.sun);
   if (params.get('at')) {
     const [x, y, z, yaw = 0] = params.get('at').split(',').map(Number);
     spawn = { x, y, z, yaw };
   }
   land.update(spawn.x, spawn.z, first.key, { all: true, immediate: true });
+  perf.mark('spawn');
 
   ui.loading('Scattering wonders');
   await breathe();
@@ -77,11 +107,13 @@ async function boot() {
   const camera = createCamera(land);
   const input = createInput(canvas);
   const audio = createAudio({ seed, music: params.get('music') });
+  activeAudio = audio;
   const [bird, horse, dolphin] = await Promise.all([Bird.load(gl), HorseView.load(gl), Dolphin.load(gl)]);
   renderer.dolphin = dolphin;
   renderer.dolphinWake = new DolphinWake(gl, seed);
+  perf.mark('assets');
   const effects = new Effects(gl, bird, land, seed);
-  const plants = new Vegetation(gl, land);
+  const plants = new Vegetation(gl, land, device);
   const wonders = new Wonders(land, seed, spawn, { persist: !stepped });
   // Survey the lands around the waking place now, so nothing stalls the first flight.
   for (let i = 0; i < 25; i++) wonders.explore(spawn.x, spawn.z);
@@ -92,6 +124,7 @@ async function boot() {
   renderer.veils.push(wonderView.veil());
   renderer.overlays.push(effects, new Elements(gl));
   wonderView.stream([spawn.x, spawn.y, spawn.z], true);
+  perf.mark('world');
 
   ui.loading('Waking the creatures');
   await breathe();
@@ -114,7 +147,7 @@ async function boot() {
   for (let i = 0; i < 30; i++) mystery.sites.update(spawn.x, spawn.z, 1);
   // The tall one, asleep as a hill (docs/sleeper.md). It keeps clear of what is already there.
   const sleeper = createSleeper({
-    land, seed, spawn, persist: !stepped,
+    land, seed, spawn, persist: !stepped, habitat: living.habitat,
     avoid: [
       ...mystery.sites.figures.map((f) => ({ x: f.x, z: f.z, r: f.r })),
       ...mystery.sites.stones.map((s) => ({ x: s.x, z: s.z, r: 20 })),
@@ -122,7 +155,7 @@ async function boot() {
     ],
   });
   mystery.attach(sleeper);
-  const giantView = new SleeperView(gl, land, seed);
+  const giantView = new SleeperView(gl, land, seed, device);
   renderer.solids.push(giantView);
   renderer.veils.unshift(giantView.veil());
   renderer.solids.push(new StonesView(gl));
@@ -134,6 +167,7 @@ async function boot() {
   const soundings = createEcholocation();
   const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped, clues: sleeper.clues });
   const signs = new Signs(gl, land, seed);
+  perf.mark('living');
   // The hunt (docs/wear-what-you-eat.md): a mode, loaded only when asked for. There is one way in, used
   // at boot by ?hunt (the docs and the judges write ?hunt=a; the value is not read) and after it by the
   // title's Hunt button.
@@ -171,10 +205,21 @@ async function boot() {
   let autoQuality = !params.has('quality');
   let drifting = false;
   const frameTimes = [];
-  const pace = { steady: 0, ceiling: 1, since: 0, climbed: false, resizes: 0 };
+  const pace = { steady: 0, ceiling: 1, since: 0, climbed: false, resizes: 0, cooldown: 0, probe30: false, lpm30: false };
   const trail = [];
   const wake = new Float32Array(24 * 4);
   let wakeTimer = 0;
+  let wakeDirty = false;
+  let flockTime = 0;
+  const marksCache = [];
+  let marksAt = -1;
+  const surfaceAtFn = (x, z) => land.surfaceAt(x, z);
+  const heightAtFn = (x, z) => land.heightAt(x, z);
+  const audioState = {
+    speed: 0, dive: 0, flapping: 0, agl: 0, height: 0, overWater: false, skim: 0, cloud: 0,
+    bank: 0, timeOfDay: 0, sunElevation: 0, biome: 'verdant', title: false, form: 'bird',
+    surface: 'grass', flow: 0, gust: 0, rain: 0, storm: 0, fire: 0, dread: 0, hush: 0,
+  };
 
   // What the journal remembers about this flight.
   const log = { flown: 0, walked: 0, swum: 0, deepest: 0, track: [], lands: [], trackTimer: 0 };
@@ -182,12 +227,12 @@ async function boot() {
   let seaSites = [], soundingAt = -Infinity, seaZone = '';
   const gates = { count: 0, since: 99 };
 
+  let touch = null;
   function resize() {
-    const w = Math.max(innerWidth, 16), h = Math.max(innerHeight, 16);
-    const budget = 2560 * 1440 * 0.9;
-    const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(budget / (w * h))) * quality;
-    canvas.width = Math.max(16, Math.round(w * ratio));
-    canvas.height = Math.max(16, Math.round(h * ratio));
+    const [nw, nh] = computeCanvasSize(device, innerWidth, innerHeight, devicePixelRatio || 1, quality);
+    if (nw === canvas.width && nh === canvas.height && renderer.width === nw && renderer.height === nh) return;
+    canvas.width = nw;
+    canvas.height = nh;
     renderer.resize(canvas.width, canvas.height);
   }
 
@@ -262,6 +307,7 @@ async function boot() {
       gates.since = 0;
       flash = Math.max(flash, 0.12);
       ui.gate(gates.count);
+      touch?.haptic(14);
       audio.event('gate', { index: gates.count - 1 });
       return;
     }
@@ -304,6 +350,9 @@ async function boot() {
     traveller.wake({ x, y: land.surfaceAt(x, z) + 380, z, yaw: Math.atan2(sky.sun[0], -sky.sun[2]), pitch: -0.05, speed: 43 });
     effects.clear();
     trail.length = 0;
+    wake.fill(0);
+    wakeDirty = false;
+    marksAt = -1;
     wonderView.stream(flight.state.pos, true);
     living.relocate(x, z);
     renderer.resetHistory();
@@ -323,6 +372,7 @@ async function boot() {
       changedAt = simTime;
       changes++;
       flash = Math.max(flash, 0.22);
+      touch?.haptic(12);
       if (data.to === 'dolphin') effects.clear();
       else if (seaZone) {
         effects.clear();
@@ -431,23 +481,26 @@ async function boot() {
 
   function prompts(me) {
     if (mode !== 'fly' || sheet || traveller.caught) return ui.prompt(null);
+    const onTouch = !!touch?.active;
     if (me.form === 'dolphin') {
       if (me.surfacing) return ui.prompt('Rising to the surface');
-      return ui.prompt(simTime - changedAt < 12 ? 'S dive  ·  W rise  ·  Shift sprint  ·  R echolocate  ·  F surface' : null);
+      const swimHint = onTouch ? 'Beat rises · Fold sprints · Set down surfaces' : 'S dive  ·  W rise  ·  Shift sprint  ·  R echolocate  ·  F surface';
+      return ui.prompt(simTime - changedAt < 12 ? swimHint : null);
     }
-    if (traveller.swoop) return ui.prompt('F — pull out');
+    if (traveller.swoop) return ui.prompt(onTouch ? 'Tap Pull out to abort swoop' : 'F — pull out');
     const hunted = simTime - dangerAt < 10;
-    const strange = mystery.prompt(me);
+    const strange = mystery.prompt(me, onTouch);
     if (strange) return ui.prompt(strange);
     if (traveller.form === 'human') {
-      if (hunted) return ui.prompt('F — take wing');
+      if (hunted) return ui.prompt(onTouch ? 'Tap Take wing' : 'F — take wing');
+      if (onTouch) return ui.prompt(simTime - changedAt < 8 && changes < 4 ? 'Steer left · Drag right to look · Spur · Leap' : null);
       return ui.prompt(simTime - changedAt < 10 && changes < 4 ? 'F take wing  ·  W run, ever faster  ·  Shift spur  ·  S pull up  ·  Space leap  ·  C creep  ·  R call' : null);
     }
     if (traveller.form === 'bird' && changes < 2 && !drifting && me.agl < 100 && land.heightAt(me.x, me.z) < -4) {
-      return ui.prompt('F — plunge into the sea');
+      return ui.prompt(onTouch ? 'Tap Set down to plunge into the sea' : 'F — plunge into the sea');
     }
     const low = traveller.form === 'bird' && changes < 2 && !drifting && me.agl < 40 && me.speed < 80 && land.heightAt(me.x, me.z) > 0.4;
-    ui.prompt(low ? 'F — set down and run  (hold W to keep your speed, S to halt)' : null);
+    ui.prompt(low ? (onTouch ? 'Tap Set down to run' : 'F — set down and run  (hold W to keep your speed, S to halt)') : null);
   }
 
   function update(dt) {
@@ -517,7 +570,10 @@ async function boot() {
     if (active) mystery.sing(dt, me);
     sleeper.update(dt, me, { calling: !!me.singing, sunUp: sky.sun[1], active });
     for (const [name, data] of sleeper.drain()) giant(name, data);
-    if (!swimming) wonderView.updateFlocks(dt, me, simTime);
+    if (loop.stepping) {
+      if (!swimming) wonderView.updateFlocks(dt, me, simTime);
+      flockTime = simTime;
+    }
     if (!swimming) effects.update(dt, traveller.pose(1), human ? { pos: me.pos, yaw: me.heading, speed: me.speed, roll: 0, skim: 0, boost: 0, agl: me.agl, run: me.run, skid: me.skid, feet: me.y } : flight.state, climate, sky.night);
     gates.since += dt;
 
@@ -525,22 +581,29 @@ async function boot() {
     wakeTimer -= dt;
     const stir = human ? (me.swimming && me.speed > 0.5 ? 0.35 : 0) : me.skim > 0.06 ? me.skim : 0;
     if (stir && wakeTimer <= 0 && land.heightAt(me.pos[0], me.pos[2]) < -0.4) {
-      trail.unshift({ x: me.pos[0], z: me.pos[2], age: 0, strength: stir });
-      trail.length = Math.min(trail.length, 24);
+      const slot = trail.length >= 24 ? trail.pop() : { x: 0, z: 0, age: 0, strength: 0 };
+      slot.x = me.pos[0];
+      slot.z = me.pos[2];
+      slot.age = 0;
+      slot.strength = stir;
+      trail.unshift(slot);
       wakeTimer = human ? 0.3 : 0.085;
     }
-    wake.fill(0);
-    trail.forEach((p, i) => {
-      p.age += dt;
-      wake.set([p.x, p.z, p.age, p.strength * Math.max(0, 1 - p.age / 2.6)], i * 4);
-    });
+    if (trail.length) {
+      for (let i = 0; i < trail.length; i++) trail[i].age += dt;
+      wakeDirty = true;
+    }
 
     traveller.aim(dt, {
       title: mode === 'title', sunYaw: Math.atan2(sky.sun[0], -sky.sun[2]),
+      aspect: canvas.width / Math.max(canvas.height, 1),
       solids: swimming ? [] : wonders.obstacles(camera.pos), focus: human ? mystery.focus(me) : null,
     });
     flash = Math.max(0, flash - dt * 0.9);
-    for (const [name, data] of [...flight.drain(), ...wonders.drain()]) handle(name, data);
+    const fEv = flight.drain();
+    for (let i = 0; i < fEv.length; i++) handle(fEv[i][0], fEv[i][1]);
+    const wEv = wonders.drain();
+    for (let i = 0; i < wEv.length; i++) handle(wEv[i][0], wEv[i][1]);
     for (const [name, data] of traveller.drain()) travel(name, data);
     for (const [name, data] of mystery.drain()) mysterious(name, data);
     if (mode !== 'title' && !swimming) calls.update(dt, traveller.body(), simTime);
@@ -552,21 +615,34 @@ async function boot() {
       water: (x, z) => land.heightAt(x, z) < 0, solids: swimming ? [] : standing(body.pos), events: happened,
       light: calls.light, wake: calls.stars().creature,
     });
-    happened = [];
+    happened.length = 0;
     for (const [name, data] of flow.drain()) { juice.event(name, data); audio.event(name, data); }
     flight.state.flow = flow.value;
     juice.update(dt, body, flow.value);
-    prompts(me);
-    if (hunt && mode === 'fly' && !sheet && !swimming) {
-      hunt.after(dt);
-      const line = hunt.prompt(traveller.body());
-      if (line) ui.prompt(line);
-    }
+    if (hunt && mode === 'fly' && !sheet && !swimming) hunt.after(dt);
   }
 
-  function draw(alpha, dt, immediate = loop.paused) {
+  function draw(alpha, dt, immediate = loop.paused, immediatePlants = immediate) {
+    if (contextLost) return;
     const me = traveller.body();
     const walking = traveller.form === 'human';
+    if (simTime > flockTime) {
+      // The flocks above wait while the traveller swims, rather than catching up all at once.
+      if (me.form !== 'dolphin') wonderView.updateFlocks(simTime - flockTime, me, simTime);
+      flockTime = simTime;
+    }
+    if (wakeDirty) {
+      wake.fill(0);
+      for (let i = 0; i < trail.length; i++) {
+        const p = trail[i];
+        const o = i * 4;
+        wake[o] = p.x;
+        wake[o + 1] = p.z;
+        wake[o + 2] = p.age;
+        wake[o + 3] = p.strength * Math.max(0, 1 - p.age / 2.6);
+      }
+      wakeDirty = false;
+    }
     // Photographs hold still: no kick or shake in them.
     const eye = mode === 'photo' ? camera.sample(alpha) : juice.apply(camera.sample(alpha));
     const submerged = me.form === 'dolphin';
@@ -587,6 +663,8 @@ async function boot() {
       time: simTime,
       wake,
       immediate,
+      immediatePlants,
+      smoothPlant: device.smoothPlant && !stepped,
       fade: smoothstep(0, 1, fade),
       flash: Math.max(flash, alive.flash),
       rush: mode === 'fly' && !walking ? Math.max(smoothstep(80, 172, me.speed), (me.sprint || 0) * 0.28) : 0,
@@ -598,7 +676,7 @@ async function boot() {
       creatures: shown ? shown.creatures : alive.creatures,
       wanderer,
       mount,
-      heightAt: (x, z) => land.heightAt(x, z),
+      heightAt: heightAtFn,
       hideBird: walking || submerged,
       playerPos: feet,
       ground: alive.ground,
@@ -614,33 +692,76 @@ async function boot() {
     };
     if (!submerged) hunt?.view(picture, alpha);
     renderer.render(picture);
+    prompts(me);
+    if (hunt && mode === 'fly' && !sheet && !submerged) {
+      const line = hunt.prompt(me, !!touch?.active);
+      if (line) ui.prompt(line);
+    }
     if (immediate || loop.paused || stepped) return;
-    const heard = submerged ? { rain: 0, storm: 0, fire: 0 } : living.sounds(me);
-    audio.update({
-      speed: me.speed, dive: me.tuck, flapping: me.flapEffort, agl: me.agl, height: me.pos[1],
-      overWater: land.heightAt(me.pos[0], me.pos[2]) < 0, skim: me.skim, cloud: clamp((renderer.insideCloud || 0) * 1.6),
-      bank: me.roll, timeOfDay: clock.hours, sunElevation: Math.asin(clamp(sky.sun[1], -1, 1)),
-      biome: submerged ? 'lagoon' : region.biome || 'verdant', title: mode === 'title',
-      form: me.form, surface: me.surface, flow: flow.value,
-      gust: submerged ? 0 : Math.min(1, windAt(me.pos[0], me.pos[1], me.pos[2], simTime, (x, z) => land.surfaceAt(x, z)).strength / 1.3), rain: heard.rain, storm: heard.storm, fire: heard.fire, dread: submerged ? 0 : strange.dread, hush: submerged ? 0 : mystery.hush,
-    }, dt);
+    if (audio.needsUpdate()) {
+      const heard = submerged ? STILL_WEATHER : living.sounds(me);
+      audioState.speed = me.speed;
+      audioState.dive = me.tuck;
+      audioState.flapping = me.flapEffort;
+      audioState.agl = me.agl;
+      audioState.height = me.pos[1];
+      audioState.overWater = land.heightAt(me.pos[0], me.pos[2]) < 0;
+      audioState.skim = me.skim;
+      audioState.cloud = clamp((renderer.insideCloud || 0) * 1.6);
+      audioState.bank = me.roll;
+      audioState.timeOfDay = clock.hours;
+      audioState.sunElevation = Math.asin(clamp(sky.sun[1], -1, 1));
+      audioState.biome = submerged ? 'lagoon' : region.biome || 'verdant';
+      audioState.title = mode === 'title';
+      audioState.form = me.form;
+      audioState.surface = me.surface;
+      audioState.flow = flow.value;
+      audioState.gust = submerged ? 0 : Math.min(1, windAt(me.pos[0], me.pos[1], me.pos[2], simTime, surfaceAtFn).strength / 1.3);
+      audioState.rain = heard.rain;
+      audioState.storm = heard.storm;
+      audioState.fire = heard.fire;
+      audioState.dread = submerged ? 0 : strange.dread;
+      audioState.hush = submerged ? 0 : mystery.hush;
+      audio.update(audioState, dt);
+    }
     if (mode === 'fly') hud();
     adapt(dt);
   }
 
-  function marks() {
+  function marks(force = false) {
     if (traveller.form === 'dolphin') {
       const me = traveller.body();
       return seaSites.map((s) => ({ ...s, found: !!wonders.found[s.id], distance: Math.hypot(s.x - me.x, s.z - me.z),
         bearing: Math.atan2(s.x - me.x, me.z - s.z) }));
     }
+    if (!force && marksAt >= 0 && simTime - marksAt < 0.1) return marksCache;
+    marksAt = simTime;
     const p = traveller.body().pos;
-    return [...wonders.list, wonders.whale, ...mystery.places(p[0], p[2]).map((s) => ({ ...s, pos: [s.x, 0, s.z] }))]
-      .map((w) => {
-        const dx = w.pos[0] - p[0], dz = w.pos[2] - p[2];
-        return { x: w.pos[0], z: w.pos[2], kind: w.kind, name: w.name, found: w.found, distance: Math.hypot(dx, dz), bearing: Math.atan2(dx, -dz) };
-      })
-      .filter((m) => m.distance < (m.kind === 'whale' && !m.found ? 6000 : 26000));
+    const px = p[0], pz = p[2];
+    const out = marksCache;
+    let n = 0;
+    const pushMark = (x, z, kind, name, found) => {
+      const dx = x - px, dz = z - pz;
+      const distance = Math.hypot(dx, dz);
+      if (distance >= (kind === 'whale' && !found ? 6000 : 26000)) return;
+      const m = out[n] || (out[n] = { x: 0, z: 0, kind: '', name: '', found: false, distance: 0, bearing: 0 });
+      m.x = x; m.z = z; m.kind = kind; m.name = name; m.found = found; m.distance = distance; m.bearing = Math.atan2(dx, -dz);
+      n++;
+    };
+    const wList = wonders.list;
+    for (let i = 0; i < wList.length; i++) {
+      const w = wList[i];
+      pushMark(w.pos[0], w.pos[2], w.kind, w.name, w.found);
+    }
+    const wh = wonders.whale;
+    pushMark(wh.pos[0], wh.pos[2], wh.kind, wh.name, wh.found);
+    const places = mystery.places(px, pz);
+    for (let i = 0; i < places.length; i++) {
+      const s = places[i];
+      pushMark(s.x, s.z, s.kind, s.name, s.found);
+    }
+    out.length = n;
+    return out;
   }
 
   function hud() {
@@ -652,52 +773,118 @@ async function boot() {
     const pace = !horse ? null : me.gait === 'stand' ? 'at rest' : me.speed > 343 ? 'outrunning sound' : me.speed > 150 ? 'storming' : me.speed > 60 ? 'flying' : me.speed > 26 ? 'flat out' : me.gait;
     ui.frame({ yaw: me.yaw + waver, marks: marks(), height: me.pos[1], speed: me.speed, quiet: drifting || input.idle > 12, walking: horse, depth: me.form === 'dolphin' ? me.depth : null, pace });
     // Only the bird has breath to run out of.
-    ui.breath(me.form === 'bird' && me.breath < 0.97 ? me.breath : null, !horse && me.winded);
+    const breath = me.form === 'bird' && me.breath < 0.97 ? me.breath : null;
+    const winded = !horse && me.winded;
+    ui.breath(breath, winded);
+    if (touch?.active) {
+      const lowLand = traveller.form === 'bird' && !traveller.swoop && me.agl < 55 && me.speed < 95 && land.heightAt(me.x, me.z) > 0.4;
+      touch.sync({
+        form: traveller.form,
+        swoop: !!traveller.swoop,
+        quiet: drifting || input.idle > 12,
+        breath,
+        winded,
+        lowLand,
+        hunted: simTime - dangerAt < 10 || (mystery.phase === 'watching' && mystery.attention > 0.16),
+        stone: horse ? mystery.stoneState(me) : null,
+        hunt: hunt && me.form !== 'dolphin' ? hunt.touchState(me) : null,
+      });
+    }
   }
 
   // Trade resolution for smoothness when the frame rate sags.
+  // Reacts within ~30 frames, respects resize hysteresis, and detects 30 Hz Low Power Mode
+  // so a hardware 30 Hz cap does not slam quality down to 0.5.
   function adapt(dt) {
     frameTimes.push(dt);
-    if (frameTimes.length < 80) return;
+    if (frameTimes.length < 30) return;
     const sorted = frameTimes.splice(0).sort((a, b) => a - b);
-    const typical = sorted[40];
+    const typical = sorted[15];
+    const spread = sorted[25] - sorted[4];
     if (!autoQuality || document.hidden) return;
-    // Each change rebuilds the picture, so drop quickly and climb back only after a steady spell.
+    const tight30 = typical >= 0.031 && typical <= 0.036 && spread < 0.0028;
+    if (pace.lpm30) {
+      if (typical < 0.022) {
+        pace.lpm30 = false;
+        pace.steady = 0;
+      }
+    } else if (pace.probe30 && tight30) {
+      pace.lpm30 = true;
+      pace.probe30 = false;
+      pace.ceiling = 1;
+      pace.steady = 3;
+    } else if (!tight30) {
+      pace.probe30 = false;
+    }
+    const dropAt = pace.lpm30 ? 0.0385 : 0.0215;
+    const climbAt = pace.lpm30 ? 0.0355 : 0.0172;
     let next = quality;
     if (++pace.since > 45) pace.ceiling = 1;
-    if (typical > 0.0215) {
+    if (pace.cooldown > 0) {
+      pace.cooldown--;
+      if (typical > dropAt) pace.steady = 0;
+      return;
+    }
+    if (typical > dropAt) {
       if (pace.climbed) pace.ceiling = quality * 0.96;
+      pace.probe30 = !pace.lpm30 && tight30;
       next = Math.max(0.5, quality * 0.85);
       pace.steady = 0;
-    } else if (typical < 0.0172 && ++pace.steady >= 5) {
+    } else if (typical < climbAt && ++pace.steady >= 3) {
       next = Math.min(pace.ceiling, quality * 1.16);
       pace.steady = 0;
-    } else if (typical >= 0.0172) pace.steady = 0;
-    if (Math.abs(next - quality) > 0.04) {
+    } else if (typical >= climbAt) {
+      pace.steady = 0;
+    }
+    if (Math.abs(next - quality) > 0.045) {
       pace.climbed = next > quality;
       if (!pace.climbed) pace.since = 0;
+      pace.cooldown = pace.climbed ? 2 : 1;
       quality = next;
       pace.resizes++;
       resize();
     }
   }
 
-  const loop = createLoop({ update, draw });
+  perf.bindCanvas(() => ({
+    width: canvas.width,
+    height: canvas.height,
+    cssWidth: innerWidth,
+    cssHeight: innerHeight,
+    dpr: devicePixelRatio || 1,
+    tier: device.tier,
+    quality: Number(quality.toFixed(2)),
+    autoQuality,
+    resizes: pace.resizes,
+  }));
+
+  const loop = createLoop({
+    update,
+    draw,
+    onFrame: (now, rawMs) => { if (perf.enabled) perf.onFrameEnd(now, rawMs); },
+  });
+  activeLoop = loop;
 
   function lockPointer() {
+    if (touch?.active) return;
     try {
       const asked = canvas.requestPointerLock?.();
       asked?.catch?.(() => {});
     } catch { /* keyboard flight still works */ }
   }
 
-  const sound = () => audio.start().catch((e) => console.warn('No sound:', e.message));
+  let audioWanted = false;
+  const sound = () => {
+    audioWanted = true;
+    return audio.start().catch((e) => console.warn('No sound:', e.message));
+  };
 
   function begin(inSea = false) {
     // While the hunt is loading the choice is made: Take wing must not start today's game under it.
     if (mode !== 'title' || (starting && !hunt)) return;
     mode = 'fly';
     sound();
+    ui.huntLoading(false);
     ui.title(false);
     ui.hud(true);
     if (inSea === true) {
@@ -708,6 +895,7 @@ async function boot() {
       living.relocate(10, 48);
       renderer.resetHistory();
     } else ui.clue();
+    touch?.setMode('fly');
     living.life.mercy = living.life.time + 60;
     input.wake();
     input.script.releaseAll();
@@ -726,7 +914,7 @@ async function boot() {
   }
 
   function chartMarks() {
-    const visible = marks().filter((m) => m.found || m.distance < 12000);
+    const visible = marks(true).filter((m) => m.found || m.distance < 12000);
     const onChart = new Set(visible.map((m) => m.id));
     for (const [id, entry] of Object.entries(wonders.found)) {
       if (id.startsWith('sea-') && !onChart.has(id)) visible.push({ ...entry, found: true });
@@ -744,6 +932,7 @@ async function boot() {
       stars: calls.stars(),
       marks: chartMarks(),
     } : null);
+    touch?.setSheet(!!next);
     if (next) document.exitPointerLock?.();
     input.wake();
   }
@@ -770,22 +959,118 @@ async function boot() {
     }
     ui.hideAll(on);
     ui.photo(on);
+    touch?.setMode(mode);
     audio.setPaused(on);
     input.wake();
   }
+  function downloadBlob(blob, filename) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
   function shutter() {
     draw(1, STEP);
+    const filename = `fernweh-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`;
     canvas.toBlob((blob) => {
       if (!blob) return;
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `fernweh-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      if (touch?.active && typeof navigator.share === 'function' && typeof File === 'function') {
+        const file = new File([blob], filename, { type: 'image/png' });
+        if (navigator.canShare?.({ files: [file] })) {
+          navigator.share({ files: [file], title: 'Fernweh' }).catch((e) => {
+            if (e?.name !== 'AbortError') downloadBlob(blob, filename);
+          });
+          return;
+        }
+      }
+      downloadBlob(blob, filename);
     }, 'image/png');
     audio.event('shutter');
     ui.toast('Photograph saved');
   }
+
+  function stepSun(delta) {
+    clock.hours = (clock.hours + delta + 24) % 24;
+    if (loop.paused && mode === 'photo') draw(1, STEP);
+  }
+  function cycleView() {
+    const next = camera.cycle();
+    ui.toast({ chase: 'Following', eyes: 'Through your own eyes', wide: 'From afar' }[next]);
+    return next;
+  }
+  function toggleCompass() {
+    needle = !needle;
+    ui.compass(needle);
+    ui.toast(needle ? 'The compass returns' : 'No compass: go by the land');
+    return needle;
+  }
+  function toggleMute() {
+    audio.setMuted(!audio.isMuted());
+    ui.toast(audio.isMuted() ? 'Silence' : 'Sound returns');
+    return audio.isMuted();
+  }
+  function toggleInvert() {
+    const inv = input.toggleInvert();
+    ui.toast(inv ? 'Pitch inverted' : 'Pitch restored');
+    return inv;
+  }
+  function stepQuality(dir) {
+    autoQuality = false;
+    quality = clamp(quality * (dir < 0 ? 0.85 : 1.18), 0.4, 1.4);
+    resize();
+    const pct = Math.round(quality * 100);
+    ui.toast(`Picture ${pct}%`);
+    return pct;
+  }
+
+  touch = createTouch({
+    root: ui.root,
+    canvas,
+    input,
+    actions: {
+      onModeChange: (on) => {
+        ui.setTouchMode(on);
+        if (on && document.pointerLockElement === canvas) document.exitPointerLock?.();
+      },
+      onUserGesture: sound,
+      openJournal: () => openSheet('journal'),
+      openHelp: () => openSheet('help'),
+      closeSheet: () => openSheet(null),
+      togglePhoto: (on) => setPhoto(on),
+      stepSun,
+      shutter,
+      cycleCamera: cycleView,
+      toggleCompass,
+      toggleMute,
+      toggleInvert,
+      stepQuality,
+      getDrawerState: () => ({
+        cameraMode: camera.mode,
+        compass: needle,
+        muted: audio.isMuted(),
+        invert: input.invert,
+        qualityPct: Math.round(quality * 100),
+      }),
+      orbitBy: (dyaw, dpitch) => {
+        if (!Number.isFinite(dyaw) || !Number.isFinite(dpitch)) return;
+        orbit.yaw += dyaw;
+        orbit.pitch = clamp(orbit.pitch + dpitch, -1.35, 1.35);
+        repose();
+        if (loop.paused && mode === 'photo') draw(1, STEP);
+      },
+      getPhotoDistance: () => orbit.distance,
+      setPhotoDistance: (d) => {
+        if (!Number.isFinite(d)) return;
+        orbit.distance = clamp(d, 2.5, 220);
+        repose();
+        if (loop.paused && mode === 'photo') draw(1, STEP);
+      },
+    },
+  });
+  ui.setTouchMode(touch.active);
+  touch.setMode(mode);
+  ui.onCloseSheet(() => openSheet(null));
 
   input.onKey((code) => {
     if (mode === 'title') {
@@ -796,73 +1081,109 @@ async function boot() {
     if (mode === 'photo') {
       if (code === 'KeyP' || code === 'Escape') setPhoto(false);
       else if (code === 'Enter') shutter();
-      else if (code === 'BracketLeft' || code === 'BracketRight') {
-        clock.hours = (clock.hours + (code === 'BracketLeft' ? -0.25 : 0.25) + 24) % 24;
-      }
+      else if (code === 'BracketLeft' || code === 'BracketRight') stepSun(code === 'BracketLeft' ? -0.25 : 0.25);
       return;
     }
     if (code === 'KeyP') setPhoto(true);
     else if (code === 'KeyJ' || code === 'Tab') openSheet(sheet === 'journal' ? null : 'journal');
     else if (code === 'KeyH') openSheet(sheet === 'help' ? null : 'help');
     else if (code === 'Escape') openSheet(null);
-    else if (code === 'KeyV') ui.toast({ chase: 'Following', eyes: 'Through your own eyes', wide: 'From afar' }[camera.cycle()]);
-    else if (code === 'KeyN') {
-      needle = !needle;
-      ui.compass(needle);
-      ui.toast(needle ? 'The compass returns' : 'No compass: go by the land');
-    } else if (code === 'KeyM') {
-      audio.setMuted(!audio.isMuted());
-      ui.toast(audio.isMuted() ? 'Silence' : 'Sound returns');
-    } else if (code === 'KeyI') ui.toast(input.toggleInvert() ? 'Pitch inverted' : 'Pitch restored');
-    else if (code === 'Minus' || code === 'Equal') {
-      autoQuality = false;
-      quality = clamp(quality * (code === 'Minus' ? 0.85 : 1.18), 0.4, 1.4);
-      resize();
-      ui.toast(`Picture ${Math.round(quality * 100)}%`);
-    }
+    else if (code === 'KeyV') cycleView();
+    else if (code === 'KeyN') toggleCompass();
+    else if (code === 'KeyM') toggleMute();
+    else if (code === 'KeyI') toggleInvert();
+    else if (code === 'Minus' || code === 'Equal') stepQuality(code === 'Minus' ? -1 : 1);
   });
 
   ui.onBegin(() => begin());
   ui.onSea(() => begin(true));
-  ui.onHunt(() => startHunt().then(begin, (e) => console.warn('The hunt did not load:', e.message)));
+  ui.onHunt(() => {
+    if (starting) return;
+    // Unlock AudioContext synchronously in the click stack before async import() for iOS Safari.
+    sound();
+    ui.huntLoading(true);
+    startHunt().then(begin, (e) => {
+      ui.huntLoading(false);
+      ui.toast('The hunt did not load');
+      console.warn('The hunt did not load:', e.message);
+    });
+  });
+  const wakeAudio = () => { if (audioWanted && !document.hidden) sound(); };
+  addEventListener('pointerdown', wakeAudio, { passive: true });
+  addEventListener('touchstart', wakeAudio, { passive: true });
   canvas.addEventListener('click', () => {
-    if (mode === 'fly' && !sheet && document.pointerLockElement !== canvas) lockPointer();
+    if (mode === 'fly' && !sheet && !touch.active && document.pointerLockElement !== canvas) lockPointer();
   });
-  let dragging = null;
-  canvas.addEventListener('pointerdown', (e) => { if (mode === 'photo') dragging = [e.clientX, e.clientY]; });
-  addEventListener('pointerup', () => { dragging = null; });
-  // Without a locked pointer, dragging still turns your head on foot.
+  // Without a locked pointer, mouse dragging still turns your head on foot (tracked pointerId, never e.movementX).
+  let mouseLook = null;
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0 || mode !== 'fly' || traveller.form !== 'human' || document.pointerLockElement === canvas) return;
+    mouseLook = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  });
   canvas.addEventListener('pointermove', (e) => {
-    if (mode !== 'fly' || traveller.form !== 'human' || document.pointerLockElement === canvas || !(e.buttons & 1)) return;
-    traveller.look.yaw += e.movementX * 0.004;
-    traveller.look.pitch = clamp(traveller.look.pitch - e.movementY * 0.003, -1.2, 1.05);
+    if (!mouseLook || e.pointerId !== mouseLook.id) return;
+    if (mode !== 'fly' || traveller.form !== 'human' || document.pointerLockElement === canvas || !(e.buttons & 1)) {
+      mouseLook = null;
+      return;
+    }
+    const dx = e.clientX - mouseLook.x;
+    const dy = e.clientY - mouseLook.y;
+    mouseLook.x = e.clientX;
+    mouseLook.y = e.clientY;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    traveller.look.yaw += dx * 0.004;
+    traveller.look.pitch = clamp(traveller.look.pitch - dy * 0.003, -1.2, 1.05);
+    traveller.looked = 0;
   });
-  addEventListener('pointermove', (e) => {
-    if (mode !== 'photo' || !dragging) return;
-    orbit.yaw += (e.clientX - dragging[0]) * 0.005;
-    orbit.pitch = clamp(orbit.pitch - (e.clientY - dragging[1]) * 0.004, -1.35, 1.35);
-    dragging = [e.clientX, e.clientY];
-    repose();
-  });
+  const endMouseLook = (e) => { if (mouseLook && e.pointerId === mouseLook.id) mouseLook = null; };
+  addEventListener('pointerup', endMouseLook);
+  addEventListener('pointercancel', endMouseLook);
+  addEventListener('blur', () => { mouseLook = null; });
   canvas.addEventListener('wheel', (e) => {
     if (mode !== 'photo') return;
     e.preventDefault();
     orbit.distance = clamp(orbit.distance * Math.exp(e.deltaY * 0.0012), 2.5, 220);
     repose();
   }, { passive: false });
-  addEventListener('resize', () => {
-    resize();
-    if (loop.paused) draw(1, STEP);
-  });
-  document.addEventListener('visibilitychange', () => audio.setPaused(document.hidden || mode === 'photo'));
+  let resizeTimer = 0;
+  const onViewportResize = () => {
+    if (loop.paused) {
+      resize();
+      ui.resize();
+      touch.resize();
+      draw(1, STEP);
+      return;
+    }
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      resizeTimer = 0;
+      resize();
+      ui.resize();
+      touch.resize();
+    }, 120);
+  };
+  addEventListener('resize', onViewportResize);
+  window.visualViewport?.addEventListener('resize', onViewportResize);
+
+  let hiddenPaused = false;
+  function onVisibility(hidden) {
+    audio.setPaused(hidden || mode === 'photo', { hidden });
+    if (hidden) {
+      if (!loop.paused) {
+        hiddenPaused = true;
+        loop.pause(true);
+      }
+    } else if (hiddenPaused) {
+      hiddenPaused = false;
+      loop.resume();
+    }
+  }
+  document.addEventListener('visibilitychange', () => onVisibility(document.hidden));
+  addEventListener('pagehide', () => onVisibility(true));
+  addEventListener('pageshow', () => onVisibility(document.hidden));
 
   resize();
-  camera.update(STEP, flight.pose(1), flight.state, { title: mode === 'title', sunYaw: Math.atan2(clock.state().sun[0], -clock.state().sun[2]) });
-  canvas.addEventListener('webglcontextlost', (e) => {
-    e.preventDefault();
-    loop.stop();
-    document.getElementById('ui').textContent = 'The picture was lost. Reload the page to fly again.';
-  });
+  camera.update(STEP, flight.pose(1), flight.state, { title: mode === 'title', sunYaw: Math.atan2(clock.state().sun[0], -clock.state().sun[2]), aspect: canvas.width / Math.max(canvas.height, 1) });
 
   window.__fernweh = {
     ready: false,
@@ -915,12 +1236,15 @@ async function boot() {
       flight.place({ x: p[0], y: p[1], z: p[2], ...to });
       effects.clear();
       trail.length = 0;
+      wake.fill(0);
+      wakeDirty = false;
+      marksAt = -1;
       const q = flight.state.pos;
       land.update(q[0], q[2], clock.state().key, { all: true, immediate: true });
       wonderView.stream(q, true);
       living.relocate(q[0], q[2]);
       camera.snap();
-      for (let i = 0; i < 90; i++) camera.update(STEP * 4, flight.pose(1), flight.state, { title: mode === 'title', sunYaw: Math.atan2(clock.state().sun[0], -clock.state().sun[2]) });
+      for (let i = 0; i < 90; i++) camera.update(STEP * 4, flight.pose(1), flight.state, { title: mode === 'title', sunYaw: Math.atan2(clock.state().sun[0], -clock.state().sun[2]), aspect: canvas.width / Math.max(canvas.height, 1) });
       renderer.resetHistory();
     },
     setMode(next) {
@@ -928,6 +1252,7 @@ async function boot() {
       mode = next;
       ui.title(next === 'title');
       ui.hud(next === 'fly');
+      touch?.setMode(next);
     },
     // Bring on a visitation, up to the given phase.
     visit: (phase = 'watching') => mystery.begin(traveller.body(), phase),
@@ -943,6 +1268,7 @@ async function boot() {
       }
       traveller.reset();
       effects.clear();
+      marksAt = -1;
       juice.still();
       traveller.arrive(x, z, at.heading ?? me.yaw, { quiet: true });
       if (at.pitch !== undefined) traveller.look.pitch = at.pitch;
@@ -953,13 +1279,15 @@ async function boot() {
     begin,
     openSheet,
     input: input.script,
-    debug: { sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects },
+    perfMonitor: perf,
+    debug: { device, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, touch, input, orbit, plants, living, traveller, mystery, calls, signs, flow, juice, effects },
     // Cost of one 60 Hz frame (two ticks and a draw), waiting for the GPU each time.
     bench(frames = 90) {
       loop.pause(true);
       const px = new Uint8Array(4);
       const times = [];
       for (let i = 0; i < frames + 20; i++) {
+        if (i === 20 && perf.enabled) perf.resetRenderStats();
         const t0 = performance.now();
         update(STEP);
         update(STEP);
@@ -969,7 +1297,24 @@ async function boot() {
         if (i >= 20) times.push(performance.now() - t0);
       }
       times.sort((a, b) => a - b);
-      return { median: Number(times[times.length >> 1].toFixed(2)), p95: Number(times[Math.floor(times.length * 0.95)].toFixed(2)), size: [canvas.width, canvas.height] };
+      const n = times.length;
+      const at = (q) => Number(times[Math.min(n - 1, Math.floor(n * q))].toFixed(2));
+      const mean = Number((times.reduce((a, b) => a + b, 0) / n).toFixed(2));
+      let jank20 = 0, jank33 = 0;
+      for (let i = 0; i < n; i++) {
+        if (times[i] > 20) jank20++;
+        if (times[i] > 33.333) jank33++;
+      }
+      return {
+        median: at(0.5),
+        p95: at(0.95),
+        p99: at(0.99),
+        max: Number(times[n - 1].toFixed(2)),
+        mean,
+        jank20,
+        jank33,
+        size: [canvas.width, canvas.height],
+      };
     },
     // Real frame intervals while the game runs live.
     perf(seconds = 3) {
@@ -990,14 +1335,22 @@ async function boot() {
     },
   };
 
-  // The first picture is drawn complete, with every patch planted, before the curtain lifts.
-  draw(1, STEP, true);
+  // The first picture is drawn complete before the curtain lifts. On live mobile boot,
+  // plant vegetation smoothly across the opening frames rather than stalling firstFrame
+  // with synchronous float readbacks; stepped/paused and desktop keep immediate planting.
+  draw(1, STEP, true, !(device.smoothPlant && !stepped));
+  perf.mark('firstFrame');
   if (stepped) loop.pause(true);
   if (mode === 'title') ui.title(true);
-  else ui.hud(mode === 'fly');
+  else {
+    ui.hud(mode === 'fly');
+    if (mode === 'fly' && touch.active) hud();
+  }
   loop.start();
   ui.ready();
   window.__fernweh.ready = true;
+  perf.mark('ready');
+  if (!stepped) setTimeout(() => warmPrograms(gl), 4000);
 }
 
 boot().catch((e) => {

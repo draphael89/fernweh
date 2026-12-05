@@ -1,18 +1,38 @@
 // A thin layer over WebGL2: programs that bind uniforms by name, textures, targets, meshes.
-export function createContext(canvas) {
+export function createContext(canvas, { isMobile = false } = {}) {
   const gl = canvas.getContext('webgl2', {
     alpha: false,
     antialias: false,
     depth: false,
     stencil: false,
-    powerPreference: 'high-performance',
+    powerPreference: isMobile ? 'default' : 'high-performance',
   });
   if (!gl) throw new Error('This world needs WebGL2.');
-  for (const name of ['EXT_color_buffer_float', 'OES_texture_float_linear']) {
-    if (!gl.getExtension(name)) throw new Error(`This browser is missing ${name}.`);
+  const extFloat = gl.getExtension('EXT_color_buffer_float');
+  const extHalf = gl.getExtension('EXT_color_buffer_half_float');
+  const extFloatLinear = gl.getExtension('OES_texture_float_linear');
+  const extFloatBlend = gl.getExtension('EXT_float_blend');
+  const extParallel = gl.getExtension('KHR_parallel_shader_compile');
+  if (!extFloat && !extHalf) {
+    throw new Error('This browser is missing EXT_color_buffer_float and EXT_color_buffer_half_float.');
   }
-  gl.getExtension('EXT_float_blend');
+  if (!extFloat) console.warn('EXT_color_buffer_float unavailable; using EXT_color_buffer_half_float fallback.');
+  if (!extFloatLinear) console.warn('OES_texture_float_linear unavailable; using nearest filtering on 32F textures.');
+  gl._caps = {
+    colorBufferFloat: !!extFloat,
+    colorBufferHalfFloat: !!(extFloat || extHalf),
+    floatLinear: !!extFloatLinear,
+    floatBlend: !!extFloatBlend,
+    parallelCompile: !!extParallel,
+    maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE),
+    maxSamples: gl.getParameter(gl.MAX_SAMPLES),
+  };
+  gl._parallel = extParallel;
+  gl._lazyPrograms = [];
   gl.emptyVao = gl.createVertexArray();
+  gl._activeProgram = null;
+  gl._target = null;
+  gl._defines = '';
   return gl;
 }
 
@@ -25,10 +45,7 @@ precision highp sampler2DArray;
 precision highp sampler2DArrayShadow;
 `;
 
-function compile(gl, type, source, name) {
-  const sh = gl.createShader(type);
-  gl.shaderSource(sh, source);
-  gl.compileShader(sh);
+function checkShaderError(gl, sh, source, name) {
   if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
     const log = gl.getShaderInfoLog(sh) || '';
     const lines = source.split('\n');
@@ -37,7 +54,6 @@ function compile(gl, type, source, name) {
     const excerpt = lines.slice(Math.max(0, at - 4), at + 2).map((l, i) => `${Math.max(0, at - 4) + i + 1}| ${l}`);
     throw new Error(`Shader ${name} failed:\n${log}\n${excerpt.join('\n')}`);
   }
-  return sh;
 }
 
 const FULLSCREEN_VS = `
@@ -48,35 +64,96 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
+// Lazily compiles & links programs on first use() so unused shaders (beasts, sleeper,
+// storms, signs) never stall boot. Call warmPrograms(gl) after boot to compile remaining
+// programs in small non-blocking waves using KHR_parallel_shader_compile.
 export function program(gl, name, vs, fs) {
-  const p = gl.createProgram();
-  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, HEADER + (vs || FULLSCREEN_VS), name + '.vs'));
-  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, HEADER + fs, name + '.fs'));
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`Program ${name}: ${gl.getProgramInfoLog(p)}`);
+  const header = HEADER + (gl._defines || '');
+  const vsSrc = header + (vs || FULLSCREEN_VS);
+  const fsSrc = header + fs;
 
+  let p = null;
+  let vsObj = null;
+  let fsObj = null;
+  let state = 0; // 0: uncompiled, 1: linking, 2: ready, 3: destroyed
+  let submitMs = 0;
   const uniforms = new Map();
-  let unit = 0;
-  gl.useProgram(p);
   const samplerTargets = {
     [gl.SAMPLER_2D]: gl.TEXTURE_2D,
     [gl.SAMPLER_3D]: gl.TEXTURE_3D,
     [gl.SAMPLER_2D_ARRAY]: gl.TEXTURE_2D_ARRAY,
     [gl.SAMPLER_2D_ARRAY_SHADOW]: gl.TEXTURE_2D_ARRAY,
   };
-  const count = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-  for (let i = 0; i < count; i++) {
-    const info = gl.getActiveUniform(p, i);
-    const key = info.name.replace(/\[0\]$/, '');
-    const loc = gl.getUniformLocation(p, info.name);
-    if (loc === null) continue;
-    const u = { loc, type: info.type, size: info.size, target: samplerTargets[info.type] };
-    if (u.target) {
-      u.unit = unit++;
-      gl.uniform1i(loc, u.unit);
+
+  const cleanupShaders = () => {
+    if (p && vsObj) { gl.detachShader(p, vsObj); gl.deleteShader(vsObj); vsObj = null; }
+    if (p && fsObj) { gl.detachShader(p, fsObj); gl.deleteShader(fsObj); fsObj = null; }
+  };
+
+  const startLink = () => {
+    if (state !== 0) return;
+    const perf = gl.__perf;
+    const t0 = perf ? performance.now() : 0;
+    p = gl.createProgram();
+    vsObj = gl.createShader(gl.VERTEX_SHADER);
+    gl.shaderSource(vsObj, vsSrc);
+    gl.compileShader(vsObj);
+    fsObj = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(fsObj, fsSrc);
+    gl.compileShader(fsObj);
+    gl.attachShader(p, vsObj);
+    gl.attachShader(p, fsObj);
+    gl.linkProgram(p);
+    submitMs = perf ? performance.now() - t0 : 0;
+    state = 1;
+  };
+
+  const isComplete = () => {
+    if (state === 2 || state === 3) return true;
+    if (state === 0) return false;
+    const ext = gl._parallel;
+    return ext ? !!gl.getProgramParameter(p, ext.COMPLETION_STATUS_KHR) : true;
+  };
+
+  const finalize = () => {
+    if (state === 2) return;
+    if (state === 0) startLink();
+    const perf = gl.__perf;
+    const t0 = perf ? performance.now() : 0;
+    const ok = gl.getProgramParameter(p, gl.LINK_STATUS);
+    if (!ok) {
+      if (vsObj) checkShaderError(gl, vsObj, vsSrc, name + '.vs');
+      if (fsObj) checkShaderError(gl, fsObj, fsSrc, name + '.fs');
+      const infoLog = gl.getProgramInfoLog(p);
+      cleanupShaders();
+      gl.deleteProgram(p);
+      p = null;
+      state = 3;
+      throw new Error(`Program ${name}: ${infoLog}`);
     }
-    uniforms.set(key, u);
-  }
+    cleanupShaders();
+    if (perf) perf.recordProgram(name, submitMs + (performance.now() - t0));
+
+    let unit = 0;
+    if (gl._activeProgram !== p) {
+      gl.useProgram(p);
+      gl._activeProgram = p;
+    }
+    const count = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < count; i++) {
+      const info = gl.getActiveUniform(p, i);
+      const key = info.name.replace(/\[0\]$/, '');
+      const loc = gl.getUniformLocation(p, info.name);
+      if (loc === null) continue;
+      const u = { loc, type: info.type, size: info.size, target: samplerTargets[info.type] };
+      if (u.target) {
+        u.unit = unit++;
+        gl.uniform1i(loc, u.unit);
+      }
+      uniforms.set(key, u);
+    }
+    state = 2;
+  };
 
   const setOne = (u, v) => {
     switch (u.type) {
@@ -95,10 +172,18 @@ export function program(gl, name, vs, fs) {
     }
   };
 
-  return {
+  const handle = {
     name,
+    _state: () => state,
+    _startLink: startLink,
+    _isComplete: isComplete,
+    _finalize: finalize,
     use(...sets) {
-      gl.useProgram(p);
+      if (state !== 2) finalize();
+      if (gl._activeProgram !== p) {
+        gl.useProgram(p);
+        gl._activeProgram = p;
+      }
       for (const set of sets) {
         for (const key in set) {
           const u = uniforms.get(key);
@@ -107,21 +192,84 @@ export function program(gl, name, vs, fs) {
       }
       return this;
     },
+    destroy() {
+      cleanupShaders();
+      if (p) {
+        if (gl._activeProgram === p) gl._activeProgram = null;
+        gl.deleteProgram(p);
+        p = null;
+      }
+      state = 3;
+    },
   };
+  gl._lazyPrograms.push(handle);
+  return handle;
+}
+
+// Kicks off parallel compilation/linking for a small group of boot-critical programs
+// without blocking on LINK_STATUS (utilizing KHR_parallel_shader_compile across CPU cores).
+export function prelink(gl, list) {
+  if (!gl._parallel) return;
+  for (const h of list) if (h && h._state() === 0) h._startLink();
+}
+
+// Progressively compiles & links remaining lazy programs one at a time during idle gaps
+// using KHR_parallel_shader_compile so background warmup never stalls a live frame.
+export function warmPrograms(gl) {
+  const queue = gl._lazyPrograms;
+  if (!queue || !queue.length) return;
+  let active = null;
+  const schedule = (fn) => setTimeout(() => {
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 500 });
+    else fn();
+  }, 180);
+
+  const step = () => {
+    if (gl.isContextLost()) return;
+    if (active) {
+      if (active._state() >= 2) {
+        active = null;
+      } else if (active._isComplete()) {
+        try { active._finalize(); } catch { /* surfaced if program is used */ }
+        active = null;
+      }
+    }
+    if (!active) {
+      while (queue.length) {
+        const h = queue.shift();
+        if (h._state() === 0) {
+          h._startLink();
+          active = h;
+          break;
+        }
+      }
+    }
+    if (queue.length || active) schedule(step);
+  };
+  schedule(step);
 }
 
 const FORMATS = (gl) => ({
   rgba8: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE],
   r8: [gl.R8, gl.RED, gl.UNSIGNED_BYTE],
+  r16f: [gl.R16F, gl.RED, gl.HALF_FLOAT],
   r32f: [gl.R32F, gl.RED, gl.FLOAT],
+  rg16f: [gl.RG16F, gl.RG, gl.HALF_FLOAT],
   rg32f: [gl.RG32F, gl.RG, gl.FLOAT],
   rgba16f: [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT],
   rgba32f: [gl.RGBA32F, gl.RGBA, gl.FLOAT],
+  depth24: [gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT],
   depth32f: [gl.DEPTH_COMPONENT32F, gl.DEPTH_COMPONENT, gl.FLOAT],
 });
 
 export function texture(gl, { w, h, d = 0, format = 'rgba8', array = false, filter = 'linear', wrap = 'clamp', mips = false, data = null }) {
-  const [internal, fmt, type] = FORMATS(gl)[format];
+  const caps = gl._caps;
+  let fmtKey = format;
+  if (caps && !caps.colorBufferFloat && caps.colorBufferHalfFloat) {
+    if (fmtKey === 'rg32f') fmtKey = 'rg16f';
+    else if (fmtKey === 'r32f') fmtKey = 'r16f';
+  }
+  const [internal, fmt, type] = FORMATS(gl)[fmtKey];
   const target = d ? (array ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_3D) : gl.TEXTURE_2D;
   const tex = gl.createTexture();
   gl.activeTexture(gl.TEXTURE0);
@@ -134,7 +282,11 @@ export function texture(gl, { w, h, d = 0, format = 'rgba8', array = false, filt
     gl.texStorage2D(target, levels, internal, w, h);
     if (data) gl.texSubImage2D(target, 0, 0, 0, w, h, fmt, type, data);
   }
-  const mag = filter === 'nearest' ? gl.NEAREST : gl.LINEAR;
+  let effFilter = filter;
+  if (caps && !caps.floatLinear && (fmtKey === 'r32f' || fmtKey === 'rg32f' || fmtKey === 'rgba32f')) {
+    effFilter = 'nearest';
+  }
+  const mag = effFilter === 'nearest' ? gl.NEAREST : gl.LINEAR;
   const min = mips ? gl.LINEAR_MIPMAP_LINEAR : mag;
   gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, mag);
   gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, min);
@@ -143,11 +295,11 @@ export function texture(gl, { w, h, d = 0, format = 'rgba8', array = false, filt
   gl.texParameteri(target, gl.TEXTURE_WRAP_T, wm);
   if (d && !array) gl.texParameteri(target, gl.TEXTURE_WRAP_R, wm);
   // Depth maps are read by comparing, four texels at a time.
-  if (format === 'depth32f') {
+  if (fmtKey === 'depth32f' || fmtKey === 'depth24') {
     gl.texParameteri(target, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
     gl.texParameteri(target, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
   }
-  return { tex, target, w, h, d, format, mips };
+  return { tex, target, w, h, d, format: fmtKey, mips };
 }
 
 export function generateMips(gl, t) {
@@ -182,15 +334,18 @@ export function target(gl, colors, { depth = false } = {}) {
   const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
   if (status !== gl.FRAMEBUFFER_COMPLETE) throw new Error(`Framebuffer incomplete: 0x${status.toString(16)}`);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl._target = null;
   return { fb, w, h, rb };
 }
 
 export function destroyTarget(gl, t) {
+  if (gl._target === t) gl._target = null;
   gl.deleteFramebuffer(t.fb);
   if (t.rb) gl.deleteRenderbuffer(t.rb);
 }
 
 export function bindTarget(gl, t) {
+  gl._target = t || null;
   gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.fb : null);
   if (t) gl.viewport(0, 0, t.w, t.h);
   else gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);

@@ -95,6 +95,7 @@ export function createDirector({ life, weather, seed }) {
       stir(life.player);
     }
   };
-  d.drain = () => d.events.splice(0);
+  const EMPTY = Object.freeze([]);
+  d.drain = () => (d.events.length ? d.events.splice(0) : EMPTY);
   return d;
 }

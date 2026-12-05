@@ -30,10 +30,11 @@ const halton = (i, b) => {
 const NO_HOOVES = new Float32Array(16);
 
 export class Renderer {
-  constructor(gl, seed) {
+  constructor(gl, seed, device = null) {
     this.gl = gl;
     this.seed = seed >>> 0;
-    this.land = new TerrainMap(gl, seed);
+    this.device = device;
+    this.land = new TerrainMap(gl, seed, device);
     this.sky = new SkyTables(gl);
     this.ground = new Ground(gl, this.seed);
     this.ground.carved = this.seed === 42;
@@ -44,8 +45,8 @@ export class Renderer {
     this.solids = [];     // drawn into the opaque pass
     this.veils = [];      // drawn over the finished scene, then filtered with it
     this.overlays = [];   // drawn after filtering: small fast things
-    this.clouds = new Clouds(gl);
-    this.shadows = new Shadows(gl);
+    this.clouds = new Clouds(gl, device);
+    this.shadows = new Shadows(gl, device);
     this.frameCount = 0;
     this.prevViewProj = null;
     this.prevCam = null;
@@ -70,11 +71,12 @@ export class Renderer {
   uniforms(view) {
     const { camera: cam, sky } = view;
     const aspect = this.width / this.height;
-    const tan = Math.tan(cam.fov / 2);
+    const fov = aspect < 1 ? Math.min(cam.fov * clamp(1 / aspect, 1, 1.45), 1.55) : cam.fov;
+    const tan = Math.tan(fov / 2);
     const k = (this.frameCount % 8) + 1;
     const jitter = [((halton(k, 2) - 0.5) * 2) / this.width, ((halton(k, 3) - 0.5) * 2) / this.height];
     const rot = M.viewRotation(cam.right, cam.up, cam.forward);
-    const proj = M.perspective(cam.fov, aspect, NEAR, FAR);
+    const proj = M.perspective(fov, aspect, NEAR, FAR);
     const steady = M.mul(proj, rot);
     const jittered = new Float32Array(proj);
     jittered[8] = -jitter[0];
@@ -136,26 +138,37 @@ export class Renderer {
   }
 
   surface(frame, view, planes) {
-    const { gl, post } = this;
+    const { gl, post, land } = this;
     const cam = view.camera;
     Object.assign(frame, this.shadows.uniforms(cam.pos, 0));
     this.sky.update(frame);
     // Whatever has to be planted or posed is made ready once, before anything is drawn.
     for (const s of this.solids) s.makeReady?.(frame, view, planes);
-    Object.assign(frame, this.shadows.render(frame, view, this.solids, { enabled: !this.skip.shadows, immediate: view.immediate }));
+    const floor = view.floor ?? land.surfaceAt(cam.pos[0], cam.pos[2]);
+    Object.assign(frame, this.shadows.render(frame, view, this.solids, { enabled: !this.skip.shadows, immediate: view.immediate, floor }));
     this.insideCloud = this.clouds.measure(frame, view.pose.pos, view.immediate);
 
     this.clearOpaque();
     this.ground.select(cam.pos, planes);
+    gl.enable(gl.CULL_FACE);
     this.ground.draw(frame);
+    gl.disable(gl.CULL_FACE);
     this.stats.nodes = this.ground.count;
     this.solids.forEach((s, i) => { if (!this.skip[`solid${i}`]) s.draw(frame, view, planes); });
     // Small glows that add to what is there, once everything solid is down.
     for (const s of this.solids) s.drawGlow?.(frame, view);
     gl.disable(gl.DEPTH_TEST);
+    gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
 
+    let wakeCount = 0;
+    const wake = view.wake;
+    if (wake) {
+      for (let i = 23; i >= 0; i--) {
+        if (wake[i * 4 + 3] > 0) { wakeCount = i + 1; break; }
+      }
+    }
     bindTarget(gl, post.world.target);
-    this.composite.use(frame, { uColor: post.opaque.tex, uDist: post.opaque.dist, uWake: view.wake });
+    this.composite.use(frame, { uColor: post.opaque.tex, uDist: post.opaque.dist, uWake: wake, uWakeCount: wakeCount });
     if (!this.skip.composite) fullscreen(gl);
 
     if (!this.skip.clouds) this.clouds.render(frame, view, post);
@@ -167,6 +180,8 @@ export class Renderer {
 
   render(view) {
     const { gl, post, land } = this;
+    const perf = gl.__perf;
+    if (perf) perf.beginRender();
     const cam = view.camera;
     land.update(cam.pos[0], cam.pos[2], view.sky.key, { immediate: view.immediate });
     const frame = this.uniforms(view);
@@ -248,5 +263,6 @@ export class Renderer {
     this.prevViewProj = this.steadyViewProj;
     this.prevCam = [...cam.pos];
     this.frameCount++;
+    if (perf) perf.endRender();
   }
 }

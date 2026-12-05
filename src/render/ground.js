@@ -19,12 +19,27 @@ function bakeDetail(gl, seed) {
     destroyTarget(gl, t);
   }
   generateMips(gl, tex);
+  bake.destroy();
+  // Read the 1x1 top mip of layer 2 once instead of sampling mip 12 per terrain pixel.
+  const mipFb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, mipFb);
+  gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex.tex, Math.floor(Math.log2(DETAIL)), 2);
+  let detailEven = 0.35;
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+    const px = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    detailEven = px[2] / 255 - 0.02;
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl._target = null;
+  gl.deleteFramebuffer(mipFb);
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
   if (aniso) {
+    const maxAniso = gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1;
     gl.bindTexture(tex.target, tex.tex);
-    gl.texParameterf(tex.target, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+    gl.texParameterf(tex.target, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(4, maxAniso));
   }
-  return tex;
+  return { tex, detailEven };
 }
 
 const GRID = 32;
@@ -36,7 +51,9 @@ const MAX_NODES = 2048;
 export class Ground {
   constructor(gl, seed) {
     this.gl = gl;
-    this.detail = bakeDetail(gl, seed);
+    const baked = bakeDetail(gl, seed);
+    this.detail = baked.tex;
+    this.detailEven = baked.detailEven;
     this.program = program(gl, 'terrain', TERRAIN_VS, TERRAIN_FS);
     const grid = new Float32Array((GRID + 1) * (GRID + 1) * 2);
     for (let j = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) grid.set([i, j], (j * (GRID + 1) + i) * 2);
@@ -95,7 +112,7 @@ export class Ground {
   }
 
   draw(frame) {
-    this.program.use(frame, { uRange0: LEAF * REACH });
+    this.program.use(frame, { uRange0: LEAF * REACH, uDetailEven: this.detailEven });
     this.mesh.draw(this.count);
   }
 }

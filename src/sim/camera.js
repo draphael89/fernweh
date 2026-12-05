@@ -223,7 +223,7 @@ export function createCamera(land) {
   }
 
   // Places the eye for the bird, and says how hard the air is buffeting it.
-  function move(dt, pose, bird, { title = false, sunYaw = null, solids = null } = {}) {
+  function move(dt, pose, bird, { title = false, sunYaw = null, solids = null, aspect = 16 / 9 } = {}) {
     c.time += dt;
     const speed = bird.speed;
     const rush = smoothstep(45, 160, speed);
@@ -237,15 +237,18 @@ export function createCamera(land) {
     c.pitch = damp(c.pitch, pose.pitch * 0.86, 3.6, dt);
 
     if (title) {
-      // Looking partway toward the low sun, with the bird off to the right of the words.
+      // Looking partway toward the low sun, with the bird off to the right of the words
+      // (and centered cleanly above the lower-third typography on portrait phones).
       c.orbit += dt * 0.06;
       const toSun = sunYaw === null ? 0.7 : Math.atan2(Math.sin(sunYaw - pose.yaw), Math.cos(sunYaw - pose.yaw));
       const a = pose.yaw + clamp(toSun * 0.62, -1.05, 1.05) + Math.sin(c.orbit) * 0.22;
       const look = forwardOf(a, 0);
       const eye = place(dt, pose.pos, [pose.pos[0] - look[0] * 17, pose.pos[1] + 2.6 + Math.sin(c.orbit * 1.7) * 1.1, pose.pos[2] - look[2] * 17], null, 2);
       c.pos = eye;
+      const side = smoothstep(0.65, 1.15, aspect);
       const left = [-Math.cos(a), 0, -Math.sin(a)];
-      aim(eye, [pose.pos[0] + left[0] * 4.6, pose.pos[1] + 2.7, pose.pos[2] + left[2] * 4.6], 0);
+      const lift = 2.7 - (1 - side) * 6.0;
+      aim(eye, [pose.pos[0] + left[0] * 4.6 * side, pose.pos[1] + lift, pose.pos[2] + left[2] * 4.6 * side], 0);
       c.fov = 0.9;
       return 0;
     }

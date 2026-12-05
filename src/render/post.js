@@ -1,6 +1,6 @@
 // Screen-sized targets, the temporal filter and the final image.
-import { program, texture, target, destroyTarget, bindTarget, fullscreen } from '../gl/gl.js';
-import { TAA_FS, BLOOM_DOWN_FS, BLOOM_UP_FS, SHAFT_MASK_FS, SHAFT_BLUR_FS, FINAL_FS } from '../shaders/post.js';
+import { program, prelink, texture, target, destroyTarget, bindTarget, fullscreen } from '../gl/gl.js';
+import { TAA_FS, BLOOM_DOWN_FS, BLOOM_UP_FS, SHAFT_MASK_FS, SHAFT_BLUR_FS, EXPOSURE_FS, FINAL_FS } from '../shaders/post.js';
 
 const BLOOM_STEPS = 6;
 const HALF = [0.5, 0.5], STILL = [0, 1, 0];
@@ -14,8 +14,12 @@ export class Post {
       up: program(gl, 'bloom-up', null, BLOOM_UP_FS),
       mask: program(gl, 'shaft-mask', null, SHAFT_MASK_FS),
       blur: program(gl, 'shaft-blur', null, SHAFT_BLUR_FS),
+      exposure: program(gl, 'exposure', null, EXPOSURE_FS),
       final: program(gl, 'final', null, FINAL_FS),
     };
+    prelink(gl, [this.programs.taa, this.programs.down, this.programs.up, this.programs.exposure, this.programs.final]);
+    const adaptTex = texture(gl, { w: 1, h: 1, format: 'r32f', filter: 'nearest' });
+    this.adapt = { tex: adaptTex, target: target(gl, [adaptTex]) };
     this.owned = [];
     this.width = 0;
     this.height = 0;
@@ -49,13 +53,11 @@ export class Post {
     this.scene = make(w, h);
     this.history = [make(w, h), make(w, h)];
     this.bloom = [];
-    this.bloomUp = [];
     let bw = w, bh = h;
     for (let i = 0; i < BLOOM_STEPS; i++) {
       bw = Math.max(1, bw >> 1);
       bh = Math.max(1, bh >> 1);
       this.bloom.push(make(bw, bh));
-      this.bloomUp.push(make(bw, bh));
     }
     this.shaftMask = make(w >> 2, h >> 2);
     this.shaftA = make(w >> 2, h >> 2);
@@ -102,16 +104,16 @@ export class Post {
       src = this.bloom[i].tex;
     }
     let acc = this.bloom[BLOOM_STEPS - 1].tex;
+    this.pass(this.adapt, programs.exposure, { uGlance: acc, uExposure: opts.exposure, uNight: opts.night });
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.CONSTANT_COLOR, gl.CONSTANT_COLOR);
+    gl.blendColor(0.5, 0.5, 0.5, 0.5);
     for (let i = BLOOM_STEPS - 2; i >= 0; i--) {
-      const slot = this.bloomUp[i];
-      this.pass(slot, programs.down, { uSource: this.bloom[i].tex, uFirst: 0 });
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.CONSTANT_COLOR, gl.CONSTANT_COLOR);
-      gl.blendColor(0.5, 0.5, 0.5, 0.5);
+      const slot = this.bloom[i];
       this.pass(slot, programs.up, { uSource: acc });
-      gl.disable(gl.BLEND);
       acc = slot.tex;
     }
+    gl.disable(gl.BLEND);
     let shaftAmount = opts.shaftAmount;
     if (shaftAmount > 0.001) {
       this.pass(this.shaftMask, programs.mask, { uColor: this.scene.tex, uDist: this.world.dist, uSunUv: opts.sunUv, uAspect: this.width / this.height });
@@ -121,7 +123,7 @@ export class Post {
       shaftAmount = 0;
     }
     this.pass(null, programs.final, {
-      uColor: source, uBloom: acc, uGlance: this.bloom[BLOOM_STEPS - 1].tex, uShafts: this.shaftB.tex, uShaftAmount: shaftAmount,
+      uColor: source, uBloom: acc, uAdapt: this.adapt.tex, uShafts: this.shaftB.tex, uShaftAmount: shaftAmount,
       uExposure: opts.exposure, uRush: opts.rush, uFade: opts.fade, uFlash: opts.flash,
       uNight: opts.night, uFrame: opts.frame, uDroplets: opts.droplets, uTime: opts.time,
       uResolution: [gl.drawingBufferWidth, gl.drawingBufferHeight],

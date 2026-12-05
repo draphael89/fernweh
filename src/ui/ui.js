@@ -6,38 +6,12 @@ const NEWFOUND = { breath: 'Where the air rises', spout: 'A spout', wisp: 'A wan
 const KIND = { arch: 'Stone arch', tree: 'World tree', isles: 'Floating isles', spire: 'Beacon tower', whale: 'Sky singer', stone: 'Standing stone', heart: 'The first stone', reefArch: 'Reef arch', ventField: 'Vent field', choirPillars: 'Basalt pillars' };
 const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff', stone: '#8ff0cf', heart: '#ffd27a', reefArch: '#ffae92', ventField: '#97eedb', choirPillars: '#ceb3ff' };
 
-const MARKUP = `
-<div id="loading"><p></p></div>
-<section id="title" hidden>
-  <div class="words">
-    <h1>Fernweh</h1>
-    <p class="def"><i>noun.</i> An ache for places you have never been.</p>
-    <button type="button" id="begin">Take wing</button>
-    <button type="button" id="sea">Enter the sea</button>
-    <button type="button" id="hunt">Hunt</button>
-    <p class="small">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and run</p>
-  </div>
-</section>
-<div id="hud" hidden>
-  <canvas id="compass" width="560" height="54"></canvas>
-  <div id="gauge"><span id="height"></span><span id="pace"></span></div>
-  <div id="clue">F to set down and run &middot; H for all the ways &middot; J for your journal</div>
-</div>
-<div id="region"><span></span></div>
-<div id="found"><small></small><strong></strong><em></em></div>
-<div id="star"></div>
-<div id="chime"></div>
-<div id="toast"></div>
-<div id="warn"></div>
-<div id="wake"></div>
-<div id="witness"><small></small><strong></strong><em></em></div>
-<div id="prompt"></div>
-<div id="breath"><i></i></div>
-<div id="duel"><span><small>You</small><i><b></b></i></span><span><small>The other wizard</small><i><b></b></i></span></div>
-<div id="rival"><i></i></div>
-<div id="keys" class="sheet" hidden>
-  <h2>Flight, land and sea</h2>
-  <dl>
+const DESKTOP_TITLE_HINT = 'Mouse or W A S D to steer · Space to beat your wings · Shift to dive · F to set down and run';
+const TOUCH_TITLE_HINT = 'Left thumb glides · Beat climbs · Fold dives · Set down runs';
+const DESKTOP_CLUE = 'F to set down and run · H for all the ways · J for your journal';
+const TOUCH_CLUE = 'Left thumb steers · Drag right · ⋯ for journal & ways';
+
+const DESKTOP_KEYS_DL = `
     <dt>Mouse, W A S D, arrows</dt><dd>Steer. Push toward S to sink, W to climb.</dd>
     <dt>Space or left button</dt><dd>Beat your wings. Keep beating to sprint, while your breath lasts.</dd>
     <dt>Shift or right button</dt><dd>Fold and dive. Pull up to turn speed back into height.</dd>
@@ -54,11 +28,67 @@ const MARKUP = `
     <dt>I &middot; M &middot; N</dt><dd>Invert pitch &middot; silence &middot; hide the compass.</dd>
     <dt>&minus; &middot; =</dt><dd>Lighter or sharper picture.</dd>
     <dt>Gamepad</dt><dd>Left stick steers, right trigger beats, left trigger dives. B changes shape; on hooves the right stick looks, A leaps, X reads, the right trigger spurs it on.</dd>
-  </dl>
-  <p>The land is alive and does not wait for you. Animals see, hear and smell: creep, and come from downwind. What hunts you on foot cannot follow you into the air. Fly through the golden rings for a gust. Leave the controls alone on the wing and the wind will carry you. H to close.</p>
+`;
+const DESKTOP_KEYS_FOOT = 'The land is alive and does not wait for you. Animals see, hear and smell: creep, and come from downwind. What hunts you on foot cannot follow you into the air. Fly through the golden rings for a gust. Leave the controls alone on the wing and the wind will carry you. H to close.';
+
+const TOUCH_KEYS_DL = `
+    <dt>Left thumb</dt><dd>Touch anywhere on the lower left to summon the compass ring. Push up to climb or run forward; pull back to sink or rein in.</dd>
+    <dt>Beat &middot; Fold</dt><dd>Hold Beat to flap and sprint while the breath ring lasts. Hold Fold to tuck your wings and dive.</dd>
+    <dt>Flick &middot; &lsaquo; &rsaquo;</dt><dd>Flick left or right across the open sky to roll aside, or tap the subtle chevrons.</dd>
+    <dt>Set down &middot; Take wing</dt><dd>Tap Set down to glide onto hooves (hold Gallop in to keep your speed). Tap Take wing to rise again.</dd>
+    <dt>Into the sea</dt><dd>Fold into open water, or tap Set down above it, to become a dolphin. Below, the left thumb steers, Beat rises, Fold swims fast and Set down takes you up to the surface.</dd>
+    <dt>On hooves</dt><dd>Drag the right side of the screen to look around. Hold Spur to gather speed (or held alone, keep your pace). Tap or hold Leap to spring; toggle Creep to move quietly; hold Call while still.</dd>
+    <dt>Standing stones</dt><dd>When near a stone, tap the golden chip to read what is cut there, or hold to call to the first stone.</dd>
+    <dt>Top bar</dt><dd>Hold the sun glyph at top left to hurry the hours. Open &ctdot; at top right for Journal, Photograph, View, Sound, Invert pitch, and Picture quality.</dd>
+    <dt>Photographs</dt><dd>Drag with one finger to orbit, pinch with two fingers to move closer or wider, and double-tap to hide the bar.</dd>
+`;
+const TOUCH_KEYS_FOOT = 'The land is alive and does not wait for you. Animals see, hear and smell: toggle Creep, and come from downwind. What hunts you on foot cannot follow you into the air. Fly through the golden rings for a gust. Leave the controls alone on the wing and the wind will carry you.';
+
+const MARKUP = `
+<div id="loading"><p></p></div>
+<section id="title" hidden>
+  <div class="words">
+    <h1>Fernweh</h1>
+    <p class="def"><i>noun.</i> An ache for places you have never been.</p>
+    <div class="actions">
+      <button type="button" id="begin">Take wing</button>
+      <button type="button" id="sea">Enter the sea</button>
+      <button type="button" id="hunt">Hunt</button>
+    </div>
+    <p class="small">${DESKTOP_TITLE_HINT}</p>
+  </div>
+</section>
+<div id="hud" hidden>
+  <canvas id="compass" width="560" height="54"></canvas>
+  <div id="gauge"><span id="height"></span><span id="pace"></span></div>
+  <div id="clue">${DESKTOP_CLUE}</div>
+</div>
+<div id="region"><span></span></div>
+<div id="found"><small></small><strong></strong><em></em></div>
+<div id="star"></div>
+<div id="chime"></div>
+<div id="toast"></div>
+<div id="warn"></div>
+<div id="wake"></div>
+<div id="witness"><small></small><strong></strong><em></em></div>
+<div id="prompt"></div>
+<div id="breath"><i></i></div>
+<div id="duel"><span><small>You</small><i><b></b></i></span><span><small>The other wizard</small><i><b></b></i></span></div>
+<div id="rival"><i></i></div>
+<div id="sheet-backdrop" hidden></div>
+<div id="keys" class="sheet" hidden>
+  <div class="sheet-head">
+    <h2>Flight, land and sea</h2>
+    <button type="button" class="sheet-close" aria-label="Close">&times;</button>
+  </div>
+  <dl>${DESKTOP_KEYS_DL}</dl>
+  <p class="keys-foot">${DESKTOP_KEYS_FOOT}</p>
 </div>
 <div id="journal" class="sheet" hidden>
-  <h2>Journal</h2>
+  <div class="sheet-head">
+    <h2>Journal</h2>
+    <button type="button" class="sheet-close" aria-label="Close">&times;</button>
+  </div>
   <p class="tally"></p>
   <div class="spread">
     <canvas id="chart" width="720" height="720"></canvas>
@@ -85,7 +115,53 @@ export function createUi() {
   const root = document.getElementById('ui');
   root.innerHTML = MARKUP;
   const $ = (s) => root.querySelector(s);
-  const loading = $('#loading'), title = $('#title'), hud = $('#hud'), compass = $('#compass'), chart = $('#chart');
+
+  // Cached DOM references (zero hot-path querySelector churn)
+  const loading = $('#loading');
+  const loadingP = loading.querySelector('p');
+  const title = $('#title');
+  const beginBtn = $('#begin');
+  const seaBtn = $('#sea');
+  const huntBtn = $('#hunt');
+  const titleSmall = $('#title .small');
+  const hud = $('#hud');
+  const compass = $('#compass');
+  const compassCtx = compass.getContext('2d');
+  const heightEl = $('#height');
+  const paceEl = $('#pace');
+  const clueEl = $('#clue');
+  const regionEl = $('#region');
+  const regionSpan = regionEl.querySelector('span');
+  const foundEl = $('#found');
+  const foundSmall = foundEl.querySelector('small');
+  const foundStrong = foundEl.querySelector('strong');
+  const foundEm = foundEl.querySelector('em');
+  const starEl = $('#star');
+  const chimeEl = $('#chime');
+  const toastEl = $('#toast');
+  const warnEl = $('#warn');
+  const wakeEl = $('#wake');
+  const witnessEl = $('#witness');
+  const witnessSmall = witnessEl.querySelector('small');
+  const witnessStrong = witnessEl.querySelector('strong');
+  const witnessEm = witnessEl.querySelector('em');
+  const promptEl = $('#prompt');
+  const breathEl = $('#breath');
+  const breathBar = breathEl.firstElementChild;
+  const duelEl = $('#duel');
+  const duelBars = [...duelEl.querySelectorAll('b')];
+  const rivalEl = $('#rival');
+  const sheetBackdrop = $('#sheet-backdrop');
+  const keysEl = $('#keys');
+  const keysDl = keysEl.querySelector('dl');
+  const keysFoot = keysEl.querySelector('.keys-foot');
+  const journalEl = $('#journal');
+  const journalSmall = journalEl.querySelector('.small');
+  const chart = $('#chart');
+  const figuresCanvas = $('#figures');
+  const photoEl = $('#photo');
+  const banners = [foundEl, regionEl, chimeEl, witnessEl, wakeEl, starEl];
+
   const timers = {};
   const flash = (el, ms, key = el.id) => {
     clearTimeout(timers[key]);
@@ -94,15 +170,85 @@ export function createUi() {
     el.classList.add('show');
     timers[key] = setTimeout(() => el.classList.remove('show'), ms);
   };
+
   let shownHeight = '', shownPace = '';
   let sky = null;       // the stars gathered so far, as the calls last told it
+  let touchMode = false;
+  let compassVisible = true;
+  let compassCssW = 560, compassCssH = 54, compassDpr = 1;
+  let lastCompassYaw = NaN, lastCompassSig = '';
+  let lastBreathShow = false, lastBreathBlown = false, lastBreathPct = -1;
+  let closeSheetFn = null;
+  const safeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+
+  function readSafeInsets() {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);';
+    document.body.appendChild(probe);
+    const cs = getComputedStyle(probe);
+    safeInsets.top = parseFloat(cs.paddingTop) || 0;
+    safeInsets.right = parseFloat(cs.paddingRight) || 0;
+    safeInsets.bottom = parseFloat(cs.paddingBottom) || 0;
+    safeInsets.left = parseFloat(cs.paddingLeft) || 0;
+    probe.remove();
+  }
+
+  function sizeCompass() {
+    const rect = compass.getBoundingClientRect();
+    let cssW = Math.round(rect.width);
+    let cssH = Math.round(rect.height);
+    if (cssW < 40) {
+      if (touchMode) {
+        const margin = innerWidth >= 520 ? 224 : 136;
+        cssW = Math.max(180, Math.min(560, Math.round(innerWidth - margin - safeInsets.left - safeInsets.right)));
+      } else {
+        cssW = Math.max(200, Math.min(560, Math.round(innerWidth * 0.8)));
+      }
+    }
+    if (cssH < 20) cssH = touchMode ? 50 : 54;
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const bw = Math.max(1, Math.round(cssW * dpr));
+    const bh = Math.max(1, Math.round(cssH * dpr));
+    if (compass.width !== bw || compass.height !== bh || compassCssW !== cssW || compassCssH !== cssH || compassDpr !== dpr) {
+      compass.width = bw;
+      compass.height = bh;
+      compassCssW = cssW;
+      compassCssH = cssH;
+      compassDpr = dpr;
+      lastCompassYaw = NaN;
+      lastCompassSig = '';
+    }
+  }
+
+  function resize() {
+    readSafeInsets();
+    sizeCompass();
+  }
+  resize();
+
+  const onCloseClick = (e) => {
+    e.stopPropagation();
+    closeSheetFn?.();
+  };
+  sheetBackdrop.addEventListener('click', onCloseClick);
+  for (const btn of root.querySelectorAll('.sheet-close')) btn.addEventListener('click', onCloseClick);
 
   // The three figures: set stars bright and joined, the one gathering part lit with as many
   // beads under it as finds it still takes, the rest only hinted.
   function drawFigures(sets) {
-    const canvas = $('#figures'), g = canvas.getContext('2d');
-    g.clearRect(0, 0, canvas.width, canvas.height);
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const cssW = Math.max(280, Math.round(figuresCanvas.getBoundingClientRect().width || 520));
+    const cssH = Math.round(cssW * (250 / 720));
+    const bw = Math.round(cssW * dpr), bh = Math.round(cssH * dpr);
+    if (figuresCanvas.width !== bw || figuresCanvas.height !== bh) {
+      figuresCanvas.width = bw;
+      figuresCanvas.height = bh;
+    }
+    const g = figuresCanvas.getContext('2d');
+    g.setTransform(bw / 720, 0, 0, bh / 250, 0, 0);
+    g.clearRect(0, 0, 720, 250);
     const active = sets.findIndex((x) => x.filled < STARS);
+    const labelPx = Math.max(21, Math.round(12 / (cssW / 720)));
     SHAPES.forEach((shape, f) => {
       const { filled = 0, have = 0, need = NEED[f] } = sets[f] || {};
       const gathering = f === active;
@@ -123,7 +269,7 @@ export function createUi() {
         g.arc(x, y, i < filled ? 4.5 : 2, 0, Math.PI * 2);
         g.fillStyle = i < filled ? '#f2f5ff' : 'rgba(214,226,255,0.26)';
         g.shadowColor = '#cfdcff';
-        g.shadowBlur = i < filled ? 14 : 0;
+        g.shadowBlur = i < filled ? 12 : 0;
         g.fill();
         g.shadowBlur = 0;
         if (!gathering || i !== filled) return;
@@ -159,7 +305,7 @@ export function createUi() {
         }
       }
       g.fillStyle = filled || have ? 'rgba(246,239,226,0.85)' : 'rgba(246,239,226,0.4)';
-      g.font = 'italic 21px "Iowan Old Style", Palatino, serif';
+      g.font = `italic ${labelPx}px "Iowan Old Style", Palatino, serif`;
       g.textAlign = 'center';
       g.fillText(filled >= STARS ? shape.name : `${shape.name} · ${filled} of ${STARS}`, cx, 232);
     });
@@ -181,28 +327,42 @@ export function createUi() {
     sky = stars || sky;
     const star = stars ? starLine(stars.found) : '';
     if (NEWFOUND[kind]) {
-      $('#found small').textContent = NEWFOUND[kind];
-      $('#found strong').textContent = name;
-      $('#found em').textContent = line;
-      flash($('#found'), 5200);
+      foundSmall.textContent = NEWFOUND[kind];
+      foundStrong.textContent = name;
+      foundEm.textContent = line;
+      flash(foundEl, 5200);
     }
     if (!star) return;
-    $('#star').textContent = star;
-    flash($('#star'), 5200);
+    starEl.textContent = star;
+    flash(starEl, 5200);
   }
 
   // A few quiet lines to one side.
   function note(small, strong, text) {
-    $('#witness small').textContent = small;
-    $('#witness strong').textContent = strong;
-    $('#witness em').textContent = text;
-    flash($('#witness'), 9000);
+    witnessSmall.textContent = small;
+    witnessStrong.textContent = strong;
+    witnessEm.textContent = text;
+    flash(witnessEl, 9000);
   }
 
+  const nearLabels = [];
   function drawCompass(yaw, marks) {
-    const g = compass.getContext('2d');
-    const w = compass.width, h = compass.height;
+    if (!compassVisible || hud.hidden) return;
+    sizeCompass();
+    let sig = `${marks.length}`;
+    for (let i = 0; i < marks.length; i++) {
+      const m = marks[i];
+      sig += `|${m.kind[0]}${m.found ? 1 : 0}${Math.round(m.bearing * 50)}:${Math.round(m.distance * 0.01)}`;
+    }
+    if (Math.abs(yaw - lastCompassYaw) < 0.0012 && sig === lastCompassSig) return;
+    lastCompassYaw = yaw;
+    lastCompassSig = sig;
+
+    const g = compassCtx;
+    const w = compassCssW, h = compassCssH;
+    g.setTransform(compassDpr, 0, 0, compassDpr, 0, 0);
     g.clearRect(0, 0, w, h);
+
     const span = Math.PI * 0.9;
     const x = (bearing) => {
       const d = Math.atan2(Math.sin(bearing - yaw), Math.cos(bearing - yaw));
@@ -210,84 +370,133 @@ export function createUi() {
     };
     const fade = (px) => 1 - Math.pow(Math.abs(px / w - 0.5) * 2, 3);
     g.textAlign = 'center';
-    g.shadowColor = 'rgba(0,0,0,0.55)';
-    g.shadowBlur = 5;
+    const cardinalSize = w < 300 ? 15 : 17;
+    const tickY = h < 52 ? 12 : 13;
+    const diamondY = h < 52 ? 31 : 34;
+    const distY = h < 52 ? 47 : 50;
+
+    g.font = `${cardinalSize}px "Iowan Old Style", Palatino, serif`;
     for (let deg = 0; deg < 360; deg += 15) {
       const px = x((deg * Math.PI) / 180);
       if (px === null) continue;
-      g.globalAlpha = fade(px) * 0.8;
+      g.globalAlpha = fade(px) * 0.82;
       g.fillStyle = '#f6efe2';
       if (deg % 90 === 0) {
-        g.font = '17px "Iowan Old Style", Palatino, serif';
-        g.fillText('NESW'[deg / 90], px, 22);
-      } else g.fillRect(px - 0.5, 13, 1, deg % 45 === 0 ? 10 : 5);
+        g.fillText('NESW'[deg / 90], px, tickY + 9);
+      } else {
+        g.fillRect(px - 0.5, tickY, 1, deg % 45 === 0 ? 10 : 5);
+      }
     }
-    for (const m of marks) {
+
+    nearLabels.length = 0;
+    const labelReach = Math.min(38, w * 0.14);
+    for (let i = 0; i < marks.length; i++) {
+      const m = marks[i];
       const px = x(m.bearing);
       if (px === null) continue;
-      g.globalAlpha = fade(px) * (m.found ? 0.5 : 1);
+      const a = fade(px) * (m.found ? 0.5 : 1);
+      g.globalAlpha = a;
       g.fillStyle = TINT[m.kind];
       g.save();
-      g.translate(px, 34);
+      g.translate(px, diamondY);
       g.rotate(Math.PI / 4);
       const s = m.found ? 3 : 5.2;
       g.fillRect(-s / 2, -s / 2, s, s);
       g.restore();
-      if (!m.found && Math.abs(px - w / 2) < 34) {
-        g.font = 'italic 12px "Iowan Old Style", Palatino, serif';
-        g.fillText(`${(m.distance / 1000).toFixed(1)} km`, px, 51);
+      if (!m.found && Math.abs(px - w / 2) < labelReach) {
+        nearLabels.push({ px, off: Math.abs(px - w / 2), text: `${(m.distance / 1000).toFixed(1)} km`, color: TINT[m.kind], alpha: a });
+      }
+    }
+
+    // Draw nearby distance labels without overlap, prioritizing the mark closest to dead-ahead.
+    if (nearLabels.length) {
+      nearLabels.sort((a, b) => a.off - b.off);
+      g.font = 'italic 12px "Iowan Old Style", Palatino, serif';
+      const placed = [];
+      for (const lbl of nearLabels) {
+        if (placed.some((x0) => Math.abs(x0 - lbl.px) < 54)) continue;
+        placed.push(lbl.px);
+        g.globalAlpha = lbl.alpha;
+        g.fillStyle = lbl.color;
+        g.fillText(lbl.text, lbl.px, distY);
       }
     }
     g.globalAlpha = 1;
   }
 
   function drawChart(data) {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const cssS = Math.max(240, Math.round(chart.getBoundingClientRect().width || 360));
+    const bs = Math.round(cssS * dpr);
+    if (chart.width !== bs || chart.height !== bs) {
+      chart.width = bs;
+      chart.height = bs;
+    }
     const g = chart.getContext('2d');
-    const s = chart.width, mid = s / 2;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const s = cssS, mid = s / 2;
     const reach = data.reach;
     g.clearRect(0, 0, s, s);
     g.strokeStyle = 'rgba(246,239,226,0.14)';
+    g.lineWidth = 1;
     for (const r of [0.33, 0.66, 0.97]) {
       g.beginPath();
       g.arc(mid, mid, mid * r, 0, Math.PI * 2);
       g.stroke();
     }
     g.fillStyle = 'rgba(246,239,226,0.55)';
-    g.font = '24px "Iowan Old Style", Palatino, serif';
+    g.font = '14px "Iowan Old Style", Palatino, serif';
     g.textAlign = 'center';
-    g.fillText('N', mid, 34);
+    g.fillText('N', mid, 19);
     const at = (x, z) => [mid + ((x - data.pos[0]) / reach) * mid, mid + ((z - data.pos[2]) / reach) * mid];
+    g.fillStyle = 'rgba(246,239,226,0.32)';
     for (const [x, z] of data.track) {
       const [px, py] = at(x, z);
-      g.fillStyle = 'rgba(246,239,226,0.32)';
-      g.fillRect(px - 1.5, py - 1.5, 3, 3);
+      g.fillRect(px - 1, py - 1, 2, 2);
     }
+    g.font = 'italic 12px "Iowan Old Style", Palatino, serif';
     for (const m of data.marks) {
       const [px, py] = at(m.x, m.z);
-      if (Math.hypot(px - mid, py - mid) > mid - 12) continue;
+      if (Math.hypot(px - mid, py - mid) > mid - 10) continue;
       g.fillStyle = TINT[m.kind];
       g.beginPath();
-      g.arc(px, py, m.found ? 8 : 5, 0, Math.PI * 2);
+      g.arc(px, py, m.found ? 4.5 : 3, 0, Math.PI * 2);
       g.fill();
-      g.fillStyle = 'rgba(246,239,226,0.85)';
-      g.font = 'italic 21px "Iowan Old Style", Palatino, serif';
-      g.fillText(m.found ? m.name : '?', px, py - 15);
+      g.fillStyle = 'rgba(246,239,226,0.88)';
+      g.fillText(m.found ? m.name : '?', px, py - 9);
     }
     g.save();
     g.translate(mid, mid);
     g.rotate(data.yaw);
     g.fillStyle = '#fff6e6';
     g.beginPath();
-    g.moveTo(0, -16);
-    g.lineTo(11, 11);
-    g.lineTo(0, 4);
-    g.lineTo(-11, 11);
+    g.moveTo(0, -9);
+    g.lineTo(6, 6);
+    g.lineTo(0, 2.5);
+    g.lineTo(-6, 6);
     g.closePath();
     g.fill();
     g.restore();
   }
 
   return {
+    root,
+    resize,
+    setTouchMode(on) {
+      touchMode = !!on;
+      titleSmall.textContent = touchMode ? TOUCH_TITLE_HINT : DESKTOP_TITLE_HINT;
+      clueEl.textContent = touchMode ? TOUCH_CLUE : DESKTOP_CLUE;
+      keysDl.innerHTML = touchMode ? TOUCH_KEYS_DL : DESKTOP_KEYS_DL;
+      keysFoot.textContent = touchMode ? TOUCH_KEYS_FOOT : DESKTOP_KEYS_FOOT;
+      journalSmall.textContent = touchMode ? 'Tap outside or × to close' : 'J to close';
+      sizeCompass();
+    },
+    huntLoading(on) {
+      huntBtn.classList.toggle('loading', !!on);
+      huntBtn.disabled = !!on;
+      huntBtn.textContent = on ? 'Gathering the hunt…' : 'Hunt';
+    },
+    onCloseSheet(fn) { closeSheetFn = fn; },
     // What the places and their signs did (src/world/calls.js).
     call(name, data = {}) {
       if (name === 'visit') visited(data);
@@ -300,9 +509,9 @@ export function createUi() {
         else note('Going back', data.figure, 'It returns to its stars.');
       }
     },
-    loading(text) { loading.querySelector('p').textContent = text; },
+    loading(text) { loadingP.textContent = text; },
     ready() { loading.classList.add('gone'); setTimeout(() => loading.remove(), 1400); },
-    failed(message) { loading.querySelector('p').textContent = message; },
+    failed(message) { loadingP.textContent = message; },
     title(show) {
       if (show) {
         title.hidden = false;
@@ -312,134 +521,166 @@ export function createUi() {
         setTimeout(() => { title.hidden = true; }, 1600);
       }
     },
-    onBegin(fn) { $('#begin').addEventListener('click', fn); },
-    onSea(fn) { $('#sea').addEventListener('click', fn); },
-    onHunt(fn) { $('#hunt').addEventListener('click', fn); },
-    hud(show) { hud.hidden = !show; },
-    compass(show) { compass.style.visibility = show ? '' : 'hidden'; },
-    clue(ms = 16000) { flash($('#clue'), ms); },
+    onBegin(fn) { beginBtn.addEventListener('click', fn); },
+    onSea(fn) { seaBtn.addEventListener('click', fn); },
+    onHunt(fn) { huntBtn.addEventListener('click', fn); },
+    hud(show) {
+      hud.hidden = !show;
+      if (show) {
+        lastCompassYaw = NaN;
+        sizeCompass();
+      }
+    },
+    compass(show) {
+      compassVisible = !!show;
+      compass.style.visibility = show ? '' : 'hidden';
+      if (show) lastCompassYaw = NaN;
+    },
+    clue(ms = 16000) { flash(clueEl, ms); },
     frame({ yaw, marks, height, speed, quiet, walking = false, depth = null, pace = null }) {
       drawCompass(yaw, marks);
       const h = depth === null ? `${Math.round(height)} m` : `${Math.round(depth)} m deep`;
       const p = walking ? `${pace || 'on foot'}  ${Math.round(speed * 3.6)} km/h` : `${Math.round(speed * 3.6)} km/h`;
-      if (h !== shownHeight) $('#height').textContent = shownHeight = h;
-      if (p !== shownPace) $('#pace').textContent = shownPace = p;
+      if (h !== shownHeight) heightEl.textContent = shownHeight = h;
+      if (p !== shownPace) paceEl.textContent = shownPace = p;
       hud.classList.toggle('quiet', quiet);
     },
     region(name) {
-      $('#region span').textContent = name;
-      flash($('#region'), 5200);
+      regionSpan.textContent = name;
+      flash(regionEl, 5200);
     },
     discover({ kind, name, line }) {
-      $('#found small').textContent = `${KIND[kind]} found`;
-      $('#found strong').textContent = name;
-      $('#found em').textContent = line;
-      flash($('#found'), 8000);
+      foundSmall.textContent = `${KIND[kind]} found`;
+      foundStrong.textContent = name;
+      foundEm.textContent = line;
+      flash(foundEl, 8000);
     },
     gate(count) {
-      $('#chime').textContent = count > 1 ? `Wind ring × ${count}` : 'Wind ring';
-      flash($('#chime'), 2200);
+      chimeEl.textContent = count > 1 ? `Wind ring × ${count}` : 'Wind ring';
+      flash(chimeEl, 2200);
     },
     toast(text) {
-      $('#toast').textContent = text;
-      flash($('#toast'), 2400);
+      toastEl.textContent = text;
+      flash(toastEl, 2400);
     },
     // The wind left in the horse's chest, shown only while some is spent.
     breath(v, blown = false) {
-      const el = $('#breath');
-      el.classList.toggle('show', v !== null);
-      el.classList.toggle('blown', blown);
-      if (v !== null) el.firstElementChild.style.width = `${Math.round(v * 100)}%`;
+      const show = v !== null;
+      if (show !== lastBreathShow) {
+        lastBreathShow = show;
+        breathEl.classList.toggle('show', show);
+      }
+      if (blown !== lastBreathBlown) {
+        lastBreathBlown = blown;
+        breathEl.classList.toggle('blown', blown);
+      }
+      if (show) {
+        const pct = Math.round(v * 100);
+        if (pct !== lastBreathPct) {
+          lastBreathPct = pct;
+          breathBar.style.width = `${pct}%`;
+        }
+      }
     },
     // What is left of two wizards, yours first, each 0..1, while they fight. Null takes it away.
     duel(pair) {
-      const el = $('#duel');
-      el.classList.toggle('show', !!pair);
-      if (pair) el.querySelectorAll('b').forEach((b, i) => { b.style.width = `${Math.round(pair[i] * 100)}%`; });
+      duelEl.classList.toggle('show', !!pair);
+      if (pair) duelBars.forEach((b, i) => { b.style.width = `${Math.round(pair[i] * 100)}%`; });
     },
     // Where the other wizard is: on it while it is in view, on the edge of the screen toward it
     // while it is not. `at` is in camera space, x and y already over tan(fov / 2). Null takes it away.
     duelMark(at) {
-      const el = $('#rival');
-      el.classList.toggle('show', !!at);
+      rivalEl.classList.toggle('show', !!at);
       if (!at) return;
-      let x = at.x / (innerWidth / innerHeight), y = at.y, off = at.z <= 0;
-      if (!off) { x /= at.z; y /= at.z; off = Math.abs(x) > 0.94 || Math.abs(y) > 0.9; }
+      const vw = Math.max(innerWidth, 1), vh = Math.max(innerHeight, 1);
+      const padL = safeInsets.left + 18, padR = safeInsets.right + 18;
+      const padT = safeInsets.top + 18, padB = safeInsets.bottom + 18;
+      const maxX = Math.max(0.5, 1 - Math.max(padL, padR) / (vw * 0.5));
+      const maxY = Math.max(0.5, 1 - Math.max(padT, padB) / (vh * 0.5));
+      let x = at.x / (vw / vh), y = at.y, off = at.z <= 0;
+      if (!off) { x /= at.z; y /= at.z; off = Math.abs(x) > maxX || Math.abs(y) > maxY; }
       if (off) {
         // Straight behind there is no bearing to give, so it sits at the foot of the screen.
         if (Math.hypot(x, y) < 1e-6) y = -1;
-        const k = 1 / Math.max(Math.abs(x) / 0.94, Math.abs(y) / 0.9);
+        const k = 1 / Math.max(Math.abs(x) / maxX, Math.abs(y) / maxY);
         x *= k;
         y *= k;
       }
-      el.style.transform = `translate(${((x + 1) / 2) * innerWidth}px, ${((1 - y) / 2) * innerHeight}px)`;
+      const px = Math.min(vw - padR, Math.max(padL, ((x + 1) / 2) * vw));
+      const py = Math.min(vh - padB, Math.max(padT, ((1 - y) / 2) * vh));
+      rivalEl.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
       // Close and in view, the bird itself is the mark.
-      el.style.opacity = off ? 0.9 : Math.min(0.85, Math.max(0.15, (at.far - 25) / 40));
-      el.classList.toggle('off', off);
-      el.classList.toggle('stoop', !!at.stoop);
+      rivalEl.style.opacity = off ? 0.9 : Math.min(0.85, Math.max(0.15, (at.far - 25) / 40));
+      rivalEl.classList.toggle('off', off);
+      rivalEl.classList.toggle('stoop', !!at.stoop);
     },
     // A line that stays as long as there is something to do. Null takes it away.
     prompt(text) {
-      const el = $('#prompt');
-      if ((text || '') === el.dataset.text) return;
-      el.dataset.text = text || '';
-      if (text) el.textContent = text;
-      el.classList.toggle('show', !!text);
+      const next = text || '';
+      if (next === promptEl.dataset.text) return;
+      promptEl.dataset.text = next;
+      if (next) promptEl.textContent = next;
+      promptEl.classList.toggle('show', !!next);
     },
-    witness({ title, text }, label = 'You witnessed') {
-      $('#witness small').textContent = label;
-      $('#witness strong').textContent = title;
-      $('#witness em').textContent = text;
-      flash($('#witness'), 9000);
+    witness({ title: t, text }, label = 'You witnessed') {
+      witnessSmall.textContent = label;
+      witnessStrong.textContent = t;
+      witnessEm.textContent = text;
+      flash(witnessEl, 9000);
     },
     warn(text) {
-      $('#warn').textContent = text;
-      flash($('#warn'), 3400);
+      warnEl.textContent = text;
+      flash(warnEl, 3400);
     },
     wake(text) {
-      $('#wake').textContent = text;
-      flash($('#wake'), 6500);
+      wakeEl.textContent = text;
+      flash(wakeEl, 6500);
     },
     help(show) {
-      $('#keys').hidden = !show;
-      if (show) for (const id of ['#found', '#region', '#chime', '#witness', '#wake', '#star']) $(id).classList.remove('show');
+      keysEl.hidden = !show;
+      sheetBackdrop.hidden = keysEl.hidden && journalEl.hidden;
+      if (show) {
+        keysEl.scrollTop = 0;
+        for (const el of banners) el.classList.remove('show');
+      }
     },
     journal(data) {
-      const el = $('#journal');
-      el.hidden = !data;
+      journalEl.hidden = !data;
+      sheetBackdrop.hidden = keysEl.hidden && journalEl.hidden;
       if (!data) return;
-      for (const id of ['#found', '#region', '#chime', '#witness', '#wake', '#star']) $(id).classList.remove('show');
+      journalEl.scrollTop = 0;
+      for (const el of banners) el.classList.remove('show');
       const gathered = data.stars || sky;
-      el.querySelector('.stars').hidden = !gathered?.found;
+      journalEl.querySelector('.stars').hidden = !gathered?.found;
       if (gathered?.found) {
         drawFigures(gathered.sets);
         const names = (gathered.visited || []).filter((v) => NEWFOUND[v.kind]).map((v) => v.name);
         // The latest dozen by name; a long game would otherwise fill the page.
         const more = names.length - 12;
-        el.querySelector('.places').textContent = names.length ? `Also found: ${more > 0 ? `${more} more, and ` : ''}${names.slice(-12).join(' · ')}` : '';
+        journalEl.querySelector('.places').textContent = names.length ? `Also found: ${more > 0 ? `${more} more, and ` : ''}${names.slice(-12).join(' · ')}` : '';
       }
-      const entry = (title, text, tint) => {
+      const entry = (t, text, tint) => {
         const li = document.createElement('li');
         const strong = document.createElement('strong'), em = document.createElement('em');
-        strong.textContent = title;
+        strong.textContent = t;
         if (tint) strong.style.color = tint;
         em.textContent = text;
         li.append(strong, em);
         return li;
       };
       for (const [name, items, tint] of [['.tales', data.stories || [], null], ['.signs', data.signs || [], '#b9d6cf']]) {
-        const box = el.querySelector(name);
+        const box = journalEl.querySelector(name);
         box.hidden = !items.length;
         box.querySelector('ol').replaceChildren(...items.map((i) => entry(i.title, i.text, tint)));
       }
       const found = data.entries;
-      el.querySelector('.tally').textContent = found.length
+      journalEl.querySelector('.tally').textContent = found.length
         ? `${found.length} wonder${found.length === 1 ? '' : 's'} found · ${(data.flown / 1000).toFixed(1)} km on the wing`
         : `No wonder written yet. Follow the birds, the falling light, the leaves going up. ${(data.flown / 1000).toFixed(1)} km on the wing.`;
       if (data.swum > 0) {
-        el.querySelector('.tally').textContent += ` · ${(data.swum / 1000).toFixed(1)} km swum · deepest dive ${Math.round(data.deepest)} m`;
+        journalEl.querySelector('.tally').textContent += ` · ${(data.swum / 1000).toFixed(1)} km swum · deepest dive ${Math.round(data.deepest)} m`;
       }
-      const list = el.querySelector('.side > ol');
+      const list = journalEl.querySelector('.side > ol');
       list.replaceChildren(...found.map((f) => {
         const li = document.createElement('li');
         const strong = document.createElement('strong'), small = document.createElement('small'), em = document.createElement('em');
@@ -450,10 +691,10 @@ export function createUi() {
         li.append(strong, small, em);
         return li;
       }));
-      el.querySelector('.lands').textContent = data.lands.length ? `Lands crossed: ${data.lands.join(' · ')}` : '';
+      journalEl.querySelector('.lands').textContent = data.lands.length ? `Lands crossed: ${data.lands.join(' · ')}` : '';
       drawChart(data);
     },
-    photo(show) { $('#photo').hidden = !show; },
+    photo(show) { photoEl.hidden = !show; },
     hideAll(hidden) { root.classList.toggle('bare', hidden); },
   };
 }

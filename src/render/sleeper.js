@@ -683,8 +683,8 @@ const PUFFS = 1100;
 const BREATH = 0, DUST = 1, SPRAY = 2, SMOKE = 3;
 
 export class SleeperView {
-  constructor(gl, land, seed) {
-    Object.assign(this, { gl, land, seed });
+  constructor(gl, land, seed, device = null) {
+    Object.assign(this, { gl, land, seed, device });
     this.visible = true;
     this.skip = {};          // parts left out, for measuring
     this.ready = false;
@@ -717,7 +717,7 @@ export class SleeperView {
     const t0 = performance.now();
     const rest = restSkeleton(sk);
     const shape = sculpt(rest);
-    const skin = meshShape(shape);
+    const skin = meshShape(shape, this.device?.sleeperStep ?? 4.4);
     skin.kinds = skin.meta.map((m) => m[0].kind);
     skin.bind = skin.verts.map((p, i) => weigh(shape, p, skin.kinds[i]));
     this.rest = poseOf(rest);
@@ -763,7 +763,7 @@ export class SleeperView {
       return vnoise(p[0] / 74 + 5, p[1] / 74, p[2] / 74) > -0.2 || rng() < 0.05;
     };
     // Small beside it, as trees should be: many, and of every age.
-    const picks = strew(skin, rng, up, 8.6, 1500);
+    const picks = strew(skin, rng, up, 8.6, this.device?.sleeperTrees ?? 1500);
     const groups = [[], [], []];
     for (const i of picks) {
       const p = skin.verts[i];
@@ -933,7 +933,7 @@ export class SleeperView {
     return this.carried(p, { bones: [HEAD, 0, 0, 0], weights: [1, 0, 0, 0] }, cam);
   }
 
-  makeReady(frame, view) {
+  makeReady(frame, view, planes) {
     const s = view.sleeper;
     this.live = this.visible && s && s.enabled !== false && s.skeleton;
     if (!this.live) { this.last = null; return; }
@@ -959,7 +959,7 @@ export class SleeperView {
     if (dt > 0) {
       for (let left = dt; left > 1e-4; left -= 0.1) this.advance(Math.min(left, 0.1), time - left, cam);
     }
-    this.pack(cam, time);
+    if (!planes || this.visibleBox(planes, cam, 400)) this.pack(cam, time);
   }
 
   // A fresh sight of it: nothing in the air yet, and the birds where the hour would have them.
@@ -1142,9 +1142,13 @@ export class SleeperView {
       shape.set([seed, squash, glow, grain], i * 4);
     }
     this.puffCount = count;
-    this.birdMesh.update(1, birdPlace);
-    this.birdMesh.update(2, birdBeat);
-    this.puffData.forEach((d, i) => this.puffMesh.update(i, d));
+    if (n > 0) {
+      this.birdMesh.update(1, birdPlace.subarray(0, n * 4));
+      this.birdMesh.update(2, birdBeat.subarray(0, n * 2));
+    }
+    if (count > 0) {
+      this.puffData.forEach((d, i) => this.puffMesh.update(i, d.subarray(0, count * 4)));
+    }
   }
 
   uniforms() {

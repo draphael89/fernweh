@@ -140,13 +140,28 @@ void main() {
   oColor = vec4(s / total, 1.0);
 }`;
 
+export const EXPOSURE_FS = `
+uniform sampler2D uGlance;
+uniform float uExposure;
+uniform float uNight;
+out vec4 oColor;
+void main() {
+  float seen = 0.0;
+  for (int j = 0; j < 3; j++) for (int i = 0; i < 5; i++) {
+    vec3 s = texture(uGlance, (vec2(float(i), float(j)) + 0.5) / vec2(5.0, 3.0)).rgb;
+    seen += log(dot(s, vec3(0.2126, 0.7152, 0.0722)) + 0.002);
+  }
+  float adapt = clamp(pow(0.2 / max(exp(seen / 15.0) * uExposure, 0.001), 0.42), 0.78, mix(1.9, 1.15, uNight));
+  oColor = vec4(adapt, 0.0, 0.0, 1.0);
+}`;
+
 export const FINAL_FS = `
 ${COMMON}
 uniform sampler2D uColor;
 uniform sampler2D uBloom;
 uniform sampler2D uShafts;
 uniform float uExposure;
-uniform sampler2D uGlance;
+uniform sampler2D uAdapt;
 uniform float uShaftAmount;
 uniform float uRush;        // 0..1 sense of speed
 uniform float uFade;        // 0 black, 1 clear
@@ -237,12 +252,7 @@ void main() {
   vec3 bloom = texture(uBloom, uv).rgb;
   col = mix(col, bloom, 0.045);
   col += texture(uShafts, uv).rgb * uShaftAmount;
-  float seen = 0.0;
-  for (int j = 0; j < 3; j++) for (int i = 0; i < 5; i++) {
-    vec3 s = texture(uGlance, (vec2(float(i), float(j)) + 0.5) / vec2(5.0, 3.0)).rgb;
-    seen += log(dot(s, vec3(0.2126, 0.7152, 0.0722)) + 0.002);
-  }
-  float adapt = clamp(pow(0.2 / max(exp(seen / 15.0) * uExposure, 0.001), 0.42), 0.78, mix(1.9, 1.15, uNight));
+  float adapt = texelFetch(uAdapt, ivec2(0, 0), 0).r;
   col *= uExposure * adapt;
   col *= 1.0 - edge * mix(0.34, 0.75, max(uRush, uWarp * 0.8));
   vec3 out_ = display(col);

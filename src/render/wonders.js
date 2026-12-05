@@ -573,7 +573,7 @@ export class WonderView {
       members: Array.from({ length: EACH }, (_, i) => {
         beat.set([rng.range(0, 4), rng.range(0.75, 1.25)], (f * EACH + i) * 2);
         const rank = Math.ceil(i / 2), side = i % 2 ? 1 : -1;
-        return { off: [side * rank * 2.3 + rng.range(-3, 3), rng.range(-3.5, 3.5), rank * 2.6 + rng.range(-3, 3)], pos: null, wobble: rng() * 100, lag: rng.range(0.8, 2.4) };
+        return { off: [side * rank * 2.3 + rng.range(-3, 3), rng.range(-3.5, 3.5), rank * 2.6 + rng.range(-3, 3)], hasPos: false, px: 0, py: 0, pz: 0, wobble: rng() * 100, lag: rng.range(0.8, 2.4) };
       }),
     }));
     this.flockMesh = mesh(this.gl, [
@@ -585,18 +585,23 @@ export class WonderView {
 
   // Flocks wheel over the water and sometimes fall in beside you.
   updateFlocks(dt, bird, time) {
-    const { rng, land } = this;
-    this.flocks.forEach((f, k) => {
-      if (!f.anchor || Math.hypot(f.anchor[0] - bird.pos[0], f.anchor[2] - bird.pos[2]) > 2600) {
+    const { rng, land, place, flocks } = this;
+    const bpx = bird.pos[0], bpy = bird.pos[1], bpz = bird.pos[2];
+    for (let k = 0; k < flocks.length; k++) {
+      const f = flocks[k];
+      if (!f.anchor || Math.hypot(f.anchor[0] - bpx, f.anchor[2] - bpz) > 2600) {
         const a = bird.yaw + rng.range(-1.1, 1.1) + (f.anchor ? 0 : k * 0.5 - 1);
         const d = f.anchor ? rng.range(900, 1700) : 220 + k * 330;
-        const x = bird.pos[0] + Math.sin(a) * d, z = bird.pos[2] - Math.cos(a) * d;
-        f.anchor = [x, land.surfaceAt(x, z) + rng.range(25, 130), z];
-        f.members.forEach((m) => { m.pos = null; });
+        const x = bpx + Math.sin(a) * d, z = bpz - Math.cos(a) * d;
+        const y = land.surfaceAt(x, z) + rng.range(25, 130);
+        if (!f.anchor) f.anchor = [x, y, z];
+        else { f.anchor[0] = x; f.anchor[1] = y; f.anchor[2] = z; }
+        for (let i = 0; i < f.members.length; i++) f.members[i].hasPos = false;
         f.joined = 0;
       }
       f.rest = Math.max(0, f.rest - dt);
-      const gap = V.dist(f.anchor, bird.pos);
+      const ax = f.anchor[0], ay = f.anchor[1], az = f.anchor[2];
+      const gap = Math.hypot(ax - bpx, ay - bpy, az - bpz);
       if (!f.joined && !f.rest && gap < 150 && bird.speed < 85) f.joined = 26;
       if (f.joined) {
         f.joined = Math.max(0, f.joined - dt);
@@ -604,10 +609,13 @@ export class WonderView {
         if (!f.joined) f.rest = 45;
         const side = k % 2 ? 1 : -1;
         const fx = Math.sin(bird.yaw), fz = -Math.cos(bird.yaw);
-        const want = [bird.pos[0] + fx * 26 - fz * side * 22, bird.pos[1] + 5, bird.pos[2] + fz * 26 + fx * side * 22];
-        f.anchor = V.lerp(f.anchor, want, 1 - Math.exp(-dt * 1.7));
-        f.anchor[0] += fx * bird.speed * dt * 0.55;
-        f.anchor[2] += fz * bird.speed * dt * 0.55;
+        const wx = bpx + fx * 26 - fz * side * 22;
+        const wy = bpy + 5;
+        const wz = bpz + fz * 26 + fx * side * 22;
+        const t = 1 - Math.exp(-dt * 1.7);
+        f.anchor[0] = ax + (wx - ax) * t + fx * bird.speed * dt * 0.55;
+        f.anchor[1] = ay + (wy - ay) * t;
+        f.anchor[2] = az + (wz - az) * t + fz * bird.speed * dt * 0.55;
         f.heading += Math.atan2(Math.sin(bird.yaw - f.heading), Math.cos(bird.yaw - f.heading)) * (1 - Math.exp(-dt * 2));
       } else {
         f.heading += f.turn * dt;
@@ -619,18 +627,36 @@ export class WonderView {
       const c = Math.cos(f.heading), s = Math.sin(f.heading);
       const spread = f.joined ? 1 : 1.7;
       // How much the land under the flock throws the wind upward.
-      const here = f.anchor;
-      const rise = clamp((land.surfaceAt(here[0] + BREEZE[0] * 60, here[2] + BREEZE[1] * 60) - land.surfaceAt(here[0] - BREEZE[0] * 60, here[2] - BREEZE[1] * 60)) / 90);
-      f.members.forEach((m, i) => {
+      const hx = f.anchor[0], hy = f.anchor[1], hz = f.anchor[2];
+      const rise = clamp((land.surfaceAt(hx + BREEZE[0] * 60, hz + BREEZE[1] * 60) - land.surfaceAt(hx - BREEZE[0] * 60, hz - BREEZE[1] * 60)) / 90);
+      const gustScale = 5 + rise * 26;
+      const lagMul = f.joined ? 3 : 1;
+      const members = f.members;
+      const base = k * EACH * 4;
+      for (let i = 0; i < members.length; i++) {
+        const m = members[i];
         const w = m.wobble + time;
-        const ox = (m.off[0] + Math.sin(w * 0.83) * 2.4) * spread, oz = (m.off[2] + Math.cos(w * 0.61) * 2.4) * spread;
-        const x = f.anchor[0] + ox * c - oz * s, z = f.anchor[2] + ox * s + oz * c;
+        const ox = (m.off[0] + Math.sin(w * 0.83) * 2.4) * spread;
+        const oz = (m.off[2] + Math.cos(w * 0.61) * 2.4) * spread;
+        const x = hx + ox * c - oz * s;
+        const z = hz + ox * s + oz * c;
         // Each bird is lifted as the front reaches it, so a gust is seen crossing the flock.
-        const want = [x, f.anchor[1] + m.off[1] + Math.sin(w * 1.27) * 1.6 + gustAt(x, z, time) * (5 + rise * 26), z];
-        m.pos = m.pos ? V.lerp(m.pos, want, 1 - Math.exp(-dt * (f.joined ? m.lag * 3 : m.lag))) : want;
-        this.place.set([m.pos[0], m.pos[1], m.pos[2], f.heading], (k * EACH + i) * 4);
-      });
-    });
+        const y = hy + m.off[1] + Math.sin(w * 1.27) * 1.6 + gustAt(x, z, time) * gustScale;
+        if (m.hasPos) {
+          const t = 1 - Math.exp(-dt * (m.lag * lagMul));
+          m.px += (x - m.px) * t;
+          m.py += (y - m.py) * t;
+          m.pz += (z - m.pz) * t;
+        } else {
+          m.px = x; m.py = y; m.pz = z; m.hasPos = true;
+        }
+        const o = base + i * 4;
+        place[o] = m.px;
+        place[o + 1] = m.py;
+        place[o + 2] = m.pz;
+        place[o + 3] = f.heading;
+      }
+    }
   }
 
   veil() {

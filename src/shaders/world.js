@@ -67,7 +67,7 @@ float horizonLight(float y, float ground, float below) {
 }
 
 vec3 terrainNormal(vec2 p, float lod) {
-  float e = 2.0 * exp2(clamp(lod, 0.0, 6.0));
+  float e = uClip[0].w * exp2(clamp(lod, 0.0, 6.0));
   float l = terrainAt(p - vec2(e, 0.0), lod).x, r = terrainAt(p + vec2(e, 0.0), lod).x;
   float d = terrainAt(p - vec2(0.0, e), lod).x, u = terrainAt(p + vec2(0.0, e), lod).x;
   return normalize(vec3(l - r, 2.0 * e, d - u));
@@ -127,11 +127,15 @@ float sunShadow(vec3 wp) {
   if (max(abs(q.x), abs(q.y)) > 0.96) {
     k = 1.0;
     q = (uSunMat1 * vec4(rel, 1.0)).xyz;
+#ifdef MOBILE_TIER
+    if (max(abs(q.x), abs(q.y)) > 0.98) return 1.0;
+#else
     if (max(abs(q.x), abs(q.y)) > 0.96) {
       k = 2.0;
       q = (uSunMat2 * vec4(rel, 1.0)).xyz;
       if (max(abs(q.x), abs(q.y)) > 0.98) return 1.0;
     }
+#endif
   }
   if (abs(q.z) > 1.0) return 1.0;
   float bias = (k < 0.5 ? 0.045 : k < 1.5 ? 0.13 : 0.5) / uSunReach.y;
@@ -143,7 +147,11 @@ float sunShadow(vec3 wp) {
           + texture(uSunMap, vec4(uv + vec2(0.94, 0.34) * step_, k, z))
           + texture(uSunMap, vec4(uv + vec2(-0.34, 0.94) * step_, k, z));
   s *= 0.25;
+#ifdef MOBILE_TIER
+  if (k > 0.5) s = mix(s, 1.0, smoothstep(0.75, 0.98, max(abs(q.x), abs(q.y))));
+#else
   if (k > 1.5) s = mix(s, 1.0, smoothstep(0.75, 0.98, max(abs(q.x), abs(q.y))));
+#endif
   return mix(1.0, s, uSunReach.w);
 }
 
@@ -159,11 +167,16 @@ float shadowCascade(mat4 m, float k, vec3 rel, vec3 n, vec3 key, float lift, flo
   vec2 uv = q.xy * 0.5 + 0.5;
   float radius = max(0.05, texel * 1.1) * inv * 0.5;
   float s = 0.0;
-  for (int i = 0; i < 5; i++) {
+#ifdef MOBILE_TIER
+  const int TAPS = 4;
+#else
+  const int TAPS = 5;
+#endif
+  for (int i = 0; i < TAPS; i++) {
     float a = float(i) * 2.39996 + spin;
-    s += texture(uSunMap, vec4(uv + vec2(cos(a), sin(a)) * radius * sqrt((float(i) + 0.5) / 5.0), k, z));
+    s += texture(uSunMap, vec4(uv + vec2(cos(a), sin(a)) * radius * sqrt((float(i) + 0.5) / float(TAPS)), k, z));
   }
-  return s / 5.0;
+  return s / float(TAPS);
 }
 // For fragment shaders: soft edges, the maps blended where they meet. spin turns the samples
 // from pixel to pixel and frame to frame, and the temporal filter averages them.
@@ -177,6 +190,11 @@ float sunShadowSoft(vec3 wp, vec3 n, float lift, float spin) {
   float lit = s * held;
   if (held < 0.995) {
     s = shadowCascade(uSunMat1, 1.0, rel, n, key, lift, spin, edge);
+#ifdef MOBILE_TIER
+    float w = (1.0 - held) * (1.0 - smoothstep(0.72, 0.97, edge));
+    lit += s * w;
+    held += w;
+#else
     float w = (1.0 - held) * (1.0 - smoothstep(0.86, 0.97, edge));
     lit += s * w;
     held += w;
@@ -186,6 +204,7 @@ float sunShadowSoft(vec3 wp, vec3 n, float lift, float spin) {
       lit += s * w;
       held += w;
     }
+#endif
   }
   return mix(1.0, lit + (1.0 - held), uSunReach.w);
 }

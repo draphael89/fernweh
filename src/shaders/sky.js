@@ -43,8 +43,15 @@ vec3 auroraLight(vec3 d) {
   if (uAurora < 0.01 || d.y < 0.02) return vec3(0.0);
   vec3 sum = vec3(0.0);
   float jitter = fract(sin(dot(d.xz, vec2(127.1, 311.7))) * 43758.5) * 0.03;
-  for (int i = 0; i < 28; i++) {
-    float k = (float(i) / 27.0);
+#ifdef MOBILE_TIER
+  const int STEPS = 12;
+  const float GAIN = 0.027 * (28.0 / 12.0);
+#else
+  const int STEPS = 28;
+  const float GAIN = 0.027;
+#endif
+  for (int i = 0; i < STEPS; i++) {
+    float k = float(i) / float(STEPS - 1);
     float h = 1.0 + k * 0.95 + jitter;
     vec2 p = d.xz * h / (d.y * 0.9 + 0.17);
     float t = uTime * 0.045;
@@ -58,7 +65,7 @@ vec3 auroraLight(vec3 d) {
     vec3 col = mix(vec3(0.08, 1.0, 0.45), vec3(0.45, 0.14, 0.92), smoothstep(0.12, 0.8, k));
     sum += col * curtain * max(rays, 0.0) * pulse * exp(-k * 2.3);
   }
-  return sum * uAurora * smoothstep(0.02, 0.16, d.y) * (1.0 - smoothstep(0.75, 0.98, d.y)) * 0.027;
+  return sum * uAurora * smoothstep(0.02, 0.16, d.y) * (1.0 - smoothstep(0.75, 0.98, d.y)) * GAIN;
 }
 
 uniform float uMeteor;
@@ -228,10 +235,12 @@ vec3 skyColor(vec3 d, bool discs) {
     vec3 s = uStarRot * d;
     float clear = smoothstep(-0.01, 0.2, d.y);
     float swallowed = 1.0 - uVoid * smoothstep(0.55, 0.93, dot(d, normalize(uOmenSky.xyz + vec3(1e-4))));
-    col += (base + (starField(s) * 0.075 + milkyWay(s) * 0.019) * clear * swallowed) * uNight;
-    if (discs) col += meteors(d) * 0.09 * uNight;
-    col += auroraLight(d) * uNight;
-    if (discs) col += moonDisc(d) * uNight;
+    col += (base + (starField(s) * 0.075 + (discs ? milkyWay(s) * 0.019 : vec3(0.0))) * clear * swallowed) * uNight;
+    if (discs) {
+      col += meteors(d) * 0.09 * uNight;
+      col += auroraLight(d) * uNight;
+      col += moonDisc(d) * uNight;
+    }
   }
   col = theEye(d, col);
   col = theTall(d, col);

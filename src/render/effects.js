@@ -445,6 +445,11 @@ const CHIME_COLOUR = [[1.0, 0.66, 0.24], [1.0, 0.82, 0.34], [0.82, 0.95, 0.46], 
 
 const TRAIL_POINTS = 110;
 const SPRAY_MAX = 1400;
+const MOOD_DEFAULT = { color: [0.8, 0.68, 0.44], size: 0.022, swirl: 1.2, flat: 0, glow: 0, drift: [1.4, 0.15, 0.8] };
+const MOOD_BLOSSOM = { color: [0.95, 0.5, 0.62], size: 0.085, swirl: 1.8, flat: 1, glow: 0, drift: [2.6, -0.9, 1.3] };
+const MOOD_STEPPE = { color: [0.9, 0.4, 0.05], size: 0.075, swirl: 1.6, flat: 1, glow: 0, drift: [4, -0.6, 2.2] };
+const MOOD_FROST = { color: [0.92, 0.95, 1], size: 0.045, swirl: 0.9, flat: 0, glow: 0, drift: [2.2, -2.4, 1.1] };
+const MOOD_FIREFLY = { color: [0.72, 1.0, 0.26], size: 0.1, swirl: 2.4, flat: 0, glow: 1.5, drift: [0.35, 0.05, 0.2] };
 
 export class Effects {
   constructor(gl, bird, land, seed) {
@@ -484,6 +489,8 @@ export class Effects {
     this.tint = new Float32Array(SPRAY_MAX * 4);
     this.parts = Array.from({ length: SPRAY_MAX }, () => null);
     this.cursor = 0;
+    this.live = 0;
+    this.sprayActive = false;
     this.sprayMesh = mesh(gl, [
       { loc: 0, data: this.place, size: 4, divisor: 1, dynamic: true },
       { loc: 1, data: this.tint, size: 4, divisor: 1, dynamic: true },
@@ -514,6 +521,9 @@ export class Effects {
   clear() {
     this.trails = [[], []];
     this.parts.fill(null);
+    for (let i = 3; i < this.tint.length; i += 4) this.tint[i] = 0;
+    this.live = 0;
+    this.sprayActive = false;
     this.hush();
   }
 
@@ -530,6 +540,7 @@ export class Effects {
   emit(p, v, color, size, life, grow = 0) {
     this.parts[this.cursor] = { p, v, color, size, life, age: 0, grow };
     this.cursor = (this.cursor + 1) % SPRAY_MAX;
+    this.sprayActive = true;
   }
 
   // One thrown thing, written straight into the pool; the oldest makes way. One that rides is
@@ -856,15 +867,30 @@ export class Effects {
     // (Set down somewhere else, it has not run there.)
     if (Math.hypot(went[0], went[1], went[2]) > flight.speed * dt * 3 + 1) went.fill(0);
     const rx = Math.cos(flight.yaw), rz = Math.sin(flight.yaw);
-    [-1, 1].forEach((side, i) => {
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? -1 : 1;
       const t = this.trails[i];
       // Once alight the streaks start at the hooves that are lighting them, not the flanks.
       const ox = rx * side * (0.5 - 0.24 * alight) - rz * 0.7, oz = rz * side * (0.5 - 0.24 * alight) + rx * 0.7;
-      if (running) t.unshift({ p: [flight.pos[0] + ox, flight.feet + 1.05 + (foot + clear + gx * ox + gz * oz - flight.feet - 1.05) * alight, flight.pos[2] + oz], g: [gx * alight, gz * alight], s: clamp(run * 1.3) * 0.5, age: 0 });
-      else t.unshift({ p: this.bird.tip(pose, side), s: strength, age: 0 });
-      if (t.length > TRAIL_POINTS) t.length = TRAIL_POINTS;
-      for (const q of t) q.age += dt;
-    });
+      const slot = t.length >= TRAIL_POINTS ? t.pop() : { p: [0, 0, 0], g: [0, 0], s: 0, age: 0 };
+      if (running) {
+        slot.p[0] = flight.pos[0] + ox;
+        slot.p[1] = flight.feet + 1.05 + (foot + clear + gx * ox + gz * oz - flight.feet - 1.05) * alight;
+        slot.p[2] = flight.pos[2] + oz;
+        if (!slot.g) slot.g = [gx * alight, gz * alight];
+        else { slot.g[0] = gx * alight; slot.g[1] = gz * alight; }
+        slot.s = clamp(run * 1.3) * 0.5;
+        slot.age = 0;
+      } else {
+        const tip = this.bird.tip(pose, side);
+        slot.p[0] = tip[0]; slot.p[1] = tip[1]; slot.p[2] = tip[2];
+        slot.g = undefined;
+        slot.s = strength;
+        slot.age = 0;
+      }
+      t.unshift(slot);
+      for (let k = 0; k < t.length; k++) t[k].age += dt;
+    }
 
     // A run throws the ground up behind it, or the water: more for every doubling of the
     // pace, and a great deal when it is pulled up hard.
@@ -957,27 +983,37 @@ export class Effects {
       }
     }
     let n = 0;
-    for (let i = 0; i < SPRAY_MAX; i++) {
-      const q = this.parts[i];
-      if (!q) {
-        this.tint[i * 4 + 3] = 0;
-        continue;
-      }
-      q.age += dt;
-      if (q.age > q.life) {
-        this.parts[i] = null;
-        this.tint[i * 4 + 3] = 0;
-        continue;
-      }
+    if (this.sprayActive) {
       const drag = Math.exp(-dt * 1.9);
-      q.v[0] *= drag;
-      q.v[2] *= drag;
-      q.v[1] = q.v[1] * drag - (q.grow ? 9 : 3.4) * dt;
-      for (let k = 0; k < 3; k++) q.p[k] += q.v[k] * dt;
-      const t = q.age / q.life;
-      this.place.set([q.p[0], q.p[1], q.p[2], q.size * (1 + q.grow * t)], i * 4);
-      this.tint.set([q.color[0], q.color[1], q.color[2], (1 - t * t) * (q.grow ? 0.55 : 0.95) * Math.min(1, q.age * 14)], i * 4);
-      n++;
+      const parts = this.parts, place = this.place, tint = this.tint;
+      for (let i = 0; i < SPRAY_MAX; i++) {
+        const q = parts[i];
+        if (!q) continue;
+        const o = i * 4;
+        q.age += dt;
+        if (q.age > q.life) {
+          parts[i] = null;
+          tint[o + 3] = 0;
+          continue;
+        }
+        q.v[0] *= drag;
+        q.v[2] *= drag;
+        q.v[1] = q.v[1] * drag - (q.grow ? 9 : 3.4) * dt;
+        q.p[0] += q.v[0] * dt;
+        q.p[1] += q.v[1] * dt;
+        q.p[2] += q.v[2] * dt;
+        const t = q.age / q.life;
+        place[o] = q.p[0];
+        place[o + 1] = q.p[1];
+        place[o + 2] = q.p[2];
+        place[o + 3] = q.size * (1 + q.grow * t);
+        tint[o] = q.color[0];
+        tint[o + 1] = q.color[1];
+        tint[o + 2] = q.color[2];
+        tint[o + 3] = (1 - t * t) * (q.grow ? 0.55 : 0.95) * Math.min(1, q.age * 14);
+        n++;
+      }
+      if (n === 0) this.sprayActive = false;
     }
     this.live = n;
 
@@ -987,19 +1023,20 @@ export class Effects {
     // What drifts in the air here: pollen, petals, snow or fireflies.
     const w = biomeWeights(climate.temp, climate.moist);
     const low = smoothstep(260, 60, flight.agl);
-    let mood = { color: [0.8, 0.68, 0.44], size: 0.022, swirl: 1.2, flat: 0, glow: 0, amount: 0.45 * low, drift: [1.4, 0.15, 0.8] };
-    if (w.blossom > 0.35) mood = { color: [0.95, 0.5, 0.62], size: 0.085, swirl: 1.8, flat: 1, glow: 0, amount: 0.9 * smoothstep(420, 90, flight.agl), drift: [2.6, -0.9, 1.3] };
-    if (w.steppe > 0.45) mood = { color: [0.9, 0.4, 0.05], size: 0.075, swirl: 1.6, flat: 1, glow: 0, amount: 0.4 * low, drift: [4, -0.6, 2.2] };
-    if (w.frost > 0.4) mood = { color: [0.92, 0.95, 1], size: 0.045, swirl: 0.9, flat: 0, glow: 0, amount: 0.85, drift: [2.2, -2.4, 1.1] };
-    if (night > 0.5 && w.frost < 0.3 && w.desert < 0.5) mood = { color: [0.72, 1.0, 0.26], size: 0.1, swirl: 2.4, flat: 0, glow: 1.5, amount: 0.34 * smoothstep(140, 25, flight.agl), drift: [0.35, 0.05, 0.2] };
+    let preset = MOOD_DEFAULT, amount = 0.45 * low;
+    if (w.blossom > 0.35) { preset = MOOD_BLOSSOM; amount = 0.9 * smoothstep(420, 90, flight.agl); }
+    if (w.steppe > 0.45) { preset = MOOD_STEPPE; amount = 0.4 * low; }
+    if (w.frost > 0.4) { preset = MOOD_FROST; amount = 0.85; }
+    if (night > 0.5 && w.frost < 0.3 && w.desert < 0.5) { preset = MOOD_FIREFLY; amount = 0.34 * smoothstep(140, 25, flight.agl); }
     const m = this.mood;
-    const switching = (m.glow > 0) !== (mood.glow > 0) || m.flat !== mood.flat;
-    m.amount = damp(m.amount, switching ? 0 : mood.amount, 2.2, dt);
-    if (switching && m.amount < 0.02) Object.assign(m, { ...mood, amount: m.amount });
-    else if (!switching) {
-      for (const k of ['size', 'swirl', 'glow']) m[k] = mood[k];
-      m.color = mood.color;
-      m.drift = mood.drift;
+    const switching = (m.glow > 0) !== (preset.glow > 0) || m.flat !== preset.flat;
+    m.amount = damp(m.amount, switching ? 0 : amount, 2.2, dt);
+    if (switching && m.amount < 0.02) {
+      m.color = preset.color; m.size = preset.size; m.swirl = preset.swirl;
+      m.flat = preset.flat; m.glow = preset.glow; m.drift = preset.drift;
+    } else if (!switching) {
+      m.size = preset.size; m.swirl = preset.swirl; m.glow = preset.glow;
+      m.color = preset.color; m.drift = preset.drift;
     }
   }
 

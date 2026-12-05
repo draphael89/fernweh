@@ -151,7 +151,6 @@ export function createLiving({ gl, seed, spawn, audio, onStory, onCaught, onDang
   // Move the whole living world to a far place (waking elsewhere).
   function relocate(x, z) {
     habitat.update(x, z, true);
-    habitat.update(x, z, true);
     population.update(x, z, 99);
     listener.x = x;
     listener.z = z;

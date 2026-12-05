@@ -51,7 +51,18 @@ vec3 noised(vec2 p) {
              + du * (u.yx * k + vec2(vb, vc) - va);
   return vec3(value, deriv) * 1.41;
 }
-float gnoise(vec2 p) { return noised(p).x; }
+float gnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = p - i;
+  ivec2 c = ivec2(i);
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  float va = dot(gradDir(c), f);
+  float vb = dot(gradDir(c + ivec2(1, 0)), f - vec2(1.0, 0.0));
+  float vc = dot(gradDir(c + ivec2(0, 1)), f - vec2(0.0, 1.0));
+  float vd = dot(gradDir(c + ivec2(1, 1)), f - vec2(1.0, 1.0));
+  float k = va - vb - vc + vd;
+  return (va + u.x * (vb - va) + u.y * (vc - va) + u.x * u.y * k) * 1.41;
+}
 
 const mat2 OCT = mat2(1.6, 1.2, -1.2, 1.6);
 
