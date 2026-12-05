@@ -1,6 +1,16 @@
-// Packed Blender geometry shared by instanced marine animals. Positions are metres, +Z toward the head.
+// Decode the authored Blender buffers without allocating a JavaScript array
+// of characters between the base64 string and the packed mesh.
+export function decodeMeshBytes(packed) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(packed);
+  const decoded = atob(packed);
+  const bytes = new Uint8Array(decoded.length);
+  for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i);
+  return bytes;
+}
+
+// Positions are metres, +Z toward the head.
 export function appendPaintedMesh(mesh, packed, vertexCount, alphaScale) {
-  const bytes = Uint8Array.from(atob(packed), (char) => char.charCodeAt(0));
+  const bytes = decodeMeshBytes(packed);
   const data = new DataView(bytes.buffer);
   const normals = new Float32Array(vertexCount * 3);
   const stride = 13;

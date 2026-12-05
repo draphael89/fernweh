@@ -13,21 +13,21 @@ const WALK_OUT = -1.05;   // a separate threshold keeps a wading body from chang
 export function createSwimmer(land) {
   const s = { pos: [0, -2, 0], yaw: 0, course: 0, pitch: 0, contourPitch: 0, roll: 0, speed: CRUISE, swimPhase: 0,
     effort: .32, turnRate: 0, rollAngle: 0, rollStart: 0, rollSign: 0, rollTime: 0, rollPressed: false,
-    bed: -2, surfacing: false };
+    bed: -2, surfacing: false, airborne: false };
   const snapshot = () => ({ ...s, pos: [...s.pos] });
   let previous = snapshot();
   let lead = null, leadRetry = 0;
 
-  function place({ x, y = -1.4, z, yaw = 0, pitch = -0.24, speed = CRUISE }) {
+  function place({ x, y = -1.4, z, yaw = 0, pitch = -0.24, roll = 0, speed = CRUISE, fromAir = false }) {
     const bed = land.heightAt(x, z);
     if (bed > SWIM_ENTRY) return false;
     const ice = y > -4 ? land.iceDraftAt?.(x, z) || 0 : 0;
     if (ice && y > -ice - BELLY) return false;
     lead = null;
     leadRetry = 0;
-    Object.assign(s, { pos: [x, clamp(y, bed + BELLY, WATERLINE), z], yaw, course: yaw, pitch, speed: clamp(speed, 4, BURST),
-      contourPitch: 0, roll: 0, swimPhase: 0, effort: .32, turnRate: 0, rollAngle: 0, rollStart: 0, rollSign: 0, rollTime: 0, rollPressed: false,
-      bed, surfacing: false });
+    Object.assign(s, { pos: [x, clamp(y, bed + BELLY, fromAir ? 0 : WATERLINE), z], yaw, course: yaw, pitch, speed: clamp(speed, 4, BURST),
+      contourPitch: 0, roll, swimPhase: 0, effort: .32, turnRate: 0, rollAngle: 0, rollStart: 0, rollSign: 0, rollTime: 0, rollPressed: false,
+      bed, surfacing: false, airborne: false });
     previous = snapshot();
     return true;
   }
@@ -35,6 +35,11 @@ export function createSwimmer(land) {
   function update(dt, cmd) {
     previous = snapshot();
     if (!s.surfacing) {
+      lead = null;
+      leadRetry = 0;
+    } else if (lead && s.pos[1] > -2 && openWaterAt(land, s.pos[0], s.pos[2])) {
+      // With room for both flippers, spend the final stroke rising straight
+      // out of the lead. Steering toward its centre would keep braking here.
       lead = null;
       leadRetry = 0;
     } else if (!lead && s.pos[1] > -32 && (leadRetry -= dt) <= 0 &&
@@ -123,7 +128,7 @@ export function createSwimmer(land) {
     // horizontal step. Keeping this separate from the bed permits both limits.
     const roofAt = f => {
       const draft = land.iceDraftAt?.(x + dx * f, z + dz * f) || 0;
-      return draft ? -draft - BELLY - Math.max(0, dir[1]) * 1.2 : WATERLINE;
+      return draft ? -draft - BELLY - Math.max(0, dir[1]) * 1.2 : Math.max(WATERLINE, y);
     };
     let dip = false;
     if (y > -4 && roofAt(go) < y - 12 * dt) {
@@ -149,13 +154,29 @@ export function createSwimmer(land) {
     s.pos = [nx, Math.max(bed + BELLY, Math.min(roof, ny)), nz];
     s.bed = bed;
     // Slide along a rib of limestone; the hollow between its legs stays open.
-    const hit = seaObstacleAt(land.seed, ...s.pos, land);
-    if (hit) {
+    const bodyAxis = forwardOf(s.yaw, s.pitch + s.contourPitch);
+    for (let contact = 0; contact < 3; contact++) {
+      const hit = seaObstacleAt(land.seed, ...s.pos, land, bodyAxis);
+      if (!hit || hit.depth < .0001) break;
       s.pos[0] += hit.nx * hit.depth;
+      s.pos[1] += hit.ny * hit.depth;
       s.pos[2] += hit.nz * hit.depth;
+      // Keep separation from the stone and spend the rest of the available
+      // stroke on sliding. A second contact on an inclined ledge can otherwise
+      // add speed along the face of the first one.
+      const mx = s.pos[0] - x, my = s.pos[1] - y, mz = s.pos[2] - z;
+      const travelled2 = mx * mx + my * my + mz * mz;
+      if (travelled2 > stride2) {
+        const normal = mx * hit.nx + my * hit.ny + mz * hit.nz;
+        const tangent2 = Math.max(1e-12, travelled2 - normal * normal);
+        const scale = Math.sqrt(Math.max(0, stride2 - normal * normal) / tangent2);
+        s.pos[0] -= (mx - hit.nx * normal) * (1 - scale);
+        s.pos[1] -= (my - hit.ny * normal) * (1 - scale);
+        s.pos[2] -= (mz - hit.nz * normal) * (1 - scale);
+      }
       s.bed = land.heightAt(s.pos[0], s.pos[2]);
       const ice = s.pos[1] > -4 ? land.iceDraftAt?.(s.pos[0], s.pos[2]) || 0 : 0;
-      s.pos[1] = clamp(s.pos[1] + hit.ny * hit.depth, s.bed + BELLY, ice ? -ice - BELLY : WATERLINE);
+      s.pos[1] = clamp(s.pos[1], s.bed + BELLY, ice ? -ice - BELLY : WATERLINE);
     }
     // Pitch the animal into terrain-guided movement, keeping its commanded
     // course level when the controls are released beyond the crest.
@@ -163,8 +184,27 @@ export function createSwimmer(land) {
     const correction = smoothstep(.05, 1, Math.abs(rise - dy) / dt);
     const trackPitch = Math.atan2(rise, Math.hypot(s.pos[0] - x, s.pos[2] - z));
     s.contourPitch = damp(s.contourPitch, (trackPitch - s.pitch) * correction, correction ? 15 : 9, dt);
-    if (s.surfacing && s.pos[1] >= WATERLINE - 0.06 && openWaterAt(land, s.pos[0], s.pos[2])) return 'breach';
+    if (s.surfacing && dy > 7 * dt && s.pos[1] >= WATERLINE - 0.06 && openWaterAt(land, s.pos[0], s.pos[2])) return 'breach';
     return null;
+  }
+
+  // The last stroke leaves the flukes extended as gravity rounds the leap.
+  // Keep both poses so the render between physics ticks follows the same arc.
+  function leap(dt, velocity) {
+    previous = snapshot();
+    s.airborne = true;
+    s.pos = V.mad(s.pos, velocity, dt);
+    s.pos[1] -= 0.5 * 9.81 * dt * dt;
+    velocity[1] -= 9.81 * dt;
+    s.speed = V.len(velocity);
+    s.pitch = Math.atan2(velocity[1], Math.hypot(velocity[0], velocity[2]));
+    s.yaw = damp(s.yaw, s.course, 12, dt);
+    s.rollAngle = damp(s.rollAngle, TAU * Math.round(s.rollAngle / TAU), 12, dt);
+    s.contourPitch = 0;
+    s.effort = damp(s.effort, 0.03, 9, dt);
+    s.swimPhase += dt * (1.1 + s.effort * 2);
+    s.roll = damp(s.roll, 0, 3, dt);
+    s.bed = land.heightAt(s.pos[0], s.pos[2]);
   }
 
   function pose(alpha) {
@@ -173,11 +213,11 @@ export function createSwimmer(land) {
     const pitch = lerp(previous.pitch + previous.contourPitch, s.pitch + s.contourPitch, alpha);
     const roll = bank + lerp(previous.rollAngle, s.rollAngle, alpha);
     return {
-      form: 'dolphin', pos, yaw, pitch, roll, bank, quat: Q.euler(yaw, pitch, roll), depth: -pos[1], surfacing: s.surfacing,
+      form: 'dolphin', pos, yaw, pitch, roll, bank, quat: Q.euler(yaw, pitch, roll), depth: -pos[1], surfacing: s.surfacing, airborne: s.airborne,
       effort: lerp(previous.effort, s.effort, alpha), turn: lerp(previous.turnRate, s.turnRate, alpha),
       speed: lerp(previous.speed, s.speed, alpha), swimPhase: lerp(previous.swimPhase, s.swimPhase, alpha),
     };
   }
 
-  return { state: s, place, update, pose };
+  return { state: s, place, update, leap, pose };
 }

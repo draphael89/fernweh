@@ -1,15 +1,21 @@
-import { program, texture, target, mesh, bindTarget, fullscreen } from '../gl/gl.js';
+import { program, stageProgram, texture, target, mesh, bindTarget, fullscreen } from '../gl/gl.js';
 import { V, boxVisible, frustumPlanes, smoothstep } from '../core/math.js';
 import { createRng, hashInts } from '../core/rng.js';
 import { nearbySeaSites } from '../world/sea-sites.js';
+import { nearbyLanternSchools } from '../world/lantern-layer.js';
 import { JELLY_FS } from '../shaders/jelly.js';
 import { SURFACE_SKY_FS } from '../shaders/clouds.js';
 import { SHOAL_VS, SHOAL_FS } from '../shaders/shoals.js';
 import { FEEDING_VS, MINERAL_VS, MINERAL_FS } from '../shaders/vent-current.js';
 import { distantSchools, pelagicKinds, plantShoal, updateSchools } from './shoals.js';
 import { updateMantas } from './manta.js';
+import { Lanternfish } from './lanternfish.js';
+import { GiantKelp, stageKelpPasses } from './giant-kelp.js';
+import { FossilVault } from './fossil-vault.js';
+import { SilverDescent } from './silver-descent.js';
+import { VentClouds } from './vent-cloud.js';
 import { SalpChains } from './salps.js';
-import { reefSculpture } from './reef-meshes.js';
+import { reefBuffers } from './reef-meshes.js';
 import {
   OCEAN_FLOOR_VS,
   OCEAN_FLOOR_FS,
@@ -59,51 +65,91 @@ const seabedBounds = {
   polarKelp: [4, 5],
 };
 const TAU = Math.PI * 2;
+const BATCHES = [
+  ...Object.keys(KINDS).map(kind => [kind, kind]),
+  ['rayFar', 'ray'],
+  ...Object.entries(distantSchools).map(([kind, distant]) => [distant, kind]),
+];
+
+function stageReefPasses(gl) {
+  const depth = 'void main(){}';
+  const copy = 'uniform sampler2D uSource;in vec2 vUv;out vec4 oColor;void main(){oColor=texture(uSource,vUv);}';
+  return {
+    floorPaint: stageProgram(gl, 'ocean-floor', OCEAN_FLOOR_VS, OCEAN_FLOOR_FS),
+    jellyPaint: stageProgram(gl, 'moon-jellies', REEF_VS, JELLY_FS),
+    shoalPaint: stageProgram(gl, 'shoals', SHOAL_VS, SHOAL_FS),
+    lifePaint: stageProgram(gl, 'reef-life', REEF_VS, REEF_FS),
+    skyPaint: stageProgram(gl, 'surface-sky', null, SURFACE_SKY_FS),
+    copy: stageProgram(gl, 'undersea-resolve', null, copy),
+    depthFloor: stageProgram(gl, 'reef-floor-depth', OCEAN_FLOOR_VS, depth),
+    depthLife: stageProgram(gl, 'reef-life-depth', REEF_VS, depth),
+    plankton: stageProgram(gl, 'marine-snow', PLANKTON_VS, PLANKTON_FS),
+    plume: stageProgram(gl, 'vent-plume', VENT_PLUME_VS, VENT_PLUME_FS),
+  };
+}
+
+export function prepareReef(gl, hasKelp) {
+  const pending = { passes: stageReefPasses(gl), kelp: hasKelp ? stageKelpPasses(gl) : null,
+    geometry: new Map(), worker: null };
+  try {
+    const worker = new Worker(new URL('./reef-geometry-worker.js', import.meta.url), { type: 'module' });
+    pending.worker = worker;
+    worker.onmessage = ({ data }) => pending.geometry.set(data.batch, data.geometry);
+    worker.onerror = event => {
+      event.preventDefault();
+      worker.terminate();
+      pending.worker = null;
+    };
+    worker.postMessage(BATCHES);
+  } catch {
+    // A browser can block module workers. Draw will build any missing models.
+    pending.worker?.terminate();
+    pending.worker = null;
+  }
+  gl.flush();
+  return pending;
+}
+
 function oceanFloor(gl) {
   // Two-metre triangles in reach of a fin. Stretch the outer rings into the haze.
-  const n = 150,
-    vertices = [],
-    faces = [];
-  const at = (i) => {
-    const a = i - n / 2,
-      t = Math.max(0, Math.abs(a) - 33);
+  const n = 150, stride = n + 1;
+  const vertices = new Float32Array(stride * stride * 2), faces = new Uint32Array(n * n * 6);
+  const at = i => {
+    const a = i - n / 2, t = Math.max(0, Math.abs(a) - 33);
     return a * 2 + Math.sign(a) * t * t * 0.24;
   };
-  for (let z = 0; z <= n; z++)
+  for (let z = 0; z <= n; z++) {
     for (let x = 0; x <= n; x++) {
-      vertices.push(at(x), at(z));
-      if (x < n && z < n) {
-        const i = z * (n + 1) + x;
-        faces.push(i, i + n + 1, i + 1, i + 1, i + n + 1, i + n + 2);
-      }
+      const i = z * stride + x;
+      vertices[i * 2] = at(x);
+      vertices[i * 2 + 1] = at(z);
+      if (x === n || z === n) continue;
+      const k = 6 * (z * n + x);
+      faces[k] = i;
+      faces[k + 1] = i + stride;
+      faces[k + 2] = i + 1;
+      faces[k + 3] = i + 1;
+      faces[k + 4] = i + stride;
+      faces[k + 5] = i + stride + 1;
     }
-  return mesh(gl, [{ loc: 0, size: 2, data: new Float32Array(vertices) }], new Uint32Array(faces));
+  }
+  return mesh(gl, [{ loc: 0, size: 2, data: vertices }], faces);
 }
 
 export class Undersea {
-  constructor(gl, seed, land) {
+  constructor(gl, seed, land, waterColumn, pending) {
     this.gl = gl;
     this.seed = seed;
     this.land = land;
+    pending?.worker?.terminate();
     this.floor = oceanFloor(gl);
-    this.floorPaint = program(gl, 'ocean-floor', OCEAN_FLOOR_VS, OCEAN_FLOOR_FS);
-    this.jellyPaint = program(gl, 'moon-jellies', REEF_VS, JELLY_FS);
-    this.shoalPaint = program(gl, 'shoals', SHOAL_VS, SHOAL_FS);
+    const passes = pending?.passes ?? stageReefPasses(gl);
+    for (const [slot, link] of Object.entries(passes)) this[slot] = link();
     this.shoalUniforms = { uSwimmer: [0, 0, 0], uRibbon: new Float32Array(4), uRibbonPitch: 0 };
-    this.lifePaint = program(gl, 'reef-life', REEF_VS, REEF_FS);
-    this.water = program(gl, 'water-column', null, WATER_COLUMN_FS);
+    this.water = waterColumn?.() ?? program(gl, 'water-column', null, WATER_COLUMN_FS);
     this.surfaceSky = texture(gl, { w: 256, h: 256, format: 'rgba16f', mips: true });
     this.skyTarget = target(gl, [this.surfaceSky]);
-    this.skyPaint = program(gl, 'surface-sky', null, SURFACE_SKY_FS);
-    this.copy = program(
-      gl,
-      'undersea-resolve',
-      null,
-      'uniform sampler2D uSource;in vec2 vUv;out vec4 oColor;void main(){oColor=texture(uSource,vUv);}'
-    );
     // A local sun map keeps even fine kelp blades attached to the shelf.
-    this.depthFloor = program(gl, 'reef-floor-depth', OCEAN_FLOOR_VS, 'void main(){}');
-    this.depthLife = program(gl, 'reef-life-depth', REEF_VS, 'void main(){}');
     this.shadow = texture(gl, { w: 1024, h: 1024, d: 1, array: true, format: 'depth32f' });
     this.shadowTarget = { fb: gl.createFramebuffer(), w: 1024, h: 1024 };
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowTarget.fb);
@@ -123,20 +169,20 @@ export class Undersea {
       this.shadowMatrix[i * 4 + 2] = -light[i] / 192;
     }
     this.shadowMatrix[15] = 1;
-    this.plankton = program(gl, 'marine-snow', PLANKTON_VS, PLANKTON_FS);
-    this.plume = program(gl, 'vent-plume', VENT_PLUME_VS, VENT_PLUME_FS);
+    this.ventClouds = new VentClouds(gl);
     this.ventUniforms = { uVent: new Float32Array([0, 0, 0, 0]), uVentYaw: 0 };
     this.echoUniforms = { uEcho: new Float32Array([0, 0, 0, -1]), uEchoStrength: 1 };
     this.groups = {};
     this.schools = [];
     this.rays = [];
+    this.kelp = new GiantKelp(gl, land, seed, pending?.kelp);
+    this.vault = new FossilVault(gl, land);
+    this.silverDescent = new SilverDescent(gl, seed, land);
     this.salps = new SalpChains(gl, seed, land);
+    this.lanternfish = new Lanternfish(gl);
     this.schoolGroups = [];
-    const batches = Object.keys(KINDS).map(kind => [kind, kind]);
-    batches.push(['rayFar', 'ray']);
-    for (const [kind, distant] of Object.entries(distantSchools)) batches.push([distant, kind]);
-    for (const [batch, kind] of batches) {
-      const geometry = reefSculpture(kind, batch !== kind),
+    for (const [batch, kind] of BATCHES) {
+      const geometry = pending?.geometry.get(batch) ?? reefBuffers(kind, batch !== kind),
         max =
           kind === 'oarfish'
             ? 64
@@ -153,14 +199,14 @@ export class Undersea {
       const model = mesh(
         gl,
         [
-          { loc: 0, size: 3, data: new Float32Array(geometry.pos) },
-          { loc: 1, size: 4, data: new Float32Array(geometry.paint) },
+          { loc: 0, size: 3, data: geometry.pos },
+          { loc: 1, size: 4, data: geometry.paint },
           { loc: 2, size: 4, data: place, dynamic: true, divisor: 1 },
           { loc: 3, size: 4, data: shape, dynamic: true, divisor: 1 },
           ...(geometry.normal ? [{ loc: 4, size: 3, data: geometry.normal }] : []),
           ...(strokes ? [{ loc: 5, size: 4, data: strokes, dynamic: true, divisor: 1 }] : []),
         ],
-        new Uint32Array(geometry.idx)
+        geometry.idx
       );
       const bounds = seabedBounds[kind];
       const scenery = bounds
@@ -193,6 +239,10 @@ export class Undersea {
         place: [x, y, z, scale], shape: [turn, phase, course, tint], batch: null,
       });
       return;
+    }
+    if (kind === 'kelp') {
+      course = this.kelp.understoryAt(x, z);
+      scale *= 1 - 0.47 * course;
     }
     const g = this.groups[kind];
     if (g.n >= g.max) return;
@@ -328,7 +378,10 @@ export class Undersea {
       }
     this.vents = [];
     this.currents = [];
-    for (const site of nearbySeaSites(this.seed, cx, cz, land)) {
+    const sites = nearbySeaSites(this.seed, cx, cz, land);
+    this.silverDescent.explore(cx, cy, cz, sites);
+    this.ventClouds.explore(sites);
+    for (const site of sites) {
       const current = site.current;
       if (
         current &&
@@ -339,7 +392,8 @@ export class Undersea {
         this.currents.push(current);
       }
       if (Math.hypot(site.x - cx, site.z - cz, site.y - cy) > 275) continue;
-      this.plant(site.kind, site.x, site.footing ? site.floor : 0, site.z, site.scale, site.yaw, 0, site.seatHeight);
+      const deposit = site.kind === 'fossilReef' ? hashInts(this.seed, site.x, site.z, 2659) / 0xffffffff : 0;
+      this.plant(site.kind, site.x, site.footing ? site.floor : 0, site.z, site.scale, site.yaw, deposit, site.seatHeight);
       if (site.kind === 'ventField') this.vents.push(site);
     }
     // Fixed groups along the home shelf frame the passage, with open sand through the gate.
@@ -409,22 +463,9 @@ export class Undersea {
             plantShoal(this, kind, x, y, z, rng.range(0.55, 1.02), course, rng, count, { milling });
           }
         }
-    // These lanternfish spend the day below the shelf break. At dusk the same
-    // schools climb toward the surface; the sun controls both their draw and their bounds.
-    if (cy > -295) {
-      const span = 98;
-      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
-        const a = Math.round(cx / span) + i, b = Math.round(cz / span) + j;
-        const rng = createRng(hashInts(this.seed, a, b, 0x0d1e1));
-        if (rng() > 0.55) continue;
-        const x = (a + rng.range(-0.28, 0.28)) * span;
-        const z = (b + rng.range(-0.28, 0.28)) * span;
-        if (Math.hypot(cx - x, cz - z) > 150) continue;
-        const bed = this.land.heightAt(x, z);
-        if (bed > -72) continue;
-        const depth = Math.max(bed + 12, rng.range(-170,-100));
-        plantShoal(this, 'lanternfish', x, depth, z, rng.range(0.85,1.32), rng()*TAU, rng, 18+rng.int(17), { migrates:true });
-      }
+    if (cy > -480) for (const school of nearbyLanternSchools(this.seed, cx, cz, this.land)) {
+      const { x, y, z, scale, course, id, count, tint } = school;
+      plantShoal(this, 'lanternfish', x, y, z, scale, course, createRng(id), count, { migrates: true, variant: tint, schoolId: id });
     }
     if (Math.hypot(cx, cz) < 145 && cy > -85) {
       this.plant('ray', -26, -5.2, -8, 1.36, 0, 2.5, 0.31);
@@ -435,8 +476,6 @@ export class Undersea {
     }
     if (Math.hypot(cx + 29, cz + 135) < 220 && cy > -235) {
       this.plant('oarfish', -29, -103, -139, 1.43, -1, 1.6, 1);
-      const rng = createRng(this.seed ^ 0x2016);
-      plantShoal(this, 'lanternfish', -18, -96, -93, 1.08, 0.36, rng, 33, { migrates: true });
     }
   }
   updateSurfaceSky(frame, skyTables) {
@@ -484,6 +523,7 @@ export class Undersea {
     }
     this.echoUniforms.uEchoStrength = view.calm ? 0.32 : 1;
     const patch = [Math.floor(x / 6.5), Math.floor(y / 7), Math.floor(z / 6.5)].join(',');
+    this.kelp.growAt(x, y, z);
     const patchChanged = patch !== this.lastPatch;
     if (patchChanged) {
       this.lastPatch = patch;
@@ -500,12 +540,16 @@ export class Undersea {
         }
     }
     this.cullScenery(frame);
+    this.vault.update(frame, this.groups.fossilReef.scenery);
+    this.kelp.update(frame, this.viewPlanes);
+    this.silverDescent.update(frame, this.viewPlanes, view.pose);
     updateMantas(this, frame, patchChanged);
     this.salps.update(frame, this.viewPlanes);
     this.visibleCurrents = this.currents.filter(({ min, max }) =>
       boxVisible(this.viewPlanes, min[0] - x, min[1] - y, min[2] - z, max[0] - x, max[1] - y, max[2] - z)
     );
     updateSchools(this, frame, patchChanged, view.pose);
+    this.lanternfish.update(frame, this);
     gl.disable(gl.CULL_FACE);
     // Reflect vent light onto the rock around the nearest active field. A distant
     // plume is still drawn from its own chimney, even while its light is out of reach.
@@ -527,14 +571,21 @@ export class Undersea {
     }
     this.floorPaint.use(frame, this.ventUniforms);
     this.floor.draw();
+    this.kelp.draw(frame, this.ventUniforms);
+    this.silverDescent.draw(frame, this.ventUniforms);
     for (const [kind, g] of Object.entries(this.groups)) {
       const count = g.scenery ? g.scenery.count : g.n;
       if (count && kind !== 'jelly') {
+        if (kind === 'fossilReef' && this.vault.draw(frame, this.ventUniforms)) continue;
         g.paint.use(frame, this.ventUniforms, this.shoalUniforms, { uKind: g.kindId });
-        g.model.draw(count);
+        g.model.draw(count, gl.TRIANGLES, g.opaqueCount);
       }
     }
     for (const current of this.visibleCurrents) {
+      if (this.lanternfish.active) {
+        this.lanternfish.drawFeeding(frame, this, current);
+        continue;
+      }
       this.feedingPaint ??= program(gl, 'vent-feeding-school', FEEDING_VS, SHOAL_FS);
       this.feedingPaint.use(frame, this.shoalUniforms, this.ventUniforms, { uCurrent: current.knots, uKind: 21 });
       this.groups.lanternfishFar.model.draw(56);
@@ -552,9 +603,11 @@ export class Undersea {
     this.floor.draw();
     for (const [kind, g] of Object.entries(this.groups))
       if (g.scenery?.count) {
+        if (kind === 'fossilReef' && this.vault.draw(lightFrame, this.ventUniforms, true)) continue;
         this.depthLife.use(lightFrame, { uKind: KINDS[kind] });
         g.model.draw(g.scenery.count);
       }
+    this.kelp.draw(lightFrame, this.ventUniforms, true);
     castHero?.(lightFrame);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
@@ -565,12 +618,16 @@ export class Undersea {
       uDist: post.opaque.dist,
       uReefShadow: this.shadow,
       uReefLight: this.shadowMatrix,
+      uKelpCanopy: this.kelp.batches.some(batch => batch.count > 0) ? 1 : 0,
       ...this.ventUniforms,
     });
     fullscreen(gl);
     post.pass(post.scene, this.copy, { uSource: post.world.tex });
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.ventClouds.draw(frame, this.viewPlanes, post.world);
+    this.silverDescent.drawFins(frame, post.world, this.ventUniforms);
+    this.lanternfish.drawFins(frame, this, post.world);
     const jellies = this.groups.jelly;
     if (jellies.n) {
       this.jellyPaint.use(frame, this.echoUniforms, {

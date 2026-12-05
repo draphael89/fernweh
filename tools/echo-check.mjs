@@ -75,3 +75,17 @@ assert.equal(targetAfterClick().kind, wall.kind, 'aiming away from it resolves a
 body.yaw = Math.PI;
 assert.equal(targetAfterClick().id, arch.id, 'turn back toward the formation to hear it again');
 console.log('Sounded an uncharted pair, charted feature, moving target, two depths, floor and open water.');
+
+// The scattering layer follows the same seeded moving ranks as the renderer.
+const { soundLanternSchool } = await import('../src/sim/shoal-echo.js');
+const { nearbyLanternSchools, lanternCenter } = await import('../src/world/lantern-layer.js');
+const bed = { heightAt: () => -530, soundSeabed: () => null };
+const home = nearbyLanternSchools(42,-61,-250,bed,10)[0];
+const school = lanternCenter(home,20,.5);
+const listener = {x:school.x,y:school.y,z:school.z+23};
+const beam=[0,0,-1];
+const heard = soundLanternSchool(42,listener,beam,20,.5,bed,105);
+assert.ok(heard?.kind==='lanternfish' && heard.taps.length>=3 && heard.taps[0]===0);
+assert.ok(heard.taps.at(-1)>.05 && heard.taps.every((t,i,all)=>!i || t>=all[i-1]));
+assert.equal(soundLanternSchool(42,listener,beam,20,.5,{...bed,soundSeabed:()=>wall},105),null);
+console.log('Lanternfish return distinct rank arrivals and disappear behind intervening rock.');

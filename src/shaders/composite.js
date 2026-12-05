@@ -6,6 +6,7 @@ import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from './atmosphere.js';
 import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL } from './world.js';
 import { SKY_GLSL } from './sky.js';
 import { GUST_GLSL } from '../world/gust.js';
+import { CROSSING_WAVES } from './crossing-waves.js';
 import { FORD_GLSL } from './ford.js';
 
 export const AIR_GLSL = `
@@ -85,6 +86,7 @@ ${SKY_GLSL}
 ${AIR_GLSL}
 ${GUST_GLSL}
 ${FORD_GLSL}
+${CROSSING_WAVES}
 
 uniform sampler2D uColor;
 uniform sampler2D uDist;
@@ -193,6 +195,11 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   float rough0 = (breadth * mix(0.25, 1.0, smoothstep(0.5, 42.0, bedDepth)) * (1.0 - 0.55 * max(b.karst, b.lagoon)) + paw * 0.95 + ford * 0.3) * (1.0 + uStorm * 0.9) * (1.0 - uCalm * 0.96);
   float roughness;
   vec3 n = waveNormal(p.xz, footprint, rough0, roughness);
+  vec3 impact = vec3(0.0);
+  if (uCrossingCount > 0 && tw < 340.0) {
+    impact = crossingWaves(p.xz, footprint);
+    n = normalize(n + vec3(impact.x, 0., impact.y));
+  }
   if (ford > 0.001 && tw < 600.0) {
     vec2 g = fordRipple(p.xz, uTime, 1.0 - smoothstep(0.04, 0.35, footprint)) * ford * (1.0 - uCalm) * (1.0 - smoothstep(180.0, 600.0, tw));
     n = normalize(n - vec3(g.x, 0.0, g.y));
@@ -309,6 +316,18 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
     wake = max(wake, ring * w.w * exp(-w.z * 0.85));
   }
   if (wake > 0.001) wake *= smoothstep(-0.45, 0.35, gnoise(p.xz / 1.15) + gnoise(p.xz / 3.7) * 0.7);
+  // A skimming wing leaves a wide, soft trail. Where its dive breaks the
+  // surface, the smaller, steeper impact waves take over this patch instead.
+  if (uCrossingCount>0 && tw<340.0 && wake>.001) {
+    for(int j=0;j<4;j++) {
+      if(j>=uCrossingCount) break;
+      vec4 e=uImpact[j];
+      if(uCourse[j].w<0.) continue;
+      float d=length(p.xz-e.xy);
+      float takeover=(1.-smoothstep(5.5,14.,d))*(1.-smoothstep(1.8,3.1,e.z));
+      wake*=1.-.97*takeover;
+    }
+  }
   // Over the sill the water breaks white round the stones and fusses in the shallowest runs.
   if (ford > 0.001) {
     foam *= 1.0 - ford * 0.85;
@@ -320,7 +339,7 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
       foam = max(foam, max(run * 0.8, fordFoam(p.xz, uTime)) * (1.0 - smoothstep(250.0, 420.0, tw)));
     }
   }
-  foam = clamp(foam + wake * 1.35, 0.0, 1.0);
+  foam = clamp(foam + wake * 1.35 + impact.z, 0.0, 1.0);
   vec3 foamLit = litSurface(vec3(0.82), vec3(0.0, 1.0, 0.0), 0.0, shadow, 1.0);
   col = mix(col, foamLit, foam * 0.88);
   // On summer nights disturbed water glows.
@@ -380,6 +399,7 @@ void main() {
   float tScene = abs(tSigned);
   float jitter = ign(gl_FragCoord.xy, uFrame);
   float tw = rd.y < -0.0002 ? -uCamPos.y / rd.y : 1e9;
+  tw = crossingHit(uCamPos,rd,tw);
   vec3 col;
   float dist;
   if (tw < tScene && tw < 140000.0) {

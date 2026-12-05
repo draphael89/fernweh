@@ -5,9 +5,15 @@
 A world to fly through, run across and dive into: you are a large pale bird over an endless procedural
 land of fjords, meadows, forests, deserts, stone pillar seas and ice. Set down as a horse and
 the land is alive: herds graze, wolves hunt them, storms start fires, and something looks down from the
-sky. Plunge into the sea and you become a dolphin. Swim beneath the coral arch in the home bay
-and the sand falls away into a canyon of lantern jellies and volcanic vents. Nothing is lost when
+sky. Plunge into the sea and you become a dolphin. In the home bay, swim between banks of giant kelp
+and under the coral arch. Where the last kelp thins out, silver hatchetfish tip over the shelf.
+Bank left and dive with them through the fossil coral of the Ribbed Vault. Beyond its last arch,
+a cloud of minerals hangs over the canyon. Follow it down to the Ember Vents. At night your flukes and the
+passing pods stir blue sea sparkle. Beyond the arch the sand falls away into a canyon of lantern jellies
+and volcanic vents. Nothing is lost when
 you are taken; you wake on the wing somewhere else.
+
+[Swim through the Ribbed Vault to the Ember Vents](docs/ocean/fossil-vault.mp4) · [Follow the silver school from the reef](docs/ocean/silver-descent.mp4) · [Visit the kelp forest by day and night](docs/ocean/kelp-forest.mp4)
 
 ## Fly
 
@@ -32,7 +38,7 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | T (hold) | Hurry the sun |
 | F | Set down as a horse, from any height: from high up the bird swoops down (A and D steer, F again pulls out). Hold W to run on with your speed, Shift to gallop in, S to halt; F on hooves takes wing |
 | On hooves | W runs where you look, and the run never stops gathering: the faster you go, the faster you gain, with no top speed. Shift spurs it on, and held alone keeps the pace you have; S pulls up; A and D steer. Space leaps, C creeps, E reads a stone, R (hold) calls. At a run you go through what gives (animals, and any tree once you are fast enough for its girth) and are stopped by what does not (rock and cliffs), harder the faster you were going. Well past a gallop the run takes fire, and the picture bends round where you are heading |
-| In the water | Dive as a bird, press F over open water, or wade in as a horse to become a dolphin. A/D turn, S dives, W or Space rises, and Shift accelerates. Release to coast, or roll with Q/E or the controller bumpers. Hold C and move the mouse or steering keys to look around while coasting, or hold down and tilt the right stick. Point the dolphin’s nose and press R to sound for a canyon wall, a formation or the moving oarfish. A wall gives a quick double return, a fossil vault a scatter of echoes, and the soft seafloor a single low click. A nearby wild pod may whistle back and swim alongside. Press F to surface and take wing. Beneath pack ice, the dolphin seeks an open lead. Swim onto a beach to stand on hooves. |
+| In the water | Dive as a bird, press F over open water, or wade in as a horse to become a dolphin. A/D turn, S dives, W or Space rises, and Shift accelerates. Release to coast, or roll with Q/E or the controller bumpers. Hold C and move the mouse or steering keys to look around while coasting, or hold down and tilt the right stick. Point the dolphin’s nose and press R to sound for a canyon wall, a formation or a moving school or the oarfish. A wall gives a quick double return, a fossil vault a scatter of echoes, and the soft seafloor a single low click. A nearby wild pod may whistle back and swim alongside. Press F to surface and take wing. Beneath pack ice, the dolphin seeks an open lead. Swim onto a beach to stand on hooves. |
 | N | Hide the compass (or open with `?compass=0`) |
 | V | Following, through your own eyes, or from afar |
 | P | Photo mode: drag, scroll, `[` `]` for time, Enter saves a PNG |
@@ -72,10 +78,11 @@ stones. None of it is marked: birds wheel over it, light falls on it, the air it
 The first time you reach a place a small light leaves it for the next, and a star is set; the
 journal gathers them into figures.
 
-At sea, follow the bannerfish through the home arch. Silver jacks wheel over the drop,
-moon jellies drift beside the fossil vault, and a moving echo can lead you to a solitary
+At sea, follow the bannerfish through the home arch. Silver jacks wheel over the drop.
+Hatchetfish part around the dolphin as they descend through the ribs. Smaller schools gather along steep offshore slopes.
+Moon jellies drift beside the fossil vault, and a moving echo can lead you to a solitary
 oarfish. Follow a wild pod down from the air and you can hear its feeding calls and watch it
-herd fish. A feeding frenzy can draw the sea serpent up beneath it. A lanternfish shoal rises from the canyon after dusk. On warmer coasts, look for
+herd fish. A feeding frenzy can draw the sea serpent up beneath it. At dusk, firebrow lanternfish rise from the canyon in successive schools. Follow their lights into open water or point your nose at a school and press R. The front ranks answer before the rear, and the last sounding stays on the dive chart for fifteen seconds. On warmer coasts, look for
 a dark blue circle in the pale shelf water. The limestone collar opens into a shaft deep
 enough for daylight to shrink to a disc above you. Farther north, gaps between the floes
 let shafts of light through to amber kelp and glacial stones.
@@ -87,6 +94,8 @@ Fly well and the wind comes with you: skimming low, threading arches, near misse
 build a tailwind that makes you faster, brightens your wingtips and plays a rising scale.
 Golden rings give a gust of speed. Leave the controls alone for 45 seconds and the wind
 carries you.
+
+[Watch the dusk migration](docs/ocean/lantern-layer.mp4) · [Study the firebrow in Blender](docs/ocean/firebrow-study.jpg) · [Compare the dolphin’s iris in three light levels](docs/ocean/dolphin-iris.jpg)
 
 ## A living world
 
@@ -132,15 +141,28 @@ system asks for reduced motion) · `?music=sand` play one piece wherever you are
 - The reef, twilight water and midnight trench share their terrain with the swimming simulation.
   Vent light and stereo sound come from the chimneys, and the ice ceiling shares its footprint
   with the floes seen from the air. The Blender scripts in `tools/blender/` build the rigged
-  dolphin, the oarfish, the manta and the branching elkhorn coral meshes used in the game. The dolphin
+  dolphin, oarfish, manta, branching elkhorn coral and three growth forms of giant kelp. The dolphin
   generator also accepts `-- --blend dolphin.blend` to save the editable rig and lighting scene.
+  Its “Surface · last stroke and breach” action follows the flukes out of the water.
+  The [water sheet](art/blender/crossing-sheet.blend) has separate plunge and breach animations.
+  [Compare both motions in Blender](docs/ocean/crossing-sheet.jpg) or [watch the crossing in play](docs/ocean/tide-crossing.mp4).
   `dolphin_pod.py` bakes two lighter meshes from that same sculpt for wild pod members.
+  The [dolphin rig](art/blender/dolphin.blend), [marine hatchetfish](art/blender/hatchetfish.blend) and [kelp forest scene](art/blender/giant-kelp.blend)
+  open directly in Blender. The [sculpt comparison](docs/ocean/dolphin-sculpt.jpg) shows the flipper roots,
+  blowhole and flukes in close-up and from the game's camera. The [hatchetfish close-up](docs/ocean/hatchetfish.jpg)
+  shows the silver flank and translucent fins in Blender and among the kelp.
+  The [vault sculpt](art/blender/fossil-vault.blend) has fourteen forked colonies. On the exposed
+  faces, stone cups retain the radial walls laid down by the coral polyps.
+  [See them in Blender and from the gallery floor](docs/ocean/fossil-coral.jpg).
   `tools/blender/dolphin.mtlx` contains the OpenPBR skin and cornea for interchange.
-  The [portrait USDZ](docs/ocean/dolphin-portrait.usdz) holds the dolphin at frame 11 with the original pigment,
+  The game's dolphin carries the coverage and roughness of a [Substance-filtered wet film](tools/blender/dolphin_film_bake.py)
+  in two vertex channels. They move with the rig and add no runtime texture request.
+  The [portrait USDZ](docs/ocean/dolphin-portrait.usdz) holds the same sculpt at frame 11 with its pigment,
   portrait lights, cameras and two skin variants. In Maya's USD Layer Editor choose **Create → Stage from File**.
   On `/Portrait`, switch `wetFilm` between `authored` and `mapped`. Use `PortraitCamera` for the full animal
   or `ShoulderCamera` for the eye and shoulder. The mapped variant uses the two packed Substance-filtered textures.
-  The [matched Cycles and Storm renders](docs/ocean/dolphin-portrait-renderers.jpg) use the same AgX display transform.
+  The [surface comparison](docs/ocean/dolphin-portrait-renderers.jpg) shows the previous and mapped skin in Cycles, OpenUSD Storm and the game's photo mode.
+  [At the chimneys](docs/ocean/ember-light.jpg), reflected amber light picks out the flank facing the vent.
   The [portrait exporter](tools/blender/dolphin_portrait_usdz.py) rebuilds that scene from the wet-film Blender study.
   The [animated USD exporter](tools/blender/dolphin_usd.py) exports the full swim cycle from the base Blender rig.
   A second MaterialX graph varies the wet film and adds fine transverse ridges for close portraits.
@@ -169,6 +191,11 @@ and verifies repeatable runs, error-free boot, no graphics errors in live flight
 under the ground, discovery, the wind rings and island collision, each against a control that
 must fail. `node tools/undersea-check.mjs` swims from the title through the home reef, dives into the
 midnight zone, checks the journal, returns to flight and re-enters the water.
+`node tools/silver-descent-check.mjs` follows the school from the reef and checks that fish clear the dolphin and the ribs.
+`node tools/dolphin-film-check.mjs` measures the two wet-film channels independently in the chase camera.
+`node tools/fossil-vault-check.mjs` reaches the vents from the gate and tests the posed dolphin's beak against the Blender mesh.
+`node tools/tide-crossing-check.mjs` follows the player, camera and sound from flight through the waterline and back.
+`node tools/vent-cloud-check.mjs` checks that solid surfaces hide the mineral cloud and that vent light reaches the dolphin.
 `node tools/marine-life-check.mjs` follows the oarfish and dives into a charted blue hole.
 `node tools/polar-ice-check.mjs` tests a floe and its open lead, and `node tools/sea-sites-check.mjs`
 checks approaches to offshore landmarks and their foundations. `node tools/wildlife-crossing-check.mjs`

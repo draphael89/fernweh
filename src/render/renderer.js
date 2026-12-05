@@ -2,6 +2,8 @@
 import { program, texture, bindTarget, fullscreen } from '../gl/gl.js';
 import { M, frustumPlanes, clamp, smoothstep } from '../core/math.js';
 import { TerrainMap } from '../world/terrain-map.js';
+import { openWaterAt } from '../world/ice-map.js';
+import { nearbyGiantKelp } from '../world/kelp-groves.js';
 import { SkyTables } from './sky-luts.js';
 import { Ground } from './ground.js';
 import { Post } from './post.js';
@@ -9,7 +11,8 @@ import { bakeNoise } from './noise-textures.js';
 import { COMPOSITE_FS } from '../shaders/composite.js';
 import { Clouds } from './clouds.js';
 import { Shadows } from './shadows.js';
-import { Undersea } from './undersea.js';
+import { WaterCrossing } from './water-crossing.js';
+import { Undersea, prepareReef } from './undersea.js';
 
 const BLANK = new Float32Array(16);
 const FAR = 260000;
@@ -38,6 +41,7 @@ export class Renderer {
     this.ground = new Ground(gl, this.seed);
     this.ground.carved = this.seed === 42;
     this.post = new Post(gl);
+    this.crossing = new WaterCrossing(gl);
     this.noise = bakeNoise(gl, this.seed);
     this.unburnt = texture(gl, { w: 1, h: 1, data: new Uint8Array(4) });
     this.composite = program(gl, 'composite', null, COMPOSITE_FS);
@@ -152,6 +156,9 @@ export class Renderer {
     this.ground.draw(frame);
     this.stats.nodes = this.ground.count;
     this.solids.forEach((s, i) => { if (!this.skip[`solid${i}`]) s.draw(frame, view, planes); });
+    if (view.form === 'dolphin') {
+      this.dolphin.draw(frame, view, { uVent: [0, 0, 0, 0], uSeaSparkle: 0 });
+    }
     // Small glows that add to what is there, once everything solid is down.
     for (const s of this.solids) s.drawGlow?.(frame, view);
     gl.disable(gl.DEPTH_TEST);
@@ -167,11 +174,52 @@ export class Renderer {
     gl.disable(gl.BLEND);
   }
 
+  prepareOceanApproach(view) {
+    if (this.undersea || this.reefApproach || !view.playing || view.form !== 'bird') return;
+    const { pos, pitch, yaw } = view.pose;
+    if (pos[1] < 0 || pos[1] > 105 || pitch > -.09) return;
+    const speed = view.bird.speed, descent = -Math.sin(pitch) * speed;
+    if (descent < 3 || pos[1] > descent * 2.6) return;
+    const ahead = pos[1] / descent * Math.cos(pitch) * speed;
+    const x = pos[0] + Math.sin(yaw) * ahead, z = pos[2] - Math.cos(yaw) * ahead;
+    if (this.land.heightAt(x, z) >= -3 || !openWaterAt(this.land, x, z)) return;
+    this.crossing.prepare(view.time);
+    for (const solid of this.solids) solid.prepareUnderwater?.();
+    const hasKelp = nearbyGiantKelp(this.seed, x, z, this.land).length > 0;
+    this.reefApproach = prepareReef(this.gl, hasKelp);
+  }
+
+  sea(frame, view, planes) {
+    const { gl, land, post } = this;
+    frame.uSplit ??= [0, 0, 1];
+    frame.uDryView ??= this.unburnt;
+    frame.uDryDist ??= this.unburnt;
+    if (!this.undersea) {
+      this.undersea = new Undersea(gl, this.seed, land, this.crossing.waterColumn, this.reefApproach);
+      this.reefApproach = null;
+      this.crossing.waterColumn = () => this.undersea.water;
+    }
+    this.undersea.updateSurfaceSky(frame, this.sky);
+    this.insideCloud = 0;
+    this.clearOpaque();
+    this.undersea.draw(frame, view);
+    for (const solid of this.solids) solid.drawUnderwater?.(frame, view, planes, this.undersea.ventUniforms);
+    frame.uSeaSparkle = this.dolphinWake.bloom.flukeLight(view.time);
+    const showDolphin = !view.form || view.form === 'dolphin';
+    if (showDolphin) this.dolphin.draw(frame, view, this.undersea.ventUniforms);
+    gl.disable(gl.DEPTH_TEST);
+    this.undersea.composite(frame, post, showDolphin ? (light) => this.dolphin.draw(light, view) : null);
+    bindTarget(gl, post.scene.target);
+    this.dolphinWake.draw(frame, post.world.dist);
+  }
+
   render(view) {
     const { gl, post, land } = this;
     const cam = view.camera;
     land.update(cam.pos[0], cam.pos[2], view.sky.key, { immediate: view.immediate });
+    this.prepareOceanApproach(view);
     const frame = this.uniforms(view);
+    Object.assign(frame, this.crossing.update(frame, view.crossings, view.calm));
     frame.uCamDelta = this.prevCam ? [cam.pos[0] - this.prevCam[0], cam.pos[1] - this.prevCam[1], cam.pos[2] - this.prevCam[2]] : [0, 0, 0];
     frame.uPrevViewProj = this.prevViewProj || this.steadyViewProj;
     const planes = frustumPlanes(this.steadyViewProj);
@@ -179,21 +227,33 @@ export class Renderer {
       this.resetHistory();
       this.submerged = view.submerged;
     }
-    if (view.submerged) {
-      this.undersea ??= new Undersea(gl, this.seed, land);
-      this.undersea.updateSurfaceSky(frame, this.sky);
-      this.insideCloud = 0;
-      this.clearOpaque();
-      this.undersea.draw(frame, view);
-      for (const solid of this.solids) solid.drawUnderwater?.(frame, view, planes, this.undersea.ventUniforms);
-      this.dolphin.draw(frame, view);
-      gl.disable(gl.DEPTH_TEST);
-      this.undersea.composite(frame, post, (light) => this.dolphin.draw(light, view));
-      bindTarget(gl, post.scene.target);
-      this.dolphinWake.draw(frame, post.world.dist);
+    const eyeY = cam.pos[1];
+    const approaching = view.form === 'dolphin' && view.bird?.surfacing && view.pose.pos[1] > -4.5;
+    const nearImpact = view.crossings?.some(e => view.time-e.time < 1.8 &&
+      Math.hypot(cam.pos[0]-e.pos[0], cam.pos[2]-e.pos[2]) < 21);
+    const split = Math.abs(eyeY) < .62 && (approaching || nearImpact);
+    if (split) {
+      // Both passes share the eye orientation. Each origin remains just on its
+      // own side of the interface, even when the pupil straddles a wave.
+      const cameraIn = air => ({ ...cam, pos: [cam.pos[0],
+        air ? Math.max(.016, eyeY) : Math.min(-.016, eyeY), cam.pos[2]] });
+      const airView = { ...view, camera: cameraIn(true), submerged: false };
+      const airFrame = { ...frame, ...this.uniforms(airView) };
+      this.surface(airFrame, airView, planes);
+      const air = this.crossing.captureAir(post);
+      const wetView = { ...view, camera: cameraIn(false), submerged: true };
+      const wetFrame = { ...frame, ...this.uniforms(wetView),
+        uSplit: [1, eyeY, view.sky.exposure * (view.exposureBias ?? 1)],
+        uDryView: air.color, uDryDist: air.dist };
+      this.sea(wetFrame, wetView, planes);
+      this.resetHistory();
+    } else if (view.submerged) {
+      this.sea(frame, view, planes);
     } else {
       this.surface(frame, view, planes);
     }
+
+    this.crossing.draw(frame, post.world);
 
     post.resolve({
       uCamRight: cam.right, uCamUp: cam.up, uCamFwd: cam.forward,
@@ -243,7 +303,7 @@ export class Renderer {
     post.present({
       ...bend,
       sunUv, shaftAmount: view.submerged ? 0 : shaft,
-      exposure: view.submerged ? 1 : view.sky.exposure * (view.exposureBias ?? 1),
+      exposure: view.submerged || split ? 1 : view.sky.exposure * (view.exposureBias ?? 1),
       rush: view.rush ?? 0, fade: view.fade ?? 1, flash: view.flash ?? 0,
       night: view.sky.night, frame: this.frameCount % 1024, droplets: view.droplets ?? 0, time: view.time,
       dread: view.omen?.dread || 0, caught: view.caught || 0,

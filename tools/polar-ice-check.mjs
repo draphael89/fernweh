@@ -74,14 +74,21 @@ async function swimTrip() {
   f.input.tap('transform', 1);
   let violation = 0,
     eyeViolation = 0;
+  let last = d.traveller.body().pos, emerged = false;
   const underTicks = ticks(1200, () => {
     const me = d.traveller.body(),
       at = me.pos;
     const draft = land.iceDraftAt(at[0], at[2]);
+    if (last[1] < 0 && at[1] >= 0) {
+      const u = -last[1] / (at[1] - last[1]);
+      emerged = openWaterAt(land, last[0] + (at[0] - last[0]) * u, last[2] + (at[2] - last[2]) * u);
+    }
+    last = at;
     if (me.form === 'dolphin' && draft > 0) violation = Math.max(violation, at[1] + draft + 0.26);
     const eye = d.camera.sample(1).pos;
-    if (me.form === 'dolphin')
-      eyeViolation = Math.max(eyeViolation, eye[1] + land.iceDraftAt(eye[0], eye[2]) + 0.09);
+    const eyeDraft = land.iceDraftAt(eye[0], eye[2]);
+    if (me.form === 'dolphin' && (!me.airborne || eyeDraft > 0))
+      eyeViolation = Math.max(eyeViolation, eye[1] + eyeDraft + 0.09);
     return me.form === 'bird';
   });
   const breach = sample();
@@ -113,6 +120,7 @@ async function swimTrip() {
     overIce,
     onIce,
     underTicks,
+    emerged,
     violation,
     eyeViolation,
     breach,
@@ -135,7 +143,7 @@ try {
     assert.equal(model.repeatedReads, 0);
     assert.ok(model.rejected && !model.crossed && model.closest >= 0 && model.overIce.form === 'bird');
     assert.deepEqual(model.onIce, { form: 'human', ground: true, surface: 'snow' });
-    assert.ok(model.underTicks < 1200 && model.breach.form === 'bird' && model.breach.open);
+    assert.ok(model.underTicks < 1200 && model.emerged && model.breach.form === 'bird' && model.breach.pos[1] > 0, JSON.stringify(model));
     assert.ok(model.violation < 0.02 && model.eyeViolation < 0.1);
     assert.ok(model.guided.form === 'dolphin' && model.guided.open);
     assert.ok(model.entry.form === 'dolphin' && model.entry.open && model.depth > 5);

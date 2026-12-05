@@ -86,6 +86,7 @@ export function createAudio(options = {}) {
     flowInState = typeof s.flow === 'number';
     if (flowInState) S.flow = clamp01(num(s.flow, 0));
     if (typeof s.form === 'string' && FORMS[s.form]) S.form = s.form;
+    S.submerged = s.submerged ?? (S.form === 'dolphin');
     S.storm = clamp01(num(s.storm, S.storm));
     S.fire = clamp01(num(s.fire, S.fire));
     S.dread = clamp01(num(s.dread, S.dread));
@@ -265,7 +266,7 @@ export function createAudio(options = {}) {
     try {
       if (!flowInState) S.flow += (flowTold - S.flow) * (1 - Math.exp(-tdt / 0.5));
       graph.voices.prune(now);
-      graph.waterLp.set(S.form === 'dolphin' ? 650 + 2100 * Math.exp(Math.min(0, S.height) / 48) : 20000, now, 0.18);
+      graph.waterLp.set(S.submerged ? 650 + 2100 * Math.exp(Math.min(0, S.height) / 48) : 20000, now, 0.18);
       graph.wind.update(S, tdt, now);
       graph.surface.update(S, tdt, now);
       graph.ambience.update(S, tdt, now, paused);
@@ -374,10 +375,10 @@ export function createAudio(options = {}) {
           graph.sfx.dolphinClick(now);
           break;
         case 'dolphinEcho':
-          graph.sfx.dolphinClick(now, true, num(d.pan, 0), num(d.range, 0), d.kind);
+          graph.sfx.dolphinClick(now, true, num(d.pan, 0), num(d.range, 0), d.kind, d.taps);
           break;
         case 'splash':
-          graph.sfx.splash(clamp01(num(d.strength, 0.6)), now);
+          graph.sfx.splash(clamp01(num(d.strength, 0.6)), now, d.kind);
           break;
         case 'thud':
           graph.sfx.thud(clamp01(num(d.strength, 0.5)), now);
