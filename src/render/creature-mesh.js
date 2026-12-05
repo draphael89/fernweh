@@ -5,6 +5,7 @@
 //   0 torso   1 neck   2 head   3 jaw   4 ear   5 tail   6..9 legs LF RF LH RH
 //   10 wing (u: metres out from the shoulder, w: 0 arm .. 1 hand)   11 bird leg   12 swimmer body
 import { V, lerp, smoothstep, clamp } from '../core/math.js';
+import { POD_LODS } from '../../assets/dolphin-pod.js';
 
 function builder() {
   const pos = [], nor = [], mat = [], bone = [];
@@ -473,28 +474,6 @@ function buildSwimmer(name, lod) {
     B.surface(2, 1, (u, v) => ({ p: [0, 0.1 * L + v * 0.05 * (1 - u), (0.1 - u * 0.25) * L], m: [0, 0.6, 0, 0], b: [12, 0.1 - u * 0.25, 0, 0] }));
     return { B };
   }
-  if (name === 'dolphin') {
-    const L = 2.6;
-    const prof = [[-0.5, 0.0, 0.02, 0.02], [-0.42, 0.0, 0.04, 0.05], [-0.25, 0.01, 0.1, 0.12], [0.0, 0.02, 0.16, 0.17], [0.22, 0.02, 0.15, 0.16], [0.36, 0.02, 0.11, 0.12], [0.43, 0.0, 0.06, 0.055], [0.47, -0.01, 0.025, 0.025], [0.5, -0.012, 0.012, 0.012]];
-    capped(B, hi ? 18 : 6, hi ? 12 : 6, (u, v) => {
-      const r = spline(prof, u);
-      const a = v * Math.PI * 2;
-      const sa = Math.sin(a);
-      const eye = hi && Math.abs(r[0] - 0.385) < 0.012 && Math.abs(sa) < 0.35 && Math.abs(Math.cos(a)) > 0.8;
-      const cape = smoothstep(0.35, 0.8, sa) * smoothstep(-0.4, 0.0, r[0]) * smoothstep(0.45, 0.3, r[0]);
-      return { p: [Math.cos(a) * r[2] * L * 0.5, r[1] * L + sa * r[3] * L * 0.5, r[0] * L], c: [0, r[1] * L, r[0] * L], m: eye ? [0, 1, 0, 1] : [smoothstep(-0.1, -0.6, sa), cape, 0, 0], b: [12, r[0], 0, 0] };
-    });
-    // Flukes, dorsal fin, flippers.
-    B.surface(hi ? 4 : 2, hi ? 3 : 1, (u, v) => {
-      const x = (v - 0.5) * 2 * 0.34 * (0.3 + u);
-      return { p: [x, -0.01, -L * 0.48 - u * 0.18 + Math.abs(x) * 0.2], m: [0, 0.3, 0, 0], b: [12, -0.5 - u * 0.07, 0, 0] };
-    });
-    B.surface(hi ? 4 : 2, 1, (u, v) => ({ p: [0, 0.2 + u * 0.26, (0.02 - u * 0.12 - v * (1 - u) * 0.28) * L * 0.6 - u * 0.12], m: [0, 0.6, 0, 0], b: [12, 0.0 - u * 0.05, 0, 0] }));
-    for (const side of [-1, 1]) {
-      B.surface(hi ? 3 : 1, 1, (u, v) => ({ p: [side * (0.15 + u * 0.3), -0.15 - u * 0.08, 0.6 - u * 0.15 - v * 0.18 * (1 - u * 0.7)], m: [0.3, 0.3, 0, 0], b: [12, 0.22, side, 0] }));
-    }
-    return { B };
-  }
   // The serpent: 44 m of muscle, with a frill of spines, a ring of pale eyes and a lantern line.
   const L = 44;
   const segs = hi ? 120 : 40;
@@ -550,6 +529,30 @@ function buildSwimmer(name, lod) {
   return { B };
 }
 
+// The Blender sculpt is packed once per LOD. The posture record still comes from
+// each independently simulated pod member, with +Z pointing toward its beak.
+function buildDolphin(lod) {
+  const data = POD_LODS[lod];
+  const vertices = Uint8Array.from(atob(data.vertices), c => c.charCodeAt(0));
+  const raw = new DataView(vertices.buffer);
+  const count = vertices.length / 13;
+  const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3);
+  const mat = new Float32Array(count * 4), bone = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    const v = i * 13;
+    for (let axis = 0; axis < 3; axis++) {
+      pos[i * 3 + axis] = raw.getInt16(v + axis * 2, true) / 16384;
+      nor[i * 3 + axis] = raw.getInt8(v + 6 + axis) / 127;
+      mat[i * 4 + axis] = vertices[v + 9 + axis] / 255;
+    }
+    mat[i * 4 + 3] = vertices[v + 12] / 255;
+    bone[i * 4] = 12;
+    bone[i * 4 + 1] = pos[i * 3 + 2] / 2.6;
+  }
+  const indexBytes = Uint8Array.from(atob(data.indices), c => c.charCodeAt(0));
+  return { pos, nor, mat, bone, indices: new Uint16Array(indexBytes.buffer), plan: null };
+}
+
 function finish(B) {
   return {
     pos: new Float32Array(B.pos), nor: new Float32Array(B.nor), mat: new Float32Array(B.mat), bone: new Float32Array(B.bone),
@@ -557,6 +560,7 @@ function finish(B) {
 }
 
 export function buildSpecies(name, lod) {
+  if (name === 'dolphin') return buildDolphin(lod);
   if (QUADRUPEDS[name]) return { ...finish(buildQuadruped(name, lod).B), plan: QUADRUPEDS[name] };
   if (BIRDS[name]) return { ...finish(buildBird(name, lod).B), plan: BIRDS[name] };
   return { ...finish(buildSwimmer(name, lod).B), plan: null };

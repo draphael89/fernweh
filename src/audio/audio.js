@@ -53,7 +53,7 @@ export function createAudio(options = {}) {
     skim: 0, cloud: 0, rain: 0, bank: 0, timeOfDay: 9, sunElevation: 0.5,
     biome: 'verdant', title: false,
     form: 'bird', storm: 0, fire: 0, dread: 0, hush: 0, surface: 'grass',
-    gust: -1,
+    gust: -1, ventDistance: 1000, ventPan: 0,
     flow: 0,
     musicDuck: 0, // internal
   };
@@ -75,6 +75,8 @@ export function createAudio(options = {}) {
     S.cloud = clamp01(num(s.cloud, S.cloud));
     S.rain = clamp01(num(s.rain, S.rain));
     S.bank = clamp(num(s.bank, S.bank), -3.2, 3.2);
+    S.ventDistance = clamp(num(s.ventDistance, 1000), 0, 1000);
+    S.ventPan = clamp(num(s.ventPan, 0), -1, 1);
     const tod = num(s.timeOfDay, S.timeOfDay);
     S.timeOfDay = ((tod % 24) + 24) % 24;
     S.sunElevation = clamp(num(s.sunElevation, S.sunElevation), -1.6, 1.6);
@@ -244,9 +246,9 @@ export function createAudio(options = {}) {
         : Promise.resolve();
       return startPromise;
     }
-    // second call: just make sure our own context is running
+    // Retry within the new gesture. An earlier autoplay-blocked resume may still be pending.
     if (own && ctx && ctx.state === 'suspended' && !hiddenPause) {
-      return startPromise.then(() => ctx.resume()).catch(() => {});
+      return ctx.resume().catch(() => {});
     }
     return startPromise;
   }
@@ -376,7 +378,7 @@ export function createAudio(options = {}) {
           graph.sfx.dolphinClick(now);
           break;
         case 'dolphinEcho':
-          graph.sfx.dolphinClick(now, true, num(d.pan, 0), num(d.range, 0));
+          graph.sfx.dolphinClick(now, true, num(d.pan, 0), num(d.range, 0), d.kind);
           break;
         case 'splash':
           graph.sfx.splash(clamp01(num(d.strength, 0.6)), now);
@@ -396,11 +398,11 @@ export function createAudio(options = {}) {
           break;
         // ---- living world
         case 'howl': case 'growl': case 'roar': case 'alarm': case 'caw': case 'cry':
-        case 'stampede': case 'kill': case 'chitter': case 'serpent': case 'breach': case 'thunder': {
+        case 'stampede': case 'kill': case 'chitter': case 'podWhistle': case 'serpent': case 'breach': case 'thunder': {
           const cd = {
             distance: clamp(num(d.distance, name === 'thunder' ? 2000 : 300), 0, 20000),
             pan: clamp(num(d.pan, 0), -1, 1),
-            pack: d.pack, sp: d.sp, size: clamp01(num(d.size, 0.5)),
+            pack: d.pack, sp: d.sp, size: clamp01(num(d.size, 0.5)), submerged: S.form === 'dolphin',
           };
           graph.creatures[name](cd, now);
           break;
@@ -414,7 +416,9 @@ export function createAudio(options = {}) {
             break;
           }
           const to = d.to === 'human' ? 'human' : 'bird';
-          if (to === 'human') {
+          // A touchdown says what it came down on. A change of skin where you stand does not,
+          // and has no ground to strike.
+          if (to === 'human' && 'surface' in d) {
             graph.foot.land(SURFACES[d.surface] ? d.surface : S.surface, 0.65 + 0.35 * clamp01(num(d.speed, 0) / 20), now);
           } else graph.foot.transform(to, now);
           graph.score.ornament(to === 'human' ? 'down' : 'up', now);

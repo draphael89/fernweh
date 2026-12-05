@@ -4,7 +4,8 @@
 //   node tools/pace-check.mjs [--root checkout]
 // The fault this was written for: after one drop the resolution climbs back to 0.85 × 1.16 = 0.986
 // and stops, because the last 0.014 is smaller than the smallest change made (0.04). The grass waited
-// for 0.99, so once cut it stayed cut for the rest of the session.
+// for 0.99, so once cut it stayed cut for the rest of the session. A second way it stayed cut: only a
+// meadow over 2000 blades could grow back, and the cut itself can take the count drawn under that line.
 // Row 1 is the control: the rule as it stood before the fix, kept below, must still strand the grass
 // on the windows the rule now is judged on. If it does not, rows 2 to 5 prove nothing.
 import { existsSync } from 'node:fs';
@@ -84,7 +85,7 @@ row(1, cut.grassTarget === 0.65 && cut.quality === 0.85 && old.end.grassTarget =
 
 const file = join(root, 'src/core/pace.js');
 if (!existsSync(file)) {
-  for (const n of [2, 3, 4, 5]) row(n, false, `no src/core/pace.js in ${root}: the rule is still inside adapt() in src/main.js, where it cannot be judged without a page`);
+  for (const n of [2, 3, 4, 5, 6]) row(n, false, `no src/core/pace.js in ${root}: the rule is still inside adapt() in src/main.js, where it cannot be judged without a page`);
 } else {
   const { decide, atTop, fresh } = await import(pathToFileURL(file).href);
   const begins = JSON.stringify(fresh()) === JSON.stringify(START);
@@ -119,11 +120,12 @@ if (!existsSync(file)) {
 
   // Row 5. Everything but the grass's way back is as it was. Seeded windows of every kind are put
   // through the rule now; at each step the rule before the fix is given the same state and window.
-  // The two may differ only where the fix says: easy windows in a meadow with the resolution at its
-  // top but under 0.99, and then only in the grass.
+  // The two may differ only where the fixes say, and then only in the grass and its count of easy
+  // windows: in a meadow, on easy windows with the resolution at its top but under 0.99; and under the
+  // meadow's line while the grass is still cut, where before nothing counted towards its way back.
   let seed = 12345;
   const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-  let same = 0, gate = 0, other = 0, sample = null;
+  let same = 0, gate = 0, under = 0, other = 0, sample = null;
   for (let trip = 0; trip < 400; trip++) {
     let s = START;
     // Each trip leans slow or quick by its own amount, so long quick spells and long slow ones both happen.
@@ -133,18 +135,30 @@ if (!existsSync(file)) {
       const w = { typical, late: typical * (1 + rand() * 0.6), grass: rand() < 0.8 ? 5000 : 500 };
       const a = before(s, w), b = decide(s, w);
       const { meadowSteady: m1, grassTarget: g1, ...restA } = a, { meadowSteady: m2, grassTarget: g2, ...restB } = b;
+      const grassOnly = JSON.stringify(restA) === JSON.stringify(restB);
       if (JSON.stringify(a) === JSON.stringify(b)) same++;
-      else if (JSON.stringify(restA) === JSON.stringify(restB) && w.grass > 2000 && w.late < 0.0185 && w.typical < 0.0172 && s.quality < 0.99 && atTop(s)) {
+      else if (grassOnly && w.grass > 2000 && w.late < 0.0185 && w.typical < 0.0172 && s.quality < 0.99 && atTop(s)) {
         gate++;
         sample ??= s.quality;
-      } else other++;
+      } else if (grassOnly && w.grass <= 2000 && s.grassTarget < 1) under++;
+      else other++;
       s = b;
     }
   }
-  row(5, other === 0 && gate >= 100 && same >= 10000,
-    `the same as before but for the grass's way back: over ${same + gate + other} seeded windows the rule now and the rule before the fix, given the same state, agree on ${same}; ${gate} differ in the grass alone, each with the resolution at its top and under 0.99 (the first at ${sample === null ? 'none' : pic(sample)}); ${other} differ any other way (bar 0)`);
+  row(5, other === 0 && gate >= 100 && under >= 100 && same >= 10000,
+    `the same as before but for the grass's way back: over ${same + gate + under + other} seeded windows the rule now and the rule before the fixes, given the same state, agree on ${same}; ${gate} differ in the grass alone in a meadow with the resolution at its top and under 0.99 (the first at ${sample === null ? 'none' : pic(sample)}), and ${under} in the grass alone under the meadow's line with the grass cut (bar 100 of each); ${other} differ any other way (bar 0)`);
+
+  // Row 6. One slow window just over the meadow's line cuts the grass, and the cut takes the count
+  // under the line (2050 blades, then 1800). Quick windows from there must bring all of it back:
+  // the resolution never dropped, so the grass's turn comes at once, two steps of six windows.
+  const edge = [{ typical: 0.026, late: 0.030, grass: 2050 }, ...many({ typical: 0.014, late: 0.016, grass: 1800 }, 300)];
+  const stuck = run(before, edge), back = run(decide, edge);
+  const whole = first(back.states.slice(1), (s) => s.grassTarget === 1);
+  const cutTo = 1 - 0.18;
+  row(6, stuck.states[1].grassTarget === cutTo && stuck.end.grassTarget === cutTo && back.states[1].grassTarget === cutTo && whole !== null && whole <= 12 && back.end.grassTarget === 1 && back.resizes === 0,
+    `cut at the meadow's edge: one slow window at 2050 blades cuts the grass to ${back.states[1].grassTarget.toFixed(2)}; at 1800 blades it is all back after ${whole ?? 'no'} quick windows (bar 12) with ${back.resizes} changes of resolution (bar 0). Before the fix it was still ${stuck.end.grassTarget.toFixed(2)} after 300 (must stay cut for this row to mean anything)`);
 }
 
 const good = rows.filter(Boolean).length;
-console.log(`${good}/5 rows ok`);
-process.exitCode = good === 5 && rows.length === 5 ? 0 : 1;
+console.log(`${good}/6 rows ok`);
+process.exitCode = good === 6 && rows.length === 6 ? 0 : 1;

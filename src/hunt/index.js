@@ -70,6 +70,9 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     w.beast = null;
     traveller.look.yaw = b.heading ?? b.yaw;
     traveller.takeWing();
+    // The push-off draws the horse springing from under the wings. A worn shape is not that
+    // horse, so its wings open at once, as they did before the push-off.
+    traveller.launch = null;
   };
   traveller.body = () => (w.beast ? w.beast.body(traveller.look) : raw.body());
   traveller.dive = (at) => {

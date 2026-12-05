@@ -41,11 +41,11 @@ export function createMount(land) {
     leapt: false,       // in the air because it jumped, not because the ground fell away
     stagger: 0,         // speed a hard landing has still to take
   };
-  const ground = (x, z) => land.heightAt(x, z);
+  const ground = (x, z) => land.footingAt?.(x, z) ?? land.heightAt(x, z);
   const snapshot = () => ({ x: m.x, y: m.y, z: m.z, heading: m.heading, speed: m.speed, phase: m.phase, lean: m.lean, turn: m.turn });
 
   function surfaceAt(x, z, h) {
-    if (h < 0.15) return 'water';
+    if (h < 0.15) return land.iceDraftAt?.(x, z) ? 'snow' : 'water';
     if (land.cutAt?.(x, z) > 0.2) return 'rock';
     const info = land.infoAt(x, z);
     if (info.temp < 0.3 || h > 1500) return 'snow';

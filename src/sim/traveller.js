@@ -1,6 +1,7 @@
 // One traveller through the air, across the ground, and under the sea.
 // Inside, the ground form still answers to 'human'.
 import { createMount, PACE } from './mount.js';
+import { openLead, openWaterAt } from '../world/ice-map.js';
 import { createSwimmer, SWIM_ENTRY } from './swimming.js';
 import { CUT, strokeAt, strokeAhead } from '../world/carving.js';
 import { forwardOf } from './flight.js';
@@ -18,6 +19,7 @@ const PUSH_OFF = 0.18;  // seconds to gather the hindquarters and spring into th
 export function createTraveller({ land, flight, camera, effects, seed }) {
   const walker = createMount(land);
   const swimmer = createSwimmer(land);
+  const swimLook = [0, 0];
   const rng = createRng(hashInts(seed, 0x7a5e));
   const t = {
     form: 'bird',                       // 'bird' | 'landing' | 'human' | 'dolphin'
@@ -48,7 +50,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     }
   }
 
-  const ground = (x, z) => land.heightAt(x, z);
+  const ground = (x, z) => land.footingAt?.(x, z) ?? land.heightAt(x, z);
 
   // Somewhere just ahead gentle enough to stand (not to swim), with nothing in the way of
   // reaching it. Failing that, findSpot looks wider, and takes water only for want of land.
@@ -118,6 +120,10 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   function setDown(spot, cmd) {
     const s = flight.state;
     const p0 = [...s.pos];
+    if (spot.h <= SWIM_ENTRY && !openWaterAt(land, spot.x, spot.z)) {
+      const lead = openLead(land, spot.x, spot.z, s.yaw);
+      spot = lead ? { ...lead, h: ground(lead.x, lead.z) } : { ...spot, h: 0 };
+    }
     const wet = spot.h <= SWIM_ENTRY;
     const p1 = [spot.x, wet ? -0.85 : Math.max(spot.h, -1.1) + 1.45, spot.z];
     const d = V.dist(p0, p1);
@@ -137,10 +143,10 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   function comeDown(cmd) {
     // Over open sea, take the water just ahead instead of searching out a distant shore.
     const { pos, yaw, speed } = flight.state;
-    if (ground(pos[0], pos[2]) <= SWIM_ENTRY) {
+    if (land.heightAt(pos[0], pos[2]) <= SWIM_ENTRY) {
       const ahead = clamp(pos[1] * 0.7 + speed * 0.65, 12, 390);
       const x = pos[0] + Math.sin(yaw) * ahead, z = pos[2] - Math.cos(yaw) * ahead;
-      const spot = { x, z, h: ground(x, z) };
+      const spot = { x, z, h: land.heightAt(x, z) };
       if (spot.h <= SWIM_ENTRY && clearTo(spot)) {
         if (pos[1] <= NEAR) setDown(spot, cmd);
         else t.swoop = { spot, t: 0, again: 0, stale: false };
@@ -239,6 +245,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     if (!swimmer.place(at)) return false;
     stopSong();
     t.form = 'dolphin';
+    swimLook[0] = swimLook[1] = 0;
     t.landing = t.swoop = null;
     t.lift = 0;
     if (quiet) camera.snap();
@@ -251,6 +258,14 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
 
   function swim(dt, cmd) {
     const s = swimmer.state;
+    if (cmd.glance) {
+      swimLook[0] = clamp(swimLook[0] + cmd.glance[0], -Math.PI, Math.PI);
+      swimLook[1] = clamp(swimLook[1] + cmd.glance[1], -1.25, 1.25);
+    } else {
+      const centre = Math.exp(-3.5 * dt);
+      swimLook[0] *= centre;
+      swimLook[1] *= centre;
+    }
     const out = swimmer.update(dt, cmd);
     if (out === 'shore') return arrive(s.pos[0], s.pos[2], s.yaw, { speed: clamp(s.speed * 0.6, 3, 18) });
     if (out === 'breach') {
@@ -259,7 +274,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
       t.lift = 1.0;
       t.look.yaw = s.yaw;
       camera.blend(0.55);
-      burst([s.pos[0], 0.3, s.pos[2]]);
+      burst([s.pos[0], 0.3, s.pos[2]], s.yaw, Math.max(28, s.speed));
       t.events.push(['splash', { strength: 0.85 }], ['transform', { to: 'bird' }]);
     }
   }
@@ -478,7 +493,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   };
 
   t.aim = (dt, opts = {}) => {
-    if (t.form === 'dolphin') camera.swim(dt, swimmer.pose(1));
+    if (t.form === 'dolphin') camera.swim(dt, swimmer.pose(1), swimLook);
     else if (t.form === 'human') camera.follow(dt, walker.pose(1), t.look, opts);
     else camera.update(dt, flight.pose(1), flight.state, opts);
   };

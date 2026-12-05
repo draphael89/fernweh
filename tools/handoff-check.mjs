@@ -3,7 +3,7 @@
 //   node tools/handoff-check.mjs [--root checkout] [--trace]
 // --root judges another checkout with this file's rows. --trace prints the take-off tick by tick.
 // Row 1 has a control in the same page: keys that must do nothing when pressed on the title must
-// still do their work when pressed in flight. Row 3 has one too: a horse moved three metres in one
+// still do their work when pressed in flight, and so must the Space that begins, which is a wingbeat. Row 3 has one too: a horse moved three metres in one
 // tick must be caught. Rows 2 and 4 need none here: the build before the fix fails them.
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
@@ -23,11 +23,12 @@ function kit() {
     dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
     dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
   };
-  // The bird three ticks on: what it is, and whether anything has been asked of it.
+  // The bird three ticks on: what it is, and whether anything has been asked of it. A wingbeat
+  // three ticks old is an effort of 0.14; one long past fades towards nothing but never reaches it.
   const bird = () => {
     F.tick(3);
     const s = D.flight.state;
-    return { mode: F.info().mode, form: T.form, swoop: !!T.swoop, landing: !!T.landing, roll: !!s.spinDir || s.spin !== 0, launch: !!T.launch };
+    return { mode: F.info().mode, form: T.form, swoop: !!T.swoop, landing: !!T.landing, roll: !!s.spinDir || s.spin !== 0, launch: !!T.launch, beat: s.flapEffort > 0.01 };
   };
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   // Where a point of the world falls in the picture: x and y from -1 to 1 across the frame, and
@@ -48,15 +49,21 @@ function kit() {
       press('Space');
       return { waiting, ...bird() };
     },
-    // Its control: two of the same keys pressed in a flight that nothing has touched, E and then F.
+    // Its control: three of the same keys pressed in a flight that nothing has touched, E, Space and F.
     flying() {
       const fresh = () => { F.input.releaseAll(); F.teleport({}); F.tick(3); };
       fresh();
       press('KeyE');
       const rolled = bird().roll;
+      // A teleport keeps the wings' effort, so wait out any earlier beat before this one.
+      fresh();
+      F.tick(240);
+      const still = bird().beat;
+      press('Space');
+      const beat = bird().beat;
       fresh();
       press('KeyF');
-      return { ...bird(), rolled };
+      return { ...bird(), rolled, beat: beat && !still };
     },
 
     // One take-off, watched every tick. `gallop` comes down out of the air at a run and gallops on
@@ -151,9 +158,9 @@ try {
     await boot('title');
     const t = await evaluate(`H.title(${JSON.stringify(KEYS)})`);
     const live = await evaluate('H.flying()');
-    const clean = t.waiting === 'title' && t.mode === 'fly' && t.form === 'bird' && !t.swoop && !t.landing && !t.roll && !t.launch;
-    row(1, clean && (live.swoop || live.landing) && live.rolled,
-      `keys on the title: ${KEYS.length} action keys tapped there, then Space to begin; three ticks on, ${t.mode === 'fly' ? what(t) : 'still on the title'} (bar: a bird, flying on). Control, the same keys in flight: E ${live.rolled ? 'rolls it' : 'does nothing'} and F leaves ${what(live)} (must roll, and must swoop or set down)`);
+    const clean = t.waiting === 'title' && t.mode === 'fly' && t.form === 'bird' && !t.swoop && !t.landing && !t.roll && !t.launch && !t.beat;
+    row(1, clean && (live.swoop || live.landing) && live.rolled && live.beat,
+      `keys on the title: ${KEYS.length} action keys tapped there, then Space to begin; three ticks on, ${t.mode === 'fly' ? what(t) : 'still on the title'}${t.beat ? ', with a wingbeat from the Space that began' : ''} (bar: a bird, flying on, no wingbeat). Control, the same keys in flight: E ${live.rolled ? 'rolls it' : 'does nothing'}, Space ${live.beat ? 'beats the wings' : 'does not beat the wings'} and F leaves ${what(live)} (must roll, beat, and swoop or set down)`);
 
     // Rows 2 to 4 are three take-offs in one page: from a gallop, from a standstill, and from a
     // gallop again with the horse moved by hand for row 3's control.

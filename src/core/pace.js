@@ -36,21 +36,22 @@ export function decide(state, { typical, late, grass }) {
   const s = { ...state };
   // A busy meadow gives up distant grass before the whole sky and horse lose resolution.
   // Near blades keep their silhouette; the middle ring fades into the same coloured turf.
-  if (grass > MEADOW) {
-    if (late > LATE) {
+  // Only a busy meadow is cut, but cut grass may grow back anywhere: the cut itself can take the
+  // blades drawn under the meadow's line, and waiting for the line again would keep them cut.
+  const meadow = grass > MEADOW, growing = meadow || s.grassTarget < 1;
+  if (meadow && late > LATE) {
+    s.meadowSteady = 0;
+    if (s.grassTarget > SPARSE) {
+      s.grassTarget = Math.max(SPARSE, s.grassTarget - CUT);
+      return s;
+    }
+  } else if (growing && late < EASY && typical < QUICK && atTop(s)) {
+    // Grass went first, so it comes back last: only once the resolution has had its turn.
+    if (++s.meadowSteady >= SEASON) {
+      s.grassTarget = Math.min(1, s.grassTarget + GROW);
       s.meadowSteady = 0;
-      if (s.grassTarget > SPARSE) {
-        s.grassTarget = Math.max(SPARSE, s.grassTarget - CUT);
-        return s;
-      }
-    } else if (late < EASY && typical < QUICK && atTop(s)) {
-      // Grass went first, so it comes back last: only once the resolution has had its turn.
-      if (++s.meadowSteady >= SEASON) {
-        s.grassTarget = Math.min(1, s.grassTarget + GROW);
-        s.meadowSteady = 0;
-      }
-    } else s.meadowSteady = 0;
-  }
+    }
+  } else if (growing) s.meadowSteady = 0;
   // Drop quickly and climb back only after a steady spell.
   let next = s.quality;
   if (++s.since > FORGET) s.ceiling = 1;

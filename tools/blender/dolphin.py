@@ -49,9 +49,10 @@ def curve(table, x):
 # Each station gives half breadth, crown and belly height. The melon rises sharply behind
 # the slim beak, the chest stays full under the flippers, and the peduncle narrows laterally.
 BODY = np.array([
-    (-2.34, .018, -.085, -.107), (-2.30, .073, -.052, -.143),
-    (-2.13, .112, -.014, -.161), (-1.94, .137, .007, -.168),
-    (-1.87, .156, .041, -.156), (-1.81, .184, .093, -.165), (-1.74, .221, .222, -.185),
+    (-2.392, .006, -.100, -.110), (-2.372, .040, -.090, -.127),
+    (-2.337, .069, -.071, -.142), (-2.28, .087, -.048, -.146),
+    (-2.13, .110, -.016, -.154), (-1.94, .131, .011, -.175),
+    (-1.87, .151, .033, -.185), (-1.81, .182, .104, -.193), (-1.74, .224, .214, -.205),
     (-1.63, .274, .319, -.220), (-1.43, .322, .371, -.265),
     (-1.16, .372, .413, -.340), (-.79, .438, .462, -.428),
     (-.40, .470, .494, -.465), (.10, .427, .463, -.427),
@@ -69,6 +70,12 @@ BLUE = np.array([.335, .505, .559])
 GOLD = np.array([.77, .464, .168])
 IVORY = np.array([.89, .821, .680])
 INK = np.array([.012, .019, .031])
+# Authored neutral-medium parameters, shared with the portable OpenPBR graph.
+# The real-time pass adjusts the interface reflection for immersion.
+WET_COAT = .075
+CORNEA_COAT = .30
+TISSUE = .135
+TISSUE_DEPTH = .005
 
 
 def bump(x, center, scale):
@@ -79,13 +86,15 @@ def breadth(z, e, side, width):
     flank = max(0., 1-e*e)**.48
     # Buccal pads, the eye socket, the paired melt of the melon and jaw muscle,
     # and the smooth sweep over the shoulder blade toward the lumbar groove.
-    cheek = .026*bump(z, -1.55, .26)*bump(e, -.11, .33)
-    orbit = -.013*bump(z, -1.38, .12)*bump(e, .13, .20)
+    cheek = .038*bump(z, -1.55, .26)*bump(e, -.11, .33)
+    orbit = -.021*bump(z,-1.38,.132)*bump(e,.117,.19)
+    eyebrow = .016*bump(z,-1.38,.171)*bump(e,.303-.16*(z+1.38),.155)
+    jowl = .025*bump(z,-1.71,.40)*bump(e,-.52,.22)
     melon = .012*bump(z, -1.62, .24)*bump(e, .54, .32)
-    shoulder = .041*bump(z, -.78, .34)*bump(e, -.25, .49)
+    shoulder = .054*bump(z, -.78, .34)*bump(e, -.25, .49)
     loin = .024*bump(z, .47, .64)*bump(e, .21, .32)
     groove = -.020*bump(z, .46, .79)*bump(e, -.18 + .12*z, .19)
-    return flank*(width + cheek + orbit + melon + shoulder + loin + groove) * (1 + side*.006*bump(z, -.53, .82))
+    return flank*(width + cheek + eyebrow + jowl + orbit + melon + shoulder + loin + groove) * (1 + side*.010*bump(z, -.53, .82))
 
 
 def saddle_edge(z,side):
@@ -112,7 +121,7 @@ def skin(z,e,side):
     flank = mix(cool, warm, front)
     # The shoulder flare stops at the face. Pearlescent smoke-grey runs from the
     # rostrum into a dark eye-mask, and the white throat turns up beneath it.
-    cheek = mix([.57,.58,.55],[.27,.335,.355],smooth(-.67,.22,e))
+    cheek = mix([.61,.58,.50],[.235,.284,.298],smooth(-.62,.22,e))
     flank = mix(cheek,flank,smooth(-1.66,-.97,z+.09*e))
     pearl = mix([.73,.755,.705], IVORY, .80*bump(z,-.54,1.3))
     col = mix(pearl, flank, smooth(belly-.065,belly+.11,e))
@@ -127,7 +136,10 @@ def skin(z,e,side):
     col = mix(col,[.145,.245,.296], .46 * tail * bump(e, -.33+.16*(z-.5), .065))
     # An amber orbital crescent, dark mask and a tapered bridle stripe.
     mask = bump(z,-1.38,.24)*bump(e,.10,.19)
-    col = mix(col, [.125,.143,.143], .84*mask)
+    col = mix(col, [.107,.114,.112], .88*mask)
+    # Carbon-grey shadow of the orbital arch, warm cheek below the eye.
+    col = mix(col,[.155,.191,.20], .46*bump(z,-1.39,.21)*bump(e,.29,.096))
+    col = mix(col,[.66,.56,.40], .19*bump(z,-1.49,.29)*bump(e,-.25,.18))
     rostral = smooth(-1.92,-1.74,z)*smooth(-1.29,-1.41,z)
     col = mix(col, [.143,.166,.173], .74*rostral*bump(e,.06+(z+1.45)*.68,.092))
     run = (z + 1.37)/.57
@@ -149,9 +161,9 @@ def skin(z,e,side):
 # Because its vertices grow out of the back itself, highlights turn into the fin's base.
 DORSAL = np.array([
     (-.73,0,0), (-.55,.027,.005), (-.35,.113,.023), (-.19,.268,.077),
-    (-.05,.48,.17), (.078,.676,.310), (.115,.707,.367), (.138,.67,.364),
-    (.178,.561,.301), (.229,.468,.231), (.258,.366,.169), (.279,.370,.183),
-    (.316,.291,.145), (.39,.192,.087), (.49,.087,.040), (.65,.026,.01), (.84,0,0),
+    (-.05,.46,.17), (.078,.596,.287), (.115,.617,.325), (.138,.603,.333),
+    (.178,.526,.286), (.229,.409,.218), (.258,.365,.189), (.279,.328,.168),
+    (.316,.265,.140), (.39,.176,.094), (.49,.087,.040), (.65,.026,.01), (.84,0,0),
 ])
 
 
@@ -193,10 +205,13 @@ def vertex(point, color, weight):
 def shell(stations, mat=0):
     """Closed loft with consistently outward winding, including mirrored fins."""
     centers = [np.mean([vertices[i] for i in row], axis=0) for row in stations]
-    axis = centers[1] - centers[0]
     ring = stations[0]
-    normal = np.cross(vertices[ring[1]] - vertices[ring[0]], axis)
-    reverse = np.dot(normal, vertices[ring[0]] - centers[0]) < 0
+    # A tapered tip may be oblique to its first section. Measure winding on a
+    # complete interior ring, using the local axis, before emitting the shell.
+    mid = len(stations)//2
+    section = np.array([vertices[i] for i in stations[mid]]) - centers[mid]
+    area = np.cross(section, np.roll(section, -1, axis=0)).sum(axis=0)
+    reverse = np.dot(area, centers[mid+1]-centers[mid-1]) < 0
     quads = []
     for a, b in zip(stations, stations[1:]):
         for j in range(len(a)):
@@ -209,17 +224,17 @@ def shell(stations, mat=0):
 
 def hull():
     rings = []
-    stations = np.r_[np.arange(-2.34,-.66,.031),np.arange(-.66,.73,.016),
+    stations = np.r_[np.arange(-2.385,-.66,.031),np.arange(-.66,.73,.016),
                      np.arange(.73,2.23,.032),BODY[:,0],DORSAL[:,0]]
     # The regularly sampled patch and a profile station can describe precisely the
     # same ring a few floating-point ulps apart. Unite them before calculating normals.
     for z in np.unique(np.round(stations, 6)):
         width, crown, belly = curve(BODY, z)
-        t = np.clip((z + 2.334) / .99, 0., 1.)
-        mouth_y = -.098 - .015*math.sin(t*math.pi) + .078*t**3
+        t = np.clip((z + 2.347) / 1.04, 0., 1.)
+        mouth_y = -.086 - .032*math.sin(t*math.pi) + .042*t**3
         mouth_e = np.clip((2*mouth_y-crown-belly)/(crown-belly), -.8, .8)
         angle = math.asin(mouth_e)
-        mouth_width = .002 + .005*math.sin(t*math.pi)
+        mouth_width = .0024 + .0035*math.sin(t*math.pi) + .0029*bump(t,.88,.13)
         line = min(.14, mouth_width / ((crown-belly)*.5*math.cos(angle)))
         # Follow the lip with five entire longitudinal edges, on both sides of the face.
         # This paints a clean crease directly into the skin from beak to cheek.
@@ -247,7 +262,9 @@ def hull():
             side = 1 if math.cos(a) >= 0 else -1
             x = side*breadth(z, e, side, width)
             y = (crown + belly + e*(crown - belly)) / 2
-            zz = z
+            # The lower mandible slightly projects past the tip of the upper one.
+            projection = smooth(-2.05,-2.32,z)*smooth(.075,-.41,e)
+            zz = z - .010*projection
             # Physically roll the blade out of the upper back. Its base is broad ahead
             # of the shoulders; a small weathered nick breaks the blade's trailing edge.
             ridge = math.exp(-(abs(x)/(.052+.026*bump(z,-.22,.45)))**1.09) * max(0.,e)**6
@@ -258,11 +275,15 @@ def hull():
             col = skin(z,e,side)
             col = mix(col, mix(CAPE, [.125,.196,.248], .62*smooth(.12,.52,z)),
                       smooth(.025,.17,height))
-            crease = smooth(1.6,.75,abs(math.asin(e)-angle)/line)*smooth(1.,.91,t)
+            crease = smooth(1.75,.57,abs(math.asin(e)-angle)/line)*smooth(1.,.91,t)
+            crease *= smooth(-2.377,-2.332,z)
+            lifted = bump(math.asin(e),angle+line*2.6,max(line*1.7,.018))*smooth(1.,.82,t)
             # Sculpt a small groove and a pale raised lip on the rostrum.
-            x -= side*crease*.010*smooth(-2.34,-2.08,z)
+            x += side*(lifted*.0038 - crease*.0081)*smooth(-2.38,-2.26,z)
+            y += .0022*lifted
+            y -= .0016*crease
             lip = bump(math.asin(e),angle-line*3,max(line,.015)*1.75)*smooth(1.,.81,t)
-            col = mix(mix(col,[.79,.695,.552],.35*lip),INK,crease)
+            col = mix(mix(col,[.70,.583,.449],.32*lip), [.052,.042,.044], crease*.93)
             ring.append(vertex((x,y,zz), col, body_weights(z)))
         rings.append(ring)
     shell(rings)
@@ -275,7 +296,7 @@ def foil(profile, style, side=1):
     for span in np.linspace(table[0, 0], table[-1, 0], 34):
         base, leading, trailing, thick = curve(table, span)
         ring = []
-        for a in np.arange(40) * math.tau / 40:
+        for a in np.arange(48) * math.tau / 48:
             chord = (1 - math.cos(a))/2
             z = leading + (trailing - leading)*chord
             cross = thick * math.sin(a) * (1.35 - .75*chord)
@@ -298,10 +319,22 @@ def foil(profile, style, side=1):
                 tag = "R" if side == 1 else "L"
                 distal = smooth(.49,1.13,span)
                 camber = (.035*math.sin(math.pi*chord) - .055*(chord-.3)) * distal
-                p = (side*span, base + cross + camber, z + side*.026*distal**2)
+                y = base + cross + camber
+                z += side*.026*distal**2
+                # A broad concave fillet folds the chest surface into the pectoral.
+                # In the socket the ring follows the thorax longitudinal curvature.
+                # Outboard the ordinary span stations supply the narrower blade.
+                socket = smooth(.69,.24,span)
+                pad = skin_x(z,y,side)
+                x = span + socket*(pad-.38)
+                y += socket*.003 + (.032 - .059*chord)*bump(span,.42,.123)*math.sin(a)
+                p = (side*x,y,z)
                 wet = smooth(-.28,.40,math.sin(a))
                 col = mix([.59,.596,.53], mix(CROWN,CAPE,.68*chord),wet)
-                col = mix(col,[.62,.67,.621], .53*smooth(.75,.99,chord)*distal)
+                col = mix(col,[.62,.67,.621], .32*smooth(.81,.99,chord)*distal)
+                _,top,bottom = curve(BODY,z)
+                e = (2*y-top-bottom)/(top-bottom)
+                col = mix(col,skin(z,e,side),.87*smooth(.59,.34,span))
                 root = smooth(.30,.56,span)
                 hand = smooth(.64,.91,span)
                 w = {"body":1-root,"flipper."+tag:root*(1-hand),"hand."+tag:hand}
@@ -310,9 +343,9 @@ def foil(profile, style, side=1):
     shell(rings)
 
 
-def skin_x(z, y):
+def skin_x(z, y, side=1):
     width, crown, belly = curve(BODY, z)
-    return breadth(z,min(.999,max(-.999,(2*y-crown-belly)/(crown-belly))),1,width)
+    return breadth(z,min(.999,max(-.999,(2*y-crown-belly)/(crown-belly))),side,width)
 
 
 def sheet(rows, side):
@@ -330,9 +363,9 @@ def eye(side):
     z0,y0 = -1.383, .074 + side*.003
     angles = np.arange(80)*math.tau/80
     def surface(u,v,lift):
-        z = z0 + u*.071
-        y = y0 + .042*v*(1-.16*u*u)+.005*u
-        return side*(skin_x(z,y)+lift),y,z
+        z = z0 + u*.069
+        y = y0 + .037*v*(1-.20*u*u) + .006*u -.004*u*u
+        return side*(skin_x(z,y,side)+lift),y,z
     rings = []
     for r in np.r_[.0001,np.linspace(.04,1,27)]:
         ring = []
@@ -345,14 +378,21 @@ def eye(side):
             phi = math.atan2(iy,ix)
             ray = .5+.5*math.sin(33*phi+2.7*math.sin(19*phi)+ir*7)
             amber = mix([.061,.032,.019],[.37,.188,.067],.12+.57*ray+.19*bump(ir,.56,.17))
-            pupil = math.hypot(ix/.57,(iy-.16*ix*ix)/.43)
+            # The iris partly disappears under the upper lid; the pupil has broad
+            # curved shoulders so it remains readable in a three-quarter view.
+            pupil = math.hypot(ix/.62,(iy-.31*ix*ix+.03)/.51)
             iris = mix([.005,.010,.017],amber,smooth(.88,1.10,pupil))
             col = mix(iris,[.015,.024,.031],smooth(.74,.92,ir))
             rim = bump(r,.94,.052)
-            col = mix(col,[.075,.067,.068],.40*rim)
+            col = mix(col,[.050,.047,.046],.27*rim)
+            col *= .74 + .26*smooth(.84,.22,v)
+            # Small bright tear meniscus at the inner iris/upper lid contact.
+            # The domed cornea can carry a stronger moving reflection over it.
+            meniscus = bump(u,-.32,.093)*bump(v,.47,.057)
+            col = mix(col,[.49,.58,.59],.72*meniscus)
             # The tiny warm inner corner and cool waterline survive a side view.
             col = mix(col,[.205,.113,.087],.74*bump(u,-.94,.13)*bump(v,0,.38))
-            lift = .005 + .014*(1-r*r)
+            lift = .002 + .012*(1-r*r)
             ring.append(vertex(surface(u,v,lift),col,{"body":1.}))
         rings.append(ring)
     n = len(faces)
@@ -366,8 +406,8 @@ def eye(side):
         for a in angles:
             u,v = math.cos(a), math.sin(a)
             top = smooth(-.3,.7,v)
-            lift = .007*(1-t) + (.003+.006*top)*math.sin(math.pi*t) - .008*t
-            spread = 1 + t*(.40+.17*top)
+            lift = .004*(1-t) + (.003+.009*top)*math.sin(math.pi*t) - .011*t
+            spread = 1 + t*(.33+.23*top)
             p = surface(u*spread,v*spread,lift)
             _, crown, belly = curve(BODY,p[2])
             e = (2*p[1]-crown-belly)/(crown-belly)
@@ -389,8 +429,8 @@ fluke = [(0,-.065,1.76,2.17,.053), (.065,-.063,1.77,2.276,.059),
          (1.13,-.025,2.525,2.541,.0025)]
 foil([(-s,*row) for s,*row in reversed(fluke[1:])] + fluke, "flukes")
 for side in (-1, 1):
-    foil([(.205,-.175,-1.14,-.43,.103), (.358,-.186,-1.075,-.438,.082),
-          (.454,-.213,-.985,-.445,.070), (.62,-.274,-.855,-.411,.061),
+    foil([(.205,-.175,-1.23,-.355,.121), (.358,-.186,-1.10,-.417,.094),
+          (.454,-.213,-.985,-.445,.074), (.62,-.274,-.855,-.411,.061),
           (.79,-.372,-.665,-.303,.045), (.956,-.458,-.467,-.187,.027),
           (1.076,-.492,-.289,-.121,.012), (1.13,-.478,-.145,-.115,.003)], "flipper",side)
     eye(side)
@@ -426,7 +466,11 @@ for name, rough in [("Countershaded skin", .32), ("Eye", .13)]:
     roughness.attribute_name = "Rough"
     mat.node_tree.links.new(roughness.outputs["Fac"], bsdf.inputs["Roughness"])
     bsdf.inputs["IOR"].default_value = 1.37
-    bsdf.inputs["Coat Weight"].default_value = .24 if name == "Eye" else .12
+    bsdf.inputs["Coat Weight"].default_value = CORNEA_COAT if name == "Eye" else WET_COAT
+    if name != "Eye":
+        bsdf.inputs["Subsurface Weight"].default_value = TISSUE
+        bsdf.inputs["Subsurface Scale"].default_value = TISSUE_DEPTH
+        bsdf.inputs["Subsurface Radius"].default_value = (1.,.56,.33)
     bsdf.inputs["Coat Roughness"].default_value = rough*.6
     mesh.materials.append(mat)
 mesh.polygons.foreach_set("material_index", np.array(material_ids, np.int32))
@@ -453,7 +497,7 @@ for i,v in enumerate(mesh.vertices):
     rgba[i,3] = max(.53, 1.-contact)
     dorsal = smooth(.22,.72,y)
     grain = math.sin(13*z+3*x)*math.sin(16*y+2*z)
-    rough[i] = .11 if i in ocular else .402-.061*dorsal+.025*grain+.030*smooth(.32,.85,abs(x))
+    rough[i] = .095 if i in ocular else .425-.051*dorsal+.033*grain+.047*smooth(.32,.85,abs(x))
 mesh.color_attributes.new("Col","FLOAT_COLOR","POINT").data.foreach_set("color",rgba.ravel())
 mesh.attributes.new("Rough","FLOAT","POINT").data.foreach_set("value",rough)
 obj = bpy.data.objects.new("Dolphin", mesh)
