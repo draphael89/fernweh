@@ -20,11 +20,22 @@ export function findBrowser() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function withPage({ width = 1600, height = 900 } = {}, run) {
+export async function withPage({
+  width = 1600,
+  height = 900,
+  deviceScaleFactor = 1,
+  mobile = false,
+  hasTouch = false,
+  maxTouchPoints = 5,
+  cpuThrottling = 1,
+  userAgent = null,
+  preciseMemory = false,
+} = {}, run) {
   const profile = mkdtempSync(join(tmpdir(), 'fernweh-'));
   const gpu = process.platform === 'darwin' ? ['--use-angle=metal'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+  const extra = preciseMemory ? ['--enable-precise-memory-info'] : [];
   const browser = spawn(findBrowser(), [
-    '--headless', ...gpu, '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars', '--mute-audio',
+    '--headless', ...gpu, '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars', '--mute-audio', ...extra,
     '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, 'about:blank',
   ], { stdio: 'ignore' });
   const logs = [];
@@ -81,7 +92,24 @@ export async function withPage({ width = 1600, height = 900 } = {}, run) {
     await send('Page.enable');
     await send('Runtime.enable');
     await send('Log.enable');
-    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    const metrics = { width, height, deviceScaleFactor, mobile };
+    if (mobile) {
+      metrics.screenWidth = width;
+      metrics.screenHeight = height;
+      metrics.screenOrientation = width > height
+        ? { type: 'landscapePrimary', angle: 90 }
+        : { type: 'portraitPrimary', angle: 0 };
+    }
+    await send('Emulation.setDeviceMetricsOverride', metrics);
+    if (hasTouch) {
+      await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints });
+    }
+    if (cpuThrottling > 1) {
+      await send('Emulation.setCPUThrottlingRate', { rate: cpuThrottling });
+    }
+    if (userAgent) {
+      await send('Emulation.setUserAgentOverride', { userAgent });
+    }
     const result = await run({ send, evaluate, waitFor, logs, sleep });
     send('Browser.close').catch(() => {});
     await sleep(150);

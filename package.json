@@ -7,6 +7,7 @@
     "check": "node tools/check.mjs",
     "check:music": "node tools/music-check.mjs",
     "capture": "node tools/capture.mjs",
-    "bench": "node tools/bench.mjs"
+    "bench": "node tools/bench.mjs",
+    "bench:mobile": "node tools/mobile-bench.mjs"
   }
 }

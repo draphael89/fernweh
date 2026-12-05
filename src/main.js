@@ -21,6 +21,7 @@ import { createFlight } from './sim/flight.js';
 import { createCamera } from './sim/camera.js';
 import { createInput } from './core/input.js';
 import { createLoop, STEP } from './core/loop.js';
+import { createPerfMonitor } from './core/perf.js';
 import { createUi } from './ui/ui.js';
 import { createAudio } from './audio/audio.js';
 import { createCalls } from './world/calls.js';
@@ -42,6 +43,10 @@ const ui = createUi();
 const breathe = () => new Promise((r) => setTimeout(r, 30));
 
 async function boot() {
+  const perfOn = params.get('perf') === '1';
+  const perf = createPerfMonitor({ enabled: perfOn, overlay: perfOn });
+  perf.mark('start');
+
   const seed = Number(params.get('seed') ?? 42) >>> 0;
   const stepped = params.get('paused') === '1';
 
@@ -51,7 +56,10 @@ async function boot() {
   ui.loading('Raising the mountains');
   await breathe();
   const gl = createContext(canvas);
+  perf.attachGL(gl);
+  perf.mark('context');
   const renderer = new Renderer(gl, seed);
+  perf.mark('renderer');
   const land = renderer.land;
   const clock = createClock(Number(params.get('time') ?? 17.9));
 
@@ -65,6 +73,7 @@ async function boot() {
     spawn = { x, y, z, yaw };
   }
   land.update(spawn.x, spawn.z, first.key, { all: true, immediate: true });
+  perf.mark('spawn');
 
   ui.loading('Scattering wonders');
   await breathe();
@@ -75,6 +84,7 @@ async function boot() {
   const audio = createAudio({ seed, music: params.get('music') });
   const bird = await Bird.load(gl);
   const horse = await HorseView.load(gl);
+  perf.mark('assets');
   const effects = new Effects(gl, bird, land, seed);
   const plants = new Vegetation(gl, land);
   const wonders = new Wonders(land, seed, spawn, { persist: !stepped });
@@ -87,6 +97,7 @@ async function boot() {
   renderer.veils.push(wonderView.veil());
   renderer.overlays.push(effects, new Elements(gl));
   wonderView.stream([spawn.x, spawn.y, spawn.z], true);
+  perf.mark('world');
 
   ui.loading('Waking the creatures');
   await breathe();
@@ -128,6 +139,7 @@ async function boot() {
   const flow = createFlow();
   const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped, clues: sleeper.clues });
   const signs = new Signs(gl, land, seed);
+  perf.mark('living');
   // The hunt (docs/wear-what-you-eat.md): a mode, loaded only when asked for. There is one way in, used
   // at boot by ?hunt (or ?hunt=a; ?hunt=b is the runner-up box) and after it by the title's Hunt button.
   // Without either, nothing below changes.
@@ -617,7 +629,22 @@ async function boot() {
     }
   }
 
-  const loop = createLoop({ update, draw });
+  perf.bindCanvas(() => ({
+    width: canvas.width,
+    height: canvas.height,
+    cssWidth: innerWidth,
+    cssHeight: innerHeight,
+    dpr: devicePixelRatio || 1,
+    quality: Number(quality.toFixed(2)),
+    autoQuality,
+    resizes: pace.resizes,
+  }));
+
+  const loop = createLoop({
+    update,
+    draw,
+    onFrame: (now, rawMs) => { if (perf.enabled) perf.onFrameEnd(now, rawMs); },
+  });
 
   function lockPointer() {
     try {
@@ -870,6 +897,7 @@ async function boot() {
     begin,
     openSheet,
     input: input.script,
+    perfMonitor: perf,
     debug: { sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects },
     // Cost of one 60 Hz frame (two ticks and a draw), waiting for the GPU each time.
     bench(frames = 90) {
@@ -877,6 +905,7 @@ async function boot() {
       const px = new Uint8Array(4);
       const times = [];
       for (let i = 0; i < frames + 20; i++) {
+        if (i === 20 && perf.enabled) perf.resetRenderStats();
         const t0 = performance.now();
         update(STEP);
         update(STEP);
@@ -886,7 +915,24 @@ async function boot() {
         if (i >= 20) times.push(performance.now() - t0);
       }
       times.sort((a, b) => a - b);
-      return { median: Number(times[times.length >> 1].toFixed(2)), p95: Number(times[Math.floor(times.length * 0.95)].toFixed(2)), size: [canvas.width, canvas.height] };
+      const n = times.length;
+      const at = (q) => Number(times[Math.min(n - 1, Math.floor(n * q))].toFixed(2));
+      const mean = Number((times.reduce((a, b) => a + b, 0) / n).toFixed(2));
+      let jank20 = 0, jank33 = 0;
+      for (let i = 0; i < n; i++) {
+        if (times[i] > 20) jank20++;
+        if (times[i] > 33.333) jank33++;
+      }
+      return {
+        median: at(0.5),
+        p95: at(0.95),
+        p99: at(0.99),
+        max: Number(times[n - 1].toFixed(2)),
+        mean,
+        jank20,
+        jank33,
+        size: [canvas.width, canvas.height],
+      };
     },
     // Real frame intervals while the game runs live.
     perf(seconds = 3) {
@@ -909,12 +955,14 @@ async function boot() {
 
   // The first picture is drawn complete, with every patch planted, before the curtain lifts.
   draw(1, STEP, true);
+  perf.mark('firstFrame');
   if (stepped) loop.pause(true);
   if (mode === 'title') ui.title(true);
   else ui.hud(mode === 'fly');
   loop.start();
   ui.ready();
   window.__fernweh.ready = true;
+  perf.mark('ready');
 }
 
 boot().catch((e) => {

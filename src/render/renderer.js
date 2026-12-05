@@ -125,6 +125,8 @@ export class Renderer {
 
   render(view) {
     const { gl, post, land } = this;
+    const perf = gl.__perf;
+    if (perf) perf.beginRender();
     const cam = view.camera;
     land.update(cam.pos[0], cam.pos[2], view.sky.key, { immediate: view.immediate });
     const frame = this.uniforms(view);
@@ -220,5 +222,6 @@ export class Renderer {
     this.prevViewProj = this.steadyViewProj;
     this.prevCam = [...cam.pos];
     this.frameCount++;
+    if (perf) perf.endRender();
   }
 }

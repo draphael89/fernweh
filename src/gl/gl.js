@@ -49,11 +49,14 @@ void main() {
 }`;
 
 export function program(gl, name, vs, fs) {
+  const perf = gl.__perf;
+  const t0 = perf ? performance.now() : 0;
   const p = gl.createProgram();
   gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, HEADER + (vs || FULLSCREEN_VS), name + '.vs'));
   gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, HEADER + fs, name + '.fs'));
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`Program ${name}: ${gl.getProgramInfoLog(p)}`);
+  if (perf) perf.recordProgram(name, performance.now() - t0);
 
   const uniforms = new Map();
   let unit = 0;
