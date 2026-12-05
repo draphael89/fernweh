@@ -4,14 +4,15 @@
 import { clamp, smoothstep } from '../core/math.js';
 import { hashInts } from '../core/rng.js';
 import { ridgeLiftAt, windAt } from './gust.js';
-import { CELL, layCells, layHome, liftOf, spoutLevel, leafColours, driftColours } from './places.js';
+import { CELL, inSleeperExclusion, layCells, layHome, liftOf, spoutLevel, leafColours, driftColours } from './places.js';
 import { createThread, tailOf, streamOf } from './thread.js';
 import { createRidge } from './ridge.js';
-import { SHAPES, WHOLE, gathered as gather, createBeasts } from './constellations.js';
+import { SHAPES, WHOLE, gathered as gather, createBeasts, credit as creditWeight } from './constellations.js';
 
 export const FIGURE_NAMES = SHAPES.map((s) => s.name);
 const SURVEY = 6400;        // metres round the traveller in which new places are known
 const WONDER = { arch: true, tree: true, isles: true, spire: true };
+const SEA_SITE = { reefArch: true, ventField: true, choirPillars: true, fossilReef: true, oarfish: true, blueHole: true, whale: true };
 const FOCUS = { arch: 90, tree: 170, spire: 110, isles: 0 };       // as discovery measures it
 const CROWN = { arch: 130, tree: 270, spire: 190, isles: 120 };    // where the wheel of birds begins
 const NEW = { breath: true, spout: true, wisp: true, choir: true };
@@ -24,10 +25,12 @@ const RIDGE_LIFT = 4.5;
 
 // `clues` are the figures cut for the giant (src/world/sleeper.js): a live array of
 // { id, x, z, r, understood }, which may fill after this is made.
-export function createCalls({ land, seed, wonders, sites, mystery, clues = [], persist = false }) {
+// `sleeperPos` (or `sleeper.place`) sets the 1.2 km solemn exclusion zone around the colossus.
+export function createCalls({ land, seed, wonders, sites, mystery, clues = [], sleeperPos = null, sleeper = null, persist = false }) {
   const spawn = wonders.spawn;
+  let excludeSleeper = sleeperPos || (sleeper?.place ? [sleeper.place.x, sleeper.place.z] : null);
   const key = `fernweh:${seed}:calls`;
-  let stars = [];                 // places in the order they were first visited
+  let stars = [];                 // places & milestones in the order they were first credited
   let came = [];                  // the figures whose creature has been down
   if (persist) {
     try {
@@ -37,6 +40,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     } catch { stars = []; came = []; }
   }
   const visited = new Set(stars.map((s) => s.id));
+  const totalPoints = () => stars.reduce((sum, s) => sum + (Number.isFinite(s.weight) ? s.weight : creditWeight(s.kind)), 0);
   const save = () => {
     if (!persist) return;
     try { localStorage.setItem(key, JSON.stringify({ stars, came })); } catch { /* private window */ }
@@ -44,19 +48,20 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
   recall();
 
   // What was found before it could set a star (an older save, or another system's own memory)
-  // counts as a first visit: quietly, and only once. The old singer is not a place.
+  // counts as a first visit: quietly, and only once.
   function recall() {
     const had = visited.size;
-    const take = (id, kind, name) => {
+    const take = (id, kind, name, weight) => {
       if (visited.has(id)) return;
       visited.add(id);
-      stars.push({ id, kind, name });
+      stars.push({ id, kind, name, weight: creditWeight(kind, weight) });
     };
     for (const [id, w] of Object.entries(wonders.found || {}).sort((a, b) => a[1].at - b[1].at)) {
-      if (WONDER[w.kind]) take(id, w.kind, w.name);
+      if (WONDER[w.kind] || SEA_SITE[w.kind]) take(id, w.kind, w.name);
     }
     for (const id of mystery?.read || []) take(id, 'stone', 'A standing stone');
     for (const u of mystery?.understood || []) take(u.id, 'figure', 'A figure in the hill');
+    if (sleeper?.state?.woken) take('milestone:sleeper', 'sleeper', 'The Sleeper', 3);
     if (visited.size > had) save();
   }
 
@@ -108,21 +113,35 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
 
   const add = (p) => {
     if (byId.has(p.id)) return;
+    if (NEW[p.kind] && inSleeperExclusion(p.x, p.z, excludeSleeper)) return;
     places.push(p);
     byId.set(p.id, p);
     if (p.kind === 'breath' || p.kind === 'spout') lifting.push(p);
   };
 
+  function setSleeperPos(pos) {
+    excludeSleeper = pos || null;
+    if (!excludeSleeper) return;
+    for (let k = places.length - 1; k >= 0; k--) {
+      const p = places[k];
+      if (!NEW[p.kind] || !inSleeperExclusion(p.x, p.z, excludeSleeper)) continue;
+      places.splice(k, 1);
+      byId.delete(p.id);
+      const j = lifting.indexOf(p);
+      if (j >= 0) lifting.splice(j, 1);
+    }
+  }
+
   // ---------------------------------------------------------------- what is where
 
-  const understood = (id) => mystery.understood.some((u) => u.id === id);
+  const understood = (id, type) => mystery.understood.some((u) => u.id === id || (type !== undefined && u.type === type));
 
   function reached(p, body) {
     if (WONDER[p.kind]) return p.source.found;
     // A clue is understood by its own keeper.
     if (p.clue !== undefined) return !!clues.find((c) => c.id === p.clue)?.understood || understood(p.id);
-    if (p.kind === 'stone') return mystery.read.includes(p.id);
-    if (p.kind === 'figure') return understood(p.id);
+    if (p.kind === 'stone') return mystery.isRead ? mystery.isRead(p.id) : mystery.read.includes(p.id);
+    if (p.kind === 'figure') return understood(p.id, p.figureType);
     if (!body) return visited.has(p.id);
     const d = Math.hypot(body.x - p.x, body.z - p.z);
     // Close enough to be among it: in the leaves, under the plume, by the light, over the ring.
@@ -153,7 +172,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
         p.found = true;
         if (!visited.has(p.id)) {
           visited.add(p.id);
-          stars.push({ id: p.id, kind: p.kind, name: p.name });
+          stars.push({ id: p.id, kind: p.kind, name: p.name, weight: creditWeight(p.kind) });
           save();
         }
       }
@@ -183,6 +202,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
       const ground = Math.max(info[i].h, 0);
       const p = {
         id: s.id, kind, x: s.x, z: s.z, ground, y: ground + (kind === 'stone' ? 3 : 1), r: s.r || 0, found: false,
+        figureType: kind === 'figure' ? s.type : undefined,
         name: kind === 'stone' ? 'A standing stone' : 'A figure in the hill',
         line: kind === 'stone' ? 'Something old is cut into it.' : 'Cut so large that only the sky can read it.',
         seed: (hashInts(seed, Math.round(s.x), Math.round(s.z)) % 997) / 997,
@@ -208,7 +228,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     missing.sort((a, b) => a[2] - b[2]);
     const batch = missing.slice(0, most);
     for (const [i, j] of batch) cells.add(`${i},${j}`);
-    for (const p of layCells(land, seed, spawn, batch)) {
+    for (const p of layCells(land, seed, spawn, batch, excludeSleeper)) {
       p.found = visited.has(p.id);
       add(p);
     }
@@ -227,7 +247,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     }
   }
 
-  for (const p of layHome(land, seed, spawn)) {
+  for (const p of layHome(land, seed, spawn, excludeSleeper)) {
     p.found = visited.has(p.id);
     add(p);
   }
@@ -240,16 +260,18 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
   // Asked for every tick and every frame, so it is only rebuilt when a star is set.
   let summed = null;
   function summary() {
-    const n = stars.length;
-    if (!summed || summed.found !== n) {
+    const n = totalPoints();
+    if (!summed || summed.found !== n || summed.count !== stars.length) {
       const g = gather(n);
       summed = {
         found: n,
+        count: stars.length,
         figure: g.figure,       // the one now gathering
         filled: g.filled,
-        need: g.need,           // first visits to a star of it, and how many of them are in
+        need: g.need,           // weighted credits to a star of it, and how many of them are in
         have: g.have,
         active: g.active,
+        allLit: g.allLit,
         sets: g.sets,
         visited: stars,
         creature: null,         // the wake of what has come down, or null (src/sim/flow.js)
@@ -261,6 +283,41 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     summed.creature = beasts.wake();
     summed.beast = beasts.body;
     return summed;
+  }
+
+  function checkCompletions(prev, next) {
+    let completed = false;
+    for (let i = 0; i < WHOLE.length; i++) {
+      if (prev < WHOLE[i] && next >= WHOLE[i]) {
+        completed = true;
+        flare = now;
+        events.push(['constellation', { figure: FIGURE_NAMES[i], stars: summary() }]);
+        beasts.call(i);
+      }
+    }
+    if (!completed) {
+      // A figure already whole when the save was loaded: its creature comes at the next find.
+      const owed = WHOLE.findIndex((w, i) => next >= w && !came.includes(i));
+      if (owed >= 0) beasts.call(owed);
+    }
+  }
+
+  // Credit any land, sea, or sky milestone toward the stars (major landmarks worth 2-3 credits).
+  function credit(kind, weight, info = {}) {
+    const id = info.id || `credit:${kind}`;
+    if (visited.has(id)) return summary();
+    const w = creditWeight(kind, weight);
+    const prev = totalPoints();
+    visited.add(id);
+    stars.push({ id, kind, name: info.name || kind, weight: w });
+    save();
+    const next = totalPoints();
+    events.push(['visit', {
+      id, kind, name: info.name || kind, line: info.line || '',
+      x: info.x ?? 0, y: info.y ?? 0, z: info.z ?? 0, weight: w, stars: summary(),
+    }]);
+    checkCompletions(prev, next);
+    return summary();
   }
 
   // ---------------------------------------------------------------- the thread
@@ -316,20 +373,14 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
   function visit(p, body) {
     p.found = true;
     if (visited.has(p.id)) return;        // already set among the stars
+    const prev = totalPoints();
+    const weight = creditWeight(p.kind);
     visited.add(p.id);
-    stars.push({ id: p.id, kind: p.kind, name: p.name });
+    stars.push({ id: p.id, kind: p.kind, name: p.name, weight });
     save();
-    events.push(['visit', { id: p.id, kind: p.kind, name: p.name, line: p.line, x: p.x, y: p.y, z: p.z, stars: summary() }]);
-    const whole = WHOLE.indexOf(stars.length);
-    if (whole >= 0) {
-      flare = now;
-      events.push(['constellation', { figure: FIGURE_NAMES[whole], stars: summary() }]);
-      beasts.call(whole);
-    } else {
-      // A figure already whole when the save was loaded: its creature comes at the next find.
-      const owed = WHOLE.findIndex((w, i) => stars.length > w && !came.includes(i));
-      if (owed >= 0) beasts.call(owed);
-    }
+    const next = totalPoints();
+    events.push(['visit', { id: p.id, kind: p.kind, name: p.name, line: p.line, x: p.x, y: p.y, z: p.z, weight, stars: summary() }]);
+    checkCompletions(prev, next);
     // The thread: a caught wisp becomes it; otherwise a light leaves unless you are still
     // close behind one that is on its way elsewhere.
     const L = thread.light;
@@ -376,6 +427,10 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     if (wait <= 0 || jumped) {
       wait = 0.5;
       adopt();
+      // Ocean sites & Sky Whale discovered via wonders also credit stars seamlessly.
+      for (const [id, w] of Object.entries(wonders.found || {})) {
+        if (SEA_SITE[w.kind] && !visited.has(id)) credit(w.kind, undefined, { id, name: w.name, line: w.line, x: w.x, z: w.z });
+      }
       survey(body.x, body.z, jumped ? 1e9 : 8);
       surveyedAt = [body.x, body.z];
     }
@@ -439,7 +494,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
 
   // The sky is kept quiet: of the small signs only the nearest few unfound stand out, and the
   // rest sink away. Smooth in distance, so nothing pops as you go.
-  const NEAREST = 9;
+  const NEAREST = 4;
   const near = new Float64Array(NEAREST);
   function reachOfEye(camPos) {
     near.fill(1e9);
@@ -461,6 +516,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     const out = [];
     const reach = reachOfEye(camPos);
     for (const p of places) {
+      if (NEW[p.kind] && inSleeperExclusion(p.x, p.z, excludeSleeper)) continue;
       const dx = p.x - camPos[0], dz = p.z - camPos[2];
       if (Math.abs(dx) > 7200 || Math.abs(dz) > 7200) continue;
       const d = Math.hypot(dx, dz);
@@ -501,8 +557,11 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     update,
     lift,
     signs,
+    credit,
+    setSleeperPos,
     windwardBank: seed === 42 ? GORGE.flat() : [0, 0, 0, 0],
-    stars: () => (enabled ? summary() : { found: 0, figure: null, filled: 0, need: 1, have: 0, active: 0, creature: null, beast: null, sets: [], visited: [], flare: 1e9 }),
+    stars: () => (enabled ? summary() : { found: 0, count: 0, figure: null, filled: 0, need: 1, have: 0, active: 0, allLit: false, creature: null, beast: null, sets: [], visited: [], flare: 1e9 }),
+    get allLit() { return enabled && summary().allLit; },
     // For judges and pictures: bring a figure's creature down now, `age` seconds into its visit.
     summon: (index, body, age = 0) => beasts.summon(index, body, age),
     drain: () => events.splice(0),

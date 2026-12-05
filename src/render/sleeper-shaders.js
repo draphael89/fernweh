@@ -148,7 +148,7 @@ uniform float uWake;
 uniform vec3 uMouthAt;        // rest space: the muzzle
 `;
 
-export const FACE_GREEN = 'vec3(0.42, 1.0, 0.68)';
+export const FACE_GREEN = 'vec3(0.32, 0.88, 0.68)';
 
 export const BODY_FS = `
 ${SHARED}

@@ -766,12 +766,13 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
   // ------------------------------------------------------------ memory
 
   const key = `fernweh:${seed}:sleeper`;
-  const state = { phase: 'asleep', t: 0, wake: 0, breath: 0, circle: 0, woken: false };
+  const state = { phase: 'asleep', t: 0, wake: 0, breath: 0, circle: 0, woken: false, seen: false };
   if (persist) {
     try {
       const saved = JSON.parse(localStorage.getItem(key) || 'null');
       if (saved) {
         state.woken = !!saved.woken;
+        state.seen = !!(saved.seen || saved.woken);
         for (const c of clues) {
           if (!saved.understood?.includes(c.id)) continue;
           c.understood = true;
@@ -782,13 +783,20 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
   }
   const save = () => {
     if (!persist) return;
-    try { localStorage.setItem(key, JSON.stringify({ woken: state.woken, understood: clues.filter((c) => c.understood).map((c) => c.id) })); } catch { /* private window */ }
+    try { localStorage.setItem(key, JSON.stringify({ woken: state.woken, seen: state.seen, understood: clues.filter((c) => c.understood).map((c) => c.id) })); } catch { /* private window */ }
   };
 
   // ------------------------------------------------------------ the rule
 
   const events = [];
-  const tell = (name, joint, data) => events.push([name, joint ? { x: joint[0], y: joint[1], z: joint[2], ...data } : data]);
+  const pulses = [];
+  const tell = (name, joint, data) => {
+    events.push([name, joint ? { x: joint[0], y: joint[1], z: joint[2], ...data } : data]);
+    if (name === 'step' && joint) {
+      pulses.push({ x: joint[0], z: joint[2], r: data?.heave ? 380 : 480 });
+      if (pulses.length > 8) pulses.shift();
+    }
+  };
 
   let enabled = true;
   let breaths = 0;                    // breaths drawn, with the part of the one under way
@@ -869,6 +877,7 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
       state.circle = 0;
       quarter = 0;
       state.woken = true;
+      state.seen = true;
       save();
       tell('wake', joints.head, { title: DEEDS.risen.title, text: DEEDS.risen.text, label: 'Written in your journal' });
     } else if (phase === 'settling') {
@@ -990,7 +999,13 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
       if ((before < RISE - 32 && state.t >= RISE - 32) || (before < RISE - 13 && state.t >= RISE - 13)) tell('step', joints[state.t < RISE - 20 ? 'kneeFL' : 'kneeBL'], { strength: 1, heave: true });
       if (state.t >= RISE) enter('asleep');
     }
-    if (active) study(dt, traveller);
+    if (active) {
+      study(dt, traveller);
+      if (!state.seen && Math.hypot(traveller.x - joints.back[0], traveller.z - joints.back[2]) < 750) {
+        state.seen = true;
+        save();
+      }
+    }
     // Each breath out, while it lies.
     if ((state.phase === 'asleep' || state.phase === 'stirring') && Math.floor(breaths - 0.5) > Math.floor(was - 0.5)) {
       tell('breath', joints.snout, { strength: state.phase === 'stirring' ? 0.8 : 0.25 + quarter * 0.18, deep: false });
@@ -1109,6 +1124,7 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
     forgetTurn();
     if (phase === 'stirring') state.circle = 1;
     buried = false;
+    pulses.length = 0;
     breaths = t / BREATH[0];
     state.breath = 0.5 - 0.5 * Math.cos(breaths * TAU);
     pose();
@@ -1126,6 +1142,19 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
     obstacles,
     lift,
     force,
+    get awake() { return enabled && (state.phase === 'rising' || state.phase === 'walking' || state.phase === 'settling'); },
+    get woken() { return !!state.woken; },
+    get pos() { return [joints.back[0], joints.back[1], joints.back[2]]; },
+    stepPulse: () => (pulses.length ? pulses.shift() : null),
+    get pin() {
+      return {
+        x: Math.round(joints.back[0]),
+        z: Math.round(joints.back[2]),
+        kind: 'sleeper',
+        name: 'The Sleeper',
+        found: !!(state.woken || state.seen),
+      };
+    },
     drain: () => (events.length ? events.splice(0) : EMPTY),
     // What the journal holds of it.
     journal: () => (enabled ? [...(state.woken ? [DEEDS.risen] : []), ...clues.filter((c) => c.understood).map((c) => FIGURES[c.type])] : EMPTY),
@@ -1136,7 +1165,7 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
     get enabled() { return enabled; },
     set enabled(v) {
       enabled = !!v;
-      if (!enabled) events.length = 0;
+      if (!enabled) { events.length = 0; pulses.length = 0; }
     },
   };
   return sleeper;

@@ -9,11 +9,12 @@ import { skyDirections, SHAPES, ARRIVE, ABIDE } from '../world/constellations.js
 import { Sculpt, POSES } from './beast-shapes.js';
 import { FRAG } from './sign-shaders.js';
 
-// Deep colour, rim light and accent of each: silver-blue, rose-amber, gold over sea green.
+// Deep colour, rim light and accent of each, grounded in the 3 unified registers:
+// Heron (cool moon/sea luminescence), Horse (warm sunlit gold), Eye (ancient emerald/teal + warm gold).
 const LOOKS = [
-  { deep: [0.1, 0.28, 0.9], rim: [0.94, 0.99, 1.0], accent: [0.42, 0.88, 1.0], size: 1.18, pale: 0.55, day: 2.9, wake: 0.7, clear: 0 },
-  { deep: [0.36, 0.11, 0.02], rim: [1.0, 0.9, 0.56], accent: [1.0, 0.6, 0.08], size: 1.24, pale: 0, day: 1.55, wake: 0.7, clear: 1.0 },
-  { deep: [0.02, 0.27, 0.4], rim: [1.0, 0.92, 0.68], accent: [1.0, 0.6, 0.08], size: 1.08, pale: 0, day: 1.35, wake: 0.38, clear: 0 },
+  { deep: [0.14, 0.34, 0.64], rim: [0.88, 0.95, 1.0], accent: [0.54, 0.82, 0.98], size: 1.18, pale: 0.55, day: 2.6, wake: 0.68, clear: 0 },
+  { deep: [0.38, 0.20, 0.05], rim: [1.0, 0.92, 0.66], accent: [0.96, 0.76, 0.36], size: 1.24, pale: 0, day: 1.5, wake: 0.68, clear: 1.0 },
+  { deep: [0.04, 0.28, 0.26], rim: [0.90, 0.96, 0.82], accent: [0.30, 0.84, 0.68], size: 1.08, pale: 0, day: 1.35, wake: 0.38, clear: 0 },
 ];
 
 const BODY_VS = `

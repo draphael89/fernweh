@@ -211,19 +211,21 @@ void main() {
   oColor = vec4(col * alpha, alpha);
 }`;
 
-// Over a wonder too far for its birds to be seen: a broad, soft light with no edge anywhere,
-// rounder than it is tall, breathing slowly.
+// Diegetic atmospheric sightlines for Wonders (replacing stark vertical laser beams):
+// 0 = Arch Venturi wind-veil, 1 = Tree golden canopy aura, 2 = Isles waterfall mist plume, 3 = Spire hearth-smoke plume.
 const GLOW_VS = `
 ${PROJECT_GLSL}
 uniform vec3 uBase;       // relative to the camera
-uniform float uRise, uWidth;
+uniform float uRise, uWidth, uKind;
 out vec3 vRel;
 out vec2 vUv;
 void main() {
   const vec2 c[6] = vec2[6](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0));
   vec2 q = c[gl_VertexID];
-  vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), uBase));
-  vRel = uBase + vec3(0.0, q.y * uRise, 0.0) + side * q.x * uWidth;
+  vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), uBase) + vec3(1e-4, 0.0, 0.0));
+  // Spire smoke rises upward from the brazier lip; other sightlines cradle their landmark.
+  float y = uKind > 2.5 ? (q.y * 0.5 + 0.5) * uRise : q.y * uRise;
+  vRel = uBase + vec3(0.0, y, 0.0) + side * q.x * uWidth;
   vUv = q;
   gl_Position = project(vRel);
 }`;
@@ -231,26 +233,60 @@ const GLOW_FS = `
 ${COMMON}
 uniform sampler2D uSceneDist;
 uniform vec3 uColor;
-uniform float uStrength, uTime;
+uniform float uStrength, uTime, uKind, uLit, uNight;
 in vec3 vRel;
 in vec2 vUv;
 out vec4 oColor;
 void main() {
-  if (length(vRel) > abs(texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r) + 500.0) discard;
-  // Ragged and slowly turning, so that it reads as air lit from within.
+  float dist = length(vRel);
+  if (dist > abs(texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r) + 420.0) discard;
   vec2 q = vUv;
-  q.x += gnoise(vec2(q.y * 2.3 - uTime * 0.06, 3.0)) * 0.24;
-  q.y += gnoise(vec2(q.x * 2.7, uTime * 0.05)) * 0.16;
-  float r2 = q.x * q.x + q.y * q.y * (q.y > 0.0 ? 0.9 : 1.5);
-  float k = max(exp(-r2 * 4.2) - 0.015, 0.0) * smoothstep(1.0, 0.55, max(abs(vUv.x), abs(vUv.y)));
-  k *= 0.78 + 0.44 * gnoise(vec2(q.x * 3.4 + uTime * 0.04, q.y * 3.0 - uTime * 0.11));
-  oColor = vec4(uColor * max(k, 0.0) * uStrength, 0.0);
+  if (uKind > 2.5) {
+    // Spire: warm hearth-smoke plume curling downwind from the brazier, lit amber-gold at its foot.
+    float h = q.y * 0.5 + 0.5;
+    float drift = h * h * 0.42 + gnoise(vec2(h * 3.1 - uTime * 0.12, 2.3)) * 0.22 * smoothstep(0.0, 0.35, h);
+    float x = q.x - drift;
+    float spread = 0.13 + 0.56 * pow(h, 0.78);
+    float wisp = 0.65 + 0.55 * gnoise(vec2(x * 3.6 - uTime * 0.05, h * 5.2 - uTime * 0.22))
+               + 0.3 * gnoise(vec2(x * 7.5 + 4.1, h * 9.0 - uTime * 0.34));
+    float env = exp(-(x * x) / max(spread * spread, 0.01) * 2.8) * smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(0.58, 1.0, h)) * (1.0 - smoothstep(0.72, 1.0, abs(q.x)));
+    float hearth = exp(-(x * x * 16.0 + h * h * 18.0)) * (0.45 + 1.15 * uLit);
+    float smoke = clamp(env * max(wisp, 0.0) * (0.55 + 0.35 * uLit), 0.0, 1.0);
+    vec3 smokeCol = mix(vec3(0.42, 0.38, 0.34), vec3(0.84, 0.74, 0.60), 1.0 - uNight * 0.65);
+    vec3 emberCol = uColor * (1.1 + 0.9 * uLit);
+    vec3 col = mix(smokeCol, emberCol, clamp(exp(-h * 3.4) * (0.45 + 0.55 * uLit) + hearth, 0.0, 1.0));
+    float a = clamp((smoke + hearth * 0.6) * uStrength, 0.0, 0.82);
+    oColor = vec4(col * a * (1.0 + 0.8 * hearth), a * 0.46 * (1.0 - uNight * 0.72));
+  } else if (uKind > 1.5) {
+    // Floating Isles: cool sea-silver waterfall mist plume billowing below and around the gardens.
+    q.x += gnoise(vec2(q.y * 2.4 + uTime * 0.05, 5.1)) * 0.22;
+    q.y += gnoise(vec2(q.x * 2.8, uTime * 0.06)) * 0.14;
+    float r2 = q.x * q.x * 0.72 + q.y * q.y * 1.45;
+    float billow = 0.7 + 0.5 * gnoise(vec2(q.x * 3.8 + uTime * 0.04, q.y * 3.6 + uTime * 0.09));
+    float k = max(exp(-r2 * 3.6) - 0.02, 0.0) * smoothstep(1.0, 0.52, max(abs(vUv.x), abs(vUv.y))) * max(billow, 0.0);
+    float a = clamp(k * uStrength, 0.0, 0.65);
+    oColor = vec4(uColor * a * (0.85 + 0.25 * uNight), a * 0.32 * (1.0 - uNight * 0.75));
+  } else if (uKind > 0.5) {
+    // Mother Tree: broad, low golden canopy aura cradling the crown (never a vertical beam).
+    q.x += gnoise(vec2(q.y * 2.1 - uTime * 0.04, 1.7)) * 0.18;
+    q.y += gnoise(vec2(q.x * 2.4, uTime * 0.04)) * 0.12;
+    float r2 = q.x * q.x * 0.62 + q.y * q.y * 2.15;
+    float shimmer = 0.78 + 0.38 * gnoise(vec2(q.x * 3.2 + uTime * 0.03, q.y * 2.8 - uTime * 0.08));
+    float k = max(exp(-r2 * 3.8) - 0.015, 0.0) * smoothstep(1.0, 0.5, max(abs(vUv.x), abs(vUv.y))) * max(shimmer, 0.0);
+    oColor = vec4(uColor * k * uStrength * (1.0 + 0.65 * uLit), 0.0);
+  } else {
+    // Stone Arch: subtle horizontal silver-gold Venturi slipstream sheen across the span.
+    q.x += gnoise(vec2(q.y * 3.2, uTime * 0.14)) * 0.24;
+    float r2 = q.x * q.x * 0.55 + q.y * q.y * 2.4;
+    float streak = 0.65 + 0.55 * gnoise(vec2(q.x * 4.5 - uTime * 0.25, q.y * 3.0));
+    float k = max(exp(-r2 * 4.0) - 0.018, 0.0) * smoothstep(1.0, 0.55, max(abs(vUv.x), abs(vUv.y))) * max(streak, 0.0);
+    oColor = vec4(uColor * k * uStrength, 0.0);
+  }
 }`;
 
-// A ring of wind: a broad soft band of light with currents running round inside it, seventeen
-// metres across, a few loose wisps peeling off it, and motes drawn through it the way it asks to
-// be flown.
-const RING_STREAKS = 9, RING_SEGMENTS = 40, RING_MOTES = 22;
+// Ethereal translucent flowing silver-gold wind-ribbon slipstream arch: feathered currents curving
+// over the aperture, helical slipstream filaments streaming through it, and drifting sunlit motes.
+const RING_STREAKS = 10, RING_SEGMENTS = 36, RING_MOTES = 24;
 const RING_VS = `
 ${COMMON}
 ${PROJECT_GLSL}
@@ -271,54 +307,59 @@ vec2 corner(int i) {
 void main() {
   int id = gl_VertexID;
   vec2 c = corner(id);
-  float R = 17.0 * (1.0 + 0.2 * uFlare);
+  float R = 17.0 * (1.0 + 0.18 * uFlare);
   int quad = id / 6;
-  vec3 warm = vec3(1.0, 0.82, 0.46), pale = vec3(0.8, 0.93, 1.0);
+  vec3 gold = vec3(0.98, 0.85, 0.54), silver = vec3(0.88, 0.93, 0.98);
   float d = length(uOffset);
   float pixel = d * uTan.y / 270.0;
   if (quad < (STREAKS + 1) * SEGMENTS) {
     int streak = quad / SEGMENTS;
     float u = (float(quad % SEGMENTS) + c.x) / float(SEGMENTS);
-    bool halo = streak == STREAKS;
+    bool arch = streak == STREAKS;
+    bool flow = !arch && (streak % 3 == 0);
     vec4 h = hash42(ivec2(streak, int(uKey)), 91u);
-    float speed = (0.55 + 0.9 * h.y) * (1.0 + 1.4 * uFlare);
-    float span = halo ? TAU : 0.7 + 1.6 * h.z * h.z;
-    float a0 = halo ? 0.0 : h.x * TAU + uTime * speed;
-    float tube = halo ? 0.0 : 0.4 + 1.5 * h.w * h.w;
-    // Where a point u of the streak lies: round the ring, winding about it as it goes.
+    float speed = (0.48 + 0.78 * h.y) * (1.0 + 1.3 * uFlare);
+    // Open feathered arch overhead & around the flanks (softly parted below so it reads as rushing wind, not an arcade hoop).
+    float span = arch ? TAU : flow ? 1.1 + 1.2 * h.z : 0.9 + 1.5 * h.z;
+    float a0 = arch ? 0.0 : h.x * TAU + uTime * speed;
+    float tube = arch ? 0.0 : 0.45 + 1.65 * h.w;
     vec3 p[2];
+    float archMask = 1.0;
     for (int i = 0; i < 2; i++) {
       float v = u + float(i) * 0.02;
       float a = a0 + v * span;
-      float wind = h.w * TAU + a * (halo ? 0.0 : 1.7 + h.y) - uTime * 1.3;
-      // It breathes, only a little: more and it looks drawn by hand.
-      float heave = sin(a * 3.0 + uTime * 0.9 + uKey) * 0.25;
-      float r = R + heave + cos(wind) * tube + (halo ? 0.0 : (h.z - 0.5) * 1.6 - (1.0 - v) * (h.y - 0.4) * 2.6);
-      p[i] = uOffset + uBasis * vec3(cos(a) * r, sin(a) * r, sin(wind) * tube * 1.5);
+      float wind = h.w * TAU + a * (arch ? 0.0 : 1.6 + h.y) - uTime * 1.25;
+      float heave = sin(a * 3.0 + uTime * 0.85 + uKey) * 0.38;
+      float r = R + heave + cos(wind) * tube + (arch ? 0.0 : (h.z - 0.5) * 2.2 - (1.0 - v) * (h.y - 0.4) * 2.4);
+      // Longitudinal slipstream ribbons weave forward through the gate along +z.
+      float zFlow = flow ? ((v - 0.5) * 44.0 + sin(uTime * 1.4 + h.x * TAU) * 3.0) : (sin(wind) * tube * 1.9);
+      if (flow) r *= 0.88 + 0.14 * sin(v * PI);
+      p[i] = uOffset + uBasis * vec3(cos(a) * r, sin(a) * r, zFlow);
+      if (i == 0 && arch) archMask = 0.25 + 0.75 * smoothstep(-0.92, -0.18, sin(a));
     }
-    vec3 side = normalize(cross(p[1] - p[0], p[0]));
-    float taper = halo ? 1.0 : pow(max(sin(u * PI), 0.0), 0.6) * (0.35 + 0.65 * u);
-    float width = halo ? 4.6 : (0.8 + 1.1 * h.z) * taper;
-    float drawn = max(width, pixel * (halo ? 3.4 : 1.6) * max(taper, 0.2));
+    vec3 side = normalize(cross(p[1] - p[0], p[0]) + vec3(0.0, 1e-4, 0.0));
+    float taper = arch ? archMask : pow(max(sin(u * PI), 0.0), 0.65) * (0.35 + 0.65 * u);
+    float width = arch ? 2.8 * archMask : (0.65 + 0.95 * h.z) * taper;
+    float drawn = max(width, pixel * (arch ? 2.4 : 1.4) * max(taper, 0.22));
     vRel = p[0] + side * c.y * drawn;
     vUv = vec2(u, c.y);
-    float far = smoothstep(260.0, 900.0, d);
-    float alpha = halo ? 0.78 : taper * (0.22 + 0.2 * h.x) * (1.0 - 0.7 * far);
-    vTint = vec4(mix(warm, pale, halo ? 0.1 : h.y * h.y), alpha * mix(0.75, 1.0, clamp(width / drawn, 0.0, 1.0)));
-    vKind = halo ? 1.0 : 0.0;
+    float far = smoothstep(260.0, 950.0, d);
+    float alpha = arch ? 0.42 * archMask : taper * (flow ? 0.34 : 0.24 + 0.18 * h.x) * (1.0 - 0.65 * far);
+    vTint = vec4(mix(silver, gold, arch ? 0.46 : h.y), alpha * mix(0.75, 1.0, clamp(width / drawn, 0.0, 1.0)));
+    vKind = arch ? 1.0 : 0.0;
   } else {
     int k = quad - (STREAKS + 1) * SEGMENTS;
     vec4 h = hash42(ivec2(k, int(uKey)), 97u);
-    float t = fract(h.x + uTime * (0.22 + 0.16 * h.w) * (1.0 + 2.0 * uFlare));
-    float a = h.y * TAU + t * 3.4;
-    float r = R * (0.55 + 0.35 * h.z) * (1.0 - 0.22 * sin(t * PI));
+    float t = fract(h.x + uTime * (0.24 + 0.16 * h.w) * (1.0 + 1.8 * uFlare));
+    float a = h.y * TAU + t * 3.0;
+    float r = R * (0.58 + 0.34 * h.z) * (1.0 - 0.18 * sin(t * PI));
     vec3 along = uBasis * vec3(0.0, 0.0, 1.0);
-    vec3 p = uOffset + uBasis * vec3(cos(a) * r, sin(a) * r, (t - 0.5) * 46.0);
-    vec3 side = normalize(cross(along, p));
-    float size = max(0.14 + 0.16 * h.w, pixel * 0.7);
-    vRel = p + along * (c.x - 0.5) * 1.5 * sin(t * PI) + side * c.y * size;
+    vec3 p = uOffset + uBasis * vec3(cos(a) * r, sin(a) * r, (t - 0.5) * 52.0);
+    vec3 side = normalize(cross(along, p) + vec3(0.0, 1e-4, 0.0));
+    float size = max(0.14 + 0.15 * h.w, pixel * 0.65);
+    vRel = p + along * (c.x - 0.5) * 2.2 * sin(t * PI) + side * c.y * size;
     vUv = vec2(c.x, c.y);
-    vTint = vec4(mix(warm, pale, h.w), sin(t * PI) * 0.5 * (1.0 - smoothstep(300.0, 800.0, d)));
+    vTint = vec4(mix(silver, gold, h.w), sin(t * PI) * 0.48 * (1.0 - smoothstep(320.0, 850.0, d)));
     vKind = 2.0;
   }
   // Thins away against the eye, so that flying through it never blinds.
@@ -340,19 +381,18 @@ void main() {
   float shape;
   if (vKind > 1.5) shape = (1.0 - y * y) * sin(clamp(vUv.x, 0.0, 1.0) * PI);
   else if (vKind > 0.5) {
-    // The band: soft to both edges, its currents sliding round at two paces. The noise is
-    // taken round a circle, so that there is no seam.
-    float turn = vUv.x * TAU - uTime * 0.9;
+    // Feathered silk wind-ribbon currents flowing round the arch.
+    float turn = vUv.x * TAU - uTime * 1.1;
     vec2 at = vec2(cos(turn), sin(turn));
-    float flow = gnoise(at * 2.6 + y * 1.7) + 0.6 * gnoise(vec2(at.y, -at.x) * 6.0 + y * 3.1 + uTime * 0.7);
-    float core = exp(-(y - flow * 0.22) * (y - flow * 0.22) * 14.0);
-    shape = max(exp(-y * y * 3.2) - 0.04, 0.0) * (0.55 + 0.45 * flow) + core * (0.35 + 0.35 * max(flow, 0.0));
-  } else shape = exp(-y * y * 3.0) - 0.05;
-  float k = clamp(shape * vTint.a * (1.0 + uFlare * 1.6), 0.0, 0.95);
-  float bright = (1.45 + 0.35 * exp(-y * y * 10.0)) * (1.0 + uFlare);
+    float flow = gnoise(at * 2.6 + y * 1.8) + 0.65 * gnoise(vec2(at.y, -at.x) * 6.0 + y * 3.1 + uTime * 0.75);
+    float core = exp(-(y - flow * 0.24) * (y - flow * 0.24) * 18.0);
+    shape = max(exp(-y * y * 3.8) - 0.05, 0.0) * (0.48 + 0.52 * flow) + core * (0.36 + 0.34 * max(flow, 0.0));
+  } else shape = max(exp(-y * y * 3.4) - 0.05, 0.0);
+  float k = clamp(shape * vTint.a * (1.0 + uFlare * 1.5), 0.0, 0.85);
+  float bright = (1.28 + 0.35 * exp(-y * y * 10.0)) * (1.0 + uFlare);
   vec3 col = vTint.rgb * bright / (uExposure * 0.92 + 0.08);
-  // By day it covers a little of what is behind it, or the bright sky swallows it.
-  oColor = vec4(col * k, k * 0.72 * (1.0 - uNight));
+  // Ethereal translucent coverage so wind-ribbons glide cleanly over daylight sky.
+  oColor = vec4(col * k, k * 0.28 * (1.0 - uNight));
 }`;
 
 const FLOCK_VS = `
@@ -385,7 +425,9 @@ void main() {
   oDist = length(vRel);
 }`;
 
-const BEACON = { arch: [1.0, 0.8, 0.5], tree: [0.8, 1.0, 0.55], isles: [0.5, 0.9, 1.0], spire: [1.0, 0.68, 0.32] };
+// Unified 3-register sightline palettes: warm sunlit gold (arch, tree, spire), cool sea-silver (isles).
+const BEACON = { arch: [0.95, 0.86, 0.62], tree: [0.96, 0.82, 0.44], isles: [0.76, 0.88, 0.96], spire: [1.0, 0.74, 0.34] };
+const KIND_ID = { arch: 0, tree: 1, isles: 2, spire: 3 };
 const FLOCKS = 5, EACH = 34;
 
 export class WonderView {
@@ -453,6 +495,9 @@ export class WonderView {
       if (!have && d < 17000) {
         const shape = BUILDERS[w.kind](createRng(w.seed), w.biome);
         w.solids = shape.solids;
+        w.decks = shape.decks;
+        if (shape.arch) w.arch = shape.arch;
+        if (shape.lamp) w.lamp = shape.lamp;
         this.built.set(w.id, { solid: this.upload(shape.geo), falls: shape.falls.length ? this.fallsMesh(shape.falls) : null, w });
         if (!all) return;
       } else if (have && d > 25000) {
@@ -497,7 +542,8 @@ export class WonderView {
     for (const { solid, w } of this.built.values()) {
       const o = V.sub(w.pos, cam);
       if (!boxVisible(planes, o[0] - 420, o[1] - 480, o[2] - 420, o[0] + 420, o[1] + 420, o[2] + 420)) continue;
-      p.use(frame, { uOffset: o, uBasis: this.basis(w.yaw), uWhale: 0, uGlow: 1 });
+      const glow = w.kind === 'spire' ? (w.lit ? 2.6 : 0.8) : w.kind === 'tree' ? (w.blessed ? 1.85 : 1.0) : 1.0;
+      p.use(frame, { uOffset: o, uBasis: this.basis(w.yaw), uWhale: 0, uGlow: glow });
       solid.draw();
     }
     const wh = this.wonders.whale;
@@ -542,14 +588,32 @@ export class WonderView {
       falls.draw();
     }
     gl.bindVertexArray(this.empty);
+    const conv = view.omen?.convergence || 0;
     for (const w of this.wonders.list) {
-      const o = V.sub([w.pos[0], w.pos[1] + (w.kind === 'tree' ? 250 : w.kind === 'spire' ? 160 : w.kind === 'arch' ? 130 : 60), w.pos[2]], cam);
+      const kindId = KIND_ID[w.kind] ?? 0;
+      const baseY = w.kind === 'tree' ? 210 : w.kind === 'spire' ? (w.lamp ? w.lamp[1] : 155) : w.kind === 'arch' ? 105 : -90;
+      const o = V.sub([w.pos[0], w.pos[1] + baseY, w.pos[2]], cam);
       const d = Math.hypot(o[0], o[2]);
-      // Near enough for the wheeling birds to be seen, they do the calling.
-      if (d > 34000 || d < 5000) continue;
-      const far = clamp((d - 5000) / 2500) * (1 - clamp((d - 24000) / 10000));
-      const strength = far * (w.found ? 0.03 : 0.2) * (1 - view.sky.night * 0.3) / (view.sky.exposure * 0.9 + 0.1);
-      programs.glow.use(frame, { uSceneDist: distTex, uBase: o, uRise: Math.max(330, d * 0.036), uWidth: Math.max(420, d * 0.045), uColor: BEACON[w.kind], uStrength: strength });
+      const minD = w.kind === 'spire' ? 80 : w.kind === 'isles' ? 220 : w.kind === 'tree' ? 200 : 480;
+      const maxD = w.kind === 'spire' && w.lit ? 36000 : 28000;
+      if (d > maxD || d < minD) continue;
+      const lit = (w.kind === 'spire' && w.lit) || (w.kind === 'tree' && w.blessed) ? 1 : conv * 0.5;
+      const near = clamp((d - minD) / (w.kind === 'spire' ? 180 : 650));
+      const far = 1 - clamp((d - (maxD - 9000)) / 9000);
+      const baseStrength = w.kind === 'spire' ? (w.lit ? 0.56 : 0.34) : w.kind === 'isles' ? 0.24 : w.kind === 'tree' ? (w.blessed ? 0.24 : 0.14) : (w.found ? 0.04 : 0.11);
+      const strength = near * far * (baseStrength + conv * 0.08) / (view.sky.exposure * 0.85 + 0.15);
+      const rise = w.kind === 'spire' ? Math.max(w.lit ? 360 : 210, d * (w.lit ? 0.042 : 0.028))
+        : w.kind === 'isles' ? Math.max(190, d * 0.022)
+        : w.kind === 'tree' ? Math.max(165, d * 0.020)
+        : Math.max(120, d * 0.016);
+      const width = w.kind === 'spire' ? Math.max(w.lit ? 160 : 105, d * 0.020)
+        : w.kind === 'isles' ? Math.max(320, d * 0.036)
+        : w.kind === 'tree' ? Math.max(290, d * 0.034)
+        : Math.max(240, d * 0.028);
+      programs.glow.use(frame, {
+        uSceneDist: distTex, uBase: o, uRise: rise, uWidth: width,
+        uColor: BEACON[w.kind], uStrength: strength, uKind: kindId, uLit: lit,
+      });
       gl.bindVertexArray(this.empty);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }

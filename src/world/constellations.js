@@ -26,13 +26,28 @@ export const SPREAD = 0.13;       // radians from a figure's middle to its edge
 // ------------------------------------------------------------------ how stars are gathered
 
 export const STARS = 7;
-// First visits that go into one star: each figure takes longer than the one before.
-export const NEED = [1, 3, 7];
-// The visit at which each figure begins, and the one that makes it whole.
+// Weighted credits that go into one star: each figure takes longer than the one before.
+export const NEED = [1, 2, 3];
+// The credit tally at which each figure begins, and the one that makes it whole (7 / 21 / 42 credits,
+// reached in ~5 / 12 / 21 landmarks & discoveries when major milestones award 2-3 credits).
 export const BEGINS = NEED.map((_, i) => NEED.slice(0, i).reduce((a, n) => a + n * STARS, 0));
 export const WHOLE = NEED.map((n, i) => BEGINS[i] + n * STARS);
 
-// What n first visits have gathered. `have` of `need` visits are in the star now gathering.
+// Weighted star credit by landmark / milestone kind so ocean, land, and sky discoveries all build toward the stars.
+export const WEIGHTS = {
+  breath: 1, spout: 1, wisp: 1, choir: 1,
+  figure: 2, stone: 2,
+  arch: 2, tree: 2, isles: 2, spire: 2, whale: 3,
+  reefArch: 2, ventField: 2, choirPillars: 2, fossilReef: 2, oarfish: 2, blueHole: 3,
+  sleeper: 3, deepEye: 3, duet: 2, answered: 3, spireLight: 2, treeBless: 2,
+};
+
+export function credit(kind, weight) {
+  if (Number.isFinite(weight) && weight > 0) return Math.round(weight);
+  return WEIGHTS[kind] ?? 1;
+}
+
+// What n weighted credits have gathered. `have` of `need` credits are in the star now gathering.
 export function gathered(n) {
   const sets = SHAPES.map((shape, i) => {
     const into = clamp(n - BEGINS[i], 0, NEED[i] * STARS);
@@ -41,7 +56,7 @@ export function gathered(n) {
   });
   const active = sets.findIndex((s) => s.filled < STARS);
   const now = sets[active < 0 ? sets.length - 1 : active];
-  return { sets, active, figure: now.name, filled: now.filled, need: now.need, have: now.have };
+  return { sets, active, allLit: active < 0, figure: now.name, filled: now.filled, need: now.need, have: now.have };
 }
 
 // The direction of every star in the sky.

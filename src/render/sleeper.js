@@ -371,211 +371,131 @@ function field(shape, list, x, y, z, rough, out) {
   return d;
 }
 
-// Surface nets over only those blocks of the grid that the skin passes through.
-function meshShape(shape, h = 4.4) {
-  const B = 6;
-  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
-  const reach = (c, r) => { for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], c[i] - r); hi[i] = Math.max(hi[i], c[i] + r); } };
-  for (const p of shape.prims) {
-    if (p.type === 0) {
-      reach([p.ax, p.ay, p.az], p.r1 + 16);
-      reach([p.ax + p.bx, p.ay + p.by, p.az + p.bz], p.r2 + 16);
-    } else reach([p.cx, p.cy, p.cz], Math.max(...p.r) + 16);
-  }
-  const blocks = lo.map((v, i) => Math.ceil((hi[i] - v) / (h * B)));
-  const NX = blocks[0] * B + 2, NY = blocks[1] * B + 2;
-  const half = (h * B * Math.sqrt(3)) / 2;
-  const everything = shape.prims.map((_, i) => i);
-  const verts = [], cells = [], normals = [];
-  const index = new Map();
-  const N = B + 1;
-  const values = new Float64Array(N * N * N);
-  const corner = new Float64Array(8);
-  const meta = [];           // per vertex: owner, groove, crevice light
-  const out = { groove: 0, owner: null };
-  const here = new Float64Array(shape.prims.length);
-  for (let bz = 0; bz < blocks[2]; bz++) {
-    for (let by = 0; by < blocks[1]; by++) {
-      for (let bx = 0; bx < blocks[0]; bx++) {
-        const cx = lo[0] + (bx + 0.5) * B * h, cy = lo[1] + (by + 0.5) * B * h, cz = lo[2] + (bz + 0.5) * B * h;
-        let nearest = 1e9;
-        for (const i of everything) {
-          here[i] = distanceTo(shape.prims[i], cx, cy, cz);
-          if (!shape.prims[i].cut) nearest = Math.min(nearest, here[i]);
-        }
-        if (nearest > half + 16) continue;
-        const list = everything.filter((i) => (shape.prims[i].cut ? here[i] < half + 2 : here[i] < nearest + half * 2 + shape.prims[i].k));
-        const mid = field(shape, list, cx, cy, cz, false);
-        if (Math.abs(mid) > half + 16) continue;
-        let any = 0;
-        for (let k = 0; k < N; k++) {
-          for (let j = 0; j < N; j++) {
-            for (let i = 0; i < N; i++) {
-              const v = field(shape, list, lo[0] + (bx * B + i) * h, lo[1] + (by * B + j) * h, lo[2] + (bz * B + k) * h, true);
-              values[i + N * (j + N * k)] = v;
-              any |= v < 0 ? 1 : 2;
-            }
-          }
-        }
-        if (any !== 3) continue;
-        let wide = null;
-        for (let k = 0; k < B; k++) {
-          for (let j = 0; j < B; j++) {
-            for (let i = 0; i < B; i++) {
-              let mask = 0;
-              for (let c = 0; c < 8; c++) {
-                corner[c] = values[i + (c & 1) + N * (j + ((c >> 1) & 1) + N * (k + ((c >> 2) & 1)))];
-                if (corner[c] < 0) mask |= 1 << c;
-              }
-              if (mask === 0 || mask === 255) continue;
-              let sx = 0, sy = 0, sz = 0, count = 0;
-              for (let c = 0; c < 8; c++) {
-                for (let axis = 1; axis <= 4; axis <<= 1) {
-                  if (c & axis) continue;
-                  const e = c | axis;
-                  if ((corner[c] < 0) === (corner[e] < 0)) continue;
-                  const t = corner[c] / (corner[c] - corner[e]);
-                  sx += (c & 1) + (axis === 1 ? t : 0);
-                  sy += ((c >> 1) & 1) + (axis === 2 ? t : 0);
-                  sz += ((c >> 2) & 1) + (axis === 4 ? t : 0);
-                  count++;
-                }
-              }
-              const x = lo[0] + (bx * B + i + sx / count) * h;
-              const y = lo[1] + (by * B + j + sy / count) * h;
-              const z = lo[2] + (bz * B + k + sz / count) * h;
-              // The way out, from the corners of the cell.
-              const nx = corner[1] + corner[3] + corner[5] + corner[7] - corner[0] - corner[2] - corner[4] - corner[6];
-              const ny = corner[2] + corner[3] + corner[6] + corner[7] - corner[0] - corner[1] - corner[4] - corner[5];
-              const nz = corner[4] + corner[5] + corner[6] + corner[7] - corner[0] - corner[1] - corner[2] - corner[3];
-              const nl = Math.hypot(nx, ny, nz) || 1;
-              const n = [nx / nl, ny / nl, nz / nl];
-              const gi = bx * B + i, gj = by * B + j, gk = bz * B + k;
-              index.set(gi + NX * (gj + NY * gk), verts.length);
-              cells.push([gi, gj, gk, mask]);
-              verts.push([x, y, z]);
-              normals.push(n);
-              // How shut in it is, from how near the shape comes a little way out.
-              wide ||= everything.filter((q) => !shape.prims[q].cut && here[q] < nearest + half + 90);
-              field(shape, list, x, y, z, true, out);
-              let shut = 0;
-              for (const [far, weight] of [[9, 0.5], [24, 0.42], [58, 0.34]]) {
-                const v = field(shape, wide, x + n[0] * far, y + n[1] * far, z + n[2] * far, false);
-                shut += clamp((far - v) / far) * weight;
-              }
-              meta.push([out.owner, out.groove, clamp(1 - shut * 0.8, 0.28, 1)]);
-            }
-          }
-        }
-      }
-    }
-  }
-  // Quads: one for every grid edge the skin crosses, joining the four cells about it.
-  const tris = [];
-  const find = (i, j, k) => index.get(i + NX * (j + NY * k));
-  const quad = (a, b, c, d, flip) => {
-    if (a === undefined || b === undefined || c === undefined || d === undefined) return;
-    if (flip) tris.push(a, c, b, a, d, c);
-    else tris.push(a, b, c, a, c, d);
+// Incremental Surface Nets & bone-weighing scratch helpers for time-sliced building.
+function makeWeighScratch() {
+  return {
+    w: new Float64Array(HIPS + 4),
+    tmp: new Float64Array(HIPS + 4),
+    d0: new Float64Array(SEG),
+    d1: new Float64Array(SEG),
+    topI: [0, 0, 0, 0],
+    topV: [0, 0, 0, 0],
   };
-  for (const [i, j, k, mask] of cells) {
-    const inside = mask & 1;
-    if (((mask >> 1) & 1) !== inside && j && k) quad(find(i, j - 1, k - 1), find(i, j, k - 1), find(i, j, k), find(i, j - 1, k), !inside);
-    if (((mask >> 2) & 1) !== inside && i && k) quad(find(i - 1, j, k - 1), find(i - 1, j, k), find(i, j, k), find(i, j, k - 1), !inside);
-    if (((mask >> 4) & 1) !== inside && i && j) quad(find(i - 1, j - 1, k), find(i, j - 1, k), find(i, j, k), find(i - 1, j, k), !inside);
-  }
-  // Smooth normals: from the faces, softened with the way out found above.
-  const sum = verts.map(() => [0, 0, 0]);
-  for (let t = 0; t < tris.length; t += 3) {
-    const a = verts[tris[t]], b = verts[tris[t + 1]], c = verts[tris[t + 2]];
-    const n = V.cross(V.sub(b, a), V.sub(c, a));
-    for (let e = 0; e < 3; e++) {
-      const s = sum[tris[t + e]];
-      s[0] += n[0]; s[1] += n[1]; s[2] += n[2];
-    }
-  }
-  const smooth = verts.map((_, i) => V.norm(V.add(V.norm(sum[i]), V.scale(normals[i], 0.45))));
-  return { verts, normals: smooth, tris, meta };
 }
 
-// How each point of the skin is shared out among the bones.
-function weigh(shape, p, kind) {
+// How each point of the skin is shared out among the bones (zero-allocation scratch version).
+function weigh(shape, p, kind, sc = makeWeighScratch()) {
   const { seg, face } = shape;
-  const w = new Float64Array(HIPS + 4);
+  const { w, tmp, d0, d1, topI, topV } = sc;
+  w.fill(0);
   if (kind === 2 || kind === 3) {
     // The head moves as one thing, easing into the neck behind it.
     const f = seg[HEAD];
-    const along = V.dot(V.sub(p, f.A), f.u);
+    const along = (p[0] - f.A[0]) * f.u[0] + (p[1] - f.A[1]) * f.u[1] + (p[2] - f.A[2]) * f.u[2];
     const back = smoothstep(-face.headR * 1.5, -face.headR * 0.2, along);
     const horn = kind === 3 ? 1 : 0;
     w[HEAD] = Math.max(back, horn);
     w[HEAD - 1] = 1 - w[HEAD];
   } else {
-    const d = seg.map((f) => {
-      const t = clamp(V.dot(V.sub(p, f.A), f.u) / f.L);
+    for (let i = 0; i < SEG; i++) {
+      const f = seg[i];
+      const dx = p[0] - f.A[0], dy = p[1] - f.A[1], dz = p[2] - f.A[2];
+      const t = clamp((dx * f.u[0] + dy * f.u[1] + dz * f.u[2]) / f.L);
       const r = lerp(f.ra, f.rb, t);
-      return [V.dist(p, V.mad(f.A, f.u, t * f.L)) - r, r];
-    });
-    // Among a set of capsules, by nearness; then the joints between them take their share.
+      const tL = t * f.L;
+      d0[i] = Math.hypot(dx - f.u[0] * tL, dy - f.u[1] * tL, dz - f.u[2] * tL) - r;
+      d1[i] = r;
+    }
     const shared = (list, joints) => {
-      const out = new Float64Array(w.length);
-      const least = Math.min(...list.map((i) => d[i][0]));
-      for (const i of list) {
-        const v = Math.exp(-(d[i][0] - least) / (d[i][1] * 0.22 + 5));
-        out[i] = v < 0.04 ? 0 : v;
+      tmp.fill(0);
+      let least = 1e9;
+      for (let m = 0; m < list.length; m++) {
+        const v = d0[list[m]];
+        if (v < least) least = v;
       }
-      for (const n of joints) {
+      for (let m = 0; m < list.length; m++) {
+        const i = list[m];
+        const v = Math.exp(-(d0[i] - least) / (d1[i] * 0.22 + 5));
+        tmp[i] = v < 0.04 ? 0 : v;
+      }
+      for (let m = 0; m < joints.length; m++) {
+        const n = joints[m];
         const [a, b] = HELPERS[n];
         const J = seg[b].A, R = seg[b].ra;
-        const off = V.sub(p, J);
-        if (V.len(off) > R * 3) continue;
-        const take = (1 - smoothstep(R * 0.25, R * 1.7, Math.abs(V.dot(off, V.norm(V.add(seg[a].u, seg[b].u)))))) * 0.8;
-        const have = (out[a] + out[b]) * take;
-        out[a] *= 1 - take;
-        out[b] *= 1 - take;
-        out[SEG + n] = have;
+        const ox = p[0] - J[0], oy = p[1] - J[1], oz = p[2] - J[2];
+        if (ox * ox + oy * oy + oz * oz > R * R * 9) continue;
+        const ux = seg[a].u[0] + seg[b].u[0], uy = seg[a].u[1] + seg[b].u[1], uz = seg[a].u[2] + seg[b].u[2];
+        const ul = Math.hypot(ux, uy, uz) || 1;
+        const dot = Math.abs((ox * ux + oy * uy + oz * uz) / ul);
+        const take = (1 - smoothstep(R * 0.25, R * 1.7, dot)) * 0.8;
+        const have = (tmp[a] + tmp[b]) * take;
+        tmp[a] *= 1 - take;
+        tmp[b] *= 1 - take;
+        tmp[SEG + n] = have;
       }
-      const total = out.reduce((s, v) => s + v, 0) || 1;
-      return out.map((v) => v / total);
+      let total = 0;
+      for (let i = 0; i < tmp.length; i++) total += tmp[i];
+      const inv = 1 / (total || 1);
+      for (let i = 0; i < tmp.length; i++) tmp[i] *= inv;
+      return tmp;
     };
-    // The nearest leg, and how far this point belongs to it rather than to the trunk.
     let leg = 0, toLeg = 1e9;
     for (let i = 0; i < 4; i++) {
-      const v = Math.min(d[HEAD + 1 + i * 2][0], d[HEAD + 2 + i * 2][0]);
+      const v = Math.min(d0[HEAD + 1 + i * 2], d0[HEAD + 2 + i * 2]);
       if (v < toLeg) { toLeg = v; leg = i; }
     }
-    const toTrunk = Math.min(...d.slice(0, HEAD + 1).map((v) => v[0]));
+    let toTrunk = 1e9;
+    for (let i = 0; i <= HEAD; i++) if (d0[i] < toTrunk) toTrunk = d0[i];
     const thigh = HEAD + 1 + leg * 2;
     const R = seg[thigh].ra;
-    const q = V.sub(p, seg[thigh].A);
-    const down = V.dot(q, seg[thigh].u) / R;
+    const qx = p[0] - seg[thigh].A[0], qy = p[1] - seg[thigh].A[1], qz = p[2] - seg[thigh].A[2];
+    const down = (qx * seg[thigh].u[0] + qy * seg[thigh].u[1] + qz * seg[thigh].u[2]) / R;
     const legness = kind === 1 || kind === 4 ? 1 : smoothstep(-0.6, 0.6, (toTrunk - toLeg) / R);
     if (legness < 1) {
-      const trunk = shared([0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 4]);
-      // Round the hip the trunk's skin turns about the joint itself.
-      const near = 1 - smoothstep(1.0, 2.7, V.len(q) / R);
-      for (let i = 0; i < w.length; i++) w[i] += trunk[i] * (1 - near) * (1 - legness);
+      const trunk = shared(TRUNK_LIST, TRUNK_JOINTS);
+      const near = 1 - smoothstep(1.0, 2.7, Math.hypot(qx, qy, qz) / R);
+      const k = (1 - near) * (1 - legness);
+      for (let i = 0; i < w.length; i++) w[i] += trunk[i] * k;
       w[PELVIS + leg] += near * (1 - legness);
     }
     if (legness > 0) {
-      const limb = shared([thigh, thigh + 1], [5 + leg]);
-      // Down the thigh: from the body's turn, through half way, to the thigh's own.
+      const limb = shared(LIMB_LISTS[leg], LIMB_JOINTS[leg]);
       const own = smoothstep(0.1, 3.6, down);
       const held = 1 - smoothstep(-1.4, 1.2, down);
       const up = limb[thigh];
       limb[thigh] = up * own;
       limb[PELVIS + leg] = up * held;
       limb[HIPS + leg] = up * Math.max(1 - own - held, 0);
-      const total = limb.reduce((s, v) => s + v, 0) || 1;
-      for (let i = 0; i < w.length; i++) w[i] += (limb[i] / total) * legness;
+      let total = 0;
+      for (let i = 0; i < limb.length; i++) total += limb[i];
+      const inv = legness / (total || 1);
+      for (let i = 0; i < w.length; i++) w[i] += limb[i] * inv;
     }
   }
-  const top = [...w.keys()].filter((i) => w[i] > 0).sort((a, b) => w[b] - w[a]).slice(0, 4);
-  const total = top.reduce((s, i) => s + w[i], 0);
-  const bones = [0, 0, 0, 0], weights = [0, 0, 0, 0];
-  top.forEach((i, k) => { bones[k] = i; weights[k] = w[i] / total; });
-  return { bones, weights };
+  topI[0] = topI[1] = topI[2] = topI[3] = 0;
+  topV[0] = topV[1] = topV[2] = topV[3] = 0;
+  for (let i = 0; i < w.length; i++) {
+    const v = w[i];
+    if (v <= topV[3]) continue;
+    let k = 3;
+    while (k > 0 && v > topV[k - 1]) {
+      topV[k] = topV[k - 1];
+      topI[k] = topI[k - 1];
+      k--;
+    }
+    topV[k] = v;
+    topI[k] = i;
+  }
+  const total = topV[0] + topV[1] + topV[2] + topV[3] || 1;
+  return {
+    bones: [topI[0], topI[1], topI[2], topI[3]],
+    weights: [topV[0] / total, topV[1] / total, topV[2] / total, topV[3] / total],
+  };
 }
+const TRUNK_LIST = [0, 1, 2, 3, 4, 5];
+const TRUNK_JOINTS = [0, 1, 2, 3, 4];
+const LIMB_LISTS = [0, 1, 2, 3].map((i) => [HEAD + 1 + i * 2, HEAD + 2 + i * 2]);
+const LIMB_JOINTS = [0, 1, 2, 3].map((i) => [5 + i]);
 
 // ------------------------------------------------------------- what grows on it
 // Evenly strewn picks among the skin's points that pass a test.
@@ -688,6 +608,8 @@ export class SleeperView {
     this.visible = true;
     this.skip = {};          // parts left out, for measuring
     this.ready = false;
+    this.job = null;         // time-sliced async build job
+    this.buildProgress = 0;
     this.programs = {
       body: program(gl, 'sleeper', G.BODY_VS, G.BODY_FS),
       cast: program(gl, 'sleeper-shadow', G.CAST_VS, G.CAST_FS),
@@ -711,43 +633,291 @@ export class SleeperView {
     this.stats = { vertices: 0, triangles: 0, trees: 0, built: 0 };
   }
 
-  // ---- made once, from the first skeleton seen
-  build(sk) {
-    const { gl } = this;
-    const t0 = performance.now();
+  // ---- time-sliced build: SDF + Surface Nets + weighing + foliage split across frames (~4 ms budget)
+  startBuild(sk, h = 4.4) {
     const rest = restSkeleton(sk);
     const shape = sculpt(rest);
-    const skin = meshShape(shape);
-    skin.kinds = skin.meta.map((m) => m[0].kind);
-    skin.bind = skin.verts.map((p, i) => weigh(shape, p, skin.kinds[i]));
     this.rest = poseOf(rest);
     this.face = shape.face;
-
-    const n = skin.verts.length;
-    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), bone = new Float32Array(n * 4);
-    const weight = new Float32Array(n * 4), info = new Float32Array(n * 4);
-    for (let i = 0; i < n; i++) {
-      pos.set(skin.verts[i], i * 3);
-      nor.set(skin.normals[i], i * 3);
-      const b = skin.bind[i];
-      bone.set(b.bones, i * 4);
-      weight.set(b.weights, i * 4);
-      // The ribs that swell with breath.
-      let ribs = 0;
-      if (skin.kinds[i] === 0) b.bones.forEach((k, j) => { ribs += b.weights[j] * (k === 0 ? 0.8 : k === 1 || k === SEG ? 1 : k === SEG + 1 ? 0.5 : 0); });
-      info.set([skin.meta[i][2], skin.kinds[i], ribs, skin.meta[i][1]], i * 4);
+    const B = 6;
+    const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    const reach = (c, r) => { for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], c[i] - r); hi[i] = Math.max(hi[i], c[i] + r); } };
+    for (const p of shape.prims) {
+      if (p.type === 0) {
+        reach([p.ax, p.ay, p.az], p.r1 + 16);
+        reach([p.ax + p.bx, p.ay + p.by, p.az + p.bz], p.r2 + 16);
+      } else reach([p.cx, p.cy, p.cz], Math.max(...p.r) + 16);
     }
-    this.body = mesh(gl, [
-      { loc: 0, data: pos, size: 3 }, { loc: 1, data: nor, size: 3 }, { loc: 2, data: bone, size: 4 },
-      { loc: 3, data: weight, size: 4 }, { loc: 4, data: info, size: 4 },
-    ], new Uint32Array(skin.tris));
-    this.stats.vertices = n;
-    this.stats.triangles = skin.tris.length / 3;
-    this.plant(skin);
-    this.hangings(skin);
-    this.perches(skin);
-    this.ready = true;
-    this.stats.built = Math.round(performance.now() - t0);
+    const blocks = lo.map((v, i) => Math.ceil((hi[i] - v) / (h * B)));
+    const NX = blocks[0] * B + 2, NY = blocks[1] * B + 2;
+    const half = (h * B * Math.sqrt(3)) / 2;
+    const N = B + 1;
+    this.job = {
+      stage: 0, h, B, lo, hi, blocks, NX, NY, half, N, shape,
+      bx: 0, by: 0, bz: 0, cursor: 0,
+      values: new Float64Array(N * N * N),
+      corner: new Float64Array(8),
+      here: new Float64Array(shape.prims.length),
+      list: [], wide: [], out: { groove: 0, owner: null },
+      verts: [], cells: [], normals: [], meta: [], index: new Map(),
+      tris: [], sum: null, smooth: null, kinds: null, bind: null,
+      weighScratch: makeWeighScratch(), skin: null, totalMs: 0,
+    };
+  }
+
+  stepBuild(budgetMs = 4.0) {
+    const job = this.job;
+    if (!job || this.ready) return true;
+    const t0 = performance.now();
+    const expired = () => budgetMs < Infinity && performance.now() - t0 >= budgetMs;
+
+    // Stage 0: Surface Nets block extraction over active SDF blocks.
+    if (job.stage === 0) {
+      const { shape, blocks, lo, h, B, NX, NY, half, N, values, corner, here, list, wide, out, verts, cells, normals, meta, index } = job;
+      const prims = shape.prims, pCount = prims.length;
+      let checked = 0;
+      outer: for (; job.bz < blocks[2]; job.bz++, job.by = 0) {
+        for (; job.by < blocks[1]; job.by++, job.bx = 0) {
+          for (; job.bx < blocks[0]; job.bx++) {
+            if ((++checked & 3) === 0 && expired()) break outer;
+            const bx = job.bx, by = job.by, bz = job.bz;
+            const cx = lo[0] + (bx + 0.5) * B * h, cy = lo[1] + (by + 0.5) * B * h, cz = lo[2] + (bz + 0.5) * B * h;
+            let nearest = 1e9;
+            for (let i = 0; i < pCount; i++) {
+              const di = distanceTo(prims[i], cx, cy, cz);
+              here[i] = di;
+              if (!prims[i].cut && di < nearest) nearest = di;
+            }
+            if (nearest > half + 16) continue;
+            list.length = 0;
+            for (let i = 0; i < pCount; i++) {
+              const pr = prims[i];
+              if (pr.cut ? here[i] < half + 2 : here[i] < nearest + half * 2 + pr.k) list.push(i);
+            }
+            const mid = field(shape, list, cx, cy, cz, false);
+            if (Math.abs(mid) > half + 16) continue;
+            let any = 0;
+            for (let k = 0; k < N; k++) {
+              const pz = lo[2] + (bz * B + k) * h;
+              for (let j = 0; j < N; j++) {
+                const py = lo[1] + (by * B + j) * h;
+                const row = N * (j + N * k);
+                for (let i = 0; i < N; i++) {
+                  const v = field(shape, list, lo[0] + (bx * B + i) * h, py, pz, true);
+                  values[i + row] = v;
+                  any |= v < 0 ? 1 : 2;
+                }
+              }
+            }
+            if (any !== 3) continue;
+            let hasWide = false;
+            for (let k = 0; k < B; k++) {
+              for (let j = 0; j < B; j++) {
+                for (let i = 0; i < B; i++) {
+                  let mask = 0;
+                  for (let c = 0; c < 8; c++) {
+                    corner[c] = values[i + (c & 1) + N * (j + ((c >> 1) & 1) + N * (k + ((c >> 2) & 1)))];
+                    if (corner[c] < 0) mask |= 1 << c;
+                  }
+                  if (mask === 0 || mask === 255) continue;
+                  let sx = 0, sy = 0, sz = 0, count = 0;
+                  for (let c = 0; c < 8; c++) {
+                    for (let axis = 1; axis <= 4; axis <<= 1) {
+                      if (c & axis) continue;
+                      const e = c | axis;
+                      if ((corner[c] < 0) === (corner[e] < 0)) continue;
+                      const t = corner[c] / (corner[c] - corner[e]);
+                      sx += (c & 1) + (axis === 1 ? t : 0);
+                      sy += ((c >> 1) & 1) + (axis === 2 ? t : 0);
+                      sz += ((c >> 2) & 1) + (axis === 4 ? t : 0);
+                      count++;
+                    }
+                  }
+                  const x = lo[0] + (bx * B + i + sx / count) * h;
+                  const y = lo[1] + (by * B + j + sy / count) * h;
+                  const z = lo[2] + (bz * B + k + sz / count) * h;
+                  const nx = corner[1] + corner[3] + corner[5] + corner[7] - corner[0] - corner[2] - corner[4] - corner[6];
+                  const ny = corner[2] + corner[3] + corner[6] + corner[7] - corner[0] - corner[1] - corner[4] - corner[5];
+                  const nz = corner[4] + corner[5] + corner[6] + corner[7] - corner[0] - corner[1] - corner[2] - corner[3];
+                  const nl = Math.hypot(nx, ny, nz) || 1;
+                  const n = [nx / nl, ny / nl, nz / nl];
+                  const gi = bx * B + i, gj = by * B + j, gk = bz * B + k;
+                  index.set(gi + NX * (gj + NY * gk), verts.length);
+                  cells.push([gi, gj, gk, mask]);
+                  verts.push([x, y, z]);
+                  normals.push(n);
+                  if (!hasWide) {
+                    wide.length = 0;
+                    for (let q = 0; q < pCount; q++) if (!prims[q].cut && here[q] < nearest + half + 90) wide.push(q);
+                    hasWide = true;
+                  }
+                  field(shape, list, x, y, z, true, out);
+                  let shut = 0;
+                  for (const [far, weight] of [[9, 0.5], [24, 0.42], [58, 0.34]]) {
+                    const v = field(shape, wide, x + n[0] * far, y + n[1] * far, z + n[2] * far, false);
+                    shut += clamp((far - v) / far) * weight;
+                  }
+                  meta.push([out.owner, out.groove, clamp(1 - shut * 0.8, 0.28, 1)]);
+                }
+              }
+            }
+          }
+        }
+      }
+      this.buildProgress = 0.55 * (job.bz / Math.max(blocks[2], 1));
+      if (job.bz >= blocks[2]) { job.stage = 1; job.cursor = 0; }
+      else { job.totalMs += performance.now() - t0; return false; }
+    }
+
+    // Stage 1: Emit quads/triangles from active cells.
+    if (job.stage === 1) {
+      const { cells, index, NX, NY, tris } = job;
+      const find = (i, j, k) => index.get(i + NX * (j + NY * k));
+      const quad = (a, b, c, d, flip) => {
+        if (a === undefined || b === undefined || c === undefined || d === undefined) return;
+        if (flip) tris.push(a, c, b, a, d, c);
+        else tris.push(a, b, c, a, c, d);
+      };
+      while (job.cursor < cells.length) {
+        const end = Math.min(cells.length, job.cursor + 1500);
+        for (; job.cursor < end; job.cursor++) {
+          const [i, j, k, mask] = cells[job.cursor];
+          const inside = mask & 1;
+          if (((mask >> 1) & 1) !== inside && j && k) quad(find(i, j - 1, k - 1), find(i, j, k - 1), find(i, j, k), find(i, j - 1, k), !inside);
+          if (((mask >> 2) & 1) !== inside && i && k) quad(find(i - 1, j, k - 1), find(i - 1, j, k), find(i, j, k), find(i, j, k - 1), !inside);
+          if (((mask >> 4) & 1) !== inside && i && j) quad(find(i - 1, j - 1, k), find(i, j - 1, k), find(i, j, k), find(i - 1, j, k), !inside);
+        }
+        if (expired()) { job.totalMs += performance.now() - t0; return false; }
+      }
+      job.sum = new Float32Array(job.verts.length * 3);
+      job.stage = 2;
+      job.cursor = 0;
+      this.buildProgress = 0.62;
+    }
+
+    // Stage 2: Accumulate face normals.
+    if (job.stage === 2) {
+      const { verts, tris, sum } = job;
+      while (job.cursor < tris.length) {
+        const end = Math.min(tris.length, job.cursor + 6000);
+        for (; job.cursor < end; job.cursor += 3) {
+          const i0 = tris[job.cursor], i1 = tris[job.cursor + 1], i2 = tris[job.cursor + 2];
+          const a = verts[i0], b = verts[i1], c = verts[i2];
+          const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
+          const acx = c[0] - a[0], acy = c[1] - a[1], acz = c[2] - a[2];
+          const nx = aby * acz - abz * acy, ny = abz * acx - abx * acz, nz = abx * acy - aby * acx;
+          sum[i0 * 3] += nx; sum[i0 * 3 + 1] += ny; sum[i0 * 3 + 2] += nz;
+          sum[i1 * 3] += nx; sum[i1 * 3 + 1] += ny; sum[i1 * 3 + 2] += nz;
+          sum[i2 * 3] += nx; sum[i2 * 3 + 1] += ny; sum[i2 * 3 + 2] += nz;
+        }
+        if (expired()) { job.totalMs += performance.now() - t0; return false; }
+      }
+      job.smooth = new Array(verts.length);
+      job.kinds = new Uint8Array(verts.length);
+      job.stage = 3;
+      job.cursor = 0;
+      this.buildProgress = 0.68;
+    }
+
+    // Stage 3: Smooth normals and extract surface kinds.
+    if (job.stage === 3) {
+      const { verts, normals, sum, smooth, meta, kinds } = job;
+      while (job.cursor < verts.length) {
+        const end = Math.min(verts.length, job.cursor + 3000);
+        for (; job.cursor < end; job.cursor++) {
+          const i = job.cursor;
+          const sx = sum[i * 3], sy = sum[i * 3 + 1], sz = sum[i * 3 + 2];
+          const sl = Math.hypot(sx, sy, sz) || 1;
+          const fn = normals[i];
+          const nx = sx / sl + fn[0] * 0.45, ny = sy / sl + fn[1] * 0.45, nz = sz / sl + fn[2] * 0.45;
+          const nl = Math.hypot(nx, ny, nz) || 1;
+          smooth[i] = [nx / nl, ny / nl, nz / nl];
+          kinds[i] = meta[i][0].kind;
+        }
+        if (expired()) { job.totalMs += performance.now() - t0; return false; }
+      }
+      job.bind = new Array(verts.length);
+      job.stage = 4;
+      job.cursor = 0;
+      this.buildProgress = 0.72;
+    }
+
+    // Stage 4: Bind vertices to skeleton bones.
+    if (job.stage === 4) {
+      const { shape, verts, kinds, bind, weighScratch } = job;
+      while (job.cursor < verts.length) {
+        const end = Math.min(verts.length, job.cursor + 350);
+        for (; job.cursor < end; job.cursor++) {
+          const i = job.cursor;
+          bind[i] = weigh(shape, verts[i], kinds[i], weighScratch);
+        }
+        this.buildProgress = 0.72 + 0.16 * (job.cursor / Math.max(verts.length, 1));
+        if (expired()) { job.totalMs += performance.now() - t0; return false; }
+      }
+      job.skin = { verts: job.verts, normals: job.smooth, tris: job.tris, meta: job.meta, kinds: job.kinds, bind: job.bind };
+      job.stage = 5;
+      if (expired()) { job.totalMs += performance.now() - t0; return false; }
+    }
+
+    // Stage 5: Upload skinned body mesh to GPU.
+    if (job.stage === 5) {
+      const { gl } = this;
+      const skin = job.skin;
+      const n = skin.verts.length;
+      const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), bone = new Float32Array(n * 4);
+      const weight = new Float32Array(n * 4), info = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) {
+        pos.set(skin.verts[i], i * 3);
+        nor.set(skin.normals[i], i * 3);
+        const b = skin.bind[i];
+        bone.set(b.bones, i * 4);
+        weight.set(b.weights, i * 4);
+        let ribs = 0;
+        if (skin.kinds[i] === 0) b.bones.forEach((k, j) => { ribs += b.weights[j] * (k === 0 ? 0.8 : k === 1 || k === SEG ? 1 : k === SEG + 1 ? 0.5 : 0); });
+        info.set([skin.meta[i][2], skin.kinds[i], ribs, skin.meta[i][1]], i * 4);
+      }
+      this.body = mesh(gl, [
+        { loc: 0, data: pos, size: 3 }, { loc: 1, data: nor, size: 3 }, { loc: 2, data: bone, size: 4 },
+        { loc: 3, data: weight, size: 4 }, { loc: 4, data: info, size: 4 },
+      ], new Uint32Array(skin.tris));
+      this.stats.vertices = n;
+      this.stats.triangles = skin.tris.length / 3;
+      job.stage = 6;
+      this.buildProgress = 0.91;
+      if (expired()) { job.totalMs += performance.now() - t0; return false; }
+    }
+
+    // Stage 6..8: Plant trees, hangings, and bird perches on separate slices.
+    if (job.stage === 6) {
+      this.plant(job.skin);
+      job.stage = 7;
+      this.buildProgress = 0.95;
+      if (expired()) { job.totalMs += performance.now() - t0; return false; }
+    }
+    if (job.stage === 7) {
+      this.hangings(job.skin);
+      job.stage = 8;
+      this.buildProgress = 0.98;
+      if (expired()) { job.totalMs += performance.now() - t0; return false; }
+    }
+    if (job.stage === 8) {
+      this.perches(job.skin);
+      job.totalMs += performance.now() - t0;
+      this.stats.built = Math.round(job.totalMs);
+      this.ready = true;
+      this.buildProgress = 1;
+      this.job = null;
+      return true;
+    }
+    job.totalMs += performance.now() - t0;
+    return false;
+  }
+
+  // Synchronous build entry point (preserved for direct callers and deterministic stepped captures).
+  build(sk) {
+    if (this.ready) return;
+    if (!this.job) this.startBuild(sk);
+    this.stepBuild(Infinity);
   }
 
   // Trees where its back would hold them: groves, with bare rock between.
@@ -935,13 +1105,28 @@ export class SleeperView {
 
   makeReady(frame, view) {
     const s = view.sleeper;
-    this.live = this.visible && s && s.enabled !== false && s.skeleton;
-    if (!this.live) { this.last = null; return; }
-    if (!this.ready) this.build(typeof s.skeleton === 'function' ? s.skeleton() : s.skeleton);
+    const active = this.visible && s && s.enabled !== false && s.skeleton;
+    if (!active) { this.live = false; this.last = null; return; }
     const sk = typeof s.skeleton === 'function' ? s.skeleton() : s.skeleton;
     const cam = view.camera.pos;
-    this.place(sk, cam);
     const state = s.state || {};
+    if (!this.ready) {
+      const back = jointOf(sk, 'back');
+      const dist = Math.hypot(back[0] - cam[0], back[2] - cam[2]);
+      const asleep = !state.phase || state.phase === 'asleep';
+      // Proactively kick off the time-sliced build within 3.5 km while asleep, or immediately if stirring/awake.
+      if (!this.job && (dist <= 3500 || !asleep)) this.startBuild(sk);
+      if (this.job) {
+        if (view.immediate && (view.time ?? 0) > 0) this.stepBuild(Infinity);
+        else if (!view.immediate) this.stepBuild(4.0);
+      }
+      if (!this.ready) {
+        this.live = false;
+        return;
+      }
+    }
+    this.live = true;
+    this.place(sk, cam);
     const wake = clamp(state.wake ?? 0);
     const stirring = state.phase === 'stirring';
     const awake = state.phase === 'rising' || state.phase === 'walking' || state.phase === 'settling';

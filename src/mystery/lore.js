@@ -21,6 +21,13 @@ export const FIGURES = [
   { title: 'The one who calls', text: 'The same hill with its heavy head laid on the ground, and now the eye is open. A horse stands on the ground by the head, mouth open, and its voice is cut as lines going in. Over them the bird\u2019s ring is only just closed. The horse did not keep the hill waiting.' },
 ];
 
+export const WHISPERS = [
+  { title: 'Worn stone', text: 'The wind has smoothed the rest away. What needed to be kept is already written in your journal.' },
+  { title: 'Quiet stone', text: 'Only lichen and rain-marks remain here, warm from the sun.' },
+  { title: 'Old stone', text: 'Another marker along the same long silence. Its lines echo the nine you already carry.' },
+  { title: 'Weathered slab', text: 'The strokes have gone back to grit. The stone stands only to show someone passed this way.' },
+];
+
 export const DEEDS = {
   answered: { title: 'The answer', text: 'You called to the first stone while it looked at you, and something vast called back, slower. Then the eye closed, and where the stars had gone out they came back.' },
   passed: { title: 'It passed over', text: 'You were still beneath it until it looked elsewhere.' },
@@ -28,4 +35,7 @@ export const DEEDS = {
   deep: { title: 'Something below', text: 'Out over the deep water a shape longer than any island passed beneath you, with lights where no lights should be.' },
   walker: { title: 'On the horizon', text: 'Far off, past the mountains, something very tall took one slow step.' },
   risen: { title: 'It got up', text: 'You went about the hill as the sun goes, and stood by its head, and called. The hill drew one breath. Then it stood up, with the weather round its knees.' },
+  duet: { title: 'The old song', text: 'You sang beside the sky whale, and its long low note folded around yours until the wind itself carried the harmony.' },
+  deepCalmed: { title: 'The deep eye', text: 'Down where no sunlight reaches, the other eye opened in the trench below. You stilled your stroke and sang into the dark, and its lid closed in peace.' },
+  converged: { title: 'The convergence', text: 'Sky, sea, and waking earth answered as one. Auroras and falling stars poured across the heavens, the watchful eye closed for good, and the whole world stood open before you.' },
 };

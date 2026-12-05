@@ -4,6 +4,7 @@ import { COMMON } from '../shaders/common.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
 import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL } from '../shaders/world.js';
+import { AIR_GLSL } from '../shaders/composite.js';
 import { BREEZE } from '../world/gust.js';
 
 // For vertex shaders: the land underfoot, and a size that never falls below a few pixels.
@@ -78,8 +79,8 @@ void main() {
   float r = length(vUv);
   float shape;
   if (vLook.y > 1.5) {
-    // A bead of light: firm enough to hold its colour when it is only a few pixels.
-    shape = smoothstep(1.0, 0.3, r);
+    // A soft bead of light: gentle falloff so daytime motes never read as opaque polka-dots.
+    shape = smoothstep(1.0, 0.18, r);
   } else if (vLook.y > 0.5) {
     // A leaf: pointed at both ends, with a rib.
     float across = abs(vUv.x), along = abs(vUv.y);
@@ -91,13 +92,13 @@ void main() {
   if (a < 0.006) discard;
   vec3 view = normalize(vRel);
   vec3 matter = airborne(vTint.rgb, view, uCamPos.y + vRel.y) * (1.0 - 0.42 * uNight) + shine(vTint.rgb, 0.035);
-  vec3 light = shine(vTint.rgb, vLook.x * (0.72 + 0.28 * uNight));
+  vec3 light = shine(vTint.rgb, vLook.x * (0.68 + 0.32 * uNight));
   float glow = clamp(vLook.x, 0.0, 1.0);
-  // By day a light must cover what is behind it, or it is lost against bright land and sky.
-  float cover = mix(1.0, 0.94 * (1.0 - uNight), glow);
+  // Keep daytime cover light and airy so luminous motes blend atmospherically without opaque polka-dots.
+  float cover = mix(1.0, 0.36 * (1.0 - uNight), glow);
   vec3 col = mix(matter, light, glow);
-  // Beads burn brighter by day, with a pale heart, or they read as grit.
-  if (vLook.y > 1.5) col = col * (1.0 + 0.9 * (1.0 - uNight)) + shine(vec3(1.0, 0.95, 0.8), 0.5 * (1.0 - uNight)) * exp(-r * r * 9.0);
+  // Subtle warm heart on luminous beads without harsh daytime saturation spikes.
+  if (vLook.y > 1.5) col = col * (1.0 + 0.36 * (1.0 - uNight)) + shine(vec3(1.0, 0.95, 0.84), 0.28 * (1.0 - uNight)) * exp(-r * r * 10.0);
   oColor = vec4(col * a, a * cover);
 }`;
 
@@ -116,9 +117,9 @@ void main() {
   float far = smoothstep(350.0, 1300.0, length(vec3(p.x, low, p.y) - uCamPos));
   float y = low + phase * phase * (95.0 + 55.0 * far) + phase * 24.0;
   float a_ = pow(max(sin(phase * PI), 0.0), 0.5) * (1.0 - 0.62 * phase);
-  vTint = vec4(1.0, mix(0.58, 0.7, uNight), mix(0.04, 0.2, uNight), uAmount * a_);
-  vLook = vec2(0.92, 2.0);
-  billboard(vec3(p.x, y, p.y), 1.2 + h.w * 1.2, 1.8 + h.w * 0.8 - 0.4 * uNight + 0.7 * far, 0.0, 1.0);
+  vTint = vec4(0.96, mix(0.78, 0.82, uNight), mix(0.42, 0.48, uNight), uAmount * a_ * 0.76);
+  vLook = vec2(0.88, 2.0);
+  billboard(vec3(p.x, y, p.y), 0.85 + h.w * 0.85, 1.2 + h.w * 0.55 - 0.3 * uNight + 0.45 * far, 0.0, 1.0);
 }`;
 
 // A Breath: leaves and petals going up in a slow spiral, and a few wheeling at its foot.
@@ -210,7 +211,7 @@ void main() {
     size = 1.6;
     least = 1.0;
   }
-  vTint = vec4(0.95, 0.97, 1.0, uAmount * a);
+  vTint = vec4(0.95, 0.94, 0.90, uAmount * a);
   vLook = vec2(0.1, 0.0);
   billboard(p, size, least, 0.0, 1.0);
 }`;
@@ -231,10 +232,10 @@ void main() {
   float rung = since > 0.0 ? exp(-since * 1.1) : 0.0;
   float y = groundAt(at) + 2.4 + phase * phase * (50.0 + 30.0 * rung + 34.0 * h.w) + phase * 16.0;
   vec2 sway = vec2(sin(uTime * 0.7 + h.y * 20.0), cos(uTime * 0.6 + h.z * 20.0)) * (0.6 + 5.0 * phase);
-  vec3 tone = mix(vec3(0.12, 0.38, 1.0), vec3(0.36, 0.62, 1.0), uNight);
-  vTint = vec4(mix(tone, vec3(0.62, 0.82, 1.0), wave * 0.5), uAmount * sin(phase * PI) * (1.0 - 0.55 * phase) * (0.85 + 0.45 * wave + rung));
-  vLook = vec2(0.9 + rung * 0.8, 2.0);
-  billboard(vec3(at.x + sway.x, y, at.y + sway.y), 1.0 + 0.9 * h.w + rung, 1.6 + 0.7 * wave - 0.3 * uNight, 0.0, 1.0);
+  vec3 tone = mix(vec3(0.46, 0.74, 0.94), vec3(0.58, 0.82, 0.98), uNight);
+  vTint = vec4(mix(tone, vec3(0.80, 0.92, 1.0), wave * 0.5), uAmount * sin(phase * PI) * (1.0 - 0.55 * phase) * (0.68 + 0.4 * wave + rung));
+  vLook = vec2(0.85 + rung * 0.7, 2.0);
+  billboard(vec3(at.x + sway.x, y, at.y + sway.y), 0.85 + 0.75 * h.w + rung * 0.8, 1.25 + 0.55 * wave - 0.25 * uNight, 0.0, 1.0);
 }`;
 
 // Sparks circling a wandering light.
@@ -323,8 +324,8 @@ void main() {
   float k = (breath * breath * 0.5 * puff + strands * 0.26 + grain * 0.8) * (1.0 + vLook.x * 1.4) * vTint.a;
   k = clamp(k, 0.0, 1.0);
   vec3 col = mix(vTint.rgb, vec3(1.0, 0.97, 0.88), clamp(strands * 0.25 + grain + vLook.x * 0.4, 0.0, 0.8));
-  // By day it must cover a little of what is behind, or bright land swallows it.
-  oColor = vec4(shine(col, 1.05 + 0.3 * (1.0 - uNight)) * k, k * 0.62 * (1.0 - uNight));
+  // Soft translucent streamer so bright sunlit gold trails sit naturally in the sky.
+  oColor = vec4(shine(col, 0.95 + 0.24 * (1.0 - uNight)) * k, k * 0.36 * (1.0 - uNight));
 }`;
 
 // Leaves (or snow, or grit) streaming up a windward wall.
@@ -462,7 +463,7 @@ void main() {
   float heart = exp(-(x * x * 6.0 + (h - 0.08) * (h - 0.08) * 38.0));
   float k = (body * up * wisps * 1.15 + heart * 0.3) * uAmount;
   k = clamp(k - 0.006, 0.0, 0.92);
-  oColor = vec4(shine(uColour, 1.5) * k, k * 0.8 * (1.0 - uNight));
+  oColor = vec4(shine(uColour, 1.15) * k, k * 0.34 * (1.0 - uNight));
 }`;
 
 // Motes sinking through it, loosely.
@@ -531,24 +532,42 @@ void main() {
   gl_Position = project(vRel);
 }`;
 export const STONE_FS = `
-${FRAG}
+${COMMON}
+${BIOME_GLSL}
+${ATMOS_GLSL}
+${ATMOS_LOOKUP_GLSL}
+${WORLD_GLSL}
+${WEATHER_GLSL}
+${LIGHT_GLSL}
+${AIR_GLSL}
+uniform sampler2D uSceneDist;
+uniform float uNight, uExposure, uTime;
 uniform float uAmount, uRung;
 in vec3 vRel, vNormal;
 in float vHeight, vStone;
 out vec4 oColor;
 void main() {
-  hideBehind(vRel);
+  float dist = length(vRel);
+  if (dist > abs(texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r)) discard;
+  vec3 rd = vRel / max(dist, 1e-4);
   vec3 wp = uCamPos + vRel;
   vec3 n = normalize(vNormal);
   float grain = gnoise(wp.xz * 2.3 + wp.y * 1.7) * 0.5 + gnoise(wp.xz * 7.0 - wp.y * 5.0) * 0.25;
-  vec3 albedo = vec3(0.34, 0.32, 0.29) * (1.0 + grain);
-  albedo = mix(albedo, vec3(0.09, 0.13, 0.04), smoothstep(0.5, 0.9, n.y + grain * 0.4));
-  vec3 col = litSurface(albedo, n, wp.y, 1.0, 0.85);
+  vec3 albedo = vec3(0.32, 0.31, 0.28) * (1.0 + grain);
+  albedo = mix(albedo, vec3(0.08, 0.12, 0.04), smoothstep(0.5, 0.9, n.y + grain * 0.4));
+  vec4 land = terrainAt(wp.xz, finestLod(wp.xz));
+  float shadow = horizonLight(wp.y, max(land.x, 0.0), shadeAt(wp.xz).r) * cloudShadow(wp) * sunShadow(wp);
+  vec3 col = litSurface(albedo, n, wp.y, shadow, 0.85);
+  col += albedo * vec3(0.05, 0.08, 0.13) * (1.0 - shadow) * (1.0 - uNight) * 0.16;
+  col += albedo * vec3(0.012, 0.022, 0.044) * uNight;
   float seam = smoothstep(0.1, 0.02, abs(gnoise(vec2(vHeight * 1.9, atan(n.z, n.x) * 2.0 + vStone * 7.0))));
   float since = uRung - vStone * 0.16;
   float rung = since > 0.0 ? exp(-since * 1.1) : 0.0;
   float wave = pow(0.5 + 0.5 * cos(uTime * 1.5 - vStone * TAU / 7.0), 4.0);
-  col += shine(vec3(0.32, 0.6, 1.0), seam * (0.16 + 0.4 * wave + 1.4 * rung) + 0.18 * rung);
+  vec3 lum = vec3(0.50, 0.78, 0.96) / (uExposure * 0.92 + 0.08);
+  col += lum * (seam * (0.14 + 0.34 * wave + 1.15 * rung) + 0.14 * rung);
+  col = aerial(col, rd, dist, 0.5);
+  col = valleyMist(col, rd, dist);
   oColor = vec4(col * uAmount, uAmount);
 }`;
 
@@ -603,5 +622,5 @@ void main() {
   }
   // Faint by day, clear by night.
   k *= vKind.x * (0.06 + 0.94 * smoothstep(0.0, 0.75, uNight)) * (1.0 - 0.85 * clouded);
-  oColor = vec4(shine(vec3(0.86, 0.9, 1.0), 1.0) * k, 0.0);
+  oColor = vec4(shine(vec3(0.76, 0.88, 1.0), 1.0) * k, 0.0);
 }`;

@@ -98,7 +98,10 @@ const LEAVES = {
   frost: [[0.30, 0.46, 0.62], [0.72, 0.84, 0.95]], lagoon: [[0.02, 0.17, 0.09], [0.12, 0.32, 0.07]],
   blossom: [[0.70, 0.24, 0.36], [0.90, 0.60, 0.64]],
 };
-const GLOW = { frost: [0.4, 0.75, 1.0], desert: [1.0, 0.5, 0.15], blossom: [1.0, 0.55, 0.6] };
+// Three unified emissive registers for wonder lamps & crystals:
+const GOLD_GLOW = [0.98, 0.82, 0.44];     // Warm sunlit gold (Mother Trees)
+const HEARTH_GLOW = [1.0, 0.74, 0.34];    // Warm sunlit amber hearth (Beacon Spires)
+const MOON_GLOW = [0.56, 0.84, 0.96];     // Cool moon/sea luminescence (Floating Isles & Sky Whale)
 const mix3 = (a, b, t) => V.lerp(a, b, t);
 
 function stone(biome, p, n) {
@@ -127,7 +130,16 @@ export function buildArch(rng, biome) {
   }
   const solids = [];
   for (let u = 0.03; u <= 0.98; u += 0.045) solids.push({ c: path(u), r: thick(u) * 0.98 });
-  return { geo: s.done(), solids, reach: 330, focus: [0, high * 0.45, 0], top: high + 20, falls: [] };
+  const spine = [];
+  for (let i = 0; i <= 36; i++) {
+    const u = lerp(0.08, 0.92, i / 36);
+    const p = path(u);
+    spine.push({ x: p[0], y: p[1], z: p[2], r: thick(u) });
+  }
+  return {
+    geo: s.done(), solids, decks: [{ type: 'arch', spine }],
+    arch: { half, high, lean }, reach: 330, focus: [0, high * 0.45, 0], top: high + 20, falls: [],
+  };
 }
 
 export function buildTree(rng, biome) {
@@ -151,7 +163,7 @@ export function buildTree(rng, biome) {
   crowns.push(trunk(1), V.add(trunk(1), [0, 34, 0]), V.add(trunk(1), [30, 18, -26]), V.add(trunk(1), [-32, 14, 24]));
   const [dark, bright] = LEAVES[biome];
   const heart = [0, high * 0.8, 0];
-  const glow = GLOW[biome] || [1.0, 0.72, 0.28];
+  const glow = GOLD_GLOW;
   crowns.forEach((c, i) => {
     for (let j = 0; j < 9; j++) {
       const off = [rng.range(-34, 34), rng.range(-9, 24), rng.range(-34, 34)];
@@ -166,13 +178,26 @@ export function buildTree(rng, biome) {
     }
   });
   const solids = [{ c: [0, high * 0.18, 0], r: 31 }, { c: [0, high * 0.42, 0], r: 22 }, { c: [0, high * 0.64, 0], r: 18 }];
-  return { geo: s.done(), solids, reach: 300, focus: [0, high * 0.75, 0], top: high + 90, falls: [] };
+  return { geo: s.done(), solids, decks: [], reach: 300, focus: [0, high * 0.75, 0], top: high + 90, falls: [] };
+}
+
+// Exact analytical height of a Floating Isle meadow top in wonder-local coordinates, or null outside rim.
+export function isleDeckHeight(deck, lx, lz) {
+  const rx = lx - deck.cx, rz = lz - deck.cz;
+  const d = Math.hypot(rx, rz);
+  if (d > deck.R * 1.75) return null;
+  const th = Math.atan2(rz, rx);
+  const edge = deck.R * (1 + fbm3(Math.cos(th) * 1.7, Math.sin(th) * 1.7, deck.k, deck.seed, 4) * 0.7);
+  const u = d / Math.max(edge, 1);
+  if (u > 0.96) return null;
+  const r = d;
+  return deck.cy + (1 - u * u) * deck.R * 0.12 + fbm3(Math.cos(th) * r * 0.03, Math.sin(th) * r * 0.03, 7, deck.seed, 3) * deck.R * 0.14 * (1 - u ** 3);
 }
 
 export function buildIsles(rng, biome) {
   const s = sculptor();
   const [dark, bright] = LEAVES[biome];
-  const falls = [], solids = [];
+  const falls = [], solids = [], decks = [];
   const count = 7;
   for (let k = 0; k < count; k++) {
     const main = k === 0;
@@ -181,6 +206,7 @@ export function buildIsles(rng, biome) {
     const R = main ? rng.range(96, 125) : rng.range(24, 66);
     const deep = R * rng.range(1.2, 1.75), seed = rng.int(1000);
     const edge = (th) => R * (1 + fbm3(Math.cos(th) * 1.7, Math.sin(th) * 1.7, k, seed, 4) * 0.7);
+    decks.push({ type: 'isle', cx: centre[0], cy: centre[1], cz: centre[2], R, k, seed });
     // The meadow on top.
     s.surface(14, 44, (u, v) => {
       const th = v * TAU, r = edge(th) * u;
@@ -204,7 +230,7 @@ export function buildIsles(rng, biome) {
     }
     for (let i = 0; i < (main ? 18 : 4); i++) {
       const th = rng() * TAU, u = rng.range(0.18, 0.72), r = edge(th) * Math.pow(1 - u, 0.8) * 0.98;
-      s.ball(V.add(centre, [Math.cos(th) * r, -u * deep, Math.sin(th) * r]), rng.range(1.3, 4.2), { squash: 2.3, lumps: 0.2, rings: 4, around: 5, material: 2, group: k + 2, seed: i, colour: GLOW[biome] || [0.28, 0.9, 0.95] });
+      s.ball(V.add(centre, [Math.cos(th) * r, -u * deep, Math.sin(th) * r]), rng.range(1.3, 4.2), { squash: 2.3, lumps: 0.2, rings: 4, around: 5, material: 2, group: k + 2, seed: i, colour: MOON_GLOW });
     }
     if (main || (k % 2 === 1 && R > 34)) {
       const th = rng() * TAU, r = edge(th) * 0.97;
@@ -215,7 +241,7 @@ export function buildIsles(rng, biome) {
       { c: V.add(centre, [0, -deep * 0.56, 0]), r: R * 0.36, ry: deep * 0.3 },
     );
   }
-  return { geo: s.done(), solids, reach: 420, focus: [0, 0, 0], top: 160, falls };
+  return { geo: s.done(), solids, decks, reach: 420, focus: [0, 0, 0], top: 160, falls };
 }
 
 export function buildSpire(rng, biome) {
@@ -231,12 +257,19 @@ export function buildSpire(rng, biome) {
     s.limb((u) => [0, y0 + h - 1.6 + u * 3.2, 0], (u) => r * 1.16 * (0.9 + 0.1 * Math.sin(u * Math.PI)), { segments: 3, sides: 48, rough: 0.02, material: 5, colour: V.scale(pale, 1.15) });
     y += h;
   }
+  // Walkable flared stone brazier terrace crowning the spire so riders can set down and light the hearth.
+  const terraceR = 16.0;
+  s.limb((u) => [0, y - 6.2 + u * 6.2, 0], (u) => lerp(7.2, terraceR + 0.5, u * u * (3 - 2 * u)), { segments: 6, sides: 40, rough: 0.02, seed, material: 5, colour: brick });
+  s.surface(4, 40, (u, v) => {
+    const th = v * TAU, r = u * terraceR;
+    return [Math.cos(th) * r, y + (u > 0.94 ? 0.32 : 0), Math.sin(th) * r];
+  }, { material: 5, flip: true, colour: (p) => V.scale(brick(p), 1.08) });
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * TAU;
     s.limb((u) => [Math.cos(a) * lerp(7.2, 3.1, u * u), y + u * 23, Math.sin(a) * lerp(7.2, 3.1, u * u)], (u) => lerp(1.05, 0.4, u), { segments: 8, sides: 8, material: 5, colour: brick });
   }
   const lamp = [0, y + 13, 0];
-  s.ball(lamp, 4.4, { lumps: 0.02, rings: 12, around: 18, material: 2, colour: GLOW[biome] || [1.0, 0.74, 0.3] });
+  s.ball(lamp, 4.4, { lumps: 0.02, rings: 12, around: 18, material: 2, colour: HEARTH_GLOW });
   s.limb((u) => [0, y + 22 + u * 16, 0], (u) => 4.2 * (1 - u) + 0.12, { segments: 8, sides: 16, material: 4, colour: [0.75, 0.45, 0.1] });
   for (let i = 0; i < 26; i++) {
     const a = rng() * TAU, r = rng.range(28, 74), h = rng.range(5, 27);
@@ -244,20 +277,23 @@ export function buildSpire(rng, biome) {
     if (i % 3 === 0) s.ball([Math.cos(a) * r, -12 + h, Math.sin(a) * r], 3, { squash: 0.45, material: 5, colour: V.scale(pale, 0.9), seed: i, rings: 5, around: 7 });
   }
   const solids = [{ c: [0, high * 0.2, 0], r: 15 }, { c: [0, high * 0.5, 0], r: 12 }, { c: [0, high * 0.8, 0], r: 9.5 }];
-  return { geo: s.done(), solids, reach: 260, focus: lamp, top: y + 40, falls: [], lamp };
+  const decks = [{ type: 'terrace', cx: 0, cy: y, cz: 0, r: terraceR }];
+  return { geo: s.done(), solids, decks, reach: 260, focus: lamp, top: y + 40, falls: [], lamp };
 }
 
+// Ethereal flowing silver-gold wind-ribbon slipstream arch (retiring the solid yellow arcade hoop).
 export function buildRing() {
   const s = sculptor();
   const R = 17;
-  s.surface(96, 12, (u, v) => {
-    const a = u * TAU, b = v * TAU;
-    const r = 1.05 + 0.32 * Math.pow(Math.abs(Math.cos(a * 8)), 12);
-    return [Math.cos(a) * (R + Math.cos(b) * r), Math.sin(a) * (R + Math.cos(b) * r), Math.sin(b) * r];
-  }, { material: 4, colour: [0.82, 0.52, 0.14] });
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * TAU;
-    s.ball([Math.cos(a) * R, Math.sin(a) * R, 0], 1.05, { lumps: 0.02, rings: 5, around: 7, material: 2, colour: [1.0, 0.8, 0.42] });
+  for (const band of [-1, 1]) {
+    s.surface(48, 4, (u, v) => {
+      const a = lerp(-0.18 * Math.PI, 1.18 * Math.PI, u);
+      const taper = Math.sin(u * Math.PI);
+      const w = (0.35 + 1.15 * taper) * (v - 0.5);
+      const swirl = Math.sin(u * Math.PI * 3 + band) * 1.4;
+      const r = R + band * 0.9 + swirl * 0.4;
+      return [Math.cos(a) * (r + w * 0.45), Math.sin(a) * (r + w * 0.45), band * 1.6 + w * 1.4 + Math.cos(u * Math.PI * 2) * 1.2];
+    }, { wrap: false, material: 2, colour: (_, __, u) => mix3([0.88, 0.92, 0.98], [0.98, 0.85, 0.54], 0.35 + 0.5 * Math.sin(u * Math.PI)) });
   }
   return { geo: s.done(), radius: R };
 }
@@ -290,7 +326,7 @@ export function buildWhale(seed) {
   for (let i = 0; i < 64; i++) {
     const side = i % 2 ? 1 : -1, u = 0.1 + (i / 64) * 0.78 + rng.range(-0.01, 0.01), th = rng.range(-0.18, 0.32);
     const r = girth(u) * 1.0;
-    s.ball([side * Math.cos(th) * r, Math.sin(th) * r * 0.8 + Math.sin(u * 2.4) * 1.6, (u - 0.42) * L], rng.range(0.22, 0.62), { lumps: 0, rings: 3, around: 5, material: 2, colour: [0.2, 0.85, 1.0] });
+    s.ball([side * Math.cos(th) * r, Math.sin(th) * r * 0.8 + Math.sin(u * 2.4) * 1.6, (u - 0.42) * L], rng.range(0.22, 0.62), { lumps: 0, rings: 3, around: 5, material: 2, colour: [0.52, 0.82, 0.98] });
   }
   return s.done();
 }

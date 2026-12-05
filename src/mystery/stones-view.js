@@ -126,8 +126,8 @@ void main() {
   col += albedo * vec3(0.6, 0.62, 0.35) * sunLight(wp.y) * max(uSunDir.y, 0.0) * 0.028 * ao;
   float breath = 0.65 + 0.35 * sin(uTime * 1.25 + vInfo.z * 20.0 - vLocal.y * 3.2);
   float call = mix(1.0, 0.28, vInfo.x);
-  col += vec3(0.2, 0.95, 0.74) * cut * breath * call * (0.07 + 0.42 * uNight + vInfo.w * 0.9);
-  col += vec3(1.0, 0.7, 0.26) * ring * breath * (0.14 + 0.55 * uNight + vInfo.w * 2.2);
+  col += vec3(0.24, 0.86, 0.68) * cut * breath * call * (0.07 + 0.42 * uNight + vInfo.w * 0.9);
+  col += vec3(0.98, 0.78, 0.38) * ring * breath * (0.14 + 0.55 * uNight + vInfo.w * 2.2);
   oColor = vec4(col, 1.0);
   oDist = dist;
 }`;

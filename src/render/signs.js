@@ -8,10 +8,15 @@ import { SHAPES, skyDirections, ARRIVE, ABIDE } from '../world/constellations.js
 import * as S from './sign-shaders.js';
 import { BeastView } from './beasts.js';
 
-const WHITE = [[0.96, 0.98, 1.0], [0.82, 0.9, 1.0]];
-const BLUE = [[0.4, 0.66, 1.0], [0.62, 0.52, 1.0]];
-const WISP = [0.72, 1.0, 0.62];
-const THREAD = [1.0, 0.8, 0.42];
+// Three world-grounded emissive registers:
+// 1) Warm sunlit gold/dust (Breaths, Spouts, Wisps, Thread, Arches, Spires)
+// 2) Cool moon/sea luminescence (Whale, Sky Constellations, Choir resonance)
+// 3) Ancient emerald/teal (Sleeper, Standing Stones, Mystery)
+const WHITE = [[0.94, 0.93, 0.89], [0.80, 0.86, 0.92]];
+const MOON = [[0.50, 0.76, 0.96], [0.74, 0.88, 1.0]];
+const EMERALD = [[0.28, 0.78, 0.64], [0.38, 0.88, 0.74]];
+const WISP = [0.98, 0.86, 0.52];
+const THREAD = [0.96, 0.80, 0.44];
 const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 // Seven small standing stones round a ring, each a tapered, crooked six-sided block.
@@ -171,16 +176,20 @@ export class Signs {
       } else if (s.type === 'gull') {
         if (fine && sees(s, 8, -7, 7)) add('bird', 1, { ...at, uBase: here, uRadius: 1, uTall: 0, uGull: [1, s.heading, s.bank] });
       } else if (s.type === 'shaft') {
-        if (!sees(s, 30, 0, 460)) continue;
-        const colour = mix3([1.0, 0.76, 0.3], [0.46, 0.66, 1.0], night);
+        if (!sees(s, 55, 0, 260)) continue;
+        // Ancient emerald/teal aura + subtle circling birds over unread Standing Stones (no stark laser).
+        const colour = mix3(EMERALD[0], EMERALD[1], night);
         if (soft) {
-          add('shaft', 1, { uBase: [s.x, s.y + 1.5, s.z], uRise: 125, uWidth: 34, uColour: colour, uAmount: s.amount * (1.0 - 0.45 * night), uKey: s.seed });
-          glow([s.x, s.y + 3, s.z], 7, 3, colour, s.amount * 0.45, 0, s.seed);
+          add('shaft', 1, { uBase: [s.x, s.y + 1.5, s.z], uRise: 68, uWidth: 28, uColour: colour, uAmount: s.amount * 0.42 * (1.0 - 0.25 * night), uKey: s.seed });
+          glow([s.x, s.y + 3, s.z], 6.5, 2.5, colour, s.amount * 0.42, 0, s.seed);
         }
-        if (fine && s.d < 2100) add('falling', s.d < 1100 ? 70 : 46, { ...at, uBase: here, uColour: colour });
+        if (fine && s.d < 2000) {
+          add('falling', s.d < 1100 ? 44 : 28, { ...at, uAmount: s.amount * 0.75, uBase: here, uColour: colour });
+          if (!s.found) add('bird', 7, { ...at, uAmount: s.amount * 0.85, uBase: [s.x, s.y + 18, s.z], uRadius: 32, uTall: 120, uGull: [0, 0, 0] });
+        }
       } else if (s.type === 'motes') {
         if (!fine || !sees(s, s.radius + 20, -60, 260)) continue;
-        add('ring', 190, { ...at, uBase: here, uRadius: s.radius });
+        add('ring', 150, { ...at, uBase: here, uRadius: s.radius });
       } else if (s.type === 'breath') {
         if (!sees(s, 130, -20, 400)) continue;
         const colours = { uColourA: s.colours[0], uColourB: s.colours[1] };
@@ -192,15 +201,15 @@ export class Signs {
         if (fine) add('spout', 260, { ...at, uBase: here, uLevel: s.level });
       } else if (s.type === 'wisp') {
         if (!sees(s, 20, -20, 60)) continue;
-        if (soft) glow(here, 12, 18, WISP, s.amount * 1.45, 1.3, s.seed);
-        if (fine) add('spark', 54, { ...at, uBase: here, uColour: WISP, uWide: 4.2, uRising: 16 });
+        if (soft) glow(here, 10, 14, WISP, s.amount * 1.2, 1.1, s.seed);
+        if (fine) add('spark', 46, { ...at, uBase: here, uColour: WISP, uWide: 4.0, uRising: 14 });
       } else if (s.type === 'choir') {
         if (!sees(s, 40, -20, 130)) continue;
         if (soft) {
           if (s.d < 1500) this.rings.push(s);
-          add('haze', 14, { uBase: here, uColourA: BLUE[0], uColourB: BLUE[1], uAmount: s.amount * smoothstep(200, 800, s.d) * 1.4, uKey: s.seed, uTall: 105, uWide: 9 });
+          add('haze', 14, { uBase: here, uColourA: MOON[0], uColourB: MOON[1], uAmount: s.amount * smoothstep(200, 800, s.d) * 1.1, uKey: s.seed, uTall: 95, uWide: 9 });
         }
-        if (fine) add('choir', s.d > 900 ? 105 : 168, { ...at, uBase: here, uRung: s.rung });
+        if (fine) add('choir', s.d > 900 ? 90 : 140, { ...at, uBase: here, uRung: s.rung });
       } else if (s.type === 'light') {
         const colour = s.wisp ? WISP : THREAD;
         if (soft) glow(here, 4.2, 7, colour, s.amount, 1, s.seed);

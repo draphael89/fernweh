@@ -5,9 +5,17 @@ import { createRng, hashInts } from '../core/rng.js';
 import { clamp, smoothstep } from '../core/math.js';
 import { CUT } from './carving.js';
 
-export const CELL = 780;
-const OCCUPIED = 0.84;
+export const CELL = 1450;
+const OCCUPIED = 0.45;
 const TRIES = 8;
+export const SLEEPER_EXCLUSION = 1200;
+
+export function inSleeperExclusion(x, z, sleeperPos) {
+  if (!sleeperPos) return false;
+  const sx = Array.isArray(sleeperPos) ? sleeperPos[0] : sleeperPos.x;
+  const sz = Array.isArray(sleeperPos) ? sleeperPos[1] : sleeperPos.z;
+  return Number.isFinite(sx) && Number.isFinite(sz) && Math.hypot(x - sx, z - sz) < SLEEPER_EXCLUSION;
+}
 
 // How far above its ground (or the sea) each kind's sign is centred: where one would aim for it.
 export const HEIGHT = { breath: 90, spout: 45, wisp: 40, choir: 22 };
@@ -46,7 +54,8 @@ export function journeyDistance(x, z, spawn) {
 }
 
 // Whether a kind may stand here at all.
-export function allowed(kind, x, z, seed, spawn) {
+export function allowed(kind, x, z, seed, spawn, sleeperPos = null) {
+  if (inSleeperExclusion(x, z, sleeperPos)) return false;
   if (seed !== 42) return true;
   if (QUIET.some(([qx, qz, r]) => Math.hypot(x - qx, z - qz) < r)) return false;
   const lifts = kind === 'breath' || kind === 'spout';
@@ -80,7 +89,7 @@ export function makePlace(id, kind, x, z, info, rng) {
 }
 
 // Lays a batch of squares at once (one readback). keys: [[i, j]]. Returns the places made.
-export function layCells(land, seed, spawn, keys) {
+export function layCells(land, seed, spawn, keys, sleeperPos = null) {
   const plans = [];
   const points = [];
   for (const [i, j] of keys) {
@@ -113,7 +122,7 @@ export function layCells(land, seed, spawn, keys) {
         const base = p.at + k * 3;
         // The waking place is arranged by hand (layHome).
         if (Math.hypot(x - spawn.x, z - spawn.z) < 1050) continue;
-        if (!fits(kind, info[base], info[base + 1], info[base + 2]) || !allowed(kind, x, z, seed, spawn)) continue;
+        if (!fits(kind, info[base], info[base + 1], info[base + 2]) || !allowed(kind, x, z, seed, spawn, sleeperPos)) continue;
         made = makePlace(`n${p.i},${p.j}`, kind, x, z, info[base], p.rng);
       }
       if (made) break;
@@ -125,7 +134,7 @@ export function layCells(land, seed, spawn, keys) {
 
 // The first few minutes are arranged: a light just ahead that leads to the arch, a plume in
 // the water to one side and a column of leaves to the other.
-export function layHome(land, seed, spawn) {
+export function layHome(land, seed, spawn, sleeperPos = null) {
   const rng = createRng(hashInts(seed, 0x40e5));
   const out = [];
   // Bearings off the waking heading, nearest the eye first.
@@ -152,8 +161,8 @@ export function layHome(land, seed, spawn) {
       const here = info[k * 3];
       if (!fits(w.kind, here, info[k * 3 + 1], info[k * 3 + 2])) continue;
       if (w.kind === 'spout' && here.h > -3) continue;
-      // The home wisp is on the way to the arch on purpose: it lifts nothing.
-      if (w.kind !== 'wisp' && !allowed(w.kind, x, z, seed, spawn)) continue;
+      // The home wisp is on the way to the arch on purpose: it lifts nothing, yet stays clear of the Sleeper.
+      if (w.kind === 'wisp' ? inSleeperExclusion(x, z, sleeperPos) : !allowed(w.kind, x, z, seed, spawn, sleeperPos)) continue;
       if (out.some((o) => Math.hypot(o.x - x, o.z - z) < 420)) continue;
       const p = makePlace(w.id, w.kind, x, z, here, rng);
       if (w.id === 'home-wisp') Object.assign(p, { y: p.ground + 56, dest: 'home-arch', name: 'The Little Guide', line: 'It has been waiting for someone quick enough.' });
@@ -189,21 +198,21 @@ export function liftOf(p, x, y, z, time) {
   return 0;
 }
 
-// Colours of what a Breath carries, by the country it stands in.
+// Colours of what a Breath carries, grounded in the sunlit gold/dust and natural foliage register.
 export function leafColours(p) {
   const cold = p.temp < 0.3;
   const dry = p.temp > 0.66 && p.moist < 0.45;
   const pick = (p.seed * 7919) % 1;
-  if (cold) return [[0.92, 0.95, 1.0], [0.62, 0.75, 0.95]];
-  if (dry) return [[0.95, 0.52, 0.12], [0.98, 0.78, 0.35]];
-  if (pick < 0.34) return [[0.98, 0.55, 0.66], [1.0, 0.86, 0.88]];     // blossom
-  if (pick < 0.7) return [[0.96, 0.42, 0.04], [0.98, 0.76, 0.1]];      // autumn
-  return [[0.98, 0.8, 0.14], [0.55, 0.78, 0.12]];                      // summer into autumn
+  if (cold) return [[0.86, 0.91, 0.97], [0.66, 0.78, 0.90]];
+  if (dry) return [[0.88, 0.62, 0.28], [0.96, 0.80, 0.48]];
+  if (pick < 0.34) return [[0.92, 0.78, 0.66], [0.98, 0.89, 0.76]];    // sunlit ivory-peach petal
+  if (pick < 0.7) return [[0.88, 0.54, 0.18], [0.95, 0.76, 0.36]];     // warm autumn amber-gold
+  return [[0.92, 0.78, 0.38], [0.64, 0.72, 0.34]];                     // warm sunlit gold & olive
 }
 
 // What the wind picks up off a windward slope: leaves and seed, grit or snow.
 export function driftColours(temp, moist, pale) {
-  if (temp < 0.3) return [[0.94, 0.96, 1.0], [0.78, 0.86, 0.98]];
-  if (temp > 0.66 && moist < 0.45) return [[0.95, 0.68, 0.34], [0.98, 0.86, 0.6]];
-  return pale ? [[0.98, 0.97, 0.88], [0.98, 0.82, 0.2]] : [[0.98, 0.72, 0.1], [0.72, 0.88, 0.16]];
+  if (temp < 0.3) return [[0.90, 0.94, 0.98], [0.74, 0.84, 0.94]];
+  if (temp > 0.66 && moist < 0.45) return [[0.90, 0.68, 0.36], [0.96, 0.84, 0.58]];
+  return pale ? [[0.96, 0.92, 0.78], [0.94, 0.78, 0.38]] : [[0.92, 0.72, 0.26], [0.70, 0.78, 0.32]];
 }
