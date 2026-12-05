@@ -91,7 +91,7 @@ function kit() {
     // draws every second tick as play does and keeps a frame at each tick in `at`.
     shoot(name, at) {
       scenes[name]();
-      const lead = Math.max(0, at[0] - 60);
+      const lead = at[0] >= 60 ? at[0] - 60 : at[0] % 2;
       F.tick(lead);
       let now = lead;
       const frames = [], notes = [];
@@ -207,12 +207,14 @@ try {
       if (!found) { console.log(`${name}: no blow fell`); continue; }
       const even = (t) => t - (t % 2);
       let at, labels;
+      // Frames are two ticks apart from the first one kept, so every tick kept is an even count
+      // from it: the tick of the blow is then a frame of its own, and "+0" is that tick.
       if (name === 'stoop' && found.tell !== null) {
-        const from = even(found.tell), to = even(found.ticks) + 4, n = 12;
-        at = Array.from({ length: n }, (_, i) => even(from + ((to - from) * i) / (n - 1)));
+        const from = found.tell, to = found.ticks + 4, n = 12;
+        at = Array.from({ length: n }, (_, i) => from + even(Math.round(((to - from) * i) / (n - 1))));
         labels = at.map((t) => `tell +${((t - from) / 120).toFixed(2)} s`);
       } else {
-        const hit = even(found.ticks);
+        const hit = found.ticks;
         at = AROUND.map((d) => hit + d).filter((t) => t >= 0);
         labels = at.map((t) => `${t - hit >= 0 ? '+' : ''}${t - hit} ticks`);
       }
