@@ -66,6 +66,11 @@ export function createWeather(ctx, dest, noise, rng) {
   const fHissG = gain();
   fHiss.connect(fHissHp).connect(fHissG).connect(out);
 
+  const crackleTargets = [[1.6, rDropHp], [0.55, rPatLp], [1.0, fCrBp], [0.35, fPopLp]].map(([rate, target]) => {
+    const fg = gain(0);
+    fg.connect(target);
+    return [rate, fg];
+  });
   let crackleLoops = [];
   function setCrackle(buf) {
     if (!buf) return;
@@ -75,12 +80,15 @@ export function createWeather(ctx, dest, noise, rng) {
     }
     crackleLoops = [];
     const now = ctx.currentTime;
-    for (const [rate, target] of [[1.6, rDropHp], [0.55, rPatLp], [1.0, fCrBp], [0.35, fPopLp]]) {
+    for (const [rate, fg] of crackleTargets) {
+      fg.gain.cancelScheduledValues(now);
+      fg.gain.setValueAtTime(0, now);
+      fg.gain.linearRampToValueAtTime(1, now + 0.05);
       const s = keep(ctx.createBufferSource());
       s.buffer = buf;
       s.loop = true;
       s.playbackRate.value = rate;
-      s.connect(target);
+      s.connect(fg);
       s.start(now, rng() * buf.duration);
       crackleLoops.push(s);
     }
@@ -175,7 +183,7 @@ export function createFoot(ctx, buses, noise, rng, voices) {
   // ---------------------------------------------------------- one-shots
   function nsrc(buffer, rate = 1) {
     const s = ctx.createBufferSource();
-    s.buffer = buffer; s.playbackRate.value = rate;
+    s.buffer = buffer; s.loop = true; s.playbackRate.value = rate;
     return s;
   }
   function filt(type, f, q) { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; }

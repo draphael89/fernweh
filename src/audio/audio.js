@@ -96,7 +96,9 @@ export function createAudio(options = {}) {
     S.dread = clamp01(num(s.dread, S.dread));
     S.hush = clamp01(num(s.hush, S.hush));
     if (typeof s.surface === 'string' && SURFACES[s.surface]) S.surface = s.surface;
-    S.submerged = s.submerged !== undefined ? !!s.submerged : S.form === 'dolphin';
+    const rawDepth = typeof s.depth === 'number' && Number.isFinite(s.depth) ? s.depth : null;
+    const rawSub = s.submerged !== undefined ? !!s.submerged : (S.form === 'dolphin' && !(S.height > 0));
+    S.submerged = rawSub && !(rawDepth !== null && rawDepth <= 0 && S.height > 0);
     S.depth = clamp(num(s.depth, S.submerged ? Math.max(0, -S.height) : 0), 0, 5000);
     if (typeof s.seaZone === 'string') S.seaZone = s.seaZone;
     if (typeof s.gait === 'string') S.gait = s.gait;
@@ -126,9 +128,11 @@ export function createAudio(options = {}) {
 
     // ---- master chain:
     // worldPre -> waterLp -> pre -> pauseLp -> pauseG -> mix -> muteG -> fadeG -> comp -> trim -> clip
-    // Echoes (dolphinEcho/swimRoll) and musicDry join at `pre` so they bypass the harsh 650 Hz
-    // depth waterLp while still respecting mute, pause, fade, compression, and ducking.
+    // Echoes (dolphinEcho/swimRoll), musicDry, and musicWet (via post-waterLp reverb) join at `pre`
+    // so aquatic harp/glass reverb and sonar signatures bypass the 650 Hz depth waterLp while world
+    // wet reverb stays filtered through waterWetLp and everything respects mute/pause/fade/ducking.
     const worldPre = G(1);
+    const worldWetIn = G(1);
     const pre = G(1);
     const pauseLp = keep(ctx.createBiquadFilter());
     pauseLp.type = 'lowpass';
@@ -149,16 +153,21 @@ export function createAudio(options = {}) {
     const clip = keep(ctx.createWaveShaper());
     clip.curve = softClipCurve();
     clip.oversample = 'none';
-    // The water rolls high frequencies off the world as the listener descends.
+    // The water rolls high frequencies off the world (dry and world wet) as the listener descends.
     const waterLp = keep(ctx.createBiquadFilter());
     waterLp.type = 'lowpass';
+    waterLp.frequency.value = 20000;
     waterLp.Q.value = 0.45;
+    const waterWetLp = keep(ctx.createBiquadFilter());
+    waterWetLp.type = 'lowpass';
+    waterWetLp.frequency.value = 20000;
+    waterWetLp.Q.value = 0.45;
     worldPre.connect(waterLp).connect(pre);
     pre.connect(pauseLp).connect(pauseG).connect(mix);
     ui.connect(mix);
     mix.connect(muteG).connect(fadeG).connect(comp).connect(trim).connect(clip).connect(ctx.destination);
 
-    // ---- reverb
+    // ---- reverb (post-waterLp output so musicWet & sfxEcho hall tails stay lush underwater)
     const reverbIn = G(1);
     const preDelay = keep(ctx.createDelay(0.2));
     preDelay.delayTime.value = 0.035;
@@ -173,20 +182,23 @@ export function createAudio(options = {}) {
       stub.getChannelData(1)[0] = 0.001;
       conv.buffer = stub;
     }
-    reverbIn.connect(preDelay).connect(conv).connect(revOut).connect(worldPre);
+    worldWetIn.connect(waterWetLp).connect(reverbIn);
+    reverbIn.connect(preDelay).connect(conv).connect(revOut).connect(pre);
 
     // The world (everything but the unearthly) passes a duck stage that
     // 'caught', 'arrival' and 'answer' pull down.
     const duckDry = G(1);
+    const duckWorldWet = G(1);
     const duckWet = G(1);
     const musicDuckDry = G(1);
     duckDry.connect(worldPre);
+    duckWorldWet.connect(worldWetIn);
     duckWet.connect(reverbIn);
     musicDuckDry.connect(pre);
     function send(dry, wet, ducked = true) {
       const b = G(1);
       b.connect(G(dry)).connect(ducked ? duckDry : worldPre);
-      b.connect(G(wet)).connect(ducked ? duckWet : reverbIn);
+      b.connect(G(wet)).connect(ducked ? duckWorldWet : worldWetIn);
       return b;
     }
     const world = send(1, 0.1);
@@ -247,6 +259,7 @@ export function createAudio(options = {}) {
         weather.nodes, foot.nodes, mystery.nodes, songs ? songs.nodes : []],
       voices, wind, surface, ambience, score, songs, sfx, creatures, weather, foot, mystery,
       duckDry: new Ctl(duckDry.gain, 1),
+      duckWorldWet: new Ctl(duckWorldWet.gain, 1),
       duckWet: new Ctl(duckWet.gain, 1),
       musicDuckDry: new Ctl(musicDuckDry.gain, 1),
       duckLevel: 1,
@@ -254,6 +267,7 @@ export function createAudio(options = {}) {
       mute: new Ctl(muteG.gain, muted ? 0 : 1),
       pause: new Ctl(pauseG.gain, 1),
       waterLp: new Ctl(waterLp.frequency, 20000),
+      waterWetLp: new Ctl(waterWetLp.frequency, 20000),
       pauseLp: new Ctl(pauseLp.frequency, 20000),
       comp,
     };
@@ -342,7 +356,9 @@ export function createAudio(options = {}) {
     try {
       if (!flowInState) S.flow += (flowTold - S.flow) * (1 - Math.exp(-tdt / 0.5));
       graph.voices.prune(now);
-      graph.waterLp.set(S.form === 'dolphin' ? 650 + 2100 * Math.exp(Math.min(0, S.height) / 48) : 20000, now, 0.18);
+      const wFreq = S.submerged ? 650 + 2100 * Math.exp(-S.depth / 48) : 20000;
+      graph.waterLp.set(wFreq, now, 0.18);
+      graph.waterWetLp.set(wFreq, now, 0.18);
       graph.wind.update(S, tdt, now);
       graph.surface.update(S, tdt, now);
       graph.ambience.update(S, tdt, now, paused);
@@ -362,6 +378,7 @@ export function createAudio(options = {}) {
       const dl = now < graph.duckUntil ? graph.duckLevel : 1;
       const tau = dl < graph.duckDry.v ? 0.12 : 1.2;
       graph.duckDry.set(dl, now, tau);
+      graph.duckWorldWet.set(dl, now, tau);
       graph.duckWet.set(dl, now, tau);
       graph.musicDuckDry.set(dl, now, tau);
     } catch (err) {
@@ -479,7 +496,7 @@ export function createAudio(options = {}) {
           const cd = {
             distance: clamp(num(d.distance, name === 'thunder' ? 2000 : 300), 0, 20000),
             pan: clamp(num(d.pan, 0), -1, 1),
-            pack: d.pack, sp: d.sp, size: clamp01(num(d.size, 0.5)), submerged: S.form === 'dolphin',
+            pack: d.pack, sp: d.sp, size: clamp01(num(d.size, 0.5)), submerged: S.submerged,
           };
           graph.creatures[name](cd, now);
           break;
@@ -614,7 +631,7 @@ export function createAudio(options = {}) {
         }
         case 'convergence':
           graph.wind.duckFor(now, 0.45, 14);
-          graph.songs?.bow(now, 15);
+          graph.songs?.fadeOut(now, 1.2, 18);
           graph.mystery.convergence(now);
           graph.score.ornament('convergence', now);
           break;

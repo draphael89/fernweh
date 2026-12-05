@@ -155,11 +155,18 @@ export function createSongs(ctx, out, rng, options = {}) {
   }
 
   function leave(now, seconds, remember = true) {
-    if (!cur || cur.leaving) return;
+    if (!cur) return;
     if (cur.startAt === null) { drop(cur); return; }
+    if (cur.leaving) {
+      if (now + seconds < cur.goneAt) {
+        cur.goneAt = now + seconds;
+        cur.fade.gain.setTargetAtTime(0, now, seconds / 4.5);
+      }
+      return;
+    }
     cur.leaving = true;
     cur.goneAt = now + seconds;
-    cur.fade.gain.setTargetAtTime(0, now, seconds / 4);
+    cur.fade.gain.setTargetAtTime(0, now, seconds / 4.5);
     if (remember) resume[cur.id] = { position: now - cur.startAt, at: now };
   }
 
@@ -268,15 +275,15 @@ export function createSongs(ctx, out, rng, options = {}) {
     const bowed = aquatic ? 0.35 : (now < bowUntil ? 0.55 : 1);
     c.bow.set(bowed, now, aquatic || now < bowUntil ? 0.35 : 1.8);
 
-    // Living Ocean: bow terrestrial Suno out smoothly and let score.js's aquatic identity take over.
+    // Living Ocean: fade terrestrial Suno out briskly (1.2 s) and hold score pads until Suno drops.
     if (aquatic) {
-      if (cur && !cur.leaving) {
-        leave(now, 4.5, true);
-        restUntil = Math.max(restUntil, now + 6);
-      }
       if (cur) {
-        if (cur.leaving && now >= cur.goneAt) { drop(cur); return; }
-        pump(cur, now);
+        if (!cur.leaving || cur.goneAt > now + 1.2) {
+          leave(now, 1.2, true);
+          restUntil = Math.max(restUntil, now + 6);
+        }
+        if (cur && cur.leaving && now >= cur.goneAt) { drop(cur); return; }
+        if (cur) pump(cur, now);
         if (cur) breathe(S, now);
       }
       return;
@@ -317,19 +324,27 @@ export function createSongs(ctx, out, rng, options = {}) {
     update,
     // The key to play in, or null when the generated score is free to choose its own.
     tune() {
-      if (aquaticMode || !cur || cur.startAt === null) return null;
+      if (!cur || cur.startAt === null) return null;
       return PIECES[cur.id];
     },
     // True while the generated pads and phrases should hold their tongue.
+    // Remains true until a fading recorded piece finishes dropping, preventing bi-tonal overlap.
     holding(now) {
+      if (cur !== null && cur.startAt !== null) return true;
       if (aquaticMode) return false;
-      return (cur !== null && cur.startAt !== null) || now < quietUntil;
+      return now < quietUntil;
     },
     // Whether the active recorded piece carries its own rhythmic pulse stem (fjord has none).
     hasPulse() {
       return Boolean(!aquaticMode && cur && cur.startAt !== null && !cur.leaving && cur.layers.includes('pulse'));
     },
     bow(now, seconds) { bowUntil = Math.max(bowUntil, now + seconds); },
+    // Brisk fade-out (e.g. Convergence) so static resolution pads never clash bi-tonally with Suno.
+    fadeOut(now, seconds = 1.2, rest = 18) {
+      leave(now, seconds, true);
+      restUntil = Math.max(restUntil ?? now, now + rest);
+      bowUntil = Math.max(bowUntil, now + seconds);
+    },
     whale(distance, now) {
       if (distance > TIMING.whaleNear) return;
       if (now >= whaleUntil && now - whaleHeard < TIMING.whaleAgain) return;

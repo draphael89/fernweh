@@ -54,6 +54,7 @@ export function createSfx(ctx, buses, noise, rng, voices) {
   function src(buffer, rate = 1) {
     const s = ctx.createBufferSource();
     s.buffer = buffer;
+    s.loop = true;
     s.playbackRate.value = rate;
     return s;
   }
@@ -256,7 +257,7 @@ export function createSfx(ctx, buses, noise, rng, voices) {
       const osc = ctx.createOscillator(), gain = ctx.createGain();
       osc.frequency.setValueAtTime(profile.high, at);
       osc.frequency.exponentialRampToValueAtTime(profile.low, at + .014);
-      const strength = returning ? .28 * Math.exp(-5 * offset) / (1 + Math.max(0, range) / 130) : .14;
+      const strength = returning ? .16 * Math.exp(-5 * offset) / (1 + Math.max(0, range) / 130) : .14;
       gain.gain.setValueAtTime(.00001, at);
       gain.gain.exponentialRampToValueAtTime(Math.max(.0001, strength), at + .0015);
       gain.gain.exponentialRampToValueAtTime(.00001, at + profile.tail);

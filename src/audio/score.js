@@ -437,6 +437,7 @@ export function createScore(ctx, out, rng, voices, noise) {
     // Soft muted wooden brush
     const n = ctx.createBufferSource();
     n.buffer = noise.pink;
+    n.loop = true;
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
     bp.frequency.value = accent ? 540 : 880;
@@ -628,6 +629,7 @@ export function createScore(ctx, out, rng, voices, noise) {
   function inhale(t, dur, peak) {
     const src = ctx.createBufferSource();
     src.buffer = noise.pink;
+    src.loop = true;
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
     bp.Q.value = 0.9;
@@ -901,8 +903,9 @@ export function createScore(ctx, out, rng, voices, noise) {
         midiOf(radKey, 7) - 12, midiOf(radKey, 9) - 12, midiOf(radKey, 11) - 12,
         midiOf(radKey, rN), midiOf(radKey, rN + 4),
       ];
+      const padBase = tune ? 1.15 : 0.5;
       chord.forEach((m, j) => {
-        padVoice(t + 0.5 + j * 0.22, m, j === 0 ? 0.042 : 0.032, 2.8, 5.2, 5.6, padIn, waves.warm, 4 + rng() * 4);
+        padVoice(t + padBase + j * 0.22, m, j === 0 ? 0.042 : 0.032, 2.8, 5.2, 5.6, padIn, waves.warm, 4 + rng() * 4);
       });
       for (const m of [midiOf(radKey, 2 * rN), midiOf(radKey, 2 * rN + 2), midiOf(radKey, 2 * rN + 4)]) {
         padVoice(t + 2.2, m, 0.02, 3.4, 4.5, 5.8, shimmerIn, waves.airy, 7);

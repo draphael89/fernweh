@@ -61,69 +61,77 @@ const MARKUP = `
 <div id="audio-caption" role="status" aria-live="polite" aria-atomic="true"></div>
 <div id="duel" role="region" aria-label="Air duel"><span><small>You</small><i><b></b></i></span><span><small>The other wizard</small><i><b></b></i></span></div>
 <div id="rival" aria-hidden="true"><i></i></div>
-<div id="keys" class="sheet" role="dialog" aria-modal="true" aria-labelledby="keys-title" hidden>
-  <h2 id="keys-title">Flight, land, sea &amp; settings</h2>
+<div id="keys" class="sheet" role="dialog" aria-modal="true" aria-labelledby="keys-title" tabindex="-1" hidden>
+  <div class="sheet-head">
+    <h2 id="keys-title">Flight, land, sea &amp; settings</h2>
+    <button type="button" id="keys-close" class="sheet-close" aria-label="Close help and settings">&times;</button>
+  </div>
+  <div class="keys-spread">
+    <div class="keys-controls">
+      <h3 class="help-group">Flight</h3>
+      <dl>
+        <dt>Mouse &middot; W A S D &middot; arrows</dt><dd>Steer (S sinks, W climbs). Dive for speed and pull up into height.</dd>
+        <dt>Space &middot; left button</dt><dd>Beat your wings; keep beating to sprint while breath lasts.</dd>
+        <dt>Shift &middot; right button</dt><dd>Fold and dive. Swoop low over ground predators to scatter them.</dd>
+        <dt>Q &middot; E</dt><dd>Roll aside, or time a <strong>Perfect Deflect</strong> at impact in an Air Duel.</dd>
+        <dt>Alt + drag &middot; middle</dt><dd>Free-look around the sky while holding your heading.</dd>
+        <dt>F</dt><dd>Set down as a horse. Hold Shift to keep your speed, W to canter in, S to halt.</dd>
+      </dl>
 
-  <h3 class="help-group">Flight</h3>
-  <dl>
-    <dt>Mouse, W A S D, arrows</dt><dd>Steer. Push toward S to sink, W to climb. Dive for speed and pull up into height.</dd>
-    <dt>Space or left button</dt><dd>Beat your wings. Keep beating to sprint while breath lasts.</dd>
-    <dt>Shift or right button</dt><dd>Fold and dive. Swoop low over ground predators to scatter them.</dd>
-    <dt>Q &middot; E</dt><dd>Roll aside, or time a <strong>Perfect Deflect</strong> at impact in an Air Duel.</dd>
-    <dt>Alt + drag &middot; middle button</dt><dd>Free-look around the sky while holding your heading.</dd>
-    <dt>F</dt><dd>Set down as a horse. Hold Shift to keep your speed (as much of it as hooves can take), W to come in at a canter, S to halt.</dd>
-  </dl>
+      <h3 class="help-group">Mounted rider &amp; horse</h3>
+      <dl>
+        <dt>W &middot; A D &middot; mouse</dt><dd>Ride forward at your pace and steer where you look.</dd>
+        <dt>Shift</dt><dd>Fire-spur to unleash unbounded speed; held alone, keeps your pace.</dd>
+        <dt>S &middot; C</dt><dd>Rein back smoothly to a halt (reverse when slow) &middot; C creeps quietly.</dd>
+        <dt>Space</dt><dd>Leap while moving; when slow or facing a threat, deliver a <strong>rear-kick</strong>.</dd>
+        <dt>R (tap) &middot; R (hold)</dt><dd>Tap for <strong>herd call</strong> (Spires, World Trees) &middot; hold for <strong>deep song</strong> (calms herds, Stones, Sky Whale).</dd>
+        <dt>E &middot; F</dt><dd>Read standing stones &middot; F takes wing (instant at a gallop or leap, brief windup from standstill).</dd>
+      </dl>
 
-  <h3 class="help-group">Mounted rider &amp; horse</h3>
-  <dl>
-    <dt>W &middot; A D &middot; mouse</dt><dd>Ride forward at your pace and steer where you look.</dd>
-    <dt>Shift</dt><dd>Fire-spur to unleash unbounded speed; held alone, keeps the pace you have.</dd>
-    <dt>S &middot; C</dt><dd>Rein back and brake smoothly to a halt (reverse at low speed) &middot; C creeps quietly.</dd>
-    <dt>Space</dt><dd>Leap while moving; when slow or facing a threat, deliver a <strong>rear-kick</strong> that staggers wolves and bears.</dd>
-    <dt>R (tap) &middot; R (hold)</dt><dd>Tap R for a crisp <strong>herd call</strong> (flushes grazers, ignites Beacon Spires, blesses World Trees) &middot; Hold R for <strong>deep song</strong> (calms alarmed herds, calls ravens &amp; wolf chorus, answers Stones &amp; the Sky Whale).</dd>
-    <dt>E &middot; F</dt><dd>Read standing stones &middot; F takes wing (instant on a gallop/runway or leap, brief windup from a standstill).</dd>
-  </dl>
-
-  <h3 class="help-group">Dolphin &amp; living sea</h3>
-  <dl>
-    <dt>Enter the sea</dt><dd>Dive into open water, press F above it, or wade a horse into deep water.</dd>
-    <dt>W / Space &middot; S &middot; Shift</dt><dd>Rise &middot; dive &middot; sprint. Sprint steeply upward to <strong>ballistically breach</strong> out of the waves; press F mid-breach to unfurl into flight.</dd>
-    <dt>Q &middot; E &middot; C (hold)</dt><dd>Hydrodynamic barrel roll &middot; hold C to free-look while coasting.</dd>
-    <dt>R &middot; F</dt><dd>Send an <strong>echolocation</strong> pulse to reveal formations, deep trenches &amp; nearby pods &middot; F rises to take wing (seek open leads under polar ice).</dd>
-  </dl>
-
-  <h3 class="help-group">Hunt &amp; Air Duel</h3>
-  <dl>
-    <dt>G</dt><dd>Strike, lunge, or talon-swing.</dd>
-    <dt>Z &middot; X</dt><dd>Cycle or shed worn skins (Hare, Wolf, Bear, Eagle).</dd>
-    <dt>Y &middot; Q / E</dt><dd>Look-back camera toward a pursuing rival &middot; timed Q/E roll for Perfect Deflect.</dd>
-  </dl>
-
-  <h3 class="help-group">World, view &amp; gamepad</h3>
-  <dl>
-    <dt>V &middot; P &middot; J &middot; T (hold)</dt><dd>Cycle view (Chase / Saddle &amp; Eyes / Wide) &middot; Photo mode &middot; Journal &amp; chart &middot; Hurry the sun.</dd>
-    <dt>I &middot; M &middot; N &middot; &minus; / =</dt><dd>Invert pitch &middot; silence &middot; toggle compass &middot; lighter or sharper picture.</dd>
-    <dt>Gamepad</dt><dd>Left stick steers, B changes shape, RT beats / sprints / spurs, LT dives, LB/RB roll &amp; deflect, View/Back sounds or calls, right stick looks.</dd>
-  </dl>
-
-  <section class="settings-panel" aria-label="Settings">
-    <h3>Settings</h3>
-    <div class="settings-grid">
-      <label class="setting-item"><span>Direct steer</span><input type="checkbox" data-setting="directSteer"></label>
-      <label class="setting-item"><span>Flight reticle</span><input type="checkbox" data-setting="reticle"></label>
-      <label class="setting-item"><span>Invert pitch</span><input type="checkbox" data-setting="invert"></label>
-      <label class="setting-item"><span>Reduced motion</span><input type="checkbox" data-setting="reducedMotion"></label>
-      <label class="setting-item"><span>Audio captions</span><input type="checkbox" data-setting="captions"></label>
-      <label class="setting-slider">
-        <span class="setting-slider-row"><span>Mouse sensitivity</span><output id="sens-out">1.00&times;</output></span>
-        <input type="range" min="0.4" max="2.0" step="0.05" value="1.0" data-setting="sensitivity">
-      </label>
+      <h3 class="help-group">Dolphin &amp; living sea</h3>
+      <dl>
+        <dt>Enter the sea</dt><dd>Dive into open water, press F above it, or wade a horse into deep water.</dd>
+        <dt>W / Space &middot; S &middot; Shift</dt><dd>Rise &middot; dive &middot; sprint. Sprint steeply up to <strong>breach</strong>; press F mid-breach to fly.</dd>
+        <dt>Q &middot; E &middot; C (hold)</dt><dd>Hydrodynamic barrel roll &middot; hold C to free-look while coasting.</dd>
+        <dt>R &middot; F</dt><dd>Send an <strong>echolocation</strong> pulse &middot; F rises to take wing (seek open leads under polar ice).</dd>
+      </dl>
     </div>
-  </section>
 
-  <p>The land is alive and does not wait for you. Animals see, hear and smell: creep, and come from downwind. Leave the controls alone on the wing and the wind will carry you. H or Esc to close.</p>
+    <div class="keys-side">
+      <section class="settings-panel" aria-label="Settings">
+        <h3>Settings</h3>
+        <div class="settings-grid">
+          <label class="setting-item"><span>Direct steer</span><input type="checkbox" data-setting="directSteer"></label>
+          <label class="setting-item"><span>Flight reticle</span><input type="checkbox" data-setting="reticle"></label>
+          <label class="setting-item"><span>Invert pitch</span><input type="checkbox" data-setting="invert"></label>
+          <label class="setting-item"><span>Reduced motion</span><input type="checkbox" data-setting="reducedMotion"></label>
+          <label class="setting-item"><span>Audio captions</span><input type="checkbox" data-setting="captions"></label>
+          <label class="setting-slider">
+            <span class="setting-slider-row"><span>Mouse sensitivity</span><output id="sens-out">1.00&times;</output></span>
+            <input type="range" min="0.4" max="2.0" step="0.05" value="1.0" data-setting="sensitivity">
+          </label>
+        </div>
+      </section>
+
+      <h3 class="help-group">Hunt &amp; Air Duel</h3>
+      <dl>
+        <dt>G</dt><dd>Strike, lunge, or talon-swing.</dd>
+        <dt>Z &middot; X</dt><dd>Cycle or shed worn skins (Hare, Deer, Wolf, Bear, Aurochs, Eagle).</dd>
+        <dt>Y &middot; Q / E</dt><dd>Look-back toward rival &middot; timed Q/E roll for Perfect Deflect.</dd>
+      </dl>
+
+      <h3 class="help-group">World, view &amp; gamepad</h3>
+      <dl>
+        <dt>V &middot; P &middot; J &middot; T</dt><dd>Cycle view &middot; Photo mode &middot; Journal &amp; chart &middot; Hurry the sun (hold).</dd>
+        <dt>I &middot; M &middot; N &middot; &minus; / =</dt><dd>Invert pitch &middot; silence &middot; toggle compass &middot; lighter or sharper picture.</dd>
+        <dt>Gamepad</dt><dd>Left stick steers, B transforms, RT beats/sprints, LT dives, LB/RB roll, View/Back calls, right stick looks.</dd>
+      </dl>
+    </div>
+  </div>
+  <p class="keys-foot">The land is alive and does not wait for you. Animals see, hear and smell: creep, and come from downwind. Leave the controls alone on the wing and the wind will carry you. H or Esc to close.</p>
+  <div class="keys-scroll-cue" aria-hidden="true">Scroll for more &darr;</div>
 </div>
-<div id="journal" class="sheet" role="dialog" aria-modal="true" aria-labelledby="journal-title" hidden>
+<div id="journal" class="sheet" role="dialog" aria-modal="true" aria-labelledby="journal-title" tabindex="-1" hidden>
   <h2 id="journal-title">Journal</h2>
   <p class="tally"></p>
   <section class="pilgrimage" hidden>
@@ -312,6 +320,7 @@ export function createUi() {
   root.innerHTML = MARKUP;
   const $ = (s) => root.querySelector(s);
   const loading = $('#loading'), title = $('#title'), hud = $('#hud'), compass = $('#compass'), chart = $('#chart');
+  const keysEl = $('#keys'), journalEl = $('#journal'), closeBtn = $('#keys-close');
   const reticleEl = $('#reticle'), reticlePip = $('#reticle .pip');
   const timers = {};
   const flash = (el, ms, key = el.id) => {
@@ -324,8 +333,40 @@ export function createUi() {
   let shownHeight = '', shownPace = '';
   let sky = null;       // the stars gathered so far, as the calls last told it
   let helpOpen = false, journalOpen = false;
+  let priorFocus = null;
   let compassDpr = 1;
   let continueBound = false;
+  const closeListeners = new Set();
+
+  function capturePriorFocus() {
+    if (priorFocus !== null) return;
+    const active = document.activeElement;
+    if (active && !keysEl.contains(active) && !journalEl.contains(active)) {
+      priorFocus = active;
+    }
+  }
+
+  function restorePriorFocus() {
+    if (helpOpen || journalOpen) return;
+    const target = priorFocus;
+    priorFocus = null;
+    if (target && target !== document.body && target.isConnected && !target.closest('[hidden]') && typeof target.focus === 'function') {
+      target.focus({ preventScroll: true });
+    } else if (document.activeElement && (keysEl.contains(document.activeElement) || journalEl.contains(document.activeElement))) {
+      document.activeElement.blur();
+    }
+  }
+
+  function updateKeysOverflow() {
+    if (!helpOpen) {
+      keysEl.classList.remove('has-more');
+      return;
+    }
+    const more = keysEl.scrollHeight > keysEl.clientHeight + 3 && keysEl.scrollTop < keysEl.scrollHeight - keysEl.clientHeight - 4;
+    keysEl.classList.toggle('has-more', more);
+  }
+  keysEl.addEventListener('scroll', updateKeysOverflow, { passive: true });
+  if (typeof window !== 'undefined') window.addEventListener('resize', updateKeysOverflow, { passive: true });
 
   // Interactive Settings state (synced with Help controls & fired via onSettings(patch))
   const settings = {
@@ -371,9 +412,47 @@ export function createUi() {
     const patch = { sensitivity: value };
     for (const fn of settingsListeners) fn(patch);
   });
-  settingsPanel.addEventListener('keydown', (e) => {
-    if (['Space', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code)) {
+  closeBtn.addEventListener('click', () => {
+    if (closeListeners.size) {
+      for (const fn of closeListeners) fn('help');
+      return;
+    }
+    // Invoke the same Esc close handler as keyboard Esc/H so main.js unpauses sim & audio.
+    if (typeof window !== 'undefined' && typeof KeyboardEvent === 'function') {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', bubbles: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Escape', key: 'Escape', bubbles: true }));
+    }
+    if (helpOpen) {
+      helpOpen = false;
+      keysEl.hidden = true;
+      syncSheets();
+      restorePriorFocus();
+    }
+  });
+  keysEl.addEventListener('keydown', (e) => {
+    if (e.code === 'Tab') {
+      // Keep Tab inside Help & Settings instead of leaking to window (where Tab toggles Journal).
       e.stopPropagation();
+      const focusables = [...keysEl.querySelectorAll('button:not([disabled]):not([hidden]), input:not([disabled]):not([hidden]), [tabindex]:not([tabindex="-1"])')]
+        .filter((el) => el.offsetParent !== null);
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey) {
+        if (document.activeElement === first || document.activeElement === keysEl || !keysEl.contains(document.activeElement)) {
+          e.preventDefault();
+          last.focus({ preventScroll: true });
+        }
+      } else if (document.activeElement === last) {
+        e.preventDefault();
+        first.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (['Space', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code)) {
+      if (e.target.closest('.settings-panel') || e.target === closeBtn || e.code.startsWith('Arrow')) {
+        e.stopPropagation();
+      }
     }
   });
 
@@ -474,6 +553,7 @@ export function createUi() {
   // A first visit, said quietly. Wonders, stones and figures already speak for themselves.
   function visited({ kind, name, line, stars }) {
     sky = stars || sky;
+    if (helpOpen || journalOpen) return;
     const star = stars ? starLine(stars.found) : '';
     if (NEWFOUND[kind]) {
       $('#found small').textContent = NEWFOUND[kind];
@@ -488,6 +568,7 @@ export function createUi() {
 
   // A few quiet lines to one side.
   function note(small, strong, text) {
+    if (helpOpen || journalOpen) return;
     $('#witness small').textContent = small;
     $('#witness strong').textContent = strong;
     $('#witness em').textContent = text;
@@ -552,12 +633,13 @@ export function createUi() {
 
     // Two places on nearly one bearing would have their distances written one over the other.
     // The nearest keeps its distance, and one that would touch a distance already kept goes without.
+    const isPinged = (m) => Boolean(m.pinged || m.sonar || (m.pingStrength > 0));
     const small = 'italic 12px "Iowan Old Style", Palatino, serif';
     const kept = [], crowded = new Set();
     g.font = small;
     for (const m of [...visibleMarks].sort((a, b) => a.distance - b.distance)) {
       const px = x(m.bearing);
-      const showDist = !m.found || m.pinged || m.sonar;
+      const showDist = !m.found || isPinged(m);
       if (px === null || !showDist || Math.abs(px - w / 2) >= 34) continue;
       const half = g.measureText(fmtDist(m.distance)).width / 2 + 3;
       if (kept.some((o) => Math.abs(o.px - px) < o.half + half)) crowded.add(m);
@@ -566,7 +648,7 @@ export function createUi() {
     for (const m of visibleMarks) {
       const px = x(m.bearing);
       if (px === null) continue;
-      const isPing = Boolean(m.pinged || m.sonar || (m.pingStrength > 0));
+      const isPing = isPinged(m);
       const pingAlpha = Number.isFinite(m.pingStrength) ? Math.max(0.28, m.pingStrength) : 1;
       g.globalAlpha = fade(px) * (isPing ? pingAlpha : (m.found ? 0.55 : 1));
       g.fillStyle = TINT[m.kind] || '#f6efe2';
@@ -707,10 +789,11 @@ export function createUi() {
   return {
     // What the places and their signs did (src/world/calls.js).
     call(name, data = {}) {
+      if (name === 'stars') { sky = data.stars; return; }
+      if (data.stars) sky = data.stars;
+      if (helpOpen || journalOpen) return;
       if (name === 'visit') visited(data);
-      else if (name === 'stars') sky = data.stars;
       else if (name === 'constellation') {
-        sky = data.stars || sky;
         note('In the night sky', data.figure, 'All seven of its stars are set. It is whole.');
       } else if (name === 'beast') {
         if (data.stage === 'coming') note('Out of the sky', `${data.figure} is coming down`, data.index === 2 ? 'Go with it. Its wake will carry you.' : 'Fly where it flies. Its wake will carry you.');
@@ -751,6 +834,7 @@ export function createUi() {
     onHunt(fn) { $('#hunt').addEventListener('click', fn); },
     onDuel(fn) { $('#duel-btn').addEventListener('click', fn); },
     onSettings(fn) { settingsListeners.add(fn); return () => settingsListeners.delete(fn); },
+    onClose(fn) { closeListeners.add(fn); return () => closeListeners.delete(fn); },
     setSettings(partial) {
       if (!partial || typeof partial !== 'object') return;
       for (const [k, v] of Object.entries(partial)) {
@@ -761,7 +845,10 @@ export function createUi() {
     getSettings() { return { ...settings }; },
     hud(show) { hud.hidden = !show; },
     compass(show) { compass.style.visibility = show ? '' : 'hidden'; },
-    clue(ms = 16000) { flash($('#clue'), ms); },
+    clue(ms = 16000) {
+      if (helpOpen || journalOpen) return;
+      flash($('#clue'), ms);
+    },
     frame({
       yaw, marks, height, speed, quiet,
       walking = false, depth = null, pace = null,
@@ -771,7 +858,9 @@ export function createUi() {
       const underwater = depth !== null;
       drawCompass(yaw, marks, { underwater, windYaw });
       const h = underwater
-        ? `${Math.round(depth)} m deep`
+        ? (depth < 0
+          ? (Math.round(-depth) > 0 ? `${Math.round(-depth)} m air` : 'breaching')
+          : `${Math.max(0, Math.round(depth))} m deep`)
         : (!walking && Number.isFinite(agl) ? `${Math.round(height)} m · ${Math.round(agl)} m AGL` : `${Math.round(height)} m`);
       const kmh = `${Math.round(speed * 3.6)} km/h`;
       let p;
@@ -888,17 +977,34 @@ export function createUi() {
       flash($('#wake'), 6500);
     },
     help(show) {
-      helpOpen = Boolean(show);
-      $('#keys').hidden = !helpOpen;
+      const next = Boolean(show);
+      const was = helpOpen;
+      if (next && !was) capturePriorFocus();
+      helpOpen = next;
+      keysEl.hidden = !helpOpen;
       syncSheets();
+      if (helpOpen && !was) {
+        keysEl.scrollTop = 0;
+        updateKeysOverflow();
+        keysEl.focus({ preventScroll: true });
+      } else if (!helpOpen && was) {
+        updateKeysOverflow();
+        restorePriorFocus();
+      }
     },
     journal(data) {
-      const el = $('#journal');
-      journalOpen = Boolean(data);
+      const el = journalEl;
+      const next = Boolean(data);
+      const was = journalOpen;
+      if (next && !was) capturePriorFocus();
+      journalOpen = next;
       el.hidden = !journalOpen;
       journalPage = data;
       syncSheets();
-      if (!data) return;
+      if (!data) {
+        if (was) restorePriorFocus();
+        return;
+      }
       renderPilgrimage(el, data.progress || null);
       renderHuntSummary(el, data.huntSummary || null);
       const gathered = data.stars || sky;
@@ -947,6 +1053,7 @@ export function createUi() {
       el.querySelector('.lands').textContent = data.lands.length ? `Lands crossed: ${data.lands.join(' · ')}` : '';
       showChart();
       if (data.seabed) selector.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+      else el.focus({ preventScroll: true });
       el.querySelector('.small').textContent = data.seabed ? '← → to change chart · J to close' : 'J to close';
     },
     photo(show) { $('#photo').hidden = !show; },

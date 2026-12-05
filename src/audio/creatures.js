@@ -49,6 +49,7 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
   function noiseSrc(buffer, rate = 1) {
     const s = ctx.createBufferSource();
     s.buffer = buffer;
+    s.loop = true;
     s.playbackRate.value = rate;
     return s;
   }

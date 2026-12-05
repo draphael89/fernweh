@@ -21,6 +21,9 @@ export function createAmbience(ctx, dest, noise, rng, voices) {
   insLp.type = 'lowpass';
   insLp.frequency.value = 9000;
   insG.connect(insLp).connect(dest);
+  const insFade = keep(ctx.createGain());
+  insFade.gain.value = 0;
+  insFade.connect(insG);
   let cricketLoops = [];
   function setCrickets(buf) {
     if (!buf) return;
@@ -30,12 +33,15 @@ export function createAmbience(ctx, dest, noise, rng, voices) {
     }
     cricketLoops = [];
     const now = ctx.currentTime;
+    insFade.gain.cancelScheduledValues(now);
+    insFade.gain.setValueAtTime(0, now);
+    insFade.gain.linearRampToValueAtTime(1, now + 0.05);
     for (const rate of [1.0, 0.93]) {
       const s = keep(ctx.createBufferSource());
       s.buffer = buf;
       s.loop = true;
       s.playbackRate.value = rate;
-      s.connect(insG);
+      s.connect(insFade);
       s.start(now, rng() * buf.duration);
       cricketLoops.push(s);
     }

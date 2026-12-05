@@ -60,7 +60,7 @@ export function createMystery(ctx, buses, noise, rng, voices, key) {
   function osc(type, f) { const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; return o; }
   function gain(v = 0) { const g = ctx.createGain(); g.gain.value = v; return g; }
   function filt(type, f, q) { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; }
-  function nsrc(buffer, rate = 1) { const s = ctx.createBufferSource(); s.buffer = buffer; s.playbackRate.value = rate; return s; }
+  function nsrc(buffer, rate = 1) { const s = ctx.createBufferSource(); s.buffer = buffer; s.loop = true; s.playbackRate.value = rate; return s; }
 
   // A deep, inharmonic bell toll.
   function toll(t, f, lvl, dest, nodes) {

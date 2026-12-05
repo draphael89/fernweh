@@ -186,7 +186,7 @@ export function createWind(ctx, dest, noise, rng) {
     const human = S.form === 'human';
     const open = human ? Math.min(1, Math.max(0, (sSpeed - 22) / 100)) : 1;
     c.muffle.set(Math.min(lerp(4500, 16000, open), lerp(16000, 850, Math.pow(cloud, 0.6))), now, 0.25);
-    c.level.set((S.form === 'dolphin' ? 0.12 : 1) * (1 - 0.5 * cloud) * duck * 0.55 * lerp(0.4, 1, open) * (1 - 0.6 * S.hush), now, 0.2);
+    c.level.set((S.submerged ? 0.12 : 1) * (1 - 0.5 * cloud) * duck * 0.55 * lerp(0.4, 1, open) * (1 - 0.6 * S.hush), now, 0.2);
   }
 
   function duckFor(now, amount, seconds) {
@@ -236,9 +236,10 @@ export function createSurface(ctx, dest, noise, rng) {
   modSrc.connect(modDepth).connect(hissMod.gain);
 
   // spray crackle (may attach asynchronously after startup to avoid click-frame hitch)
+  const sprFade = gain(0);
   const sprHp = filter('highpass', 2600, 0.6);
   const sprG = gain();
-  sprHp.connect(sprG).connect(out);
+  sprFade.connect(sprHp).connect(sprG).connect(out);
   let sprSrc = null;
   function setCrackle(buf) {
     if (!buf) return;
@@ -246,12 +247,16 @@ export function createSurface(ctx, dest, noise, rng) {
       try { sprSrc.stop(); } catch { /* ignore */ }
       try { sprSrc.disconnect(); } catch { /* ignore */ }
     }
+    const now = ctx.currentTime;
+    sprFade.gain.cancelScheduledValues(now);
+    sprFade.gain.setValueAtTime(0, now);
+    sprFade.gain.linearRampToValueAtTime(1, now + 0.05);
     sprSrc = keep(ctx.createBufferSource());
     sprSrc.buffer = buf;
     sprSrc.loop = true;
     sprSrc.playbackRate.value = 1.0;
-    sprSrc.connect(sprHp);
-    sprSrc.start(ctx.currentTime, rng() * buf.duration);
+    sprSrc.connect(sprFade);
+    sprSrc.start(now, rng() * buf.duration);
   }
   if (noise.crackle) setCrackle(noise.crackle);
 
@@ -299,8 +304,9 @@ export function createSurface(ctx, dest, noise, rng) {
   hissSrc.connect(jet).connect(gain(0.87)).connect(ventLevel);
 
   // Reef shrimp snaps: attached immediately if provided or deferred off the click frame.
+  const reefFade = gain(0);
   const reefLevel = gain();
-  reefLevel.connect(out);
+  reefFade.connect(reefLevel).connect(out);
   let snaps = null;
   function setReef(buf) {
     if (!buf) return;
@@ -308,11 +314,15 @@ export function createSurface(ctx, dest, noise, rng) {
       try { snaps.stop(); } catch { /* ignore */ }
       try { snaps.disconnect(); } catch { /* ignore */ }
     }
+    const now = ctx.currentTime;
+    reefFade.gain.cancelScheduledValues(now);
+    reefFade.gain.setValueAtTime(0, now);
+    reefFade.gain.linearRampToValueAtTime(1, now + 0.05);
     snaps = keep(ctx.createBufferSource());
     snaps.buffer = buf;
     snaps.loop = true;
-    snaps.connect(reefLevel);
-    snaps.start(ctx.currentTime);
+    snaps.connect(reefFade);
+    snaps.start(now);
   }
   if (noise.reef !== null) setReef(noise.reef || makeReefBuffer(ctx));
   c.ventLevel = new Ctl(ventLevel.gain, 0);
@@ -331,7 +341,7 @@ export function createSurface(ctx, dest, noise, rng) {
     const near = 1 - smoothstep(3, 45, S.agl);
     const hush = 1 - S.hush;
 
-    const submerged = S.form === 'dolphin';
+    const submerged = S.submerged;
     const skimW = sSkim * water;
     c.hiss.set(0.4 * hush * (skimW * (0.4 + 0.6 * spd) + 0.12 * near * water * spd), now, 0.06);
     c.hissF.set(3000 + 3000 * spd, now, 0.1);
@@ -347,7 +357,7 @@ export function createSurface(ctx, dest, noise, rng) {
     const wave = 0.55 + 0.3 * Math.sin(t * 0.71) + 0.15 * Math.sin(t * 0.43 + 2.1);
     const low = 1 - smoothstep(40, 650, S.agl);
     const lagoon = S.biome === 'lagoon' ? 1.35 : 1;
-    const depth = Math.max(0, -S.height);
+    const depth = submerged ? S.depth : Math.max(0, -S.height);
     const farBelow = smoothstep(45, 210, depth);
     const swell = (submerged
       ? (0.32 + 0.20 * wave) * (1 - 0.55 * farBelow)
