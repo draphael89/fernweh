@@ -21,15 +21,34 @@ const voices = {
   serpent: 'A long coiling shadow moves in the deep',
 };
 
+const AMBIENT = { pod: true, serpent: true };
+
 function chooseContact(body, candidates, charted, sounded, land) {
   const nose = forwardOf(body.yaw, body.pitch);
   let nearest = null, nearestRange = Infinity, fresh = null, freshRange = Infinity;
   let aimed = null, bestAim = Infinity;
+  let ambientNearest = null, ambientNearestRange = Infinity;
+  let ambientAimed = null, ambientBestAim = Infinity;
   for (const site of candidates) {
     if (!site) continue;
     const dx = site.x - body.x, dy = site.y - body.y, dz = site.z - body.z;
     const range = Math.hypot(dx, dy, dz);
     if (range > REACH) continue;
+    const alignment = (dx * nose[0] + dy * nose[1] + dz * nose[2]) / Math.max(1, range);
+    if (AMBIENT[site.kind]) {
+      if (range < ambientNearestRange) {
+        ambientNearest = site;
+        ambientNearestRange = range;
+      }
+      if (alignment >= 0.72) {
+        const score = 1 - alignment + 0.22 * range / REACH;
+        if (score < ambientBestAim) {
+          ambientAimed = site;
+          ambientBestAim = score;
+        }
+      }
+      continue;
+    }
     if (range < nearestRange) {
       nearest = site;
       nearestRange = range;
@@ -39,7 +58,6 @@ function chooseContact(body, candidates, charted, sounded, land) {
       fresh = site;
       freshRange = range;
     }
-    const alignment = (dx * nose[0] + dy * nose[1] + dz * nose[2]) / Math.max(1, range);
     // The colossal Deep Eye is wide enough to catch a slightly broader beam.
     const beamMin = site.kind === 'deepEye' ? 0.55 : known ? 0.84 : 0.70;
     if (alignment < beamMin) continue;
@@ -52,12 +70,15 @@ function chooseContact(body, candidates, charted, sounded, land) {
       bestAim = score;
     }
   }
+  // Always prioritize real sea landmarks & the Deep Eye over ambient wild pods/serpents.
   if (nearest && !sounded && !(nearest.id && charted?.[nearest.id])) return nearest;
   if (aimed) return aimed;
   const ground = land?.soundSeabed?.(body, nose, REACH);
   if (ground && (!nearest || (ground.kind === 'rockFace' &&
-      Math.hypot(ground.x - body.x, ground.y - body.y, ground.z - body.z) < nearestRange))) return ground;
-  return fresh || nearest;
+      Math.hypot(ground.x - body.x, ground.y - body.y, ground.z - body.z) < nearestRange))) {
+    if (ground.kind === 'rockFace' || (!fresh && !nearest && !ambientAimed && !ambientNearest)) return ground;
+  }
+  return fresh || nearest || ambientAimed || ambientNearest || ground || null;
 }
 
 export function createEcholocation(land) {

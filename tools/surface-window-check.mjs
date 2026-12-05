@@ -12,7 +12,7 @@ async function lookThrough({ x, z, yaw, polar, ascent }) {
     f.input.hold('dive');
     f.step(100);
     f.input.hold('down');
-    f.step(790);
+    f.step(1820);
     f.input.releaseAll();
     f.input.hold('sing');
     f.step(25);
@@ -44,7 +44,10 @@ async function lookThrough({ x, z, yaw, polar, ascent }) {
     renderer.frameCount = 39;
     renderer.resetHistory();
     f.capture(1);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, post.world.target.fb);
+    const readFb = (undersea.groups.jelly.n > 0 || undersea.salps.visible.length > 0 || !undersea.directTarget)
+      ? post.world.target.fb
+      : undersea.directTarget.fb;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, readFb);
     const color = new Float32Array(w * h * 4), depth = new Float32Array(w * h);
     gl.readBuffer(gl.COLOR_ATTACHMENT0);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, color);
@@ -97,7 +100,7 @@ async function lookThrough({ x, z, yaw, polar, ascent }) {
       daylight += native.color[4 * i + 2] - withoutSun.color[4 * i + 2];
     }
     const depth = f.info().depth;
-    for (let n = 0; n < 1200 && traveller.body().y < -12; n++) f.tick(1);
+    for (let n = 0; n < 2800 && traveller.body().y < -12; n++) f.tick(1);
     const shallows = look(original), shallowPink = look(pink);
     undersea.surfaceSky = original;
     gl.deleteTexture(pink.tex);

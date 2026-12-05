@@ -149,15 +149,14 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say,
     return cmd;
   }
 
-  // Apply smooth physical knockback & brief loss of authority while staggered.
+  // Apply smooth physical jolt & brief loss of offensive authority while staggered,
+  // without forcibly spinning the bird off its flight line (keeps the rival framed).
   function applyStagger(z, dt) {
     if (z.stagger <= 0) return;
     const k = clamp(z.stagger / Math.max(TUNE.stagger, 0.1));
-    z.cmd = { ...z.cmd, x: z.cmd.x * 0.25, y: z.cmd.y * 0.25, flap: false, dive: false, strike: false, rollLeft: false, rollRight: false };
+    z.cmd = { ...z.cmd, x: z.cmd.x * 0.35, y: z.cmd.y * 0.35, flap: false, dive: false, strike: false, rollLeft: false, rollRight: false };
     if (z.knock) {
-      z.cmd.x = clamp(z.cmd.x + z.knock.roll * k, -1, 1);
       z.cmd.y = clamp(z.cmd.y + z.knock.pitch * k, -1, 1);
-      z.flight.state.yaw += z.knock.yaw * k * dt;
     }
   }
 
@@ -241,23 +240,23 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say,
       || (midLen > 1e-4 && V.dot(face, mid) / midLen >= cosCone)
       || (V.dot(a.face, r) / gap >= cosCone && closing > 0);
     if (!inCone) return null;
-    const deflecting = !!v.flight.state.deflecting;
-    const glanced = !deflecting && v.rolled <= TUNE.rollWindow;
     const effClosing = Math.max(0, closing);
+    const deflecting = !!v.flight.state.deflecting && effClosing >= (TUNE.deflectMinClosing ?? 15);
+    const glanced = !deflecting && v.rolled <= TUNE.rollWindow;
     const damage = deflecting ? 0 : clamp(TUNE.base + TUNE.perSpeed * effClosing, TUNE.min, TUNE.max) * (glanced ? TUNE.glance : 1);
     return { type: deflecting ? 'deflected' : glanced ? 'glanced' : 'hit', by: a.id, on: v.id, damage, closing: effClosing };
   }
 
-  // Physical roll/pitch/yaw knockback + scrub + stagger so birds recoil apart instead of ghosting through each other.
+  // Physical wing-rock + speed scrub + stagger so birds feel solid impact without spinning off-axis.
   function shove(victim, attacker, weight, staggerSec, scrubAdd) {
     const s = victim.flight.state;
     const dx = attacker.at[0] - victim.at[0], dz = attacker.at[2] - victim.at[2];
     const side = (dx * Math.cos(s.yaw) + dz * Math.sin(s.yaw)) >= 0 ? -1 : 1;
-    const pitchKick = attacker.at[1] > victim.at[1] + 2 && s.agl > 35 ? -0.22 * weight : 0.16 * weight;
+    const pitchKick = attacker.at[1] > victim.at[1] + 2 && s.agl > 35 ? -0.14 * weight : 0.12 * weight;
     s.scrub += scrubAdd;
-    s.roll = clamp(s.roll + side * (0.35 + 0.35 * weight), -1.2, 1.2);
+    s.roll = clamp(s.roll + side * (0.12 + 0.12 * weight), -1.2, 1.2);
     victim.stagger = Math.max(victim.stagger, staggerSec);
-    victim.knock = { roll: side * (0.65 + 0.35 * weight), pitch: pitchKick, yaw: side * (0.35 + 0.25 * weight) };
+    victim.knock = { roll: side * (0.2 + 0.15 * weight), pitch: pitchKick, yaw: 0 };
   }
 
   // Perfect Deflect counterplay: 0 damage, golden +35 m/s counter-surge for defender, brief stagger on attacker.

@@ -392,7 +392,7 @@ export function createMount(land, initOpts = {}) {
       else if ((cmd.walk || push < 0.55) && !urged) want = PACE.walk;
       // Plain W builds naturally through trot -> canter -> grounded gallop (<= 18.5 m/s).
       else if (!urged && (land.cutAt?.(m.x, m.z) > 0.25 || (m.held < 1.0 && m.speed < 5))) want = PACE.trot;
-      else if (!urged && m.held < 2.6 && m.speed < 10.5) want = PACE.canter;
+      else if (!urged && m.held < 3.4 && m.speed < 10.5) want = PACE.canter;
       else if (!urged) want = PACE.gallop;
       else {
         want = PACE.gallop;
@@ -432,7 +432,8 @@ export function createMount(land, initOpts = {}) {
         m.speed += Math.max(gather * CLIMB, gather - GRAVITY * hill) * dt;
       } else {
         const braking = reining || pulling;
-        const rate = want > v ? (v < 8 ? 8.4 : 9.8) : braking ? 11.0 + REIN * over : 5.2 + EASE * over;
+        const accel = !urged && v >= PACE.canter - 0.1 ? 1.5 : v < 8 ? 8.4 : 9.8;
+        const rate = want > v ? accel : braking ? 11.0 + REIN * over : 5.2 + EASE * over;
         m.speed += clamp(want - v, -rate * dt, rate * dt);
         if (reining && m.speed <= 0.35) {
           m.speed = 0;

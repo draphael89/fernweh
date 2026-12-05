@@ -859,49 +859,65 @@ export class SleeperView {
       if (expired()) { job.totalMs += performance.now() - t0; return false; }
     }
 
-    // Stage 5: Upload skinned body mesh to GPU.
+    // Stage 5: Pack skinned body vertex buffers in slices, then upload GPU mesh on its own slice.
     if (job.stage === 5) {
       const { gl } = this;
       const skin = job.skin;
       const n = skin.verts.length;
-      const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), bone = new Float32Array(n * 4);
-      const weight = new Float32Array(n * 4), info = new Float32Array(n * 4);
-      for (let i = 0; i < n; i++) {
-        pos.set(skin.verts[i], i * 3);
-        nor.set(skin.normals[i], i * 3);
-        const b = skin.bind[i];
-        bone.set(b.bones, i * 4);
-        weight.set(b.weights, i * 4);
-        let ribs = 0;
-        if (skin.kinds[i] === 0) b.bones.forEach((k, j) => { ribs += b.weights[j] * (k === 0 ? 0.8 : k === 1 || k === SEG ? 1 : k === SEG + 1 ? 0.5 : 0); });
-        info.set([skin.meta[i][2], skin.kinds[i], ribs, skin.meta[i][1]], i * 4);
+      if (!job.pack) {
+        job.pack = {
+          pos: new Float32Array(n * 3), nor: new Float32Array(n * 3), bone: new Float32Array(n * 4),
+          weight: new Float32Array(n * 4), info: new Float32Array(n * 4), cursor: 0,
+        };
+      }
+      const pk = job.pack;
+      while (pk.cursor < n) {
+        const end = Math.min(n, pk.cursor + 4500);
+        for (let i = pk.cursor; i < end; i++) {
+          pk.pos.set(skin.verts[i], i * 3);
+          pk.nor.set(skin.normals[i], i * 3);
+          const b = skin.bind[i];
+          pk.bone.set(b.bones, i * 4);
+          pk.weight.set(b.weights, i * 4);
+          let ribs = 0;
+          if (skin.kinds[i] === 0) b.bones.forEach((k, j) => { ribs += b.weights[j] * (k === 0 ? 0.8 : k === 1 || k === SEG ? 1 : k === SEG + 1 ? 0.5 : 0); });
+          pk.info.set([skin.meta[i][2], skin.kinds[i], ribs, skin.meta[i][1]], i * 4);
+        }
+        pk.cursor = end;
+        this.buildProgress = 0.88 + 0.03 * (pk.cursor / Math.max(n, 1));
+        if (expired()) { job.totalMs += performance.now() - t0; return false; }
       }
       this.body = mesh(gl, [
-        { loc: 0, data: pos, size: 3 }, { loc: 1, data: nor, size: 3 }, { loc: 2, data: bone, size: 4 },
-        { loc: 3, data: weight, size: 4 }, { loc: 4, data: info, size: 4 },
+        { loc: 0, data: pk.pos, size: 3 }, { loc: 1, data: pk.nor, size: 3 }, { loc: 2, data: pk.bone, size: 4 },
+        { loc: 3, data: pk.weight, size: 4 }, { loc: 4, data: pk.info, size: 4 },
       ], new Uint32Array(skin.tris));
       this.stats.vertices = n;
       this.stats.triangles = skin.tris.length / 3;
+      job.pack = null;
       job.stage = 6;
       this.buildProgress = 0.91;
-      if (expired()) { job.totalMs += performance.now() - t0; return false; }
+      if (Number.isFinite(budgetMs)) { job.totalMs += performance.now() - t0; return false; }
     }
 
-    // Stage 6..8: Plant trees, hangings, and bird perches on separate slices.
+    // Stage 6..8: Plant trees, hangings, and bird perches on separate time-sliced frames.
     if (job.stage === 6) {
       this.plant(job.skin);
       job.stage = 7;
-      this.buildProgress = 0.95;
-      if (expired()) { job.totalMs += performance.now() - t0; return false; }
+      job.sub = 0;
+      this.buildProgress = 0.94;
+      if (Number.isFinite(budgetMs)) { job.totalMs += performance.now() - t0; return false; }
     }
     if (job.stage === 7) {
-      this.hangings(job.skin);
+      const done = this.stepHangings(job, expired, budgetMs);
+      if (!done) { job.totalMs += performance.now() - t0; return false; }
       job.stage = 8;
-      this.buildProgress = 0.98;
-      if (expired()) { job.totalMs += performance.now() - t0; return false; }
+      job.sub = 0;
+      this.buildProgress = 0.96;
+      if (Number.isFinite(budgetMs)) { job.totalMs += performance.now() - t0; return false; }
     }
     if (job.stage === 8) {
-      this.perches(job.skin);
+      const done = this.stepPerches(job, expired, budgetMs);
+      if (!done) { job.totalMs += performance.now() - t0; return false; }
       job.totalMs += performance.now() - t0;
       this.stats.built = Math.round(job.totalMs);
       this.ready = true;
@@ -963,6 +979,119 @@ export class SleeperView {
       };
     });
     this.stats.trees = picks.length;
+  }
+
+  // Time-sliced hangings build (exact same RNG order as hangings(skin), split across frames).
+  stepHangings(job, expired, budgetMs) {
+    const skin = job.skin;
+    const { gl } = this;
+    const finite = Number.isFinite(budgetMs);
+    if (!job.hang) job.hang = { rng: createRng(hashInts(this.seed, 0x4a17)), under: null, mane: null };
+    const st = job.hang;
+    const face = this.face;
+    const main = (v) => skin.bind[v].bones[0];
+    const make = (picks, segments, hang) => {
+      const bind = bindBuffers(skin, picks);
+      const look = new Float32Array(picks.length * 4);
+      picks.forEach((v, i) => look.set(hang(v), i * 4));
+      return {
+        count: picks.length,
+        mesh: mesh(gl, [
+          { loc: 0, data: strip(segments), size: 2 },
+          { loc: 1, data: bind.rest, size: 3, divisor: 1 }, { loc: 2, data: bind.bone, size: 4, divisor: 1 },
+          { loc: 3, data: bind.weight, size: 4, divisor: 1 }, { loc: 4, data: look, size: 4, divisor: 1 },
+        ]),
+      };
+    };
+    if (job.sub === 0) {
+      st.under = strew(skin, st.rng, (p, n, kind, bind) => {
+        const b = bind.bones[0];
+        if (kind === 2) return n[1] < -0.55 && V.dot(V.sub(p, face.head), face.up) < -face.headR * 0.55;
+        if (kind !== 0) return false;
+        return n[1] < -0.32 && (b <= 4 || (b >= SEG && b < SEG + 5) || isPelvis(b));
+      }, 10.5, 900);
+      job.sub = 1;
+      if (finite && expired()) return false;
+    }
+    if (job.sub === 1) {
+      st.mane = strew(skin, st.rng, (p, n, kind, bind) => {
+        const b = bind.bones[0];
+        return kind === 0 && Math.abs(n[0]) > 0.45 && n[1] > 0.05 && n[1] < 0.75 && (b === 2 || b === 3 || b === 4);
+      }, 11, 240);
+      this.fringe = make([...st.under, ...st.mane], 5, (v) => {
+        const jaw = skin.kinds[v] === 2;
+        const neck = main(v) >= 2 && main(v) <= 4;
+        const long = jaw ? 12 + st.rng() * 30 : (9 + Math.pow(st.rng(), 2) * (neck ? 52 : 38));
+        return [long, 2.2 + st.rng() * 2.6 + long * 0.035, st.rng(), st.rng()];
+      });
+      job.sub = 2;
+      if (finite && expired()) return false;
+    }
+    if (job.sub === 2) {
+      const belly = strew(skin, st.rng, (p, n, kind, bind) => kind === 0 && n[1] < -0.72 && (bind.bones[0] <= 3 || bind.bones[0] === SEG), 30, 62);
+      this.threads = make(belly, 28, () => [40 + Math.pow(st.rng(), 1.2) * 300, 0.4 + Math.pow(st.rng(), 2) * 1.7, st.rng(), st.rng()]);
+      job.hang = null;
+      return true;
+    }
+    return true;
+  }
+
+  // Time-sliced perches build (1 flock per slice so bp 0.96..1.0 never spikes a frame).
+  stepPerches(job, expired, budgetMs) {
+    const skin = job.skin;
+    const finite = Number.isFinite(budgetMs);
+    const top = (...bones) => (p, n, kind, bind) => n[1] > 0.6 && bones.includes(bind.bones[0]);
+    const specs = [
+      ['head', (p, n, kind) => (kind === 2 || kind === 3) && n[1] > 0.3, 55, 120, 40],
+      ['back', top(0, SEG), 80, 260, 120],
+      ['withers', top(1, 2, SEG + 1), 60, 190, 90],
+      ['rump', top(0), 35, 330, 40],
+      ['neck2', top(2, 3, SEG + 2), 30, 150, -60],
+    ];
+    if (!job.perch) job.perch = { rng: createRng(hashInts(this.seed, 0xb1d)), flocks: [] };
+    const st = job.perch;
+    while (job.sub < specs.length) {
+      const [anchor, test, count, radius, high] = specs[job.sub];
+      const seats = strew(skin, st.rng, test, 7, count);
+      st.flocks.push({
+        anchor, radius, high, lift: 0, hold: 0, turn: st.rng.sign(),
+        birds: seats.map((i) => ({
+          p: skin.verts[i], bind: skin.bind[i], a: st.rng() * 6.283, r: 0.35 + Math.pow(st.rng(), 0.7),
+          h: st.rng() * 2 - 1, w: st.rng() * 100, span: 2.8 + st.rng() * 2.4, lag: st.rng(),
+        })),
+      });
+      job.sub++;
+      this.buildProgress = 0.96 + 0.035 * (job.sub / specs.length);
+      if (finite && expired()) return false;
+    }
+    this.flocks = st.flocks;
+    this.birdPlace = new Float32Array(BIRDS * 4);
+    this.birdBeat = new Float32Array(BIRDS * 2);
+    const wings = [-1, 1].flatMap((m) => [
+      [0, 0, -0.07], [0.23 * m, 0, -0.11], [0, 0, 0.06],
+      [0.23 * m, 0, -0.11], [0.22 * m, 0, 0.02], [0, 0, 0.06],
+      [0.23 * m, 0, -0.11], [0.5 * m, 0, 0.08], [0.22 * m, 0, 0.02],
+    ]).concat([[-0.035, 0, 0], [0, 0, -0.17], [0.035, 0, 0], [-0.035, 0, 0], [0.035, 0, 0], [0, 0, 0.21]]).flat();
+    this.birdMesh = mesh(this.gl, [
+      { loc: 0, data: new Float32Array(wings), size: 3 },
+      { loc: 1, data: this.birdPlace, size: 4, divisor: 1, dynamic: true },
+      { loc: 2, data: this.birdBeat, size: 2, divisor: 1, dynamic: true },
+    ]);
+    this.puffs = [];
+    this.puffData = [0, 1, 2].map(() => new Float32Array(PUFFS * 4));
+    this.puffMesh = mesh(this.gl, this.puffData.map((data, loc) => ({ loc, data, size: 4, divisor: 1, dynamic: true })));
+    this.feet = LEGS.map(() => ({ up: false }));
+    const mist = createRng(hashInts(this.seed, 0x3157));
+    this.banks = Array.from({ length: 18 }, (_, i) => ({
+      foot: i % 4, x: (mist() - 0.5) * 300, z: (mist() - 0.5) * 300, y: 4 + Math.pow(mist(), 2) * 50,
+      size: 60 + mist() * 90, cover: 0.16 + mist() * 0.2, seed: mist(), drift: mist() * 6.283,
+    }));
+    this.strata = Array.from({ length: 9 }, () => ({
+      x: (mist() - 0.5) * 520, z: (mist() - 0.5) * 520, high: 0.22 + mist() * 0.3,
+      size: 150 + mist() * 150, cover: 0.2 + mist() * 0.2, seed: mist(), drift: mist() * 6.283,
+    }));
+    job.perch = null;
+    return true;
   }
 
   // Beards of moss under the jaw, belly and neck, and the long threads from its belly.
@@ -1114,11 +1243,17 @@ export class SleeperView {
       const back = jointOf(sk, 'back');
       const dist = Math.hypot(back[0] - cam[0], back[2] - cam[2]);
       const asleep = !state.phase || state.phase === 'asleep';
-      // Proactively kick off the time-sliced build within 3.5 km while asleep, or immediately if stirring/awake.
-      if (!this.job && (dist <= 3500 || !asleep)) this.startBuild(sk);
+      // Proactively kick off the time-sliced build within 2.2 km while asleep (leaving spawn bay
+      // frames untouched at 60 FPS), or immediately if stirring/awake.
+      if (!this.job && (dist <= 2200 || !asleep)) this.startBuild(sk);
       if (this.job) {
         if (view.immediate && (view.time ?? 0) > 0) this.stepBuild(Infinity);
-        else if (!view.immediate) this.stepBuild(4.0);
+        else if (!view.immediate) {
+          const budget = asleep ? (dist <= 1400 ? 2.4 : 1.2) : 2.8;
+          const finished = this.stepBuild(budget);
+          // Let first pose/pack/draw run on the following frame so completion never double-pays.
+          if (finished) { this.live = false; return; }
+        }
       }
       if (!this.ready) {
         this.live = false;

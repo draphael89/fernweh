@@ -639,6 +639,7 @@ async function boot() {
     list.push(...mystery.blockers(me.x, me.z));
     for (const o of sleeper.obstacles(me.pos)) list.push({ x: o.c[0], z: o.c[2], r: o.r, y: o.c[1], ry: o.ry });
     living.life.near(me.x, me.z, reach + 3, (c) => {
+      if (c === living.life.player || c.id === 0) return;
       if (c.alive && c.S.realm === 'land' && c.S.length > 1) list.push({ x: c.x, z: c.z, r: c.S.length * 0.28 * c.size, what: 'beast', of: c });
     });
     return list;
@@ -791,6 +792,7 @@ async function boot() {
       const deepTarget = mystery.deepEyeTarget?.();
       if (deepTarget) extraTargets.push(deepTarget);
       living.life.near(me.x, me.z, 240, (c) => {
+        if (c === living.life.player || c.id === 0) return;
         if (!c.alive || (c.sp !== 'dolphin' && c.sp !== 'serpent')) return;
         extraTargets.push({ x: c.x, y: c.y ?? -10, z: c.z, kind: c.sp === 'dolphin' ? 'pod' : 'serpent' });
       });
@@ -841,6 +843,7 @@ async function boot() {
     let podDraft = 0, reefArch = false;
     if (swimming) {
       living.life.near(body.x, body.z, 26, (c) => {
+        if (c === living.life.player || c.id === 0) return;
         if (c.alive && c.sp === 'dolphin' && Math.hypot(c.x - body.x, (c.y ?? body.y) - body.y, c.z - body.z) < 24) {
           podDraft = Math.max(podDraft, 0.8);
         }
@@ -1345,7 +1348,7 @@ async function boot() {
       const b = me.form === 'dolphin' ? me : flight.state;
       const here = land.infoAt(me.pos[0], me.pos[2]);
       let near = 0;
-      living.life.near(me.x, me.z, 400, (c) => { if (c.alive) near++; });
+      living.life.near(me.x, me.z, 400, (c) => { if (c.alive && c !== living.life.player && c.id !== 0) near++; });
       return {
         visit: mystery.phase, attention: Number(mystery.attention.toFixed(2)), read: mystery.read.length,
         form: traveller.form, depth: Math.round(me.depth || 0), body: me.pos.map((v) => Math.round(v)), creatures: living.life.creatures.length, near,

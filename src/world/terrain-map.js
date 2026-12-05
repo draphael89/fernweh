@@ -304,7 +304,8 @@ export class TerrainMap {
     // SHADE_FS off moveHeight frames (deferring by 1+ frame) so they never collide!
     if (all || first || immediate) {
       for (let l = LEVELS - 1; l >= 0; l--) {
-        if (!this.shadeDir[l] || this.shadeQueue[l]) {
+        const d = this.shadeDir[l];
+        if (!d || this.shadeQueue[l] || d[0] * keyDir[0] + d[1] * keyDir[1] + d[2] * keyDir[2] < 0.99998) {
           this.bakeShade(l, keyDir, null);
           this.shadeQueue[l] = null;
           this.shadeWait[l] = 0;

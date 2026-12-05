@@ -140,7 +140,7 @@ try {
         assert.equal(echo.target, undefined, 'rock is not a journal landmark');
       } else {
         assert.ok(result.terrainRange === undefined || result.terrainRange > 240);
-        assert.equal(echo, undefined);
+        assert.equal(echo?.kind, 'abyss');
       }
       console.log(course.name, echo?.text ?? 'no return', '· depth below swimmer', Math.round(result.floor), 'm');
     }

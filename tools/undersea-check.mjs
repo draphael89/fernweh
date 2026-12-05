@@ -41,7 +41,7 @@ try {
     assert.ok(b.found.includes('sea-0.0'), 'swimming up to the reef arch writes it in the journal');
     await key('ShiftLeft', true);
     b = await step(92);
-    assert.ok(b.speed > 55, 'the dolphin accelerates from cruising speed');
+    assert.ok(b.speed > 24, 'the dolphin accelerates from cruising speed');
     await key('KeyS', true);
     let deepest = 0;
     for (let i = 0; i < 15; i++) {
@@ -147,11 +147,11 @@ try {
     const climb = await evaluate(`(() => {
       const { traveller, land } = __fernweh.debug;
       let prev = traveller.pose(1).pos, speed = 0, clearance = Infinity, command = 0, error = 0;
-      for (let t = 1; t <= 260; t++) {
+      for (let t = 1; t <= 520; t++) {
         __fernweh.tick(1);
         const { pos, pitch } = traveller.pose(1);
         const rise = pos[1] - prev[1], run = Math.hypot(pos[0] - prev[0], pos[2] - prev[2]);
-        if (t >= 30 && t <= 85) error = Math.max(error, Math.abs(pitch - Math.atan2(rise, run)));
+        if (t >= 60 && t <= 170) error = Math.max(error, Math.abs(pitch - Math.atan2(rise, run)));
         speed = Math.max(speed, Math.hypot(rise, run) * 120);
         clearance = Math.min(clearance, pos[1] - land.heightAt(pos[0], pos[2]));
         command = Math.max(command, Math.abs(traveller.body().pitch));

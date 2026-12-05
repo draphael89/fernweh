@@ -640,7 +640,7 @@ void main(){
   // Once light has scattered many times, only its broad blue bearing remains.
   // This fills the column in front of distant terrain as well as the open sea.
   float daylight=smoothstep(-0.10,0.20,uSunDir.y)*(1.0-uNight);
-  float downwelling=smoothstep(24.0,112.0,depth)*exp(-0.0052*depth)*abyssCol*daylight;
+  float downwelling=smoothstep(24.0,112.0,depth)*exp(-0.0050*depth)*mix(0.35,1.0,abyssCol)*daylight;
   water+=vec3(0.005,0.079,0.152)*downwelling*up*pow(toward,4.0);
   vec4 opaque=texture(uColor,vUv);
   vec3 lit=opaque.rgb;

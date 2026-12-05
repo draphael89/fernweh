@@ -14,6 +14,7 @@ export const TUNE = {
   minClosing: -0.5,    // m/s: reject diverging passes while allowing side-by-side wing-slashes
   energyTie: 0.015,    // >1.5% energy+altitude diff lets dominant striker win simultaneous swings cleanly
   stagger: 0.45,       // seconds a clean blow staggers the loser with knockback & scrub
+  deflectMinClosing: 15, // m/s closing speed required for a timed roll to trigger Perfect Deflect (slow taps still glance)
   deflectSurge: 35,    // +m/s golden counter-surge granted on Perfect Deflect
   deflectStagger: 0.55,// seconds attacker is staggered after being deflected
   deflectStop: 0.065,  // seconds crisp parry hitstop on Perfect Deflect

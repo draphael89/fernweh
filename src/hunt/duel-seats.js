@@ -13,13 +13,13 @@ const gap = (see) => V.dist(see.me.pos, see.foe.pos);
 const energyOf = (z) => z.speed * 0.55 + z.pos[1] * 0.45;
 
 // How the bot flies. What a blow does is in duel-tune.js.
-const ABOVE = [32, 78];    // metres over the other it varies per pass (breaks symmetric bot-vs-bot mirrors)
+const ABOVE = [42, 58];    // metres over the other it varies per pass (breaks symmetric bot-vs-bot mirrors while staying framed)
 const HIGH = 400;          // while that is no higher than this over the land: two bots must not race for the sky
 const COMMIT = 2.4;        // seconds from meeting at which it stoops,
 const CLOSE = 150;         // or metres, when it is gaining slowly from behind
 const GIVE_UP = 3.8;       // seconds in a stoop with nothing to show for it (well within 84..720 tick tell bar)
 const SWING = 0.22;        // seconds from meeting at which it swings
-const AWAY = [1.3, 1.95];  // seconds of tactical slicing break-turn after a pass (tighter 4-7s cycle!)
+const AWAY = [2.1, 3.1];   // seconds of climbing break-out after a pass (tighter than 3.4s while clearing cleanly past)
 const WITS = 0.14;         // seconds between seeing a swing begin and rolling from it
 const LEAD = 0.3;          // radians it will aim off the other: a blow needs the other in front of the beak
 
@@ -58,7 +58,7 @@ function bot(salt) {
       away = rng.range(...AWAY);
       above = rng.range(...ABOVE);
       const side = rng() < 0.5 ? -1 : 1;
-      breakYaw = (me ? me.yaw : 0) + side * rng.range(0.55, 0.95);
+      breakYaw = (me ? me.yaw : 0) + side * rng.range(0.10, 0.22);
     }
   };
   return (see) => {
@@ -91,14 +91,12 @@ function bot(salt) {
       const facing = V.dot(forwardOf(me.yaw, me.pitch), rel) / d > Math.cos(TUNE.cone);
       cmd.strike = t >= TUNE.tell && me.rest <= 0 && !(me.stagger > 0) && facing && d < TUNE.reach + Math.max(closing, 0) * SWING;
     } else {
-      // First 60% of break: slicing climbing turn off-axis; last 40%: hook back toward the intercept point!
-      const carvingOut = phase === 'break' && t < away * 0.6;
-      const to = carvingOut
-        ? [me.pos[0] + Math.sin(breakYaw) * 240, 0, me.pos[2] - Math.cos(breakYaw) * 240]
+      // Carry straight past during break-out before hooking back into an energy climb toward intercept.
+      const to = phase === 'break'
+        ? [me.pos[0] + Math.sin(t < away * 0.72 ? me.yaw : breakYaw) * 280, 0, me.pos[2] - Math.cos(t < away * 0.72 ? me.yaw : breakYaw) * 280]
         : at;
       const height = Math.max(Math.min(foe.pos[1] + above, see.over + HIGH), foe.pos[1] - 8);
-      // Beat hard during break-turns and whenever lining up ahead to maintain tight dogfight energy.
-      cmd = steerTo(me, see.over, to[0], to[2], { agl: height - see.over, sprint: phase === 'break' || off(to[0], to[2]) < 1.1 });
+      cmd = steerTo(me, see.over, to[0], to[2], { agl: height - see.over, sprint: off(to[0], to[2]) < 1.05 });
     }
 
     // Roll-evasion in ALL phases (including during stoop when tactically out-energized or post-swing),
