@@ -11,7 +11,6 @@ import { idle, bearing, steerTo } from './pilot.js';
 import { TUNE } from './duel-tune.js';
 import { SEATS } from './duel-seats.js';
 
-const RIVAL = 1e9 + 1;     // the rival's name to the juice (feel.js): no creature has it
 const NEAR = 120;          // metres from you within which the ground is known finely
 const FALL = 4;            // seconds a beaten rival is seen falling
 
@@ -119,7 +118,11 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say 
       const phase = z.cmd.phase ?? null;
       if (phase === 'stoop' && z.phase !== 'stoop') {
         note('tell', { by: z.id });
-        if (z.id) feel.called('follower', traveller.body(), { x: z.from[0], z: z.from[2] });
+        if (z.id) {
+          feel.called('follower', traveller.body(), { x: z.from[0], z: z.from[2] });
+          const to = V.sub(you.from, z.from);
+          feel.coming(z.from, V.norm(to), V.len(to), TUNE);
+        }
       }
       z.phase = phase;
     }
@@ -140,18 +143,17 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say 
     return { type: glanced ? 'glanced' : 'hit', by: a.id, on: v.id, damage, closing };
   }
 
+  // What a blow does by the rules, and what the eye and the ear are owed for it (feel.js, `blow`):
+  // where it landed, a little way off the one struck toward the one striking, and the way it went.
   function hurt(b) {
-    const a = both[b.by], v = both[b.on], s = v.flight.state;
+    const a = both[b.by], v = both[b.on];
     v.hp = Math.max(0, v.hp - b.damage);
     v.grace = TUNE.grace;
     a.swing = 0;
     note(b.type, { by: b.by, on: b.on, damage: b.damage, closing: b.closing });
-    // What flies off goes on with the one struck at most of its speed, in flecks big enough to see on a bird this size.
-    const drift = V.scale(v.vel, 0.85);
-    const body = { id: v.id ? RIVAL : 0, sp: v.id ? 'raven' : 'person', coat: v.id ? 'wizard' : null, fleck: 0.22, drift, x: s.pos[0], y: s.pos[1], z: s.pos[2], S: { mass: 60 } };
-    if (b.type === 'glanced') feel.glance(body);
-    else if (v.id) feel.hit(body, traveller.body());
-    else feel.torn(traveller.body(), 'person', drift);
+    const from = V.sub(a.at, v.at), gap = V.len(from);
+    const way = gap > 1e-3 ? V.scale(from, -1 / gap) : v.face;
+    return { on: v.id, damage: b.damage, glanced: b.type === 'glanced', at: V.mad(v.at, way, -Math.min(gap / 2, TUNE.spark.off)), way, vel: v.vel };
   }
 
   // After you have moved: the rival moves, then both swings are judged from how things stood before.
@@ -180,9 +182,12 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say 
         z.swing = TUNE.swing;
         z.rest = TUNE.rest;
         note('swing', { by: z.id });
-        if (z.id) feel.swing(z.flight.state);
+        if (z.id) {
+          feel.swing(z.flight.state);
+          feel.striking(z.at, z.vel, z.face, TUNE);
+        }
       }
-      both.map((z) => blow(z, both[1 - z.id], dt)).filter(Boolean).forEach(hurt);
+      feel.blow(both.map((z) => blow(z, both[1 - z.id], dt)).filter(Boolean).map(hurt), TUNE);
       if (you.hp <= 0 || rival.hp <= 0) {
         state = you.hp > 0 ? 'won' : rival.hp > 0 ? 'lost' : 'draw';
         live = false;
@@ -196,6 +201,8 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say 
       put(TUNE.replace, live ? TUNE.spawn.above : TUNE.orbit.above);
       note('leash');
     }
+    // The rival's wingtips mark the air for as long as there is a fight and it is there to be seen.
+    if (rival.shown && state === 'fighting') feel.wake(rival.flight.pose(1), rival.flight.state, w.now, dt, rival.phase === 'stoop', TUNE);
     const show = live ? `${you.hp} ${rival.hp}` : '';
     if (show !== bars) ui.duel((bars = show) ? [you.hp / TUNE.hp, rival.hp / TUNE.hp] : null);
   }
@@ -205,6 +212,7 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say 
     const fought = on && rival.shown && state === 'fighting';
     if (marked && !fought) ui.duelMark(null);
     marked = fought;
+    if (!TUNE.spark.on) v.unlit = 'blow';
     if (!on || !rival.shown) return;
     const p = rival.flight.pose(alpha);
     // Far off it is a few dots wide, and behind you it is nothing: a mark on the screen says where
@@ -220,6 +228,13 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say 
     input,
     after,
     view,
+    // What a camera may know of the other wizard while the two are fighting, and nothing otherwise:
+    // where it is, how it moves, what it is doing ('climb', 'stoop', 'break' or null; a stoop begins
+    // with its tell), and how long its swing stays open.
+    foe() {
+      if (!on || !rival.shown || state !== 'fighting') return null;
+      return { pos: rival.flight.state.pos, vel: rival.vel, phase: rival.phase, swing: rival.swing };
+    },
     debug: {
       get state() { return state; },
       get wizards() {

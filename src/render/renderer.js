@@ -245,7 +245,7 @@ export class Renderer {
       sunUv, shaftAmount: view.submerged ? 0 : shaft,
       exposure: view.submerged ? 1 : view.sky.exposure * (view.exposureBias ?? 1),
       rush: view.rush ?? 0, fade: view.fade ?? 1, flash: view.flash ?? 0,
-      night: view.sky.night, frame: this.frameCount % 1024, droplets: view.droplets ?? 0, time: view.time,
+      night: view.sky.night, frame: this.frameCount % 1024, time: view.time,
       dread: view.omen?.dread || 0, caught: view.caught || 0,
     });
 

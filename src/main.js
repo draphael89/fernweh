@@ -491,23 +491,32 @@ async function boot() {
         ? 'Left stick steer  ·  LT / RT sprint  ·  A rise  ·  View / Back sound  ·  B surface'
         : 'S dive  ·  W rise  ·  Shift sprint  ·  R sound ahead  ·  F surface');
     }
-    if (traveller.swoop) return ui.prompt('F — pull out');
+    // Under the eye, coming down is what it asks: it has the word, and never 'pull out'.
+    if (traveller.swoop) return ui.prompt(mystery.phase === 'watching' ? mystery.prompt(me) : 'F — pull out');
     const hunted = simTime - dangerAt < 10;
     const strange = mystery.prompt(me);
     if (strange) return ui.prompt(strange);
     if (traveller.form === 'human') {
       if (hunted) return ui.prompt('F — take wing');
+      // After any danger: the one thing the Sleeper, stirring, asks of hooves by its head.
+      const asked = sleeper.prompt(me);
+      if (asked) return ui.prompt(asked);
       return ui.prompt(simTime - changedAt < 10 && changes < 4 ? 'F take wing  ·  W run, ever faster  ·  Shift spur  ·  S pull up  ·  Space leap  ·  C creep  ·  R call' : null);
     }
     if (traveller.form === 'bird' && changes < 2 && !drifting && me.agl < 100 && land.heightAt(me.x, me.z) < -4) {
       return ui.prompt('F — plunge into the sea');
     }
     const low = traveller.form === 'bird' && changes < 2 && !drifting && me.agl < 40 && me.speed < 80 && land.heightAt(me.x, me.z) > 0.4;
-    ui.prompt(low ? 'F — set down and run  (hold W to keep your speed, S to halt)' : null);
+    ui.prompt(low ? 'F — set down and run  (hold Shift to keep your speed, S to halt)' : null);
   }
 
   function update(dt) {
-    if (mode === 'photo' || sheet === 'journal') return;
+    // An open sheet holds the world still. Under the help sheet the keys are still read and
+    // let go, as they were when the world went on beneath it, so none waits for it to close.
+    if (mode === 'photo' || sheet) {
+      if (sheet === 'help') input.sample(dt);
+      return;
+    }
     if (mode === 'title') {
       titleTime += dt;
       fade = Math.min(1, fade + dt / 2.6);
@@ -528,15 +537,15 @@ async function boot() {
       if (mode !== 'title') return;
     }
     let look = walking ? input.takeLook() : [0, 0];
-    if (mode !== 'fly' || sheet) {
+    if (mode !== 'fly') {
       cmd = { ...cmd, x: 0, y: 0, flap: false, dive: false, jump: false, run: false, transform: false, rollRight: false, sing: false, lookX: 0, lookY: 0, glance: null };
       look = [0, 0];
     }
-    const drift = !walking && traveller.form === 'bird' && (sheet !== null || (!stepped && input.idle > 45));
-    if (drift && !drifting && mode === 'fly' && !sheet) ui.toast('The wind takes you');
+    const drift = !walking && traveller.form === 'bird' && !stepped && input.idle > 45;
+    if (drift && !drifting && mode === 'fly') ui.toast('The wind takes you');
     drifting = drift;
     if (drift) cmd = { ...flight.autopilot(simTime), hurry: cmd.hurry, transform: cmd.transform };
-    if (hunt && mode === 'fly' && !sheet && traveller.form !== 'dolphin') cmd = hunt.input(cmd, dt);
+    if (hunt && mode === 'fly' && traveller.form !== 'dolphin') cmd = hunt.input(cmd, dt);
 
     const was = traveller.body();
     const previous = [...was.pos];
@@ -576,7 +585,7 @@ async function boot() {
       if (log.track.length > 900) log.track.shift();
     }
     if (swimming || soundings.pulse || was.form === 'dolphin') {
-      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding, wonders.found);
+      soundings.update(dt, cmd.sing && mode === 'fly', me, seaSites, camera.right, hearSounding, wonders.found);
     }
     const present = mode === 'fly' && !traveller.caught;
     const active = present && !swimming;
@@ -606,6 +615,7 @@ async function boot() {
     traveller.aim(dt, {
       title: mode === 'title', sunYaw: Math.atan2(sky.sun[0], -sky.sun[2]),
       solids: swimming ? [] : wonders.obstacles(camera.pos), focus: human ? mystery.focus(me) : null,
+      foe: hunt?.foe() ?? null,
     });
     flash = Math.max(0, flash - dt * 0.9);
     for (const [name, data] of [...flight.drain(), ...wonders.drain()]) handle(name, data);
@@ -625,15 +635,15 @@ async function boot() {
     flight.state.flow = flow.value;
     juice.update(dt, body, flow.value);
     prompts(me);
-    if (hunt && mode === 'fly' && !sheet && !swimming) {
+    if (hunt && mode === 'fly' && !swimming) {
       hunt.after(dt);
       const line = hunt.prompt(traveller.body());
       if (line) ui.prompt(line);
     }
   }
 
-  // What the world last sounded like. Under the journal the world holds still, so its sound is
-  // held at this, but the music must still be fed: a piece is only queued a few seconds ahead.
+  // What the world last sounded like. Under a sheet the world holds still, so its sound is held
+  // at this, but the music must still be fed: a piece is only queued a few seconds ahead.
   let heard = null;
   function listen(dt) {
     if (heard && !loop.paused && !stepped) audio.update(heard, dt);
@@ -686,6 +696,9 @@ async function boot() {
       wanderer,
       mount,
       heightAt: (x, z) => land.heightAt(x, z),
+      // The ground under the eye and under the traveller. Shadows are left out when the eye is
+      // far above it; measured from the sea instead, high ground had none.
+      floor: Math.max(0, land.heightAt(eye.pos[0], eye.pos[2]), land.heightAt(me.x, me.z)),
       hideBird: walking || submerged || Boolean(mount?.launching),
       playerPos: feet,
       ground: alive.ground,
@@ -703,7 +716,8 @@ async function boot() {
     if (!submerged) hunt?.view(picture, alpha);
     renderer.render(picture);
     if (immediate || loop.paused || stepped) return;
-    if (sheet === 'journal') return listen(dt);
+    // Under a sheet the world holds still and so does its sound, but the music is still fed.
+    if (sheet) return listen(dt);
     const weather = submerged ? { rain: 0, storm: 0, fire: 0 } : living.sounds(me);
     let ventDistance = 1000, ventPan = 0;
     if (submerged && nearestVent) {
@@ -822,7 +836,10 @@ async function boot() {
     if (sheet === 'journal' || next === 'journal') input.clear();
     sheet = next;
     journalFrames = 0;
-    audio.setPaused(document.hidden || mode === 'photo' || sheet === 'journal');
+    // The world is held under a sheet, so nothing would take a waiting line away: do it here.
+    // The first tick after the sheet shuts asks again.
+    if (next) ui.prompt(null);
+    audio.setPaused(document.hidden || mode === 'photo' || !!sheet);
     if (next === 'journal') survey.visit(traveller.body().pos, traveller.body().agl);
     ui.help(next === 'help');
     if (next === 'journal') {
@@ -972,7 +989,7 @@ async function boot() {
   addEventListener('pagehide', survey.save);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) survey.save();
-    audio.setPaused(document.hidden || mode === 'photo' || sheet === 'journal');
+    audio.setPaused(document.hidden || mode === 'photo' || !!sheet);
   });
 
   resize();

@@ -454,6 +454,8 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
       form: 'bird', pos: s.pos, x: s.pos[0], y: s.pos[1], z: s.pos[2], yaw: s.yaw, heading: s.yaw, pitch: s.pitch,
       speed: s.speed, agl: s.agl, roll: s.roll, skim: s.skim, tuck: s.tuck, flapEffort: s.flapEffort, crouch: false, swimming: false, surface: 'grass',
       breath: s.breath, winded: s.blown, sprint: s.sprint,
+      // F was pressed and the bird is on its way down, by the long swoop or the last glide.
+      landing: !!t.swoop || t.form === 'landing',
     };
   };
 

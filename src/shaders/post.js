@@ -153,7 +153,6 @@ uniform float uFade;        // 0 black, 1 clear
 uniform float uFlash;
 uniform float uNight;
 uniform float uFrame;
-uniform float uDroplets;    // moisture on the eye inside cloud
 uniform float uDread;       // something is wrong
 uniform float uCaught;      // the moment of being taken
 uniform float uWarp;        // 0..1: how far a run on hooves bends the picture

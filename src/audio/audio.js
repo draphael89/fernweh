@@ -19,7 +19,7 @@ import {
 import { createWind, createSurface } from './wind.js';
 import { createAmbience } from './ambience.js';
 import { createScore, BIOMES } from './score.js';
-import { createSongs } from './songs.js';
+import { createSongs, TIMING } from './songs.js';
 import { createSfx, createPulse, scaleStep } from './sfx.js';
 import { createCreatures } from './creatures.js';
 import { createWeather, createFoot } from './ground.js';
@@ -273,10 +273,13 @@ export function createAudio(options = {}) {
       graph.weather.update(S, tdt, now);
       graph.foot.update(S, tdt, now);
       graph.mystery.update(S, tdt, now, paused);
-      S.musicDuck = Math.max(S.hush, graph.mystery.singing ? 0.8 : 0, 0.5 * S.dread,
-        now < graph.duckUntil ? 1 - graph.duckLevel : 0);
+      // What the music turns itself down for. A duck is not one of them: the music passes the
+      // duck stage with the world, and turned down here as well, a duck to 0.3 left it at 0.09.
+      S.musicDuck = Math.max(S.hush, graph.mystery.singing ? 0.8 : 0, 0.5 * S.dread);
       if (graph.songs) {
-        graph.songs.update(S, now, paused);
+        // As before, no piece begins under a duck deep enough to hush one.
+        const ducked = now < graph.duckUntil && 1 - graph.duckLevel >= TIMING.hushed;
+        graph.songs.update(S, now, paused || ducked);
         graph.score.setSong(graph.songs.tune(), graph.songs.holding(now), now);
       }
       graph.score.update(S, tdt, now, paused);
