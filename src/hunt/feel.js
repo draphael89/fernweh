@@ -90,21 +90,21 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
       audio.event('thud', { strength: 0.14 });
       burst([c.x, c.y, c.z], COAT[c.sp] || COAT.deer, 7, 1.4, 0.06);
     },
-    // The two with no body of their own yet: a column of motes where each one stands, dark for
-    // what walks your path, pale for what walks up the wind. Ugly, but it can be seen coming.
-    shade(dt, x, z, pale) {
+    // What walks your path has no body of its own yet: a dark column of motes where it stands.
+    // Ugly, but it can be seen coming.
+    shade(dt, x, z) {
       shadeIn -= dt;
       if (shadeIn > 0) return;
       shadeIn = 0.05;
       const g = Math.max(land.heightAt(x, z), 0);
-      for (let i = 0; i < 4; i++) effects.emit([x + (rng() - 0.5) * 1.4, g + rng() * 5, z + (rng() - 0.5) * 1.4], [0, 0.4, 0], pale ? [0.9, 0.93, 1.0] : [0.09, 0.03, 0.16], pale ? 0.22 : 0.3, 0.45, 0);
+      for (let i = 0; i < 4; i++) effects.emit([x + (rng() - 0.5) * 1.4, g + rng() * 5, z + (rng() - 0.5) * 1.4], [0, 0.4, 0], [0.09, 0.03, 0.16], 0.3, 0.45, 0);
     },
     change(me, kind) {
       burst(me.pos, COAT[kind] || [0.95, 0.9, 0.75], 70, 3.2);
       audio.event('transform', { to: 'human' });
     },
     called(sp, me, from) {
-      heard({ wolf: 'howl', bear: 'roar', gleaner: 'chitter', follower: 'caw' }[sp] || 'cry', me, from.x, from.z);
+      heard({ wolf: 'howl', bear: 'roar', follower: 'caw' }[sp] || 'cry', me, from.x, from.z);
     },
     update(dt, me) {
       flash = Math.max(0, flash - dt * 1.4);

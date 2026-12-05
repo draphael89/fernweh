@@ -1,26 +1,23 @@
-// ?hunt: a grey box. Nothing here is loaded without the parameter.
+// The hunt: a grey box. Nothing here is loaded without ?hunt or the title's Hunt button.
 //
-// ?hunt=a  You are what you wear: a person who can be the bird, the horse or whatever they
-//          have eaten, and is hunted accordingly.
-// ?hunt=b  The table: two bodies; a body calls, and the meal is yours once it has settled.
+// You are what you wear: a person who can be the bird, the horse or whatever they have eaten,
+// and is hunted accordingly.
 //
 // The rules are the very files the bots measured (rules/; the bots in tools/hunt-model use them too);
 // this file only joins them to the real game, and gives them hands, eyes and a voice. It wraps the
 // traveller and the animals from outside, so the game's own code does not know.
 import { skinRules } from './rules/skins.js';
-import { tableRules } from './rules/table.js';
 import { createLegs, GAIT } from './legs.js';
 import { createFeel } from './feel.js';
 import { clamp, V } from '../core/math.js';
 
-const BY = { wolf: 'wolves', bear: 'a bear', eagle: 'an eagle', serpent: 'the thing below', eye: 'the eye', follower: 'what follows', gleaner: 'the pale walker', aurochs: 'the herd', deer: 'the herd', fire: 'fire', wizard: 'the other wizard' };
+const BY = { wolf: 'wolves', bear: 'a bear', eagle: 'an eagle', serpent: 'the thing below', eye: 'the eye', follower: 'what follows', aurochs: 'the herd', deer: 'the herd', fire: 'fire', wizard: 'the other wizard' };
 const A = (kind) => (kind === 'aurochs' ? 'the aurochs' : /^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
 const SKIN_ORDER = ['hare', 'deer', 'wolf', 'bear', 'aurochs', 'flamingo', 'eagle', 'raven'];
 // How close the eye comes to a worn body, and the height it looks at: a small thing must not be lost.
 const NEAR = { hare: [0.48, 0.25], wolf: [0.74, 0.6], deer: [0.9, 1.0], bear: [1, 1.0], aurochs: [1.12, 1.2] };
 
-export function createHunt(variant, { seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, createDuel }) {
-  const R2 = variant === 'b';
+export function createHunt({ seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, createDuel }) {
   const { life } = living;
   const feel = createFeel({ seed, effects, juice, audio, life, land, calm });
   const log = [];
@@ -35,7 +32,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     },
     body: () => traveller.body(),
   };
-  const state = { gifts: new Set(), eaten: 0, eyeAt: null, met: false, wearAt: -99, reach: -99, voiceAt: -99, said: new Set(), death: null, back: false, jinkAt: -9, cmd: {} };
+  const state = { eaten: 0, eyeAt: null, met: false, wearAt: -99, voiceAt: -99, said: new Set(), death: null, back: false, cmd: {} };
   // Packs already heard setting out after you.
   const packs = new WeakSet();
   // The judges can take every tell away (G5's control): words, and the shapes of what has no body.
@@ -44,9 +41,10 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   const once = (key, text) => { if (!state.said.has(key)) { state.said.add(key); say(text); } };
 
   // ------------------------------------------------------------ the bodies
-  const raw = { body: traveller.body, update: traveller.update, pose: traveller.pose, figure: traveller.figure, aim: traveller.aim, seize: traveller.seize, wake: traveller.wake };
+  const raw = { body: traveller.body, update: traveller.update, pose: traveller.pose, figure: traveller.figure, aim: traveller.aim, seize: traveller.seize, wake: traveller.wake, dive: traveller.dive };
+  let shoreSkin = null;
   const here = () => traveller.body();
-  // What the rules use to take you when nothing in today's game would: the Follower and the Gleaner.
+  // What the rules use to take you when nothing in today's game would: the Follower.
   w.seize = (by) => traveller.seize(by);
   w.become = (kind) => {
     const b = here();
@@ -72,8 +70,17 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     w.beast = null;
     traveller.look.yaw = b.heading ?? b.yaw;
     traveller.takeWing();
+    // The push-off draws the horse springing from under the wings. A worn shape is not that
+    // horse, so its wings open at once, as they did before the push-off.
+    traveller.launch = null;
   };
   traveller.body = () => (w.beast ? w.beast.body(traveller.look) : raw.body());
+  traveller.dive = (at) => {
+    if (!raw.dive(at)) return false;
+    shoreSkin = w.beast?.kind ?? null;
+    w.beast = null;
+    return true;
+  };
   traveller.update = (dt, cmd, opts = {}) => {
     // The game's clock, for anything else that flies in the same air.
     w.now = opts.simTime || 0;
@@ -84,7 +91,16 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
       const at = w.beast || me;
       opts = { ...opts, blockers: opts.blockers.filter((b) => Math.hypot(b.x - at.x, b.z - at.z) > 0.6) };
     }
-    if (!w.beast) return raw.update(dt, cmd, opts);
+    if (!w.beast) {
+      const wasSwimming = traveller.form === 'dolphin';
+      raw.update(dt, cmd, opts);
+      if (wasSwimming && traveller.form !== 'dolphin' && shoreSkin) {
+        if (traveller.form === 'human') w.become(shoreSkin);
+        else if (rules.wearing === shoreSkin) rules.wearing = null;
+        shoreSkin = null;
+      }
+      return;
+    }
     const look = opts.look || [0, 0];
     // The dark closes and lifts on the traveller's own clock.
     if (traveller.caught) raw.update(dt, { x: 0, y: 0 }, { ...opts, look: [0, 0] });
@@ -98,6 +114,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     if (Math.abs(look[0]) + Math.abs(look[1]) < 0.5 && !cmd.lookX && quick > 0) L.yaw += Math.atan2(Math.sin(w.beast.heading - L.yaw), Math.cos(w.beast.heading - L.yaw)) * Math.min(1, dt * 1.4 * quick);
     for (const [name, data] of w.beast.man.drain()) if (name === 'step' || name === 'jump' || name === 'land' || name === 'splash') audio.event(name, data || {});
     const s = w.beast.man.state;
+    if (!traveller.caught && s.swimming && traveller.dive({ x: s.x, z: s.z, yaw: s.heading, speed: Math.max(s.speed, 8) })) return;
     Object.assign(traveller.walker.state, { x: s.x, y: s.y, z: s.z, heading: s.heading, speed: s.speed, vy: 0 });
   };
   traveller.pose = (alpha) => {
@@ -107,16 +124,16 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   };
   traveller.figure = (alpha, breeze) => (w.beast ? null : raw.figure(alpha, breeze));
   traveller.aim = (dt, opts = {}) => (w.beast ? camera.follow(dt, w.beast.man.pose(1), traveller.look, opts) : raw.aim(dt, opts));
-  traveller.wake = (spot) => { w.beast = null; raw.wake(spot); };
+  traveller.wake = (spot) => { shoreSkin = null; w.beast = null; raw.wake(spot); };
 
   // ------------------------------------------------------------ the rules over the world
   // ?hunt-rule=off keeps the hands and takes the hunters' lever away: the judges' control.
-  // With another wizard in the sky, the two hunters that have no body yet stay away.
-  const rules = (R2 ? tableRules : skinRules)(w, { person: true, on: new URLSearchParams(location.search).get('hunt-rule') !== 'off', shapes: !createDuel });
+  // With another wizard in the sky, the hunter that has no body yet stays away.
+  const rules = skinRules(w, { person: true, on: new URLSearchParams(location.search).get('hunt-rule') !== 'off', shapes: !createDuel });
   const setPlayer = life.setPlayer.bind(life);
   life.setPlayer = (b) => {
     setPlayer(b);
-    if (b && life.player && on) rules.row?.(life.player, b);
+    if (b && life.player && on) rules.row(life.player, b);
   };
   traveller.seize = (by) => {
     if (traveller.caught) return false;
@@ -125,15 +142,13 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
       const v = life.events[i];
       if (v.type === 'caught' && v.who[1] === 0) { e = v; break; }
     }
-    // The deer's sidestep gets out from under anything with a body.
-    if (R2 && w.time - state.jinkAt < 0.7 && by !== 'eye' && by !== 'gleaner') return false;
     // Nothing worn turns the other wizard's last blow.
-    if (by !== 'wizard' && rules.refuse?.(by, e)) return false;
+    if (by !== 'wizard' && rules.refuse(by, e)) return false;
     const smelt = rules.wearing;
     const ok = raw.seize(by);
     if (ok) {
       w.beast?.man.hold('hurt', 2.6);
-      rules.caught?.(by);
+      rules.caught();
       w.note('caught', { by });
       state.death = `${(BY[by] || 'Something').replace(/^./, (c) => c.toUpperCase())} had you.${smelt ? ` You smelled of ${smelt}.` : ''}`;
     }
@@ -157,19 +172,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
       return say(`Too slow for ${A(d.sp)}.`);
     }
     if (type === 'meal') return once('meal', 'Hold still and eat.');
-    if (type === 'eat') {
-      state.eaten++;
-      if (R2) {
-        state.eyeAt ??= w.time + 75;
-        const gift = { deer: 'The deer is yours: on hooves, Q and E throw you sideways.', hare: 'The hare is yours: crouch still, and they lose you.' }[d.kind];
-        if (gift && !state.gifts.has(d.kind)) {
-          state.gifts.add(d.kind);
-          log.push({ t: w.time, type: 'gift', kind: d.kind });
-          say(gift);
-        } else say(`The ${d.kind} is yours.`);
-      }
-      return;
-    }
+    if (type === 'eat') { state.eaten++; return; }
     if (type === 'wear') {
       state.wearAt = w.time;
       state.eyeAt ??= w.time + 75;
@@ -182,7 +185,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
       feel.torn(me, d.kind);
       return say(`${(BY[d.by] || 'Something').replace(/^./, (c) => c.toUpperCase())} tore the ${d.kind} from you.`);
     }
-    if (type === 'brought' || type === 'called') {
+    if (type === 'brought') {
       // The call comes from where the nearest of them is.
       let from = null, best = 1e9;
       for (const g of life.groups) {
@@ -190,11 +193,10 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
         if (g.sp === d.sp && g.alive && k < best) { best = k; from = g; }
       }
       if (from) feel.called(d.sp, me, from);
-      if (d.you || type === 'called') once(`called:${d.sp}`, d.sp === 'eagle' ? 'Something high has turned.' : `A ${d.sp} calls, ${d.d > 250 ? 'a long way off' : 'not far off'}.`);
+      if (d.you) once(`called:${d.sp}`, d.sp === 'eagle' ? 'Something high has turned.' : `A ${d.sp} calls, ${d.d > 250 ? 'a long way off' : 'not far off'}.`);
       return;
     }
     if (type === 'follow') return say('Behind you, something is walking where you walked.');
-    if (type === 'gleaner') return say('Something pale is walking up the wind.');
     if (type === 'cannot') return once('cannot', 'You cannot leave the ground yet.');
   }
 
@@ -203,7 +205,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   const NO_VERBS = Object.freeze({ bite: false, mouth: false, wear: false, plain: false, back: false, shed: false });
 
   const nextSkin = () => {
-    const list = ['person', 'horse', ...SKIN_ORDER.filter((k) => rules.skins?.get(k) === 'set')];
+    const list = ['person', 'horse', ...SKIN_ORDER.filter((k) => rules.skins.get(k) === 'set')];
     const now = rules.wearing || (w.beast ? 'person' : 'horse');
     for (let i = 1; i <= list.length; i++) {
       const to = list[(list.indexOf(now) + i) % list.length];
@@ -223,33 +225,16 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     cmd = { ...cmd, strike: false, eat: false, change: null };
     if (meal && h.mouth) cmd.eat = true;
     // The horse has no mouth for this: only the folded bird, or a skin that hunts.
-    else if (h.bite && (flying || (w.beast && rules.wearing) || R2)) cmd.strike = true;
+    else if (h.bite && (flying || (w.beast && rules.wearing))) cmd.strike = true;
     // Throwing off is what F does.
     if (h.shed) cmd.transform = true;
-    if (!R2) {
-      if (h.wear) cmd.change = nextSkin();
-      if (h.plain) {
-        if (onFoot && !w.beast) { w.become('person'); rules.plain = 'person'; }
-        else cmd.change = 'person';
-      }
-      if (cmd.change === 'horse' && !onFoot) cmd.change = null;
-      if (cmd.change && flying) cmd.change = null;
+    if (h.wear) cmd.change = nextSkin();
+    if (h.plain) {
+      if (onFoot && !w.beast) { w.become('person'); rules.plain = 'person'; }
+      else cmd.change = 'person';
     }
-    // R2's gifts are verbs on the horse.
-    if (R2 && onFoot) {
-      if (state.gifts.has('deer') && (cmd.rollLeft || cmd.rollRight) && w.time - state.jinkAt > 1.3) {
-        state.jinkAt = w.time;
-        const a = traveller.walker.state.heading + (cmd.rollLeft ? -Math.PI / 2 : Math.PI / 2);
-        traveller.walker.state.x += Math.sin(a) * 2.5;
-        traveller.walker.state.z -= Math.cos(a) * 2.5;
-        feel.change(me, 'deer');
-      }
-      if (state.gifts.has('hare') && cmd.crouch && me.speed < 0.4 && life.player) life.player.hidden = life.time + 1;
-    }
-    // In box B arriving is the strike (the rules as measured), but the hand must still be answered:
-    // a press reaches for 0.4 s, as a swing does in box A.
-    if (R2 && h.bite && flying && !(w.time < state.reach)) { state.reach = w.time + 0.4; feel.swing(me); }
-    if (R2 && flying && w.time < state.reach) cmd.strike = true;
+    if (cmd.change === 'horse' && !onFoot) cmd.change = null;
+    if (cmd.change && flying) cmd.change = null;
     state.back = h.back;
     if (w.beast) {
       // A skin's breath runs out like anything else's.
@@ -257,7 +242,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     }
     // A seat that is not the hands' flies you from here on.
     if (duel) cmd = duel.input(cmd, dt);
-    rules.before?.(dt, cmd, me);
+    rules.before(dt, cmd, me);
     state.cmd = cmd;
     return cmd;
   }
@@ -274,13 +259,14 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     feel.update(dt, me);
     // Today's wolves howl in the dark and over a kill, not as they set out after you. They must.
     if (w.ticks % 30 === 0) for (const g of life.groups) if (g.sp === 'wolf' && g.hunt?.id === 0 && !packs.has(g.hunt)) { packs.add(g.hunt); if (tells) feel.called('wolf', me, g); }
-    if (tells && rules.follow?.at) feel.shade(dt, rules.follow.at[0], rules.follow.at[2], false);
-    if (tells && rules.gleaner) feel.shade(dt, rules.gleaner.x, rules.gleaner.z, true);
-    // And a voice, so what comes from behind can still be heard coming.
-    const shape = rules.gleaner ? ['gleaner', rules.gleaner] : rules.follow?.at ? ['follower', { x: rules.follow.at[0], z: rules.follow.at[2] }] : null;
-    if (tells && shape && w.time > state.voiceAt + 2.4 && Math.hypot(shape[1].x - me.x, shape[1].z - me.z) < 150) {
-      state.voiceAt = w.time;
-      feel.called(shape[0], me, shape[1]);
+    // What follows has no body yet: motes where it walks, and a voice, so it can still be heard coming.
+    const trail = tells && rules.follow?.at;
+    if (trail) {
+      feel.shade(dt, trail[0], trail[2]);
+      if (w.time > state.voiceAt + 2.4 && Math.hypot(trail[0] - me.x, trail[2] - me.z) < 150) {
+        state.voiceAt = w.time;
+        feel.called('follower', me, { x: trail[0], z: trail[2] });
+      }
     }
     // One thing that cannot be beaten: the eye is brought near, once, after the first change.
     if (state.eyeAt && !state.met && w.time > state.eyeAt && mystery.phase === 'quiet' && !traveller.caught) {
@@ -294,11 +280,10 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   function prompt(me) {
     if (!on || traveller.caught) return null;
     const onFoot = traveller.form === 'human';
-    if (onFoot && rules.nearestBody(me, 3.4)) return R2 ? 'Hold G — eat' : rules.raw ? 'Not until the first skin is yours' : 'Hold G — eat';
-    if (R2) return null;
+    if (onFoot && rules.nearestBody(me, 3.4)) return rules.raw ? 'Not until the first skin is yours' : 'Hold G — eat';
     if (rules.raw && rules.wearing === rules.raw.kind) return 'Not yet yours — outlast what comes, or F to leave it and fly';
     if (rules.wearing && w.time - state.wearAt < 20) return 'X — fold it away  ·  F — throw it off and fly';
-    if (onFoot && rules.skins && [...rules.skins.values()].includes('set')) return 'Z — wear another  ·  X — go plain';
+    if (onFoot && [...rules.skins.values()].includes('set')) return 'Z — wear another  ·  X — go plain';
     return null;
   }
 
@@ -335,7 +320,6 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   }
 
   return {
-    variant,
     frozen: feel.frozen,
     input,
     after,
@@ -348,8 +332,8 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
       info: () => ({
         back: state.back, form: traveller.form,
         wearing: rules.wearing, plain: rules.plain, body: w.beast?.kind || (traveller.form === 'human' ? 'horse' : traveller.form),
-        raw: rules.raw?.kind || null, skins: rules.skins ? [...rules.skins] : rules.holding(), standing: rules.standing(),
-        met: state.met, eaten: state.eaten, held: rules.held || null, wind: life.wind,
+        raw: rules.raw?.kind || null, skins: [...rules.skins], standing: rules.standing(),
+        met: state.met, eaten: state.eaten, wind: life.wind,
       }),
     },
   };

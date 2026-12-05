@@ -1,11 +1,12 @@
 // The thin layer of words over the world: title, compass, discoveries, journal, photographs.
 import { drawChart } from './chart.js';
+import { drawDiveChart, drawDiveProfile } from './dive-chart.js';
 import { SHAPES, STARS, NEED, BEGINS, WHOLE } from '../world/constellations.js';
 
 // The places the calls add, which have no banner of their own (src/world/calls.js).
 const NEWFOUND = { breath: 'Where the air rises', spout: 'A spout', wisp: 'A wandering light', choir: 'A singing ring' };
-const KIND = { arch: 'Stone arch', tree: 'World tree', isles: 'Floating isles', spire: 'Beacon tower', whale: 'Sky singer', stone: 'Standing stone', heart: 'The first stone' };
-const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff', stone: '#8ff0cf', heart: '#ffd27a' };
+const KIND = { arch: 'Stone arch', tree: 'World tree', isles: 'Floating isles', spire: 'Beacon tower', whale: 'Sky singer', stone: 'Standing stone', heart: 'The first stone', reefArch: 'Reef arch', ventField: 'Vent field', choirPillars: 'Basalt pillars', fossilReef: 'Fossil vault', oarfish: 'Oarfish', blueHole: 'Blue hole' };
+const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff', stone: '#8ff0cf', heart: '#ffd27a', reefArch: '#ffae92', ventField: '#97eedb', choirPillars: '#ceb3ff', fossilReef: '#dbba94', oarfish: '#efaaa0', blueHole: '#83cedd' };
 
 const MARKUP = `
 <div id="loading"><p></p></div>
@@ -14,8 +15,9 @@ const MARKUP = `
     <h1>Fernweh</h1>
     <p class="def"><i>noun.</i> An ache for places you have never been.</p>
     <button type="button" id="begin">Take wing</button>
+    <button type="button" id="sea">Enter the sea</button>
     <button type="button" id="hunt">Hunt</button>
-    <p class="small">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and run</p>
+    <p class="small">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and run<br>D-pad or left stick to choose &middot; A or Start to begin</p>
   </div>
 </section>
 <div id="hud" hidden>
@@ -23,26 +25,33 @@ const MARKUP = `
   <div id="gauge"><span id="height"></span><span id="pace"></span></div>
   <div id="clue">F to set down and run &middot; H for all the ways &middot; J for your journal</div>
 </div>
-<div id="region"><span></span></div>
-<div id="found"><small></small><strong></strong><em></em></div>
+<div id="notices">
+  <div id="toast"></div>
+  <div id="region"><span></span></div>
+</div>
+<div id="captions">
+  <div id="found"><small></small><strong></strong><em></em></div>
+  <div id="prompt"></div>
+</div>
 <div id="star"></div>
 <div id="chime"></div>
-<div id="toast"></div>
 <div id="warn"></div>
 <div id="wake"></div>
 <div id="witness"><small></small><strong></strong><em></em></div>
-<div id="prompt"></div>
 <div id="breath"><i></i></div>
 <div id="duel"><span><small>You</small><i><b></b></i></span><span><small>The other wizard</small><i><b></b></i></span></div>
 <div id="rival"><i></i></div>
 <div id="keys" class="sheet" hidden>
-  <h2>Ways to fly, ways to run</h2>
+  <h2>Flight, land and sea</h2>
   <dl>
     <dt>Mouse, W A S D, arrows</dt><dd>Steer. Push toward S to sink, W to climb.</dd>
     <dt>Space or left button</dt><dd>Beat your wings. Keep beating to sprint, while your breath lasts.</dd>
     <dt>Shift or right button</dt><dd>Fold and dive. Pull up to turn speed back into height.</dd>
     <dt>Q &middot; E</dt><dd>Roll aside.</dd>
     <dt>F</dt><dd>Set down as a horse. Hold W to run on with your speed, Shift to gallop in, S to halt. Press F again to take wing.</dd>
+    <dt>Into the sea</dt><dd>Dive into open water or press F above it to become a dolphin. Walking a horse into deep water also changes your shape.</dd>
+    <dt>Swim</dt><dd>A and D turn, S dives, W or Space rises. Hold Shift to swim fast and release to glide. Q and E roll, as do the controller bumpers. Press F to rise and take wing, or follow a beach onto land.</dd>
+    <dt>Look and listen</dt><dd>Hold C and move the mouse or steering keys to look around while coasting. On a controller, press and hold the right stick while tilting it. Release to look ahead. Point the dolphin’s nose and press R or the controller’s View/Back button to sound for formations, the seafloor or something moving in the dark. A nearby pod may whistle back and swim alongside.</dd>
     <dt>On hooves</dt><dd>W runs where you look (mouse; without it A and D turn), and the run never stops gathering: the faster you go, the faster you gain. Shift spurs it on, and held alone keeps the pace you have. S pulls up. Space leaps, C creeps. At a run you go through what gives and are stopped by what does not.</dd>
     <dt>E &middot; R (hold)</dt><dd>On hooves: read what is written &middot; call.</dd>
     <dt>T (hold)</dt><dd>Hurry the sun.</dd>
@@ -51,7 +60,7 @@ const MARKUP = `
     <dt>J</dt><dd>Journal and chart.</dd>
     <dt>I &middot; M &middot; N</dt><dd>Invert pitch &middot; silence &middot; hide the compass.</dd>
     <dt>&minus; &middot; =</dt><dd>Lighter or sharper picture.</dd>
-    <dt>Gamepad</dt><dd>Left stick steers, right trigger beats, left trigger dives. B changes shape; on hooves the right stick looks, A leaps, X reads, the right trigger spurs it on.</dd>
+    <dt>Gamepad</dt><dd>Left stick steers and B changes shape. In the air, the right trigger beats and the left trigger dives. In water, either trigger sprints, A rises and B surfaces. On hooves the right stick looks, A leaps, X reads and the right trigger spurs it on.</dd>
   </dl>
   <p>The land is alive and does not wait for you. Animals see, hear and smell: creep, and come from downwind. What hunts you on foot cannot follow you into the air. Fly through the golden rings for a gust. Leave the controls alone on the wing and the wind will carry you. H to close.</p>
 </div>
@@ -59,8 +68,19 @@ const MARKUP = `
   <h2>Journal</h2>
   <p class="tally"></p>
   <div class="spread">
-    <canvas id="chart" width="720" height="720" aria-label="Surveyed coastline, your route, and discovered landmarks"></canvas>
+    <div class="chart-page">
+      <canvas id="chart" width="720" height="720" role="img" aria-label="World chart"></canvas>
+      <div class="chart-selector" role="group" aria-label="Chart scale" hidden>
+        <button type="button" data-chart="seabed" aria-pressed="true">Seabed</button>
+        <button type="button" data-chart="world" aria-pressed="false">World</button>
+      </div>
+    </div>
     <div class="side">
+      <section class="soundings" hidden>
+        <h3>Seafloor ahead</h3>
+        <canvas id="profile" width="760" height="196" role="img"></canvas>
+        <p></p>
+      </section>
       <section class="stars" hidden>
         <h3>The gathered stars</h3>
         <canvas id="figures" width="720" height="250"></canvas>
@@ -239,6 +259,44 @@ export function createUi() {
     g.globalAlpha = 1;
   }
 
+  let journalPage = null, chartLayer = 'seabed';
+  const selector = $('.chart-selector');
+  function showChart() {
+    if (!journalPage) return;
+    const local = journalPage.seabed && chartLayer === 'seabed';
+    selector.hidden = !journalPage.seabed;
+    for (const button of selector.children) {
+      button.setAttribute('aria-pressed', String(button.dataset.chart === (local ? 'seabed' : 'world')));
+    }
+    const soundings = $('.soundings');
+    soundings.hidden = !local;
+    if (local) {
+      const profile = $('#profile');
+      const detail = drawDiveProfile(profile, journalPage);
+      profile.setAttribute('aria-label', detail.description);
+      soundings.querySelector('p').textContent = detail.caption;
+      chart.setAttribute('aria-label', drawDiveChart(chart, journalPage, TINT));
+    } else {
+      chart.setAttribute('aria-label', 'World chart, north up: surveyed coastline, your route, and discovered landmarks.');
+      drawChart(chart, journalPage);
+    }
+  }
+  for (const button of selector.children) {
+    button.addEventListener('click', () => { chartLayer = button.dataset.chart; showChart(); });
+  }
+
+  selector.addEventListener('keydown', (event) => {
+    if (['Enter', 'Space'].includes(event.code)) {
+      event.stopPropagation(); // Native button activation must stay out of flight controls.
+    } else if (['ArrowLeft', 'ArrowRight'].includes(event.code)) {
+      event.preventDefault();
+      event.stopPropagation();
+      const other = selector.querySelector('[aria-pressed="false"]');
+      other.click();
+      other.focus({ preventScroll: true });
+    }
+  });
+
   return {
     // What the places and their signs did (src/world/calls.js).
     call(name, data = {}) {
@@ -264,17 +322,29 @@ export function createUi() {
         setTimeout(() => { title.hidden = true; }, 1600);
       }
     },
+    navigateTitle(action) {
+      const choices = [...title.querySelectorAll('button')];
+      const active = Math.max(0, choices.indexOf(document.activeElement));
+      if (action === 'accept') choices[active].click();
+      else {
+        const step = action === 'next' ? 1 : -1;
+        choices[(active + step + choices.length) % choices.length].focus({ preventScroll: true, focusVisible: true });
+      }
+    },
     onBegin(fn) { $('#begin').addEventListener('click', fn); },
+    onSea(fn) { $('#sea').addEventListener('click', fn); },
     onHunt(fn) { $('#hunt').addEventListener('click', fn); },
     hud(show) { hud.hidden = !show; },
     compass(show) { compass.style.visibility = show ? '' : 'hidden'; },
     clue(ms = 16000) { flash($('#clue'), ms); },
-    frame({ yaw, marks, height, speed, quiet, walking = false, pace = null }) {
+    frame({ yaw, marks, height, speed, quiet, walking = false, depth = null, pace = null }) {
       drawCompass(yaw, marks);
-      const h = `${Math.round(height)} m`, p = walking ? `${pace || 'on foot'}  ${Math.round(speed * 3.6)} km/h` : `${Math.round(speed * 3.6)} km/h`;
+      const h = depth === null ? `${Math.round(height)} m` : `${Math.round(depth)} m deep`;
+      const p = walking ? `${pace || 'on foot'}  ${Math.round(speed * 3.6)} km/h` : `${Math.round(speed * 3.6)} km/h`;
       if (h !== shownHeight) $('#height').textContent = shownHeight = h;
       if (p !== shownPace) $('#pace').textContent = shownPace = p;
       hud.classList.toggle('quiet', quiet);
+      root.classList.toggle('underwater', depth !== null);
     },
     region(name) {
       $('#region span').textContent = name;
@@ -357,6 +427,7 @@ export function createUi() {
     journal(data) {
       const el = $('#journal');
       el.hidden = !data;
+      journalPage = data;
       if (!data) return;
       for (const id of ['#found', '#region', '#chime', '#witness', '#wake', '#star']) $(id).classList.remove('show');
       const gathered = data.stars || sky;
@@ -383,22 +454,27 @@ export function createUi() {
         box.querySelector('ol').replaceChildren(...items.map((i) => entry(i.title, i.text, tint)));
       }
       const found = data.entries;
-      el.querySelector('.tally').textContent = found.length
-        ? `${found.length} wonder${found.length === 1 ? '' : 's'} found · ${(data.flown / 1000).toFixed(1)} km on the wing`
-        : `No wonder written yet. Follow the birds, the falling light, the leaves going up. ${(data.flown / 1000).toFixed(1)} km on the wing.`;
+      const summary = found.length ? `${found.length} wonder${found.length === 1 ? '' : 's'} found`
+        : data.seabed ? 'Point and press R while swimming to sound ahead' : 'No wonder written yet. Follow the birds, the falling light, the leaves going up.';
+      const distances = [];
+      if (!data.seabed || data.flown >= 50) distances.push(`${(data.flown / 1000).toFixed(1)} km on the wing`);
+      if (data.swum > 0) distances.push(data.swum < 100 ? `${Math.round(data.swum)} m swum` : `${(data.swum / 1000).toFixed(1)} km swum`, `deepest dive ${Math.round(data.deepest)} m`);
+      el.querySelector('.tally').textContent = [summary, ...distances].join(' · ');
       const list = el.querySelector('.side > ol');
       list.replaceChildren(...found.map((f) => {
         const li = document.createElement('li');
         const strong = document.createElement('strong'), small = document.createElement('small'), em = document.createElement('em');
         strong.textContent = f.name;
         strong.style.color = TINT[f.kind];
-        small.textContent = KIND[f.kind];
+        small.textContent = Number.isFinite(f.depth) ? `${KIND[f.kind]} · ${f.depth} m deep` : KIND[f.kind];
         em.textContent = f.line;
         li.append(strong, small, em);
         return li;
       }));
       el.querySelector('.lands').textContent = data.lands.length ? `Lands crossed: ${data.lands.join(' · ')}` : '';
-      drawChart(chart, data);
+      showChart();
+      if (data.seabed) selector.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+      el.querySelector('.small').textContent = data.seabed ? '← → to change chart · J to close' : 'J to close';
     },
     photo(show) { $('#photo').hidden = !show; },
     hideAll(hidden) { root.classList.toggle('bare', hidden); },

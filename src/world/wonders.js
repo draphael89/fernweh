@@ -57,6 +57,21 @@ export class Wonders {
     try { localStorage.setItem(this.key, JSON.stringify(this.found)); } catch { /* private window */ }
   }
 
+  // Older charts recorded the centre of an offshore cell's original outcrop.
+  // When that cell streams in, move its saved pin onto the surveyed foundation.
+  alignSeaChart(sites) {
+    let changed = false;
+    for (const site of sites) {
+      const entry = this.found[site.id];
+      if (!site.footing || !entry) continue;
+      const x = Math.round(site.x), z = Math.round(site.z), depth = Math.round(-site.y);
+      if (entry.x === x && entry.z === z && entry.depth === depth) continue;
+      Object.assign(entry, { x, z, depth });
+      changed = true;
+    }
+    if (changed) this.save();
+  }
+
   // Picks the best of a handful of nearby spots for this kind of wonder.
   settle(kind, x, z, rng, spread = 900) {
     const fits = (s) => (kind === 'tree' ? s.h > 6 && s.h < 520 : kind === 'spire' ? s.h > 12 : kind === 'arch' ? s.h > -45 && s.h < 120 : true);
@@ -211,6 +226,7 @@ export class Wonders {
     if (w.found) return;
     w.found = true;
     this.found[w.id] = { name: w.name, kind: w.kind, line: w.line, x: Math.round(w.pos[0]), z: Math.round(w.pos[2]), at: Object.keys(this.found).length };
+    if (Number.isFinite(w.depth)) this.found[w.id].depth = w.depth;
     this.save();
     this.events.push(['discover', { kind: w.kind, name: w.name, line: w.line }]);
   }

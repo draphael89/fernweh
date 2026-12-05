@@ -2,15 +2,17 @@
 
 *noun. An ache for places you have never been.*
 
-A world to fly through and run across: you are a large pale bird over an endless procedural
+A world to fly through, run across and dive into: you are a large pale bird over an endless procedural
 land of fjords, meadows, forests, deserts, stone pillar seas and ice. Set down as a horse and
 the land is alive: herds graze, wolves hunt them, storms start fires, and something looks down from the
-sky. Nothing is lost when you are taken; you wake on the wing somewhere else.
+sky. Plunge into the sea and you become a dolphin. Swim beneath the coral arch in the home bay
+and the sand falls away into a canyon of lantern jellies and volcanic vents. Nothing is lost when
+you are taken; you wake on the wing somewhere else.
 
 ## Fly
 
 **Play it online:** <https://draphael89.github.io/fernweh/> in a desktop browser with WebGL2, then
-click **Take wing**.
+click **Take wing** or **Enter the sea**. On a controller, choose with the D-pad or left stick and press A or Start.
 
 Or run it yourself:
 
@@ -30,18 +32,19 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | T (hold) | Hurry the sun |
 | F | Set down as a horse, from any height: from high up the bird swoops down (A and D steer, F again pulls out). Hold W to run on with your speed, Shift to gallop in, S to halt; F on hooves takes wing |
 | On hooves | W runs where you look, and the run never stops gathering: the faster you go, the faster you gain, with no top speed. Shift spurs it on, and held alone keeps the pace you have; S pulls up; A and D steer. Space leaps, C creeps, E reads a stone, R (hold) calls. At a run you go through what gives (animals, and any tree once you are fast enough for its girth) and are stopped by what does not (rock and cliffs), harder the faster you were going. Well past a gallop the run takes fire, and the picture bends round where you are heading |
+| In the water | Dive as a bird, press F over open water, or wade in as a horse to become a dolphin. A/D turn, S dives, W or Space rises, and Shift accelerates. Release to coast, or roll with Q/E or the controller bumpers. Hold C and move the mouse or steering keys to look around while coasting, or hold down and tilt the right stick. Point the dolphin’s nose and press R to sound for a canyon wall, a formation or the moving oarfish. A wall gives a quick double return, a fossil vault a scatter of echoes, and the soft seafloor a single low click. A nearby wild pod may whistle back and swim alongside. Press F to surface and take wing. Beneath pack ice, the dolphin seeks an open lead. Swim onto a beach to stand on hooves. |
 | N | Hide the compass (or open with `?compass=0`) |
 | V | Following, through your own eyes, or from afar |
 | P | Photo mode: drag, scroll, `[` `]` for time, Enter saves a PNG |
-| J | Pause and open the field journal. Its chart records the coasts you cross and the landmarks you discover. |
+| J | Pause and open the field journal. Its chart records the coasts you cross and the landmarks you discover. Underwater, your dive holds while you read the contours and the next 400 m of seafloor. The arrow keys switch between Seabed and World. |
 | H | Help |
 | M | Silence |
 | `-` `=` | Lighter or sharper picture |
-| Gamepad | Left stick steers, right trigger beats, left trigger dives, B changes shape |
+| Gamepad | Left stick steers and B changes shape. In flight the right trigger beats and the left trigger dives. Underwater either trigger sprints, A rises, and View/Back sounds ahead. |
 
 ### Hunt
 
-The second button on the title screen, **Hunt**, or `?hunt` in the address, starts a mode where you eat what you
+The **Hunt** button on the title screen, or `?hunt` in the address, starts a mode where you eat what you
 kill and wear what you eat (`docs/wear-what-you-eat.md`). It is a rough first build, and **Take wing** is still
 today's game. In it the controls above all work, a catch costs the skin you wear, and these are added:
 
@@ -68,6 +71,17 @@ spiralling columns of leaves that lift you, spouts that throw you skyward, rings
 stones. None of it is marked: birds wheel over it, light falls on it, the air itself shows it.
 The first time you reach a place a small light leaves it for the next, and a star is set; the
 journal gathers them into figures.
+
+At sea, follow the bannerfish through the home arch. Silver jacks wheel over the drop,
+moon jellies drift beside the fossil vault, and a moving echo can lead you to a solitary
+oarfish. Follow a wild pod down from the air and you can hear its feeding calls and watch it
+herd fish. A feeding frenzy can draw the sea serpent up beneath it. A lanternfish shoal rises from the canyon after dusk. On warmer coasts, look for
+a dark blue circle in the pale shelf water. The limestone collar opens into a shaft deep
+enough for daylight to shrink to a disc above you. Farther north, gaps between the floes
+let shafts of light through to amber kelp and glacial stones.
+Beneath the dry coasts, ochre beds fold through canyon walls and pale silt collects at the
+foot of the steppe. At a few deep junctions, lanternfish face into a slanting current.
+Swim against it and the suspended minerals thicken toward the vent.
 
 Fly well and the wind comes with you: skimming low, threading arches, near misses and rolls
 build a tailwind that makes you faster, brightens your wingtips and plays a rising scale.
@@ -115,6 +129,25 @@ system asks for reduced motion) · `?music=sand` play one piece wherever you are
   shadows, planting and collision all read those texels.
 - A physically based atmosphere, volumetric clouds you can fly through, a sea with
   reflections, valley mist, stars, moon and aurora.
+- The reef, twilight water and midnight trench share their terrain with the swimming simulation.
+  Vent light and stereo sound come from the chimneys, and the ice ceiling shares its footprint
+  with the floes seen from the air. The Blender scripts in `tools/blender/` build the rigged
+  dolphin, the oarfish, the manta and the branching elkhorn coral meshes used in the game. The dolphin
+  generator also accepts `-- --blend dolphin.blend` to save the editable rig and lighting scene.
+  `dolphin_pod.py` bakes two lighter meshes from that same sculpt for wild pod members.
+  `tools/blender/dolphin.mtlx` contains the OpenPBR skin and cornea for interchange.
+  The [portrait USDZ](docs/ocean/dolphin-portrait.usdz) holds the dolphin at frame 11 with the original pigment,
+  portrait lights, cameras and two skin variants. In Maya's USD Layer Editor choose **Create → Stage from File**.
+  On `/Portrait`, switch `wetFilm` between `authored` and `mapped`. Use `PortraitCamera` for the full animal
+  or `ShoulderCamera` for the eye and shoulder. The mapped variant uses the two packed Substance-filtered textures.
+  The [matched Cycles and Storm renders](docs/ocean/dolphin-portrait-renderers.jpg) use the same AgX display transform.
+  The [portrait exporter](tools/blender/dolphin_portrait_usdz.py) rebuilds that scene from the wet-film Blender study.
+  The [animated USD exporter](tools/blender/dolphin_usd.py) exports the full swim cycle from the base Blender rig.
+  A second MaterialX graph varies the wet film and adds fine transverse ridges for close portraits.
+  Its Metal bake and Cycles comparison can be reproduced in Blender 5.2 on macOS.
+  [Matched material study](docs/ocean/dolphin-epidermis-study.jpg) · [Graph](tools/blender/dolphin_epidermis.mtlx) · [Render script](tools/blender/dolphin_epidermis.py)
+  The manta's curved feeding fins, gill slits and flexible wings carry through to its two game meshes.
+  [Matched in-game views](docs/ocean/manta-study.jpg) · [Blender source](tools/blender/manta.py)
 - Trees and grass are planted on the GPU once per patch, then drawn from cached records.
 - Sound is synthesized in `src/audio/`: wind that follows your speed and a generative score
   that follows the time of day. The recorded pieces in `assets/music/` are played by
@@ -134,7 +167,12 @@ npm run bench
 `check` runs in Playwright's headless shell (`npx playwright install chromium-headless-shell`)
 and verifies repeatable runs, error-free boot, no graphics errors in live flight, never flying
 under the ground, discovery, the wind rings and island collision, each against a control that
-must fail. `bench` times frames on this GPU.
+must fail. `node tools/undersea-check.mjs` swims from the title through the home reef, dives into the
+midnight zone, checks the journal, returns to flight and re-enters the water.
+`node tools/marine-life-check.mjs` follows the oarfish and dives into a charted blue hole.
+`node tools/polar-ice-check.mjs` tests a floe and its open lead, and `node tools/sea-sites-check.mjs`
+checks approaches to offshore landmarks and their foundations. `node tools/wildlife-crossing-check.mjs`
+follows the same wild animals across the surface and checks their detection range. `bench` times frames on this GPU.
 `npm run capture -- --out out/captures` saves screenshots. `npm run check:music` renders the
 audio offline and verifies that the parts join, that the music follows the land and the gallop,
 that the keys agree and that the game plays on without the recordings.

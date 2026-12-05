@@ -1,6 +1,7 @@
 // The land lives in GPU textures: nested squares around the traveller, each twice the
 // size of the last. Collision and placement read the same texels back.
 import { cutDrop } from './carving.js';
+import { IceMap } from './ice-map.js';
 import { program, texture, target, bindTarget, fullscreen } from '../gl/gl.js';
 import { TERRAIN_GEN_FS } from '../shaders/terrain-gen.js';
 import { COMMON } from '../shaders/common.js';
@@ -261,6 +262,126 @@ export class TerrainMap {
   heightAt(x, z) {
     const s = this.fine.sample(x, z) || this.wide.sample(x, z);
     return s ? s[0] - this.cutAt(x, z) : -50;
+  }
+
+  // Follow one outgoing click through the collision terrain. The sonar's 240 m
+  // beam fits in one 256 m patch if it travels past the resident two-metre probe.
+  soundSeabed(body, direction, reach) {
+    const [dx, dy, dz] = direction;
+    const end = dy > 0 ? Math.min(reach, -body.y / dy) : reach;
+    let patch;
+    const bed = (x, z) => {
+      if (!patch) {
+        const sample = this.fine.sample(x, z);
+        if (sample) return sample[0] - this.cutAt(x, z);
+        patch = this.readBedPatch(body.x + dx * end / 2, body.z + dz * end / 2);
+      }
+      return patch(x, z);
+    };
+    const clearance = d => body.y + d * dy - bed(body.x + d * dx, body.z + d * dz);
+    for (let lo = 0; lo < end;) {
+      let hi = Math.min(lo + TEXEL0 / 2, end);
+      if (clearance(hi) <= 0) {
+        for (let i = 0; i < 6; i++) {
+          const middle = (lo + hi) / 2;
+          if (clearance(middle) > 0) lo = middle;
+          else hi = middle;
+        }
+        const x = body.x + hi * dx, z = body.z + hi * dz;
+        const slope = Math.hypot(bed(x + 1, z) - bed(x - 1, z), bed(x, z + 1) - bed(x, z - 1)) / 2;
+        return { kind: slope > .8 ? 'rockFace' : 'seabed', x, y: body.y + hi * dy, z };
+      }
+      lo = hi;
+    }
+    return null;
+  }
+
+  // Take one sounding sheet from the resident 16 m terrain level when the journal opens.
+  // Each entry is the elevation at a texel centre, in the same north-up grid as the sea.
+  surveySeabed(x, z, yaw = 0) {
+    const level = 3, step = TEXEL0 * (1 << level), size = 81, half = (size - 1) / 2;
+    const left = (Math.round(x / step) - half) * step;
+    const top = (Math.round(z / step) - half) * step;
+    const ix = Math.round((left - this.clip[level * 4]) / step - 0.5);
+    const iz = Math.round((top - this.clip[level * 4 + 1]) / step - 0.5);
+    const elevations = new Float32Array(size * size);
+    const { gl } = this, previous = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    if (this.centers[level] && ix >= 0 && iz >= 0 && ix + size <= SIZE && iz + size <= SIZE) {
+      const pixels = new Float32Array(size * size * 4);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.heightTargets[level].fb);
+      gl.readPixels(ix, iz, size, size, gl.RGBA, gl.FLOAT, pixels);
+      for (let i = 0; i < elevations.length; i++) elevations[i] = pixels[i * 4];
+    } else {
+      // The player can open the journal on the first frame after a distant relocation.
+      const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), viewport = gl.getParameter(gl.VIEWPORT);
+      const points = Array.from(elevations, (_, i) => [left + i % size * step, top + Math.floor(i / size) * step]);
+      this.query(points, step).forEach((sample, i) => { elevations[i] = sample.h; });
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
+      gl.viewport(...viewport);
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, previous);
+    for (let i = 0; i < elevations.length; i++) {
+      elevations[i] -= this.cutAt(left + i % size * step, top + Math.floor(i / size) * step);
+    }
+    // The chart covers a coastline. Its forward section must also resolve thin
+    // rock ribs that fall between 16 m chart texels. Two 256 m patches cover
+    // the 400 m line at collision resolution, even on a diagonal bearing.
+    const headingX = Math.sin(yaw), headingZ = -Math.cos(yaw);
+    const reach = 400, profile = new Float32Array(reach / TEXEL0 + 1);
+    for (let start = 0; start < reach; start += reach / 2) {
+      const middle = start + reach / 4;
+      const bed = this.readBedPatch(x + headingX * middle, z + headingZ * middle);
+      for (let d = start; d <= start + reach / 2; d += TEXEL0) {
+        profile[d / TEXEL0] = Math.max(0, -bed(x + d * headingX, z + d * headingZ));
+      }
+    }
+    return { left, top, size, step, elevations, profile };
+  }
+
+  // How far a solid floe extends below the surface, in metres. Warm water
+  // and land never allocate a texture or request a readback.
+  iceDraftAt(x, z, sample = this.fine.sample(x, z) || this.wide.sample(x, z)) {
+    if (!sample || sample[0] >= 0 || sample[2] >= 0.35) return 0;
+    this.iceMap ??= new IceMap(this);
+    return this.iceMap.draftAt(x, z);
+  }
+
+  footingAt(x, z) {
+    const sample = this.fine.sample(x, z) || this.wide.sample(x, z);
+    const bed = sample ? sample[0] - this.cutAt(x, z) : -50;
+    return bed < 0 && this.iceDraftAt(x, z, sample) ? 0 : bed;
+  }
+
+  // A landmark can first be seen beyond the CPU's 128 m fine probe. Read the
+  // actual 2 m terrain texels once when choosing a foundation, so the choice is
+  // independent of the swimmer's approach. Consume the sampler before the next read.
+  readBedPatch(x, z) {
+    const { gl, fine } = this, size = fine.size, texel = fine.texel;
+    const x0 = (Math.round(x / texel) - size / 2) * texel;
+    const z0 = (Math.round(z / texel) - size / 2) * texel;
+    const ix = Math.round((x0 - this.clip[0]) / texel - 0.5);
+    const iz = Math.round((z0 - this.clip[1]) / texel - 0.5);
+    const data = this.footingPixels ??= new Float32Array(size * size * 4);
+    const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    if (this.centers[0] && ix >= 0 && iz >= 0 && ix + size <= SIZE && iz + size <= SIZE) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.heightTargets[0].fb);
+      gl.readPixels(ix, iz, size, size, gl.RGBA, gl.FLOAT, data);
+    } else {
+      // Explicit remote queries and teleports can precede a clipmap recenter.
+      const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), viewport = gl.getParameter(gl.VIEWPORT);
+      this.generate(fine.target, [x0 - texel / 2, z0 - texel / 2], texel);
+      gl.readPixels(0, 0, size, size, gl.RGBA, gl.FLOAT, data);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
+      gl.viewport(...viewport);
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+    return (px, pz) => {
+      const fx = (px - x0) / texel, fz = (pz - z0) / texel;
+      const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
+      const a = (j * size + i) * 4, b = a + size * 4;
+      return (data[a] * (1 - u) + data[a + 4] * u) * (1 - v) +
+        (data[b] * (1 - u) + data[b + 4] * u) * v - this.cutAt(px, pz);
+    };
   }
 
   // How deep the carved trench is under a point (src/world/carving.js).

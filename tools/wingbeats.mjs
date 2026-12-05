@@ -13,11 +13,16 @@ const glide = { x: 0, y: 0, flap: false, dive: false };
 
 test('click and Space edges survive between frames, without turning a hoof-mode click into a jump', (t) => {
   const window = new EventTarget(), canvas = new EventTarget();
-  const add = globalThis.addEventListener;
+  const add = globalThis.addEventListener, page = globalThis.document;
   globalThis.addEventListener = window.addEventListener.bind(window);
+  // A key asks the page whether the title is up (its buttons keep Tab, Enter and Space). Here there
+  // is no page, so no title.
+  globalThis.document = { querySelector: () => null };
   t.after(() => {
     if (add) globalThis.addEventListener = add;
     else delete globalThis.addEventListener;
+    if (page) globalThis.document = page;
+    else delete globalThis.document;
   });
   const input = createInput(canvas);
   const click = () => {

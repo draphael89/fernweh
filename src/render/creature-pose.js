@@ -476,8 +476,7 @@ function poseBird(c, st, dt, time, out, o) {
 
 function poseSwimmer(c, st, dt, time, out, o) {
   const sp = c.sp, S = SPECIES[sp];
-  const h = hashId(c.id);
-  const t = c.t || 0, tt = time + h * 30;
+  const t = c.t || 0;
   const anim = ANIM[c.anim] ?? 0;
   let d = c.phase - st.last;
   d -= Math.round(d);
@@ -499,7 +498,11 @@ function poseSwimmer(c, st, dt, time, out, o) {
     if (anim === ANIM.rest) amp = 0.2;
     if (anim === ANIM.dead) { amp = 0; roll = Math.PI * 0.8; }
   }
-  if (sp === 'dolphin' && anim === ANIM.move) pitch += 0.25 * Math.sin(tt * 1.2);
+  if (sp === 'dolphin' && anim === ANIM.move) {
+    pitch += 0.055 * amp * Math.sin(st.gp * Math.PI * 2);
+    st.turn = lerp(st.turn, -(c.bank || 0), 1 - Math.exp(-4 * dt));
+    roll = st.turn;
+  }
   out[o + 8] = pitch; out[o + 9] = roll; out[o + 10] = lift; out[o + 11] = 0;
   for (let i = 12; i < 28; i++) out[o + i] = 0;
   out[o + 12] = raise;

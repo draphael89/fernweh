@@ -9,6 +9,7 @@ import { bakeNoise } from './noise-textures.js';
 import { COMPOSITE_FS } from '../shaders/composite.js';
 import { Clouds } from './clouds.js';
 import { Shadows } from './shadows.js';
+import { Undersea } from './undersea.js';
 
 const BLANK = new Float32Array(16);
 const FAR = 260000;
@@ -73,7 +74,9 @@ export class Renderer {
     const k = (this.frameCount % 8) + 1;
     const jitter = [((halton(k, 2) - 0.5) * 2) / this.width, ((halton(k, 3) - 0.5) * 2) / this.height];
     const rot = M.viewRotation(cam.right, cam.up, cam.forward);
-    const proj = M.perspective(cam.fov, aspect, NEAR, FAR);
+    // Underwater sight is short, and a steep wall can cross the eye plane just
+    // centimetres away. Let hardware clip those triangles in perspective.
+    const proj = M.perspective(cam.fov, aspect, view.submerged ? 0.025 : NEAR, view.submerged ? 2000 : FAR);
     const steady = M.mul(proj, rot);
     const jittered = new Float32Array(proj);
     jittered[8] = -jitter[0];
@@ -88,7 +91,7 @@ export class Renderer {
       uJitter: jitter,
       uPixelAngle: (2 * tan) / this.height,
       uViewProj: M.mul(jittered, rot),
-      uLogDepth: 2 / Math.log2(FAR + 1),
+      uLogDepth: view.submerged ? 0 : 2 / Math.log2(FAR + 1),
       uSunDir: sky.sun, uMoonDir: sky.moon, uSunE: sky.sunE,
       uMoonLight: sky.moonLight, uNightAmbient: sky.nightAmbient,
       uNight: sky.night, uAurora: sky.aurora, uStarRot: sky.starRot,
@@ -123,21 +126,8 @@ export class Renderer {
     };
   }
 
-  render(view) {
-    const { gl, post, land } = this;
-    const cam = view.camera;
-    land.update(cam.pos[0], cam.pos[2], view.sky.key, { immediate: view.immediate });
-    const frame = this.uniforms(view);
-    frame.uCamDelta = this.prevCam ? [cam.pos[0] - this.prevCam[0], cam.pos[1] - this.prevCam[1], cam.pos[2] - this.prevCam[2]] : [0, 0, 0];
-    frame.uPrevViewProj = this.prevViewProj || this.steadyViewProj;
-    Object.assign(frame, this.shadows.uniforms(cam.pos, 0));
-    this.sky.update(frame);
-    const planes = frustumPlanes(this.steadyViewProj);
-    // Whatever has to be planted or posed is made ready once, before anything is drawn.
-    for (const s of this.solids) s.makeReady?.(frame, view, planes);
-    Object.assign(frame, this.shadows.render(frame, view, this.solids, { enabled: !this.skip.shadows, immediate: view.immediate }));
-    this.insideCloud = this.clouds.measure(frame, view.pose.pos, view.immediate);
-
+  clearOpaque() {
+    const { gl, post } = this;
     bindTarget(gl, post.opaque.target);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
@@ -145,6 +135,19 @@ export class Renderer {
     gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
     gl.clearBufferfv(gl.COLOR, 1, [200000, 0, 0, 0]);
     gl.clearBufferfv(gl.DEPTH, 0, [1]);
+  }
+
+  surface(frame, view, planes) {
+    const { gl, post } = this;
+    const cam = view.camera;
+    Object.assign(frame, this.shadows.uniforms(cam.pos, 0));
+    this.sky.update(frame);
+    // Whatever has to be planted or posed is made ready once, before anything is drawn.
+    for (const s of this.solids) s.makeReady?.(frame, view, planes);
+    Object.assign(frame, this.shadows.render(frame, view, this.solids, { enabled: !this.skip.shadows, immediate: view.immediate }));
+    this.insideCloud = this.clouds.measure(frame, view.pose.pos, view.immediate);
+
+    this.clearOpaque();
     this.ground.select(cam.pos, planes);
     this.ground.draw(frame);
     this.stats.nodes = this.ground.count;
@@ -162,6 +165,35 @@ export class Renderer {
     bindTarget(gl, post.scene.target);
     for (const v of this.veils) v.draw(frame, view, post.world.dist, planes);
     gl.disable(gl.BLEND);
+  }
+
+  render(view) {
+    const { gl, post, land } = this;
+    const cam = view.camera;
+    land.update(cam.pos[0], cam.pos[2], view.sky.key, { immediate: view.immediate });
+    const frame = this.uniforms(view);
+    frame.uCamDelta = this.prevCam ? [cam.pos[0] - this.prevCam[0], cam.pos[1] - this.prevCam[1], cam.pos[2] - this.prevCam[2]] : [0, 0, 0];
+    frame.uPrevViewProj = this.prevViewProj || this.steadyViewProj;
+    const planes = frustumPlanes(this.steadyViewProj);
+    if (this.submerged !== view.submerged) {
+      this.resetHistory();
+      this.submerged = view.submerged;
+    }
+    if (view.submerged) {
+      this.undersea ??= new Undersea(gl, this.seed, land);
+      this.undersea.updateSurfaceSky(frame, this.sky);
+      this.insideCloud = 0;
+      this.clearOpaque();
+      this.undersea.draw(frame, view);
+      for (const solid of this.solids) solid.drawUnderwater?.(frame, view, planes, this.undersea.ventUniforms);
+      this.dolphin.draw(frame, view);
+      gl.disable(gl.DEPTH_TEST);
+      this.undersea.composite(frame, post, (light) => this.dolphin.draw(light, view));
+      bindTarget(gl, post.scene.target);
+      this.dolphinWake.draw(frame, post.world.dist);
+    } else {
+      this.surface(frame, view, planes);
+    }
 
     post.resolve({
       uCamRight: cam.right, uCamUp: cam.up, uCamFwd: cam.forward,
@@ -170,7 +202,7 @@ export class Renderer {
       uPrevViewProj: frame.uPrevViewProj,
     });
 
-    if (this.overlays.length) {
+    if (!view.submerged && this.overlays.length) {
       view.insideCloud = this.insideCloud;
       const still = { ...frame, uViewProj: this.steadyViewProj };
       post.overlay(() => {
@@ -210,8 +242,8 @@ export class Renderer {
 
     post.present({
       ...bend,
-      sunUv, shaftAmount: shaft,
-      exposure: view.sky.exposure * (view.exposureBias ?? 1),
+      sunUv, shaftAmount: view.submerged ? 0 : shaft,
+      exposure: view.submerged ? 1 : view.sky.exposure * (view.exposureBias ?? 1),
       rush: view.rush ?? 0, fade: view.fade ?? 1, flash: view.flash ?? 0,
       night: view.sky.night, frame: this.frameCount % 1024, droplets: view.droplets ?? 0, time: view.time,
       dread: view.omen?.dread || 0, caught: view.caught || 0,

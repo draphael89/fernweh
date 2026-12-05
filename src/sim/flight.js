@@ -48,7 +48,12 @@ export function createFlight(land) {
   const leanOf = () => clamp(s.steer * 0.34, -0.75, 0.75);
   const snapshot = () => ({ pos: [...s.pos], yaw: s.yaw, pitch: s.pitch, roll: s.roll + s.spin + leanOf(), flapPhase: s.flapPhase, flapAmp: s.flapAmp, tuck: s.tuck });
   const wind = BREEZE;
-  const surfaceAt = (x, z) => land.surfaceAt(x, z);
+  let plunging = false;
+  const surfaceAt = (x, z) => {
+    if (!plunging) return land.surfaceAt(x, z);
+    const floor = s.pos[1] < 30 && land.footingAt ? land.footingAt(x, z) : land.heightAt(x, z);
+    return Math.max(floor, -120);
+  };
 
   const settle = () => Object.assign(s, { surge: 0, surging: 0, scrub: 0, kick: 0, hop: 0, side: 0, steer: 0, cush: 0, clear: 1 });
 
@@ -193,7 +198,7 @@ export function createFlight(land) {
   }
 
   function strike(touch) {
-    const wet = !touch.solid && land.heightAt(touch.at[0], touch.at[1]) < 0.2;
+    const wet = !touch.solid && land.heightAt(touch.at[0], touch.at[1]) < 0.2 && !land.iceDraftAt?.(touch.at[0], touch.at[1]);
     const { into } = touch;
     // Fast and shallow over water is a skip, not a blow.
     if (wet && s.speed > 55 && into < 26 && s.pitch > -0.45) {
@@ -257,9 +262,12 @@ export function createFlight(land) {
   }
 
   function update(dt, cmd, obstacles = [], now = 0) {
+    // A deliberate plunge feels the bed below the water. Skimming and unattended
+    // flight still ride the waterline. The traveller changes shape at contact.
+    plunging = !!cmd.plunge;
     s.prev = snapshot();
     const speedWas = s.speed;
-    const surface = surfaceAt(s.pos[0], s.pos[2]);
+    const surface = land.surfaceAt(s.pos[0], s.pos[2]);
     s.agl = s.pos[1] - surface;
     const k = 1 + FLOW_GAIN * clamp(s.flow || 0);
 
@@ -415,6 +423,7 @@ export function createFlight(land) {
     // Wingbeats: strong when asked, lazy and occasional while gliding.
     s.glideTimer -= dt;
     if (s.glideTimer < -1.9) s.glideTimer = 5 + ((Math.abs(s.pos[0]) % 7) + (s.speed % 3));
+    plunging = false;
     const lazy = s.glideTimer < 0 && s.tuck < 0.2 && Math.abs(s.pitch) < 0.3 && s.speed < 62;
     const amp = powering ? 1 : lazy ? 0.48 : 0.045;
     s.flapAmp = damp(s.flapAmp, amp * (1 - s.tuck), powering ? 13 : 3, dt);

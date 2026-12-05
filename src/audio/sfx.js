@@ -28,6 +28,22 @@ export function scaleStep(step, top = 9) {
   return k <= top ? k : top * 2 - k;
 }
 
+// Short reflections of the same broadband call. A wall has a hard early return,
+// the ribs scatter it over time, and the soft bottom absorbs the upper frequencies.
+const hardWall = { taps: [0, .026], high: 2080, low: 620, tail: .025 };
+const softBed = { taps: [0], high: 880, low: 270, tail: .058 };
+const reflections = {
+  rockFace: hardWall, seabed: softBed, floor: softBed,
+  reefArch: { taps: [0, .086], high: 1730, low: 470, tail: .042 },
+  choirPillars: { taps: [0, .037, .079, .13], high: 2240, low: 570, tail: .028 },
+  fossilReef: { taps: [0, .028, .058, .091, .129, .173], high: 1570, low: 430, tail: .028 },
+  ventField: { taps: [0, .041, .104], high: 1230, low: 305, tail: .045 },
+  blueHole: { taps: [0, .146], high: 1060, low: 315, tail: .057 },
+  oarfish: { taps: [0, .018, .044], high: 2660, low: 1120, tail: .021 },
+};
+const usualReturn = { taps: [0, .039, .095], high: 1430, low: 450, tail: .042 };
+const outgoingClick = { taps: [0, .052, .096, .132, .161], high: 3100, low: 870, tail: .017 };
+
 export function createSfx(ctx, buses, noise, rng, voices) {
   // buses: { near, far, whale, ui }
   function src(buffer, rate = 1) {
@@ -207,6 +223,32 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     d.start(t);
     d.stop(end);
     voices.add('splash', end + 0.05, [n, hp, g, o, og, d, dg, dp]);
+  }
+
+  // A short broadband click train, followed by a softer, lower return in stereo.
+  function dolphinClick(now, returning = false, direction = 0, range = 0, kind) {
+    if (voices.count('dolphin') >= 3) return;
+    const panner = pan(direction);
+    panner.connect(returning ? buses.near : buses.ui);
+    const nodes = [panner];
+    const profile = returning ? reflections[kind] ?? usualReturn : outgoingClick;
+    let end = now;
+    for (const offset of profile.taps) {
+      const at = now + .006 + offset;
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.frequency.setValueAtTime(profile.high, at);
+      osc.frequency.exponentialRampToValueAtTime(profile.low, at + .014);
+      const strength = returning ? .28 * Math.exp(-5 * offset) / (1 + range / 130) : .14;
+      gain.gain.setValueAtTime(.00001, at);
+      gain.gain.exponentialRampToValueAtTime(strength, at + .0015);
+      gain.gain.exponentialRampToValueAtTime(.00001, at + profile.tail);
+      osc.connect(gain).connect(panner);
+      osc.start(at);
+      end = at + Math.max(.05, profile.tail);
+      osc.stop(end);
+      nodes.push(osc, gain);
+    }
+    voices.add('dolphin', end + .04, nodes);
   }
 
   // A thump as heavy as the blow: a brush is a soft pat, a full strike has weight under it.
@@ -413,5 +455,5 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('ui', end + 0.05, [n, hp, g, o, og]);
   }
 
-  return { flap, gate, roll, splash, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
+  return { flap, gate, roll, splash, dolphinClick, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
 }

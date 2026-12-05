@@ -30,43 +30,63 @@ export function createInput(canvas) {
   const taps = new Set();
   const padWas = new Set();
   const stick = { x: 0, y: 0 };
-  const mouse = { buttons: new Set(), dx: 0, dy: 0 };
+  const mouse = { buttons: new Set(), dx: 0, dy: 0, glanceX: 0, glanceY: 0 };
   const listeners = [];
   let idle = 0;
   let invert = false;
   let sensitivity = 1;
+  let inWater = false, padActive = false;
+  let titleStick = 0, acceptHeld = false;
 
   const emit = (key) => listeners.forEach((fn) => fn(key));
+  // Keys down now, and those that were down when the input was cleared. A spent key does
+  // nothing until it is let go, so the Space that begins the flight is not also a wingbeat.
+  const pressed = new Set(), spent = new Set();
 
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    padActive = false;
+    // Title choices retain native Tab, Enter and Space activation.
+    if (document.querySelector('#title:not([hidden]):not(.gone)') &&
+        (e.code === 'Tab' || (e.target instanceof HTMLButtonElement && (e.code === 'Enter' || e.code === 'Space')))) return;
     const action = KEYS[e.code];
     if (action || e.code === 'Tab') e.preventDefault();
-    if (!e.repeat) {
-      emit(e.code);
-      if (action) taps.add(action);
-    }
-    if (action) held.add(action);
+    pressed.add(e.code);
     idle = 0;
+    if (!e.repeat) emit(e.code);
+    if (spent.has(e.code)) return;
+    if (action && !e.repeat) taps.add(action);
+    if (action) held.add(action);
   });
   addEventListener('keyup', (e) => {
+    pressed.delete(e.code);
+    spent.delete(e.code);
     const action = KEYS[e.code];
     if (!action) return;
     // Another key may still hold the same action.
     held.delete(action);
   });
   addEventListener('blur', () => {
+    pressed.clear();
+    spent.clear();
     held.clear();
     taps.clear();
     mouse.buttons.clear();
   });
   addEventListener('mousemove', (e) => {
-    if (document.pointerLockElement !== canvas) return;
-    mouse.dx += e.movementX;
-    mouse.dy += e.movementY;
+    const locked = document.pointerLockElement === canvas;
+    if (inWater && held.has('crouch') && (locked || e.target === canvas)) {
+      mouse.glanceX += e.movementX;
+      mouse.glanceY += e.movementY;
+    } else if (locked) {
+      mouse.dx += e.movementX;
+      mouse.dy += e.movementY;
+    } else return;
+    padActive = false;
     idle = 0;
   });
   canvas.addEventListener('mousedown', (e) => {
+    padActive = false;
     mouse.buttons.add(e.button);
     if (e.button === 0) taps.add('wingClick');
     idle = 0;
@@ -83,7 +103,7 @@ export function createInput(canvas) {
     const h = hunting = { keys: new Set(), taps: new Set(), buttons: new Set(), clicks: new Set(), wheeled: false, wheelAt: -Infinity, time: 0, foot: false, padWas: [], right: { down: false, onFoot: false, held: 0, at: -Infinity, stamp: -Infinity, doubled: false } };
     const bare = (e) => !(e.metaKey || e.ctrlKey || e.altKey);
     addEventListener('keydown', (e) => {
-      if (!bare(e)) return;
+      if (!bare(e) || spent.has(e.code)) return;
       h.keys.add(e.code);
       if (!e.repeat) h.taps.add(e.code);
     });
@@ -149,6 +169,7 @@ export function createInput(canvas) {
     onKey: (fn) => listeners.push(fn),
     enableHunt,
     clear() {
+      for (const code of pressed) spent.add(code);
       scripted.clear();
       held.clear();
       taps.clear();
@@ -165,6 +186,7 @@ export function createInput(canvas) {
       }
     },
     get idle() { return idle; },
+    get usingPad() { return padActive; },
     wake() { idle = 0; },
     toggleInvert() { invert = !invert; return invert; },
     set sensitivity(v) { sensitivity = v; },
@@ -175,9 +197,14 @@ export function createInput(canvas) {
       return out;
     },
     // Sampled once per simulation tick.
-    sample(dt, { freeLook = false } = {}) {
+    sample(dt, { freeLook = false, swimming = false, title = false } = {}) {
       idle += dt;
-      if (!freeLook) {
+      inWater = swimming;
+      const pad = navigator.getGamepads?.().find((p) => p && p.connected);
+      const glance = swimming && (down('crouch') || !!pad?.buttons[11]?.pressed);
+      if (glance) {
+        stick.x = stick.y = 0;
+      } else if (!freeLook) {
         stick.x = clamp(stick.x + mouse.dx * 0.0032 * sensitivity, -1, 1);
         stick.y = clamp(stick.y - mouse.dy * 0.0032 * sensitivity * (invert ? -1 : 1), -1, 1);
         mouse.dx = 0;
@@ -198,22 +225,32 @@ export function createInput(canvas) {
       let run = down('dive');
       let crouch = down('crouch');
       let sing = down('sing');
-      let lookX = 0, lookY = 0;
-      const pad = navigator.getGamepads?.().find((p) => p && p.connected);
+      let lookX = 0, lookY = 0, titleAction = null;
       if (pad) {
         const dead = (v) => (Math.abs(v) < 0.14 ? 0 : v);
         const ax = dead(pad.axes[0] || 0), ay = dead(pad.axes[1] || 0);
         x += ax;
         y += ay * (invert ? 1 : -1);
-        flap ||= !!(pad.buttons[0]?.pressed || pad.buttons[7]?.value > 0.3);
+        const pressed = (i) => !!pad.buttons[i]?.pressed;
+        const fresh = (i) => pressed(i) && !padWas.has(i);
+        const axis = Math.abs(ay) > Math.abs(ax) ? ay : ax;
+        const direction = title && Math.abs(axis) > .55 ? Math.sign(axis) : 0;
+        if (title) {
+          if (fresh(0) || fresh(9)) titleAction = 'accept';
+          else if (fresh(12) || fresh(14) || (direction < 0 && direction !== titleStick)) titleAction = 'previous';
+          else if (fresh(13) || fresh(15) || (direction > 0 && direction !== titleStick)) titleAction = 'next';
+        }
+        titleStick = direction;
+        acceptHeld = pressed(0) && (acceptHeld || title);
+        // RT flaps in flight and spurs a mount. Underwater it is independent
+        // thrust, so a swimmer can sprint down a slope or hold a level course.
+        flap ||= (!acceptHeld && pressed(0)) || (!swimming && pad.buttons[7]?.value > 0.3);
         dive ||= !!(pad.buttons[6]?.value > 0.3);
         rollLeft ||= !!pad.buttons[4]?.pressed;
         rollRight ||= !!pad.buttons[5]?.pressed;
         hurry ||= !!pad.buttons[3]?.pressed;
-        const pressed = (i) => !!pad.buttons[i]?.pressed;
-        const fresh = (i) => pressed(i) && !padWas.has(i);
         transform ||= fresh(1);
-        jump ||= fresh(0);
+        jump ||= !acceptHeld && fresh(0);
         rollRight ||= fresh(2);
         run ||= pressed(10) || pad.buttons[7]?.value > 0.3;
         crouch ||= pressed(11);
@@ -222,7 +259,14 @@ export function createInput(canvas) {
         lookY = dead(pad.axes[3] || 0);
         padWas.clear();
         pad.buttons.forEach((b, i) => { if (b.pressed) padWas.add(i); });
-        if (ax || ay || flap || dive || lookX || lookY || transform) idle = 0;
+        if (ax || ay || lookX || lookY || padWas.size) {
+          idle = 0;
+          padActive = true;
+        }
+      } else {
+        padActive = acceptHeld = false;
+        titleStick = 0;
+        padWas.clear();
       }
       let hunt = null;
       if (hunting) {
@@ -238,7 +282,16 @@ export function createInput(canvas) {
         else scripted.set(a, n - 1);
       }
       taps.clear();
-      const cmd = { x: clamp(x, -1, 1), y: clamp(y, -1, 1), flap, dive, hurry, rollLeft, rollRight, transform, jump, run, crouch, sing, lookX, lookY };
+      const cmd = { x: clamp(x, -1, 1), y: clamp(y, -1, 1), flap, dive, hurry, rollLeft, rollRight, transform, jump, run, crouch, sing, lookX, lookY, titleAction };
+      if (glance) {
+        cmd.glance = [
+          (mouse.dx + mouse.glanceX) * .0024 * sensitivity + clamp(cmd.x + lookX, -1, 1) * dt * 2.35,
+          -(mouse.dy + mouse.glanceY) * .002 * sensitivity * (invert ? -1 : 1) + clamp(cmd.y - lookY, -1, 1) * dt * 1.65,
+        ];
+        mouse.dx = mouse.dy = 0;
+        cmd.x = cmd.y = cmd.lookX = cmd.lookY = 0;
+      }
+      mouse.glanceX = mouse.glanceY = 0;
       return hunt ? { ...cmd, hunt } : cmd;
     },
     script: {

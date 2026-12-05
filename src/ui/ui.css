@@ -2,7 +2,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 #world { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: default; }
 #ui { position: fixed; inset: 0; pointer-events: none; color: #f6efe2; font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; -webkit-font-smoothing: antialiased; }
 #ui [hidden] { display: none !important; }
-#ui.bare > :not(#photo):not(#toast) { visibility: hidden; }
+#ui.bare > :not(#photo):not(#notices), #ui.bare #region { visibility: hidden; }
 
 #loading { position: absolute; inset: 0; display: grid; place-items: center; background: #0b1018; letter-spacing: 0.24em; text-transform: uppercase; font-size: 12px; transition: opacity 1.2s ease; }
 #loading.gone { opacity: 0; }
@@ -16,6 +16,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 #title .def { margin: 18px 0 40px; font-size: clamp(16px, 1.5vw, 21px); opacity: 0.9; text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6); }
 #title button { font: inherit; font-size: 15px; letter-spacing: 0.3em; text-transform: uppercase; color: inherit; background: rgba(255, 244, 224, 0.08); border: 1px solid rgba(255, 244, 224, 0.62); padding: 16px 38px 16px 42px; cursor: pointer; backdrop-filter: blur(8px); transition: background 0.35s, color 0.35s; }
 #title button:hover, #title button:focus-visible { background: #f6efe2; color: #172030; outline: none; }
+#title #sea { margin-inline-start: 6px; }
+@media (max-width: 560px) {
+  #title #sea { display: block; margin: 10px 0 0; }
+}
 #title #hunt { display: block; margin-top: 14px; padding: 10px 28px 10px 32px; font-size: 12px; background: none; border-color: rgba(255, 244, 224, 0.3); opacity: 0.78; }
 #title #hunt:hover, #title #hunt:focus-visible { background: rgba(255, 244, 224, 0.16); color: inherit; opacity: 1; }
 #title .small { margin-top: 34px; font-size: 13px; opacity: 0.74; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
@@ -27,11 +31,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 #clue { position: absolute; right: 28px; bottom: 22px; font-size: 13px; font-style: italic; opacity: 0; transition: opacity 1.6s; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.75); }
 #clue.show { opacity: 0.75; }
 
-#region, #found, #chime, #toast { position: absolute; left: 50%; transform: translateX(-50%); text-align: center; opacity: 0; text-shadow: 0 1px 18px rgba(0, 0, 0, 0.65), 0 0 3px rgba(0, 0, 0, 0.35); width: max-content; max-width: 90vw; }
+#region, #chime, #toast { position: absolute; left: 50%; transform: translateX(-50%); }
+#region, #found, #chime, #toast { text-align: center; opacity: 0; text-shadow: 0 1px 18px rgba(0, 0, 0, 0.65), 0 0 3px rgba(0, 0, 0, 0.35); width: max-content; max-width: 90vw; }
 #region { top: 17vh; transition: opacity 1.8s ease; }
 #region span { display: inline-block; font-size: clamp(26px, 3.3vw, 46px); font-style: italic; padding: 0 26px 12px; background: linear-gradient(90deg, transparent, rgba(255, 244, 224, 0.75), transparent) bottom / 100% 1px no-repeat; }
 #region.show { opacity: 1; }
-#found { bottom: 11vh; transition: opacity 1.4s ease; display: flex; flex-direction: column; gap: 6px; }
+/* A wrapped action prompt sets the space beneath the discovery. */
+#captions { position: absolute; inset: auto 0 0; display: grid; grid-template-rows: auto minmax(11vh, auto); justify-items: center; align-items: end; }
+#found { transition: opacity 1.4s ease; display: flex; flex-direction: column; gap: 6px; }
 #found small { font-size: 11px; letter-spacing: 0.38em; text-transform: uppercase; opacity: 0.85; }
 #found strong { font-weight: 400; font-size: clamp(30px, 4vw, 56px); letter-spacing: 0.02em; }
 #found em { font-size: 16px; opacity: 0.92; }
@@ -42,10 +49,18 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 #chime.show { opacity: 0.95; }
 #toast { top: 90px; font-size: 14px; transition: opacity 0.5s; }
 #toast.show { opacity: 0.95; }
+#notices { display: contents; }
+/* An echo can wrap while the reef name is still visible. Give each its own row. */
+#ui.underwater #notices { position: absolute; inset: 90px 0 auto; display: grid; justify-items: center; row-gap: 10px; grid-template-rows: minmax(calc(17vh - 100px), auto) auto; }
+#ui.underwater #notices > * { position: static; transform: none; }
+#ui.underwater #toast { min-height: 1lh; }
 
-#prompt, #warn, #wake, #witness { position: absolute; opacity: 0; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.85), 0 0 3px rgba(0, 0, 0, 0.6); }
-#prompt, #warn, #wake { left: 50%; transform: translateX(-50%); width: max-content; max-width: 90vw; text-align: center; }
-#prompt { bottom: 54px; font-size: 13px; letter-spacing: 0.1em; transition: opacity 0.6s; }
+#warn, #wake, #witness { position: absolute; }
+#prompt, #warn, #wake, #witness { opacity: 0; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.85), 0 0 3px rgba(0, 0, 0, 0.6); }
+#warn, #wake { left: 50%; transform: translateX(-50%); }
+#prompt, #warn, #wake { width: max-content; max-width: 90vw; text-align: center; }
+#prompt { font-size: 13px; letter-spacing: 0.1em; transition: opacity 0.6s; }
+#prompt:not(:empty) { margin: 12px 0 54px; }
 #prompt.show { opacity: 0.85; }
 #warn { top: 128px; font-size: 18px; font-style: italic; color: #ffc3ad; transition: opacity 0.5s; }
 #warn.show { opacity: 1; }
@@ -85,7 +100,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 #keys dt { opacity: 0.65; }
 #keys dd { margin: 0; }
 .spread { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; }
-#chart { width: 360px; max-width: 100%; height: auto; aspect-ratio: 1; border-radius: 50%; background: rgba(255, 244, 224, 0.035); }
+.chart-page { width: 360px; max-width: 100%; }
+.chart-selector:not([hidden]) { display: flex; justify-content: center; gap: 18px; margin-top: 8px; }
+.chart-selector button { font: inherit; font-size: 14px; background: none; color: inherit; border: 0; border-bottom: 1px solid transparent; padding: 5px 2px; cursor: pointer; opacity: 0.65; }
+.chart-selector button:focus-visible { outline: 1px solid currentColor; outline-offset: 3px; }
+.chart-selector button[aria-pressed="true"] { border-color: currentColor; opacity: 1; }
+#ui:has(#journal:not([hidden])) #prompt { visibility: hidden; }
+#chart { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 50%; background: rgba(255, 244, 224, 0.035); }
 #journal ol { list-style: none; margin: 0; padding: 0; flex: 1 1 280px; max-height: 360px; overflow: auto; display: flex; flex-direction: column; gap: 16px; }
 #journal li { display: flex; flex-direction: column; gap: 2px; }
 #journal li strong { font-weight: 400; font-size: 20px; }
@@ -97,6 +118,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 #journal .side { flex: 1 1 320px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 #journal .side > ol { flex: 0 1 auto; max-height: 200px; }
 #journal .side > .stars { flex: 0 0 auto; }
+#journal .soundings { flex: 0 0 auto; }
+#journal .soundings p { margin: 5px 0 12px; font-style: italic; font-size: 13px; }
+#profile { display: block; width: 100%; max-width: 410px; height: auto; }
 #figures { width: 100%; max-width: 520px; height: auto; }
 #journal .stars .places { margin: 4px 0 0; font-size: 13px; }
 #journal h3 { margin: 0 0 10px; font-weight: 400; font-size: 12px; letter-spacing: 0.3em; text-transform: uppercase; opacity: 0.65; }

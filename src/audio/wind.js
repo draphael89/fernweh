@@ -4,7 +4,7 @@
 // Also the surface layer: water hiss and spray when skimming, ground rush,
 // and a slow ocean swell heard when low over water.
 
-import { Ctl, clamp, clamp01, lerp, smoothstep, saturationCurve } from './util.js';
+import { Ctl, clamp, clamp01, lerp, smoothstep, makeRng, saturationCurve } from './util.js';
 
 // Overall wind loudness (linear gain) against airspeed in m/s.
 const LOUD = [
@@ -186,7 +186,7 @@ export function createWind(ctx, dest, noise, rng) {
     const human = S.form === 'human';
     const open = human ? Math.min(1, Math.max(0, (sSpeed - 22) / 100)) : 1;
     c.muffle.set(Math.min(lerp(4500, 16000, open), lerp(16000, 850, Math.pow(cloud, 0.6))), now, 0.25);
-    c.level.set((1 - 0.5 * cloud) * duck * 0.55 * lerp(0.4, 1, open) * (1 - 0.6 * S.hush), now, 0.2);
+    c.level.set((S.form === 'dolphin' ? 0.12 : 1) * (1 - 0.5 * cloud) * duck * 0.55 * lerp(0.4, 1, open) * (1 - 0.6 * S.hush), now, 0.2);
   }
 
   function duckFor(now, amount, seconds) {
@@ -272,6 +272,51 @@ export function createSurface(ctx, dest, noise, rng) {
     seaLp: new Ctl(seaLp.frequency, 420),
   };
 
+  // The black smokers have a low, turbulent throat and a grainier jet at the
+  // mouth. Both come from one position, using the same stereo image as the camera.
+  const ventLevel = gain();
+  const ventPan = keep(ctx.createStereoPanner());
+  ventLevel.channelCount = 1;
+  ventLevel.channelCountMode = 'explicit';
+  ventLevel.connect(ventPan).connect(out);
+  const throat = filter('bandpass', 120, 1.15);
+  const jet = filter('bandpass', 475, 1.45);
+  wakeSrc.connect(throat).connect(gain(0.94)).connect(ventLevel);
+  hissSrc.connect(jet).connect(gain(0.87)).connect(ventLevel);
+
+  // A reef shrimp's snap is a damped pressure impulse. Each channel carries
+  // independent clusters so their positions wander across the reef.
+  const sampleRate = ctx.sampleRate;
+  const reefBuffer = ctx.createBuffer(2, Math.round(sampleRate * 6.9), sampleRate);
+  const reefRandom = makeRng(0x6a98c21);
+  for (let ch = 0; ch < 2; ch++) {
+    const samples = reefBuffer.getChannelData(ch);
+    for (let cluster = 0; cluster < 11; cluster++) {
+      const at = reefRandom() * (reefBuffer.duration - 0.2);
+      const count = 1 + Math.floor(reefRandom() * 4);
+      for (let n = 0; n < count; n++) {
+        const start = Math.floor((at + 0.118 * reefRandom()) * sampleRate);
+        const pitch = 1450 + reefRandom() * 1400, decay = 310 + reefRandom() * 300;
+        const amplitude = 0.29 + reefRandom() * 0.6;
+        for (let k = 0; k < 0.023 * sampleRate; k++) {
+          const t = k / sampleRate;
+          const impulse = 0.71 * Math.sin(t * pitch * 2 * Math.PI) + 0.29 * (reefRandom() * 2 - 1);
+          samples[start + k] += amplitude * Math.exp(-t * decay) * impulse;
+        }
+      }
+    }
+  }
+  const snaps = keep(ctx.createBufferSource());
+  snaps.buffer = reefBuffer;
+  snaps.loop = true;
+  snaps.start(now0);
+  const reefLevel = gain();
+  snaps.connect(reefLevel).connect(out);
+  c.ventLevel = new Ctl(ventLevel.gain, 0);
+  c.ventPan = new Ctl(ventPan.pan, 0);
+  c.throat = new Ctl(throat.frequency, 120);
+  c.reef = new Ctl(reefLevel.gain, 0);
+
   let t = rng() * 50;
   let sSkim = 0;
   function update(S, dt, now) {
@@ -282,11 +327,12 @@ export function createSurface(ctx, dest, noise, rng) {
     const spd = smoothstep(10, 120, S.speed);
     const near = 1 - smoothstep(3, 45, S.agl);
 
+    const submerged = S.form === 'dolphin';
     const skimW = sSkim * water;
     c.hiss.set(0.4 * (skimW * (0.4 + 0.6 * spd) + 0.12 * near * water * spd), now, 0.06);
     c.hissF.set(3000 + 3000 * spd, now, 0.1);
     c.spray.set(0.22 * skimW * spd, now, 0.05);
-    c.wake.set(0.55 * skimW * (0.5 + 0.5 * spd), now, 0.08);
+    c.wake.set(submerged ? 0.17 + spd * 0.55 : 0.55 * skimW * (0.5 + 0.5 * spd), now, 0.08);
 
     const skimL = sSkim * land;
     const rush = (near * spd * 0.8 + skimL * 0.7) * land * (S.title ? 0 : 1);
@@ -297,8 +343,24 @@ export function createSurface(ctx, dest, noise, rng) {
     const wave = 0.55 + 0.3 * Math.sin(t * 0.71) + 0.15 * Math.sin(t * 0.43 + 2.1);
     const low = 1 - smoothstep(40, 650, S.agl);
     const lagoon = S.biome === 'lagoon' ? 1.35 : 1;
-    c.sea.set((S.overWater ? 1 : 0) * low * wave * 0.32 * lagoon * (1 - 0.6 * S.cloud), now, 0.4);
-    c.seaLp.set(300 + 260 * wave, now, 0.4);
+    const depth = Math.max(0, -S.height);
+    const farBelow = smoothstep(45, 210, depth);
+    const swell = submerged
+      ? (0.32 + 0.20 * wave) * (1 - 0.55 * farBelow)
+      : Number(S.overWater) * low * wave * 0.32 * lagoon * (1 - 0.6 * S.cloud);
+    c.sea.set(swell, now, 0.4);
+    c.seaLp.set((submerged ? 120 : 300) + 260 * wave, now, 0.4);
+
+    const inSea = submerged && !S.title;
+    const vent = inSea
+      ? (1 - smoothstep(70, 155, S.ventDistance)) / (1 + (S.ventDistance / 37) ** 1.45)
+      : 0;
+    const bubbling = 0.76 + 0.15 * Math.sin(t * 4.3 + 2.1 * Math.sin(t * 0.67)) + 0.09 * Math.sin(t * 9.7);
+    c.ventLevel.set(vent * 1.10 * bubbling, now, 0.11);
+    c.ventPan.set(S.ventPan * 0.85, now, 0.13);
+    c.throat.set(94 + 43 * bubbling + 17 * Math.sin(t * 1.14), now, 0.09);
+    const reef = inSea ? (1 - smoothstep(32, 70, depth)) * (1 - smoothstep(8, 35, S.agl)) : 0;
+    c.reef.set(reef * 0.13, now, 0.45);
   }
 
   return { update, nodes: persistent };

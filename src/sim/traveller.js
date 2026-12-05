@@ -1,7 +1,8 @@
-// The traveller, in either shape: a bird that can set down and run, a horse that can take
-// wing again, and what happens when something takes them. Momentum passes between the two.
+// One traveller through the air, across the ground, and under the sea.
 // Inside, the ground form still answers to 'human'.
 import { createMount, PACE } from './mount.js';
+import { openLead, openWaterAt } from '../world/ice-map.js';
+import { createSwimmer, SWIM_ENTRY } from './swimming.js';
 import { CUT, strokeAt, strokeAhead } from '../world/carving.js';
 import { forwardOf } from './flight.js';
 import { createRng, hashInts } from '../core/rng.js';
@@ -17,9 +18,11 @@ const PUSH_OFF = 0.18;  // seconds to gather the hindquarters and spring into th
 
 export function createTraveller({ land, flight, camera, effects, seed }) {
   const walker = createMount(land);
+  const swimmer = createSwimmer(land);
+  const swimLook = [0, 0];
   const rng = createRng(hashInts(seed, 0x7a5e));
   const t = {
-    form: 'bird',                       // 'bird' | 'landing' | 'human'
+    form: 'bird',                       // 'bird' | 'landing' | 'human' | 'dolphin'
     look: { yaw: 0, pitch: -0.12 },
     appear: 0, lift: 0, launch: null, landing: null, caught: null, singing: false, events: [],
     swoop: null,                        // coming down from high up, still on the wing
@@ -47,7 +50,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     }
   }
 
-  const ground = (x, z) => land.heightAt(x, z);
+  const ground = (x, z) => land.footingAt?.(x, z) ?? land.heightAt(x, z);
 
   // Somewhere just ahead gentle enough to stand (not to swim), with nothing in the way of
   // reaching it. Failing that, findSpot looks wider, and takes water only for want of land.
@@ -80,7 +83,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
 
   // The best place to come down within reach, looking outward from where the bird would
   // naturally arrive. There is always one: gentle ground first, then passable ground, then
-  // the water (the horse swims), and on a bare mountainside the flattest there is.
+  // the water, and on a bare mountainside the flattest there is.
   function findSpot(far = null) {
     const s = flight.state;
     const above = s.pos[1] - Math.max(ground(s.pos[0], s.pos[2]), 0);
@@ -112,15 +115,19 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   // What the traveller means to do on touching down: run on, trot out, or halt.
   const intent = (cmd, was) => (cmd.run ? 'gallop' : cmd.y > 0.3 ? 'canter' : cmd.y < -0.3 ? 'halt' : was);
   const pace = (L) => (L.intent === 'gallop' ? clamp(L.speed0 * 0.45, 13, RUN_IN) : L.intent === 'canter' ? PACE.canter : L.intent === 'halt' ? 0 : PACE.trot);
-  // Into deep water there is no running on: only a splash and a swim.
-  const touching = (L) => (!t.handoff ? 0 : L.spot.h < -1.3 ? Math.min(pace(L), PACE.swim) : pace(L));
+  const touching = (L) => (!t.handoff ? 0 : L.spot.h <= SWIM_ENTRY ? clamp(L.speed0 * 0.72, 13, 52) : pace(L));
 
   function setDown(spot, cmd) {
     const s = flight.state;
     const p0 = [...s.pos];
-    const p1 = [spot.x, Math.max(spot.h, -1.1) + 1.45, spot.z];
+    if (spot.h <= SWIM_ENTRY && !openWaterAt(land, spot.x, spot.z)) {
+      const lead = openLead(land, spot.x, spot.z, s.yaw);
+      spot = lead ? { ...lead, h: ground(lead.x, lead.z) } : { ...spot, h: 0 };
+    }
+    const wet = spot.h <= SWIM_ENTRY;
+    const p1 = [spot.x, wet ? -0.85 : Math.max(spot.h, -1.1) + 1.45, spot.z];
     const d = V.dist(p0, p1);
-    const L = { t: 0, p0, p1, spot, yaw0: s.yaw, pitch0: s.pitch, speed0: s.speed, intent: intent(cmd, 'trot') };
+    const L = { t: 0, p0, p1, spot, wet, yaw0: s.yaw, pitch0: s.pitch, speed0: s.speed, intent: intent(cmd, 'trot') };
     const end = Math.max(touching(L), 3);
     // Long enough, too, that the speed comes off no faster than it may.
     L.T = Math.max(clamp((2 * d) / (Math.min(s.speed, 38) + end), 0.75, 2.5), (s.speed - Math.max(end, 4)) / 125);
@@ -134,6 +141,18 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
 
   // F: set down. Straight there if a place lies just ahead; otherwise a long swoop to one.
   function comeDown(cmd) {
+    // Over open sea, take the water just ahead instead of searching out a distant shore.
+    const { pos, yaw, speed } = flight.state;
+    if (land.heightAt(pos[0], pos[2]) <= SWIM_ENTRY) {
+      const ahead = clamp(pos[1] * 0.7 + speed * 0.65, 12, 390);
+      const x = pos[0] + Math.sin(yaw) * ahead, z = pos[2] - Math.cos(yaw) * ahead;
+      const spot = { x, z, h: land.heightAt(x, z) };
+      if (spot.h <= SWIM_ENTRY && clearTo(spot)) {
+        if (pos[1] <= NEAR) setDown(spot, cmd);
+        else t.swoop = { spot, t: 0, again: 0, stale: false };
+        return;
+      }
+    }
     const spot = closeSpot();
     if (spot) setDown(spot, cmd);
     else t.swoop = { spot: findSpot(), t: 0, again: 0, stale: false };
@@ -187,23 +206,25 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     L.intent = intent(cmd, L.intent);
     const k = clamp(L.t / L.T);
     const end = touching(L);
-    const v1 = [Math.sin(L.yaw) * Math.max(end, 2.5), -1.4, -Math.cos(L.yaw) * Math.max(end, 2.5)];
+    const v1 = [Math.sin(L.yaw) * Math.max(end, 2.5), L.wet ? -end * 0.35 : -1.4, -Math.cos(L.yaw) * Math.max(end, 2.5)];
     const k2 = k * k, k3 = k2 * k;
     const pos = [0, 1, 2].map((i) => (2 * k3 - 3 * k2 + 1) * L.p0[i] + (k3 - 2 * k2 + k) * L.T * L.v0[i] + (-2 * k3 + 3 * k2) * L.p1[i] + (k3 - k2) * L.T * v1[i]);
     // Over the ground, rounding the meeting off so that nothing kinks.
-    const floor = Math.max(ground(pos[0], pos[2]), -1.1) + 1.2 + (1 - k) * 0.5;
+    const h = ground(pos[0], pos[2]);
+    const floor = (L.wet ? h : Math.max(h, -1.1)) + 1.2 + (1 - k) * 0.5;
     const round = 3.5 * (1 - k) + 0.3;
     pos[1] = (pos[1] + floor + Math.hypot(pos[1] - floor, round)) / 2;
     const yaw = L.yaw0 + turnTo(L.yaw0, L.yaw) * smoothstep(0, 0.5, k);
     // A skim stays flat; a halt rears back hard against the air.
     const flare = L.intent === 'halt' ? 0.75 : L.intent === 'gallop' ? 0.12 : 0.42;
-    const pitch = k < 0.6 ? lerp(L.pitch0, -0.18, smoothstep(0, 0.4, k)) : lerp(-0.18, flare, smoothstep(0.6, 0.95, k));
+    const pitch = L.wet ? lerp(L.pitch0, -0.42, smoothstep(0, 0.6, k)) : k < 0.6 ? lerp(L.pitch0, -0.18, smoothstep(0, 0.4, k)) : lerp(-0.18, flare, smoothstep(0.6, 0.95, k));
     flight.guide(dt, { pos, yaw, pitch, speed: lerp(L.speed0, Math.max(end, 4), k), flap: k > 0.55 && L.intent !== 'gallop' ? 1 : 0.12 });
     if (k >= 1) arrive(L.spot.x, L.spot.z, L.yaw, { speed: end });
   }
 
   // Four hooves on the ground at (x, z), still carrying whatever speed was brought.
   function arrive(x, z, heading, { quiet = false, speed = 0 } = {}) {
+    if (ground(x, z) <= SWIM_ENTRY && dive({ x, z, yaw: heading, pitch: -0.45, speed: Math.max(13, speed), quiet })) return;
     walker.place({ x, z, heading, speed });
     t.form = 'human';
     t.landing = null;
@@ -220,6 +241,44 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     t.events.push(['transform', { to: 'human', surface: walker.state.surface, speed }]);
   }
 
+  function dive({ quiet = false, ...at }) {
+    if (!swimmer.place(at)) return false;
+    stopSong();
+    t.form = 'dolphin';
+    swimLook[0] = swimLook[1] = 0;
+    t.landing = t.swoop = null;
+    t.lift = 0;
+    if (quiet) camera.snap();
+    else {
+      camera.blend(0.55);
+      t.events.push(['splash', { strength: clamp(swimmer.state.speed / 45, 0.35, 1) }], ['transform', { to: 'dolphin' }]);
+    }
+    return true;
+  }
+
+  function swim(dt, cmd) {
+    const s = swimmer.state;
+    if (cmd.glance) {
+      swimLook[0] = clamp(swimLook[0] + cmd.glance[0], -Math.PI, Math.PI);
+      swimLook[1] = clamp(swimLook[1] + cmd.glance[1], -1.25, 1.25);
+    } else {
+      const centre = Math.exp(-3.5 * dt);
+      swimLook[0] *= centre;
+      swimLook[1] *= centre;
+    }
+    const out = swimmer.update(dt, cmd);
+    if (out === 'shore') return arrive(s.pos[0], s.pos[2], s.yaw, { speed: clamp(s.speed * 0.6, 3, 18) });
+    if (out === 'breach') {
+      flight.place({ x: s.pos[0], y: 1.4, z: s.pos[2], yaw: s.yaw, pitch: clamp(s.pitch, 0.28, 0.85), speed: Math.max(28, s.speed) });
+      t.form = 'bird';
+      t.lift = 1.0;
+      t.look.yaw = s.yaw;
+      camera.blend(0.55);
+      burst([s.pos[0], 0.3, s.pos[2]], s.yaw, Math.max(28, s.speed));
+      t.events.push(['splash', { strength: 0.85 }], ['transform', { to: 'bird' }]);
+    }
+  }
+
   function takeWing() {
     const w = walker.state;
     const at = [w.x, Math.max(w.y, 0) + 1.9, w.z];
@@ -229,7 +288,13 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     const yaw = running ? w.heading : t.look.yaw;
     const pitch = running && v > 7 ? clamp(0.3 + w.slope * 0.8 + w.vy * 0.025, 0.12, 0.62) : 0.55;
     const speed = running ? clamp(v * 1.55 + 7, 23, WINGS) : 23;
-    t.launch = w.onGround ? { t: 0, from: walker.pose(1) } : null;
+    // The hooves keep the pace they had while the old shape gathers, though never more than
+    // the wings set off with, so that it cannot run out from under them.
+    const level = speed * Math.cos(pitch), onward = clamp(w.speed, -level, level);
+    t.launch = w.onGround ? {
+      t: 0, from: walker.pose(1), run: [Math.sin(w.heading) * onward, -Math.cos(w.heading) * onward],
+      was: 0, carried: 0,
+    } : null;
     flight.place({ x: at[0], y: at[1], z: at[2], yaw, pitch, speed });
     t.swoop = null;
     t.look.yaw = yaw;
@@ -293,13 +358,20 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     const held = c && c.t < 3.2;
 
     if (cmd.transform && !held) {
-      if (t.form === 'human') takeWing();
+      if (t.form === 'dolphin') swimmer.state.surfacing = !swimmer.state.surfacing;
+      else if (t.form === 'human') takeWing();
       // A second press calls the swoop off.
       else if (t.swoop) t.swoop = null;
       else if (t.form === 'bird' && t.lift < 0.6) comeDown(cmd);
     }
+    // The wings fly from the tick of the press, so the hooves are carried on from it too.
+    if (t.launch) {
+      t.launch.was = t.launch.carried;
+      t.launch.carried += dt;
+    }
 
-    if (t.form === 'landing') glide(dt, cmd);
+    if (t.form === 'dolphin') swim(dt, held ? {} : cmd);
+    else if (t.form === 'landing') glide(dt, cmd);
     else if (t.form === 'bird' && t.swoop) swoop(dt, cmd, obstacles, simTime);
     else if (t.form === 'bird') {
       let wings = held ? { ...flight.autopilot(simTime) } : cmd;
@@ -307,7 +379,10 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
         t.lift -= dt;
         wings = { ...wings, flap: !t.launch, y: Math.abs(wings.y) < 0.1 ? 0.16 : wings.y };
       }
-      flight.update(dt, wings, obstacles, simTime);
+      const s = flight.state;
+      const plunge = !wings.auto && t.lift <= 0 && (wings.dive || wings.y < -0.32 || s.pitch < -0.42) && ground(s.pos[0], s.pos[2]) <= SWIM_ENTRY;
+      flight.update(dt, plunge ? { ...wings, plunge: true } : wings, obstacles, simTime);
+      if (s.pos[1] <= 0.05 && !held) dive({ x: s.pos[0], y: s.pos[1], z: s.pos[2], yaw: s.yaw, pitch: Math.min(s.pitch, -0.2), speed: s.speed });
     } else {
       // Look around: the pointer or a stick turns the eyes; without either, A and D do.
       const strafe = locked || cmd.lookX ? cmd.x : 0;
@@ -339,6 +414,11 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
       const legs = held ? {} : { x: strafe, y: cmd.y, run: cmd.run, jump: cmd.jump, lift: cmd.flap, crouch: cmd.crouch, sing: cmd.sing };
       walker.update(dt, legs, path === null ? t.look.yaw : t.look.yaw + turnTo(t.look.yaw, path) * smoothstep(0.05, 0.6, within), blockers);
       for (const [name, data] of walker.drain()) t.events.push([name, data]);
+      const w = walker.state;
+      if (!held && w.y <= -0.85 && ground(w.x, w.z) <= SWIM_ENTRY) {
+        dive({ x: w.x, z: w.z, yaw: w.heading, speed: Math.max(8, Math.abs(w.speed)) });
+        return;
+      }
       const singing = !held && !!cmd.sing && walker.state.anim === 'sing';
       if (singing !== t.singing) {
         t.singing = singing;
@@ -350,6 +430,14 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
 
   // The player's body, whatever its shape, as the rest of the world sees it.
   t.body = () => {
+    if (t.form === 'dolphin') {
+      const { pos, yaw, pitch, roll, bed, speed, surfacing } = swimmer.state;
+      return {
+        form: 'dolphin', pos, x: pos[0], y: pos[1], z: pos[2], yaw, heading: yaw, pitch, roll, speed,
+        agl: pos[1] - bed, depth: -pos[1], surfacing, swimming: true, surface: 'water', airborne: false,
+        crouch: false, singing: false, flapEffort: 0, tuck: 0, skim: smoothstep(2.4, 0.65, -pos[1]),
+      };
+    }
     if (t.form === 'human') {
       const w = walker.state;
       return {
@@ -370,6 +458,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   };
 
   t.pose = (alpha) => {
+    if (t.form === 'dolphin') return swimmer.pose(alpha);
     const p = flight.pose(alpha);
     if (t.form !== 'human') return p;
     const w = walker.pose(alpha);
@@ -380,13 +469,21 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   t.figure = (alpha, breeze) => {
     if (t.form === 'human') return { ...walker.pose(alpha), breeze, appear: t.appear };
     if (!t.launch) return null;
-    const k = t.launch.t / PUSH_OFF, from = t.launch.from;
+    const L = t.launch, k = L.t / PUSH_OFF, from = L.from;
     const bird = flight.pose(alpha).pos;
     const spring = smoothstep(0.34, 1, k);
-    // The old shape stays planted while it gathers, then meets the rising pair of wings.
+    // The old shape gathers where its run carries it, then meets the rising pair of wings. The
+    // bird leaves at once and the eye goes with it: a horse left standing where the key was
+    // pressed slid out of the bottom of the picture from a gallop. It runs level, as a body
+    // about to leap does, or up with ground that rises under it, no steeper than one in one.
+    // From a standstill there is no run, and it gathers on the spot as it always did.
+    const since = lerp(L.was, L.carried, alpha);
+    const x = from.x + L.run[0] * since, z = from.z + L.run[1] * since;
+    const far = Math.hypot(x - from.x, z - from.z);
+    const y = Math.max(from.y, Math.min(ground(x, z), from.y + far));
     return {
-      ...from, x: lerp(from.x, bird[0], spring), z: lerp(from.z, bird[2], spring),
-      y: lerp(from.y, bird[1] - 1.1, spring), breeze, launching: true,
+      ...from, x: lerp(x, bird[0], spring), z: lerp(z, bird[2], spring),
+      y: lerp(y, bird[1] - 1.1, spring), breeze, launching: true,
       anim: spring > 0.05 ? 'jump' : from.anim, vy: spring * 5,
       gather: Math.sin(Math.PI * smoothstep(0, 0.78, k)), spring,
       appear: 1 - 0.55 * smoothstep(0.72, 1, k),
@@ -394,12 +491,14 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   };
 
   t.aim = (dt, opts = {}) => {
-    if (t.form === 'human') camera.follow(dt, walker.pose(1), t.look, opts);
+    if (t.form === 'dolphin') camera.swim(dt, swimmer.pose(1), swimLook);
+    else if (t.form === 'human') camera.follow(dt, walker.pose(1), t.look, opts);
     else camera.update(dt, flight.pose(1), flight.state, opts);
   };
 
   t.drain = () => t.events.splice(0);
   t.walker = walker;
+  t.dive = dive;
   t.arrive = arrive;
   t.takeWing = takeWing;
   t.reset = () => {

@@ -1,0 +1,169 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <nodegraph name="Epidermis" doc="Tileable rest-space skin detail. SkinUV0 covers 0.12 metres along the body. Red = wet film, green = transverse relief, blue = relief variation. Intended for geometry in metres.">
+    <texcoord name="SkinUV" type="vector2">
+      <input name="index" type="integer" value="0" />
+    </texcoord>
+    <dotproduct name="Oblique_drift_phase" type="float">
+      <input name="in1" type="vector2" nodename="SkinUV" />
+      <input name="in2" type="vector2" value="6.28319, 6.28319" />
+    </dotproduct>
+    <sin name="Oblique_drift" type="float">
+      <input name="in" type="float" nodename="Oblique_drift_phase" />
+    </sin>
+    <dotproduct name="Circumferential_arc_phase" type="float">
+      <input name="in1" type="vector2" nodename="SkinUV" />
+      <input name="in2" type="vector2" value="6.28319, -12.5664" />
+    </dotproduct>
+    <sin name="Circumferential_arc" type="float">
+      <input name="in" type="float" nodename="Circumferential_arc_phase" />
+    </sin>
+    <dotproduct name="Ridge_pitch" type="float">
+      <input name="in1" type="vector2" nodename="SkinUV" />
+      <input name="in2" type="vector2" value="716.283, 0" />
+    </dotproduct>
+    <multiply name="Domain_drift" type="float">
+      <input name="in1" type="float" nodename="Oblique_drift" />
+      <input name="in2" type="float" value="1.8" />
+    </multiply>
+    <add name="Primary_arc" type="float">
+      <input name="in1" type="float" nodename="Ridge_pitch" />
+      <input name="in2" type="float" nodename="Domain_drift" />
+    </add>
+    <multiply name="Secondary_arc" type="float">
+      <input name="in1" type="float" nodename="Circumferential_arc" />
+      <input name="in2" type="float" value="0.64" />
+    </multiply>
+    <add name="Bent_ridges" type="float">
+      <input name="in1" type="float" nodename="Primary_arc" />
+      <input name="in2" type="float" nodename="Secondary_arc" />
+    </add>
+    <sin name="Crosswise_ridges" type="float">
+      <input name="in" type="float" nodename="Bent_ridges" />
+    </sin>
+    <multiply name="Crest_contrast" type="float">
+      <input name="in1" type="float" value="0.5" />
+      <input name="in2" type="float" nodename="Crosswise_ridges" />
+    </multiply>
+    <add name="Ridge_crest" type="float">
+      <input name="in1" type="float" value="0.5" />
+      <input name="in2" type="float" nodename="Crest_contrast" />
+    </add>
+    <power name="Rounded_epidermis" type="float">
+      <input name="in1" type="float" nodename="Ridge_crest" />
+      <input name="in2" type="float" value="1.7" />
+    </power>
+    <dotproduct name="Patch_long_phase" type="float">
+      <input name="in1" type="vector2" nodename="SkinUV" />
+      <input name="in2" type="vector2" value="0, 6.28319" />
+    </dotproduct>
+    <sin name="Patch_long" type="float">
+      <input name="in" type="float" nodename="Patch_long_phase" />
+    </sin>
+    <multiply name="Soft_patch" type="float">
+      <input name="in1" type="float" nodename="Patch_long" />
+      <input name="in2" type="float" value="0.32" />
+    </multiply>
+    <dotproduct name="Patch_cross_phase" type="float">
+      <input name="in1" type="vector2" nodename="SkinUV" />
+      <input name="in2" type="vector2" value="12.5664, -6.28319" />
+    </dotproduct>
+    <sin name="Patch_cross" type="float">
+      <input name="in" type="float" nodename="Patch_cross_phase" />
+    </sin>
+    <multiply name="Secondary_patch" type="float">
+      <input name="in1" type="float" nodename="Patch_cross" />
+      <input name="in2" type="float" value="0.18" />
+    </multiply>
+    <add name="Broad_variation" type="float">
+      <input name="in1" type="float" nodename="Soft_patch" />
+      <input name="in2" type="float" nodename="Secondary_patch" />
+    </add>
+    <add name="Wear_field" type="float">
+      <input name="in1" type="float" value="0.5" />
+      <input name="in2" type="float" nodename="Broad_variation" />
+    </add>
+    <multiply name="Relief_modulation" type="float">
+      <input name="in1" type="float" nodename="Wear_field" />
+      <input name="in2" type="float" value="0.72" />
+    </multiply>
+    <add name="Uneven_relief" type="float">
+      <input name="in1" type="float" value="0.28" />
+      <input name="in2" type="float" nodename="Relief_modulation" />
+    </add>
+    <multiply name="Ridge_profile" type="float">
+      <input name="in1" type="float" nodename="Rounded_epidermis" />
+      <input name="in2" type="float" nodename="Uneven_relief" />
+    </multiply>
+    <multiply name="Wet_swell" type="float">
+      <input name="in1" type="float" nodename="Oblique_drift" />
+      <input name="in2" type="float" value="0.16" />
+    </multiply>
+    <dotproduct name="Wet_film_phase" type="float">
+      <input name="in1" type="vector2" nodename="SkinUV" />
+      <input name="in2" type="vector2" value="18.8496, -25.1327" />
+    </dotproduct>
+    <sin name="Wet_film" type="float">
+      <input name="in" type="float" nodename="Wet_film_phase" />
+    </sin>
+    <multiply name="Fine_wet_breakup" type="float">
+      <input name="in1" type="float" nodename="Wet_film" />
+      <input name="in2" type="float" value="0.06" />
+    </multiply>
+    <add name="Layer_variation" type="float">
+      <input name="in1" type="float" nodename="Wet_swell" />
+      <input name="in2" type="float" nodename="Fine_wet_breakup" />
+    </add>
+    <add name="Surface_variation" type="float">
+      <input name="in1" type="float" value="0.48" />
+      <input name="in2" type="float" nodename="Layer_variation" />
+    </add>
+    <combine3 name="Baking_channels" type="color3">
+      <input name="in1" type="float" nodename="Surface_variation" />
+      <input name="in2" type="float" nodename="Ridge_profile" />
+      <input name="in3" type="float" nodename="Wear_field" />
+    </combine3>
+    <output name="packed_channels" type="color3" nodename="Baking_channels" />
+    <output name="wet_field" type="float" nodename="Surface_variation" />
+    <output name="microrelief" type="float" nodename="Ridge_profile" />
+  </nodegraph>
+  <geomcolor name="Paint" type="color3">
+    <input name="index" type="integer" value="0" />
+  </geomcolor>
+  <geompropvalue name="Painted_roughness" type="float">
+    <input name="geomprop" type="string" value="Rough" />
+    <input name="default" type="float" value="0.41" />
+  </geompropvalue>
+  <multiply name="Local_film_variation" type="float">
+    <input name="in2" type="float" value="0.32" />
+    <input name="in1" type="float" nodegraph="Epidermis" output="wet_field" />
+  </multiply>
+  <add name="Film_roughness_factor" type="float">
+    <input name="in1" type="float" nodename="Local_film_variation" />
+    <input name="in2" type="float" value="0.49" />
+  </add>
+  <multiply name="Epidermal_roughness" type="float">
+    <input name="in1" type="float" nodename="Painted_roughness" />
+    <input name="in2" type="float" nodename="Film_roughness_factor" />
+  </multiply>
+  <bump name="Epidermal_ridge_normal" type="vector3">
+    <input name="scale" type="float" value="1.8e-05" />
+    <input name="height" type="float" nodegraph="Epidermis" output="microrelief" />
+  </bump>
+  <open_pbr_surface name="Dolphin_surface" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="Paint" />
+    <input name="specular_roughness" type="float" nodename="Epidermal_roughness" />
+    <input name="specular_ior" type="float" value="1.37" />
+    <input name="coat_weight" type="float" value="0.105" />
+    <input name="coat_roughness" type="float" value="0.17" />
+    <input name="coat_ior" type="float" value="1.33" />
+    <input name="subsurface_weight" type="float" value="0.135" />
+    <input name="subsurface_radius" type="float" value="0.005" />
+    <input name="subsurface_color" type="color3" nodename="Paint" />
+    <input name="geometry_normal" type="vector3" nodename="Epidermal_ridge_normal" />
+    <input name="subsurface_radius_scale" type="color3" value="1, 0.56, 0.33" />
+  </open_pbr_surface>
+  <surfacematerial name="Pelagic_epidermis" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="Dolphin_surface" />
+  </surfacematerial>
+</materialx>
