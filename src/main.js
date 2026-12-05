@@ -135,21 +135,22 @@ async function boot() {
   const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped, clues: sleeper.clues });
   const signs = new Signs(gl, land, seed);
   // The hunt (docs/wear-what-you-eat.md): a mode, loaded only when asked for. There is one way in, used
-  // at boot by ?hunt (or ?hunt=a; ?hunt=b is the runner-up box) and after it by the title's Hunt button.
+  // at boot by ?hunt (the docs and the judges write ?hunt=a; the value is not read) and after it by the
+  // title's Hunt button.
   // Without either, nothing below changes.
   let hunt = null, starting = null;
-  const startHunt = (variant) => {
+  const startHunt = () => {
     // ?duel=1 brings the other wizard (docs/wizards.md) with it, and is fetched for nothing else.
     // Its body is your bird's over again in another coat, and is made only then.
     const duel = params.get('duel') === '1';
     starting ??= Promise.all([import('./hunt/index.js'), duel ? import('./hunt/duel.js') : {}, duel ? OtherBird.load(gl) : null]).then(([{ createHunt }, { createDuel }, other]) => {
       if (other) renderer.solids.push(other);
-      hunt = createHunt(variant === 'b' ? 'b' : 'a', { seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, createDuel });
+      hunt = createHunt({ seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, createDuel });
       input.enableHunt();
     }).catch((e) => { starting = null; throw e; });
     return starting;
   };
-  if (params.has('hunt')) await startHunt(params.get('hunt'));
+  if (params.has('hunt')) await startHunt();
   renderer.veils.push(signs);
   renderer.overlays.unshift(signs.overlay());   // crisper moving leaves, birds and motes
   flight.lifts = (x, y, z) => calls.lift(x, y, z) + sleeper.lift(x, y, z);
@@ -823,7 +824,7 @@ async function boot() {
 
   ui.onBegin(() => begin());
   ui.onSea(() => begin(true));
-  ui.onHunt(() => startHunt('a').then(begin, (e) => console.warn('The hunt did not load:', e.message)));
+  ui.onHunt(() => startHunt().then(begin, (e) => console.warn('The hunt did not load:', e.message)));
   canvas.addEventListener('click', () => {
     if (mode === 'fly' && !sheet && document.pointerLockElement !== canvas) lockPointer();
   });
