@@ -1,6 +1,7 @@
 // Landmarks are laid down once per stretch of ocean. The spine of each rock is also
 // its swim collision shape, so the opening the dolphin sees is the one it swims through.
 import { createRng, hashInts } from '../core/rng.js';
+import { ventCurrent } from './vent-current.js';
 
 const CELL = 285;
 const KINDS = {
@@ -257,7 +258,10 @@ function buildSite(seed, i, j, land) {
     scale,
     seatHeight,
   };
-  if (!home) site.footing = fitCollision(site, bed);
+  if (!home) {
+    site.footing = fitCollision(site, bed);
+    site.current = ventCurrent(site, i * CELL, j * CELL, bed);
+  }
   return site;
 }
 function homeVents(land) {

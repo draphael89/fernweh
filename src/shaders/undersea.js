@@ -281,7 +281,7 @@ ${WORLD_GLSL}
 ${SEA_ICE_GLSL}
 ${ECHO_GLSL}
 uniform vec3 uCamRight,uCamUp,uCamFwd,uCamPos,uSunDir;
-uniform float uPolar;
+uniform float uPolar, uSilt;
 uniform vec2 uTan,uJitter;
 uniform float uTime,uNight;
 ${VENT_LIGHT}
@@ -401,6 +401,9 @@ void main(){
   shallow=mix(shallow,shallow*vec3(0.76,1.15,0.90)+vec3(0.006,0.022,0.004)*up,
     uWarmCoast*(1.0-smoothstep(35.0,95.0,depth)));
   vec3 dark=mix(vec3(0.0018,0.003,0.012),vec3(0.0075,0.043,0.072),up);
+  // Fine suspended silt scatters blue-green light into the distant water.
+  // The far bend separates from the darker walls as the path ahead opens up.
+  dark+=vec3(0.002,0.024,0.025)*uSilt*(0.30+0.70*up);
   vec3 water=mix(shallow*(1.0-uNight*0.77),dark,deep);
   water=mix(water,mix(vec3(0.006,0.042,0.086),vec3(0.09,0.32,0.42),up)*(1.0-uNight*0.85),
             uPolar*(1.0-deep)*0.84);

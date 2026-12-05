@@ -4,6 +4,7 @@ import { createRng, hashInts } from '../core/rng.js';
 import { nearbySeaSites } from '../world/sea-sites.js';
 import { JELLY_FS } from '../shaders/jelly.js';
 import { SHOAL_VS, SHOAL_FS } from '../shaders/shoals.js';
+import { FEEDING_VS, MINERAL_VS, MINERAL_FS } from '../shaders/vent-current.js';
 import { distantSchools, pelagicKinds, plantShoal, updateSchools } from './shoals.js';
 import { reefSculpture } from './reef-meshes.js';
 import {
@@ -308,7 +309,17 @@ export class Undersea {
         }
       }
     this.vents = [];
+    this.currents = [];
     for (const site of nearbySeaSites(this.seed, cx, cz, land)) {
+      const current = site.current;
+      if (
+        current &&
+        cx >= current.min[0] - 170 && cx <= current.max[0] + 170 &&
+        cy >= current.min[1] - 170 && cy <= current.max[1] + 170 &&
+        cz >= current.min[2] - 170 && cz <= current.max[2] + 170
+      ) {
+        this.currents.push(current);
+      }
       if (Math.hypot(site.x - cx, site.z - cz, site.y - cy) > 275) continue;
       this.plant(site.kind, site.x, site.footing ? site.floor : 0, site.z, site.scale, site.yaw, 0, site.seatHeight);
       if (site.kind === 'ventField') this.vents.push(site);
@@ -445,13 +456,18 @@ export class Undersea {
         }
     }
     this.cullScenery(frame);
+    this.visibleCurrents = this.currents.filter(({ min, max }) =>
+      boxVisible(this.viewPlanes, min[0] - x, min[1] - y, min[2] - z, max[0] - x, max[1] - y, max[2] - z)
+    );
     updateSchools(this, frame, patchChanged);
     gl.disable(gl.CULL_FACE);
     // Reflect vent light onto the rock around the nearest active field. A distant
     // plume is still drawn from its own chimney, even while its light is out of reach.
-    const coastTemperature = this.land.infoAt(x,z).temp;
+    const { temp: coastTemperature, moist } = this.land.infoAt(x,z);
     this.ventUniforms.uPolar = 1 - smoothstep(0.25, 0.35, coastTemperature);
     this.ventUniforms.uWarmCoast = Math.max(0,Math.min(1,(coastTemperature-0.56)/0.11));
+    this.ventUniforms.uSilt = smoothstep(0.37,0.48,coastTemperature) *
+      (1-smoothstep(0.60,0.67,coastTemperature)) * (1-smoothstep(0.38,0.52,moist));
     this.ventUniforms.uVent[3] = 0;
     let nearest = Infinity;
     for (const vent of this.vents) {
@@ -469,6 +485,11 @@ export class Undersea {
         g.paint.use(frame, this.ventUniforms, this.shoalUniforms, { uKind: g.kindId });
         g.model.draw(count);
       }
+    }
+    for (const current of this.visibleCurrents) {
+      this.feedingPaint ??= program(gl, 'vent-feeding-school', FEEDING_VS, SHOAL_FS);
+      this.feedingPaint.use(frame, this.shoalUniforms, this.ventUniforms, { uCurrent: current.knots, uKind: 21 });
+      this.groups.lanternfishFar.model.draw(56);
     }
   }
   composite(frame, post, castHero) {
@@ -518,6 +539,12 @@ export class Undersea {
       });
       gl.bindVertexArray(gl.emptyVao);
       gl.drawArrays(gl.TRIANGLES, 0, 6 * 32 * 4);
+    }
+    for (const current of this.visibleCurrents) {
+      this.mineralPaint ??= program(gl, 'mineral-current', MINERAL_VS, MINERAL_FS);
+      this.mineralPaint.use(frame, { uCurrent: current.knots, uDist: post.world.dist });
+      gl.bindVertexArray(gl.emptyVao);
+      gl.drawArrays(gl.TRIANGLES, 0, 6 * 64);
     }
     gl.blendFunc(gl.ONE, gl.ONE);
     this.plankton.use(frame, this.echoUniforms, { uDist: post.world.dist });
