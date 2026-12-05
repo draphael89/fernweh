@@ -101,6 +101,8 @@ async function boot() {
   const living = createLiving({
     gl, seed, spawn, audio,
     seafloor: (x, z) => land.heightAt(x, z),
+    iceDraft: (x, z) => land.iceDraftAt(x, z),
+    reefAt: (x, y, z) => seaObstacleAt(seed, x, y, z, land),
     onStory: (s) => witness(s),
     onCaught: (by) => traveller.seize(by),
     onDanger: (by) => danger(by),
@@ -220,6 +222,7 @@ async function boot() {
 
   function hearSounding(name, data) {
     audio.event(name === 'click' ? 'dolphinClick' : 'dolphinEcho', data);
+    if (name === 'click') living.life.answerPodCall(traveller.body());
     if (name === 'echo') lastSeaEcho = data.target ? { ...data.target, heardAt: simTime } : null;
     if (data.text && !sheet) ui.toast(data.text);
   }

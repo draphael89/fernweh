@@ -132,13 +132,15 @@ system asks for reduced motion) · `?music=sand` play one piece wherever you are
 - The reef, twilight water and midnight trench share their terrain with the swimming simulation.
   Vent light and stereo sound come from the chimneys, and the ice ceiling shares its footprint
   with the floes seen from the air. The Blender scripts in `tools/blender/` build the rigged
-  dolphin, the oarfish and the branching elkhorn coral meshes used in the game. The dolphin
+  dolphin, the oarfish, the manta and the branching elkhorn coral meshes used in the game. The dolphin
   generator also accepts `-- --blend dolphin.blend` to save the editable rig and lighting scene.
   `dolphin_pod.py` bakes two lighter meshes from that same sculpt for wild pod members.
   `tools/blender/dolphin.mtlx` contains the OpenPBR skin and cornea for interchange.
   A second MaterialX graph varies the wet film and adds fine transverse ridges for close portraits.
   Its Metal bake and Cycles comparison can be reproduced in Blender 5.2 on macOS.
   [Matched material study](docs/ocean/dolphin-epidermis-study.jpg) · [Graph](tools/blender/dolphin_epidermis.mtlx) · [Render script](tools/blender/dolphin_epidermis.py)
+  The manta's curved feeding fins, gill slits and flexible wings carry through to its two game meshes.
+  [Matched in-game views](docs/ocean/manta-study.jpg) · [Blender source](tools/blender/manta.py)
 - Trees and grass are planted on the GPU once per patch, then drawn from cached records.
 - Sound is synthesized in `src/audio/`: wind that follows your speed and a generative score
   that follows the time of day. The recorded pieces in `assets/music/` are played by

@@ -394,7 +394,7 @@ export function createAudio(options = {}) {
           break;
         // ---- living world
         case 'howl': case 'growl': case 'roar': case 'alarm': case 'caw': case 'cry':
-        case 'stampede': case 'kill': case 'chitter': case 'serpent': case 'breach': case 'thunder': {
+        case 'stampede': case 'kill': case 'chitter': case 'podWhistle': case 'serpent': case 'breach': case 'thunder': {
           const cd = {
             distance: clamp(num(d.distance, name === 'thunder' ? 2000 : 300), 0, 20000),
             pan: clamp(num(d.pan, 0), -1, 1),

@@ -19,14 +19,15 @@ const VOICES = {
   alarm: ['alarm', 240, 1.2], flush: ['alarm', 450, 3], ravens: ['caw', 450, 4], mob: ['caw', 450, 3], follow: ['caw', 300, 5],
   stoop: ['cry', 450, 3], stampede: ['stampede', 700, 5], migration: ['stampede', 1100, 8], kill: ['kill', 130, 1.5],
   baitball: ['chitter', 350, 5], frenzy: ['chitter', 450, 5], scatter: ['chitter', 260, 8], rise: ['serpent', 1700, 8],
+  podReply: ['podWhistle', 100, 3],
 };
 
 const HUNTING = new Set(['hunt', 'charge', 'stoop', 'rise']);
 
-export function createLiving({ gl, seed, spawn, audio, seafloor, onStory, onCaught, onDanger, onMoment }) {
+export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefAt, onStory, onCaught, onDanger, onMoment }) {
   const habitat = new Habitat(gl, seed);
   habitat.update(spawn.x, spawn.z, true);
-  const life = new Life({ seed, land: habitat });
+  const life = new Life({ seed, land: habitat, seafloor, iceDraft, reefAt });
   const population = createPopulation(life, habitat, seed);
   population.update(spawn.x, spawn.z, 99);
   const rng = createRng(hashInts(seed, 0xf17e));
@@ -45,7 +46,7 @@ export function createLiving({ gl, seed, spawn, audio, seafloor, onStory, onCaug
   const stories = [];
 
   const sound = (name, x, z, extra = {}, height = listener.y, range = Infinity) => {
-    if (listener.submerged && name !== 'chitter' && name !== 'serpent') return false;
+    if (listener.submerged && name !== 'chitter' && name !== 'serpent' && name !== 'podWhistle') return false;
     const dx = x - listener.x, dz = z - listener.z;
     const dy = listener.submerged ? height - listener.y : 0;
     const distance = Math.hypot(dx, dy, dz);

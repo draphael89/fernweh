@@ -60,7 +60,18 @@ try {
       const { living, flight, traveller, camera, land, clock, renderer } = f.debug;
       const bodies = renderer.solids.find(s => s.species?.serpent);
       window.wildApproach = (species) => {
-        const c = living.life.creatures.find(c => c.sp === species && c.alive && !c.gone);
+        const live = c => c.sp === species && c.alive && !c.gone;
+        let c = living.life.creatures.find(live);
+        if (species === 'dolphin') {
+          // Wait for a real breath before attempting to follow a pod from the air.
+          const pod = c.group;
+          for (let i = 0; i < 630; i++) {
+            c = pod.members.find(c => live(c) && c.y > -0.24 && c.y < 0.03 && c.y < c.py);
+            if (c) break;
+            living.life.step(1/15);
+          }
+          if (!c) throw new Error('the wild pod never came up to breathe');
+        }
         const radius = species === 'serpent' ? 45 : 35;
         const dx = Math.cos(c.heading) * radius, dz = Math.sin(c.heading) * radius;
         traveller.reset();

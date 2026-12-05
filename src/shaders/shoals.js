@@ -12,6 +12,7 @@ layout(location=1) in vec4 aPaint;
 layout(location=2) in vec4 aPlace;
 layout(location=3) in vec4 aShape;
 layout(location=4) in vec3 aNormal;
+layout(location=5) in vec4 aEscape; // planned sidestep in world metres and its start time
 out vec3 vWorld, vNormal, vLocal;
 out vec4 vPaint;
 void main(){
@@ -55,20 +56,42 @@ void main(){
     }
     centre+=offset;
   }
-  // The first ranks peel around the dolphin; the back of the shoal follows later.
-  vec3 relative=centre-uSwimmer;
-  float range=length(relative);
-  float alarm=(1.0-smoothstep(1.4,ribbon?11.5:9.8,range))*(ribbon?0.3:1.0);
-  vec3 away=normalize(relative+vec3(0.14*cos(phase),0.045,0.14*sin(phase)));
-  vec3 escape=away*alarm*alarm;
-  centre+=escape*(ribbon?1.9:4.3);
-  vel+=away*alarm*3.2;
+  float alarm=0.0, dodgeBank=0.0;
+  if(ribbon){
+    vec3 relative=centre-uSwimmer;
+    alarm=(1.0-smoothstep(1.4,11.5,length(relative)))*0.3;
+    vec3 away=normalize(relative+vec3(0.14*cos(phase),0.045,0.14*sin(phase)));
+    centre+=away*alarm*alarm*1.9;
+    vel+=away*alarm*3.2;
+    dodgeBank=alarm*0.44*sin(phase);
+  }else if(dot(aEscape.xyz,aEscape.xyz)>0.0){
+    // Commit to one side. The front ranks push off first, then coast wide
+    // while the tail passes and gradually swim back into formation.
+    float age=uTime-aEscape.w;
+    float outStroke=clamp(age/0.68,0.0,1.0), backStroke=clamp((age-0.88)/1.52,0.0,1.0);
+    float offset=smoothstep(0.0,1.0,outStroke)-smoothstep(0.0,1.0,backStroke);
+    centre+=aEscape.xyz*offset;
+    vec3 courseDir=normalize(vel+vec3(0.0001,0.0,0.0));
+    // Ease the heading itself. A fish gliding against the school current
+    // can still swing its nose smoothly through the turn's peak angle.
+    bool returning=age>0.88;
+    float steer=sin(3.141593*(returning?backStroke:outStroke));
+    vec3 kick=aEscape.xyz*(returning?-1.5/1.52:1.5/0.68);
+    float along=dot(kick,courseDir);
+    vec3 lateral=kick-courseDir*along;
+    float across=length(lateral);
+    float turn=steer*atan(across,max(1.15,length(vel)+along));
+    vel=courseDir*cos(turn)+lateral*(sin(turn)/max(0.0001,across));
+    alarm=offset*min(1.0,length(aEscape.xyz)*0.3);
+    dodgeBank=-0.32*steer*clamp(dot(lateral,normalize(cross(vec3(0,1,0),courseDir)))*0.28,-1.0,1.0);
+    beat+=2.1*alarm;
+  }
   // Terrain and the surface enclose every swimming path, including the moving ranks.
   float bedY=bed(centre.xz), room=-bedY;
   centre.y=clamp(centre.y,min(-1.45,bedY+(ribbon?2.3:1.0)),ribbon?-1.4:-0.7);
   vec3 forward=normalize(vel+vec3(0.001,0,0));
   vec3 right=normalize(cross(vec3(0,1,0),forward)), up=cross(forward,right);
-  float bank=(milling?0.25:0.12)*sin(t+phase*0.25)+alarm*0.44*sin(phase);
+  float bank=(milling?0.25:0.12)*sin(t+phase*0.25)+dodgeBank;
   mat3 axes=mat3(right*cos(bank)+up*sin(bank),up*cos(bank)-right*sin(bank),forward);
   vec3 p=aPos, n=aNormal;
   float angle, slope;

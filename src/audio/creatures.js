@@ -304,6 +304,29 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
     finish('water', end, pl.nodes);
   }
 
+  function podWhistle(d, now) {
+    if (!room('water', 3)) return;
+    const pl = place(d.distance, d.pan, 0.85);
+    const voice = osc('sine', 1450);
+    const level = gain(0);
+    const t = now + 0.02;
+    // A bent note, a little space, then the shorter answering syllable.
+    for (const [delay, length, low, high] of [[0, 0.46, 1450, 2150], [0.57, 0.27, 1740, 1980]]) {
+      const start = t + delay;
+      voice.frequency.setValueAtTime(low, start);
+      voice.frequency.exponentialRampToValueAtTime(high, start + length * 0.58);
+      voice.frequency.exponentialRampToValueAtTime(low * 0.88, start + length);
+      level.gain.setValueAtTime(0, start);
+      level.gain.linearRampToValueAtTime(0.13, start + 0.045);
+      level.gain.exponentialRampToValueAtTime(0.001, start + length);
+    }
+    voice.connect(level).connect(pl.out);
+    voice.start(t);
+    voice.stop(t + 0.86);
+    pl.nodes.push(voice, level);
+    finish('water', t + 0.90, pl.nodes);
+  }
+
   function breach(d, now) {
     if (!room('water', 3)) return;
     const pl = place(d.distance, d.pan, 0.75);
@@ -495,5 +518,5 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
     voices.add('thunder', end + 0.1, nodes);
   }
 
-  return { howl, growl, roar, alarm, caw, cry, stampede, kill, chitter, serpent, breach, thunder };
+  return { howl, growl, roar, alarm, caw, cry, stampede, kill, chitter, podWhistle, serpent, breach, thunder };
 }

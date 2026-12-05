@@ -45,8 +45,8 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const bearing = (dx, dz) => Math.atan2(dx, -dz);
 
 export class Life {
-  constructor({ seed = 1, land, interactions = true, arena = null, removed = [] }) {
-    Object.assign(this, { land, interactions, arena });
+  constructor({ seed = 1, land, seafloor, iceDraft, reefAt, interactions = true, arena = null, removed = [] }) {
+    Object.assign(this, { land, seafloor, iceDraft, reefAt, interactions, arena });
     this.seed = seed >>> 0;
     this.rng = createRng(hashInts(this.seed, 0x11fe));
     this.removed = new Set(removed);
@@ -66,6 +66,7 @@ export class Life {
     this.grassUsed = new Map();
     this.hash = new Map();
     this.player = null;
+    this.nextPodCall = 0;
     this.wind = [0.83, 0.56];
     this.light = 1;
     this.fog = 0;
@@ -279,8 +280,8 @@ export class Life {
         const cell = this.hash.get((i << 16) ^ (j & 0xffff));
         if (!cell) continue;
         for (const o of cell) {
-          // A diving traveller can be far below a school in the same horizontal bucket.
-          const dy = y !== null && o === this.player && o.sp === 'dolphin' ? o.y - y : 0;
+          // A diving dolphin can pass directly under a school or another pod.
+          const dy = y !== null && o.sp === 'dolphin' ? o.y - y : 0;
           const d2 = (o.x - x) ** 2 + (o.z - z) ** 2 + dy * dy;
           if (d2 <= r2) fn(o, d2);
         }
@@ -303,7 +304,8 @@ export class Life {
   // How clearly a senses b: 1 seen, 0.7 heard, 0.5 smelled, 0 unaware.
   detect(a, b) {
     const dx = b.x - a.x, dz = b.z - a.z;
-    const d = Math.hypot(dx, dz);
+    const dy = (a.sp === 'dolphin' || b.sp === 'dolphin') && a.S.realm === 'water' && b.S.realm === 'water' ? a.y - b.y : 0;
+    const d = Math.hypot(dx, dy, dz);
     const S = a.S;
     const night = a.sp === 'wolf' || a.sp === 'serpent' ? 0.85 : 0.45;
     const light = night + (1 - night) * this.light;
@@ -1258,16 +1260,85 @@ export class Life {
     this.go(c, g.x + (g.gx - g.x) * 0.25 + Math.cos(swirl) * 9, g.z + (g.gz - g.z) * 0.25 + Math.sin(swirl * 1.3) * 9, c.S.walk * (1 + (c.id % 4) * 0.12));
   }
 
+  dolphinFloor(x, z) {
+    const p = this.player;
+    if (this.seafloor && p && Math.abs(x - p.x) < 100 && Math.abs(z - p.z) < 100) return this.seafloor(x, z);
+    return this.land.height(x, z);
+  }
+
+  dolphinReef(x, y, z) {
+    if (!this.reefAt || !this.player || Math.abs(x - this.player.x) > 125 || Math.abs(z - this.player.z) > 125) return null;
+    return this.reefAt(x, y, z);
+  }
+
+  openWaterBetween(c, p) {
+    const dx = p.x - c.x, dz = p.z - c.z;
+    const steps = Math.ceil(Math.hypot(dx, p.y - c.y, dz) / 2);
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps, x = c.x + dx * t, z = c.z + dz * t, y = c.y + (p.y - c.y) * t;
+      if (this.dolphinFloor(x, z) + 0.6 >= y || this.dolphinReef(x, y, z)) return false;
+    }
+    return true;
+  }
+
+  answerPodCall(p) {
+    if (!this.interactions || p.form !== 'dolphin' || this.time < this.nextPodCall || p.y < -56) return;
+    const willing = [];
+    this.near(p.x, p.z, 78, (c, d2) => {
+      if (c === this.player || c.sp !== 'dolphin' || !c.alive || c.gone || c.state === 'flee' || c.hunger > 0.67) return;
+      const prey = c.state === 'hunt' && this.byId.get(c.target);
+      if (prey?.alive && Math.hypot(c.x - prey.x, c.y - prey.y, c.z - prey.z) < 22) return;
+      if (this.openWaterBetween(c, p)) willing.push({ c, d2 });
+    }, p.y);
+    willing.sort((a, b) => a.d2 - b.d2);
+    if (!willing.length) return;
+    const lead = willing[0].c;
+    const pair = willing.filter(({ c }) => c.group === lead.group).slice(0, 2);
+    const side = (lead.x - p.x) * Math.cos(p.heading) + (lead.z - p.z) * Math.sin(p.heading) >= 0 ? 1 : -1;
+    for (const [i, { c }] of pair.entries()) {
+      c.company = { side: i ? -side : side, lead: !i, replyAt: this.time + 0.65,
+        until: this.time + 26 + c.tint * 7 };
+    }
+    this.nextPodCall = this.time + 48;
+  }
+
+  accompany(c) {
+    const p = this.player, visit = c.company;
+    if (p?.sp !== 'dolphin' || this.time >= visit.until || c.hunger > 0.70 || p.y < -60 ||
+        Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z) > 94 || !this.openWaterBetween(c, p)) {
+      c.company = null;
+      return false;
+    }
+    if (this.time < visit.replyAt) return false;
+    if (visit.lead) {
+      this.emit('podReply', [c]);
+      visit.lead = false;
+    }
+    this.setState(c, 'accompany');
+    c.target = 0;
+    const fx = Math.sin(p.heading), fz = -Math.cos(p.heading);
+    const phase = this.time * 0.40 + c.tint * TAU;
+    const side = visit.side * (4.6 + 0.6 * Math.cos(phase));
+    const ahead = 6 + c.tint * 3 + Math.sin(phase);
+    const x = p.x + fx * ahead - fz * side, z = p.z + fz * ahead + fx * side;
+    const speed = p.speed + 0.75 * ((x - c.x) * fx + (z - c.z) * fz) + 0.25 * Math.abs((x - c.x) * fz - (z - c.z) * fx);
+    this.go(c, x + fx * 3, z + fz * 3, clamp(speed, c.S.walk, c.S.run));
+    c.alt = Math.min(-0.65, p.y + 0.75 + Math.sin(phase) * 0.65);
+    return true;
+  }
+
   dolphin(c, dt) {
     const g = c.group;
     const threat = this.danger(c);
     if (threat && threat.level > 0.25) {
+      c.company = null;
       if (c.state !== 'flee') this.mark(c, this.emit('scatter', [c, threat.o], { cause: threat.o.huntEv }));
       this.setState(c, 'flee');
       this.away(c, threat.o.x, threat.o.z, c.S.run, ((c.id % 5) - 2) * 0.25);
       g.hunt = null;
       return;
     }
+    if (c.company && this.accompany(c)) return;
     if (c.hunger > 0.25 && this.interactions) {
       let prey = this.byId.get(c.target);
       if (!prey || !prey.alive) prey = this.closest(c, c.S.sight * 2.4, (o) => o.alive && o.sp === 'fish');
@@ -1276,7 +1347,7 @@ export class Life {
         c.target = prey.id;
         c.huntEv = g.hunt.ev;
         this.setState(c, 'hunt');
-        const d = Math.hypot(prey.x - c.x, prey.z - c.z);
+        const d = Math.hypot(prey.x - c.x, prey.y - c.y, prey.z - c.z);
         // The pod circles the school into a ball before taking from it.
         if (!g.hunt.ball && d < 20 && g.alive >= 3) g.hunt.ball = this.emit('baitball', [prey, c], { cause: g.hunt.ev });
         if (g.hunt.ball) for (const f of prey.group.members) if (f.alive && this.time - f.causeAt > 6) this.mark(f, g.hunt.ball);
@@ -1309,11 +1380,11 @@ export class Life {
       (o !== p || (this.time > this.mercy && Math.abs(p.y - c.y) <= c.S.sight));
     if (c.state === 'rise' || c.state === 'chase') {
       let prey = c.target === 0 ? (p?.sp === 'bird' || p?.swimming ? p : null) : this.byId.get(c.target);
-      if (prey && prey === p && p.sp === 'dolphin' && Math.abs(p.y - c.y) > c.S.sight) prey = null;
+      if (prey?.sp === 'dolphin' && Math.abs(prey.y - c.y) > c.S.sight) prey = null;
       if (!prey || !prey.alive) prey = this.interactions ? this.closest(c, 90, quarry) : null;
       if (c.stateT > 34 || !prey) { this.setState(c, 'calm'); c.target = -1; c.cool = 60; return; }
       c.target = prey.id;
-      const diving = prey === p && p.sp === 'dolphin';
+      const diving = prey.sp === 'dolphin';
       const d = Math.hypot(prey.x - c.x, diving ? prey.y - c.y : 0, prey.z - c.z);
       this.go(c, prey.x, prey.z, c.S.run * (c.stateT < 3 ? 0.35 : 0.8));
       c.alt = diving ? Math.max(this.land.height(c.x, c.z) + 3, prey.y) : d < 16 ? 4.5 : -0.5;
@@ -1369,6 +1440,7 @@ export class Life {
         const look = 3 + c.speed * 0.6;
         const clear = (a) => {
           const x = c.x + Math.sin(c.heading + a) * look, z = c.z - Math.cos(c.heading + a) * look;
+          if (c.sp === 'dolphin') return this.dolphinFloor(x, z) < Math.min(-1.8, c.y + 0.35 * look - 1) && !this.dolphinReef(x, c.y, z);
           const h = this.land.height(x, z);
           if (S.realm === 'water') return h < (c.sp === 'serpent' ? -9 : -1.8);
           if (S.realm === 'wade') return h > -1.4 && h < 3;
@@ -1390,8 +1462,9 @@ export class Life {
     const accel = c.sp === 'aurochs' ? 4 : c.sp === 'serpent' ? 5 : 9;
     c.speed += clamp(want - c.speed, -accel * 1.6 * dt, accel * dt);
     const nx = c.x + Math.sin(c.heading) * c.speed * dt, nz = c.z - Math.cos(c.heading) * c.speed * dt;
-    const h = this.land.height(nx, nz);
-    const blocked = (S.realm === 'land' && h < -0.45) || (S.realm === 'water' && h > -1.2);
+    const h = c.sp === 'dolphin' ? this.dolphinFloor(nx, nz) : this.land.height(nx, nz);
+    const blocked = (S.realm === 'land' && h < -0.45) || (S.realm === 'water' && h > -1.2) ||
+      (c.sp === 'dolphin' && h + 1 > c.y + dt * 5);
     if (!blocked) { c.x = nx; c.z = nz; }
     else { c.heading = wrap(c.heading + 2.4); c.speed *= 0.4; }
     // Herd mates keep a little room between them.
@@ -1438,9 +1511,36 @@ export class Life {
     if (S.realm === 'water') {
       if (c.sp === 'fish') y = -0.9 - (c.id % 5) * 0.28 + Math.sin(this.time * 0.7 + c.id) * 0.2 + (c.state === 'flee' && (c.id + Math.floor(this.time * 2)) % 23 === 0 ? 1.7 : 0);
       else if (c.sp === 'dolphin') {
-        const cycle = (this.time * 0.34 + c.id * 0.23) % 1;
-        y = cycle < 0.24 && c.speed > 2 ? Math.sin((cycle / 0.24) * Math.PI) * 2.4 - 0.5 : -1.6;
-        c.pitch = cycle < 0.24 && c.speed > 2 ? Math.cos((cycle / 0.24) * Math.PI) * 0.75 : 0;
+        const bed = this.dolphinFloor(c.x, c.z);
+        // Pod mates breathe in loose succession. A feeding animal follows its quarry
+        // up, then rejoins the group's longer dive when the school disperses.
+        const cycle = this.time / (29 + c.group.id % 13) + c.group.id * 0.37 + c.rank * 0.047;
+        const wave = 0.5 - 0.5 * Math.cos(TAU * cycle);
+        let depth = Math.min(15 + 18 * c.tint + 4 * Math.sin(cycle * 1.9), Math.max(1, -bed - 2));
+        const prey = c.state === 'hunt' && this.byId.get(c.target);
+        if (prey?.alive) depth = Math.min(depth, 1.8 + 0.25 * Math.hypot(c.x - prey.x, c.z - prey.z));
+        if (c.state === 'flee') depth = Math.min(depth, 7);
+        let target = c.state === 'accompany' ? c.alt : 0.8 - (depth + 0.8) * wave;
+        if (target > -4 && this.iceDraft) {
+          // Within the observer's local water, feel the keel ahead of the melon.
+          // Beyond those tiles, stay under the polar pack until a lead is known.
+          let draft = 0;
+          if (this.player && Math.hypot(c.x - this.player.x, c.z - this.player.z) < 180) {
+            const look = 2.5 + 0.7 * c.speed;
+            draft = Math.max(this.iceDraft(c.x, c.z), this.iceDraft(c.x + Math.sin(c.heading) * look, c.z - Math.cos(c.heading) * look));
+          } else if (this.land.biome(c.x, c.z) === 'frost') draft = 2;
+          if (draft > 0) target = Math.min(target, -draft - 1.25);
+        }
+        const vertical = clamp((Math.max(bed + 1.05, target) - c.y) * 1.65, -5.5, 5.5);
+        c.y += vertical * dt;
+        const rock = this.dolphinReef(c.x, c.y, c.z);
+        if (rock) {
+          c.x += rock.nx * rock.depth;
+          c.y += rock.ny * rock.depth;
+          c.z += rock.nz * rock.depth;
+        }
+        c.pitch += (clamp(Math.atan2(vertical, Math.max(2, c.speed)), -0.85, 0.85) - c.pitch) * Math.min(1, dt * 3.5);
+        return;
       } else y = c.alt;
       const rate = c.sp === 'serpent' ? 5 : 8;
       c.y += clamp(y - c.y, -rate * dt, rate * dt);
@@ -1494,6 +1594,7 @@ export class Life {
       o.grounded = c.S.realm === 'land' || (c.S.realm === 'wade' && c.state !== 'fly') || !c.alive;
       o.heading = c.ph + wrap(c.heading - c.ph) * alpha;
       o.pitch = c.pitch;
+      o.bank = c.sp === 'dolphin' ? clamp(wrap(c.heading - c.ph) / SIM_DT * 0.19, -0.48, 0.48) : 0;
       o.speed = c.speed;
       o.phase = c.pq + (c.phase - c.pq) * alpha;
       o.anim = c.alive ? (c.sp === 'flamingo' && c.state === 'fly' ? 'move' : c.anim) : 'dead';

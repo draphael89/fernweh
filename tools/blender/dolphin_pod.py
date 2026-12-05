@@ -7,33 +7,20 @@ Uses meshoptimizer from Blender's distribution, with no runtime decoder dependen
 
 import argparse
 import base64
-import ctypes as ct
-import ctypes.util
 import sys
 from pathlib import Path
 
 import bpy
 import numpy as np
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mesh_lod import simplifier
+
 ROOT = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser()
 parser.add_argument("--out", type=Path, default=ROOT / "assets" / "dolphin-pod.js")
 args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else [])
-
-
-def simplifier():
-    executable = Path(bpy.app.binary_path)
-    folders = [executable.parent.parent / "Resources" / "lib", executable.parent / "lib", executable.parent]
-    names = ["libmeshoptimizer.dylib", "libmeshoptimizer.so", "meshoptimizer.dll"]
-    path = next((d / n for d in folders for n in names if (d / n).is_file()), None)
-    path = path or ct.util.find_library("meshoptimizer")
-    if not path:
-        raise RuntimeError("Install meshoptimizer or use a Blender distribution that includes it")
-    simplify = ct.CDLL(str(path)).meshopt_simplifyWithAttributes
-    p, size = ct.c_void_p, ct.c_size_t
-    simplify.argtypes = [p, p, size, p, size, size, p, size, p, size, p, size, ct.c_float, ct.c_uint, p]
-    simplify.restype = size
-    return simplify
 
 
 def read_field(collection, name, size):

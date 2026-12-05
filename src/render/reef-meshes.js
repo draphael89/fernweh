@@ -1,5 +1,6 @@
 // Reef organisms are built at metre scale. Branched fans, scrolls of plate coral and
 // buoyant kelp have different silhouettes even when all colour is lost to distance.
+import { buildManta } from './manta.js';
 import { warmReef } from './warm-reef.js';
 import { buildFish, pelagicKinds } from './shoals.js';
 import { dropstones, polarKelp } from './polar-reef.js';
@@ -195,61 +196,9 @@ function blades(m, rng) {
     }
   }
 }
-function animal(m, type) {
+function animal(m, type, reduced) {
   if (type === 'ray') {
-    // Two skins meet at the wing's knife edge. Their difference in colour
-    // lets a passing manta turn from a dark kite into a pale, spotted belly.
-    for (const side of [-1, 1]) {
-      for (const ventral of [false, true]) {
-        let previous;
-        for (let i = 0; i <= 18; i++) {
-          const w=i/18, tip=5.15*w;
-          const front=1.30*(1-w)+0.91*Math.sin(w*Math.PI)-1.12*w*w;
-          const back=-2.03*(1-w)-1.12*w*w;
-          const row=[];
-          for (let j=0;j<=9;j++) {
-            const t=j/9, arch=Math.sin(Math.PI*t), taper=(1-w)**1.45;
-            const height=(ventral?-0.23:0.52)*arch*taper+0.18*w*w;
-            let pigment;
-            if(ventral) {
-              const flecks=Math.sin(w*33+t*23)*Math.cos(t*38-w*19);
-              pigment=w<0.58 && t>0.33 && flecks>0.65 ? [0.125,0.18,0.21,0] : [0.81,0.85,0.77,0];
-            }else{
-              const chevron=Math.exp(-(((w-0.30)/0.22)**2 + ((t-0.29+w*0.34)/0.13)**2));
-              pigment=mix([0.034,0.069,0.089,0],[0.62,0.73,0.71,0],chevron);
-            }
-            row.push(m.point([side*tip,height,front+(back-front)*t],pigment));
-          }
-          if(previous)for(let j=1;j<row.length;j++)m.quad(previous[j-1],previous[j],row[j],row[j-1]);
-          previous=row;
-        }
-      }
-      const navy=()=>[0.055,0.10,0.12,0];
-      m.ellipsoid([side*0.77,0.10,1.0],[0.19,0.17,0.27],navy,6,9);
-      m.ellipsoid([side*0.91,0.11,1.05],[0.052,0.082,0.092],()=>[0.018,0.022,0.021,0],5,8);
-      for(let gill=0;gill<5;gill++){
-        const z=0.64-gill*0.22;
-        m.tube([[side*0.33,-0.16,z,0.016],[side*0.52,-0.19,z-0.025,0.028],[side*0.71,-0.16,z-0.09,0.011]],4,navy);
-      }
-      m.tube(
-        [
-          [side * 0.42, 0.06, 1.2, 0.17],
-          [side * 0.45, 0.09, 1.61, 0.14],
-          [side * 0.54, 0.21, 1.86, 0.055],
-        ],
-        7,
-        () => [0.21, 0.32, 0.35, 0]
-      );
-    }
-    m.tube(
-      [
-        [0, 0, -1.6, 0.16],
-        [0, 0.13, -2.8, 0.1],
-        [0.12, 0.25, -5.3, 0.015],
-      ],
-      7,
-      () => [0.075, 0.14, 0.17, 0]
-    );
+    buildManta(m, reduced);
   } else {
     const n = 32, rings = 9;
     let prev;
@@ -595,6 +544,6 @@ export function reefSculpture(kind, reduced = false) {
     }
   } else if (kind === 'warmReef') warmReef(m);
   else if (Object.hasOwn(pelagicKinds, kind)) buildFish(m, kind, reduced);
-  else animal(m, kind);
+  else animal(m, kind, reduced);
   return m;
 }

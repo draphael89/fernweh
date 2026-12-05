@@ -6,6 +6,7 @@ import { JELLY_FS } from '../shaders/jelly.js';
 import { SHOAL_VS, SHOAL_FS } from '../shaders/shoals.js';
 import { FEEDING_VS, MINERAL_VS, MINERAL_FS } from '../shaders/vent-current.js';
 import { distantSchools, pelagicKinds, plantShoal, updateSchools } from './shoals.js';
+import { updateMantas } from './manta.js';
 import { reefSculpture } from './reef-meshes.js';
 import {
   OCEAN_FLOOR_VS,
@@ -123,8 +124,10 @@ export class Undersea {
     this.echoUniforms = { uEcho: new Float32Array([0, 0, 0, -1]), uEchoStrength: 1 };
     this.groups = {};
     this.schools = [];
+    this.rays = [];
     this.schoolGroups = [];
     const batches = Object.keys(KINDS).map(kind => [kind, kind]);
+    batches.push(['rayFar', 'ray']);
     for (const [kind, distant] of Object.entries(distantSchools)) batches.push([distant, kind]);
     for (const [batch, kind] of batches) {
       const geometry = reefSculpture(kind, batch !== kind),
@@ -140,6 +143,7 @@ export class Undersea {
                   : 200;
       const place = new Float32Array(max * 4),
         shape = new Float32Array(max * 4);
+      const strokes = Object.hasOwn(distantSchools, kind) ? new Float32Array(max * 4) : null;
       const model = mesh(
         gl,
         [
@@ -148,6 +152,7 @@ export class Undersea {
           { loc: 2, size: 4, data: place, dynamic: true, divisor: 1 },
           { loc: 3, size: 4, data: shape, dynamic: true, divisor: 1 },
           ...(geometry.normal ? [{ loc: 4, size: 3, data: geometry.normal }] : []),
+          ...(strokes ? [{ loc: 5, size: 4, data: strokes, dynamic: true, divisor: 1 }] : []),
         ],
         new Uint32Array(geometry.idx)
       );
@@ -167,6 +172,7 @@ export class Undersea {
         scenery,
         place,
         shape,
+        strokes,
         max,
         n: 0,
         paint: Object.hasOwn(pelagicKinds, kind) ? this.shoalPaint : this.lifePaint,
@@ -176,6 +182,12 @@ export class Undersea {
     this.lastPatch = '';
   }
   plant(kind, x, y, z, scale, turn, phase = 0, course = 0, tint = 0) {
+    if (kind === 'ray') {
+      if (this.rays.length < this.groups.ray.max) this.rays.push({
+        place: [x, y, z, scale], shape: [turn, phase, course, tint], batch: null,
+      });
+      return;
+    }
     const g = this.groups[kind];
     if (g.n >= g.max) return;
     if (g.scenery) g.scenery.floor[g.n] = g.kindId === 0 && y < 0 ? y : this.land.heightAt(x, z);
@@ -447,6 +459,7 @@ export class Undersea {
       for (const g of Object.values(this.groups)) g.n = 0;
       this.previousSchoolLod = new Map(this.schools.map(s => [s.key, s.far]));
       this.schools.length = 0;
+      this.rays.length = 0;
       this.growFloor(x, y, z);
       this.populateWater(x, y, z);
       for (const g of Object.values(this.groups))
@@ -456,10 +469,11 @@ export class Undersea {
         }
     }
     this.cullScenery(frame);
+    updateMantas(this, frame, patchChanged);
     this.visibleCurrents = this.currents.filter(({ min, max }) =>
       boxVisible(this.viewPlanes, min[0] - x, min[1] - y, min[2] - z, max[0] - x, max[1] - y, max[2] - z)
     );
-    updateSchools(this, frame, patchChanged);
+    updateSchools(this, frame, patchChanged, view.pose);
     gl.disable(gl.CULL_FACE);
     // Reflect vent light onto the rock around the nearest active field. A distant
     // plume is still drawn from its own chimney, even while its light is out of reach.

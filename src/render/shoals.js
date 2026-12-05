@@ -1,4 +1,4 @@
-import { boxVisible } from '../core/math.js';
+import { boxVisible, clamp, smoothstep } from '../core/math.js';
 import { buildOarfish } from './oarfish.js';
 
 // The same cell produces the same animals when the dolphin returns to it.
@@ -10,6 +10,81 @@ export const distantSchools = {
   lanternfish: 'lanternfishFar',
 };
 const TAU = Math.PI * 2;
+const fract = n => n - Math.floor(n);
+
+function path(school, time, night) {
+  const banner = school.kind === 'bannerfish', width = banner ? 4.8 : 8.4;
+  const variant = Math.abs(school.tint), breadth = width * (1.25 + variant);
+  const t = time * (banner ? 0.14 : 0.19) + school.course;
+  const baseY = school.migrates ? school.y + (-7 - 11 * variant - school.y) * night : school.y;
+  return {
+    x: school.x + width * Math.sin(t),
+    y: baseY + 1.4 * Math.sin(1.72 * t + variant),
+    z: school.z + breadth * Math.sin(2 * t) * 0.48,
+    vx: width * Math.cos(t),
+    vz: breadth * Math.cos(2 * t) * 0.96,
+    t, time,
+  };
+}
+
+// Match the undisturbed formation in SHOAL_VS at the predicted crossing. Each
+// fish chooses its side just once, before the nose reaches its rank.
+function rankPosition(school, course, i) {
+  const rank = fract((i + 0.5) * 0.618034);
+  const theta = i * 2.4 + school.course + school.shape[4 * i + 1];
+  if (school.tint < 0) {
+    const h = 2 * fract((i + 0.5) * 0.414214) - 1;
+    const radius = (3.3 + 3.3 * rank) * Math.sqrt(1 - h * h);
+    const angle = theta + course.time * 0.48;
+    return [course.x + radius * Math.cos(angle), course.y + h * 3.9, course.z + radius * Math.sin(angle)];
+  }
+  const banner = school.kind === 'bannerfish', along = (2 * rank - 1) * (banner ? 4.3 : 8.8);
+  const width = (0.62 + Math.sin(rank * Math.PI)) * (banner ? 2.6 : 3.4)
+    * Math.sqrt(0.09 + 0.91 * fract(i * 0.754878 + Math.abs(school.tint)));
+  const sideways = Math.cos(theta + course.t * 0.8) * width, length = Math.hypot(course.vx, course.vz) || 1;
+  return [
+    course.x + (course.vx * along + course.vz * sideways) / length,
+    course.y + Math.sin(theta + course.t) * width * 0.74,
+    course.z + (course.vz * along - course.vx * sideways) / length,
+  ];
+}
+
+function encounter(sea, school, center, frame, swimmer, forward, side, up) {
+  const [x, y, z] = swimmer.pos;
+  const dx = center.x - x, dy = center.y - y, dz = center.z - z;
+  const along = dx * forward[0] + dy * forward[1] + dz * forward[2];
+  const speed = Math.max(6, swimmer.speed), reach = speed * 0.85;
+  if (along < -7 || along > reach + 8 || dx * dx + dy * dy + dz * dz - along * along > 19 * 19) return null;
+
+  const now = frame.uTime, crossing = now + clamp(along / speed, 0, 1.2);
+  const course = path(school, crossing, frame.uNight);
+  let strokes = null, until = now + 0.14;
+  for (let i = 0; i < school.count; i++) {
+    const [fx, fy, fz] = rankPosition(school, course, i);
+    const rx = fx - x, ry = clamp(fy, Math.min(-1.45, sea.land.heightAt(fx, fz) + 1), -0.7) - y, rz = fz - z;
+    const lead = (rx * forward[0] + ry * forward[1] + rz * forward[2]) / speed;
+    if (lead < -0.26) continue;
+
+    const across = rx * side[0] + rz * side[2];
+    const above = rx * up[0] + ry * up[1] + rz * up[2];
+    const strength = 4.2 * (1 - smoothstep(1.3, 9.5, Math.hypot(across, above)));
+    if (strength < 0.025) continue;
+    const phase = school.shape[i * 4 + 1];
+    const lateral = (across + 0.45 * Math.sin(phase) < 0 ? -1 : 1) * (1.1 + Math.abs(across));
+    const lift = above * 0.65 + Math.sin(phase + 0.9) * 0.45;
+    const magnitude = strength / Math.hypot(lateral, lift);
+    const onset = now + Math.max(0, lead - 0.70 + 0.07 * Math.sin(phase));
+    strokes ??= new Float32Array(school.count * 4);
+    strokes.set([
+      (side[0] * lateral + up[0] * lift) * magnitude,
+      up[1] * lift * magnitude,
+      (side[2] * lateral + up[2] * lift) * magnitude,
+      onset,
+    ], i * 4);
+    until = Math.max(until, onset + 2.5);
+  }
+  return { strokes, until };
+}
 
 export function plantShoal(
   sea,
@@ -44,25 +119,32 @@ export function plantShoal(
     count,
     migrates,
     batch: null,
+    strokes: null,
     far: sea.previousSchoolLod.get(key),
   });
 }
 
-export function updateSchools(sea, frame, patchChanged) {
+export function updateSchools(sea, frame, patchChanged, swimmer) {
   const [cx, cy, cz] = frame.uCamPos;
+  const { yaw, pitch } = swimmer;
+  const sy = Math.sin(yaw), cyaw = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
+  const forward = [sy * cp, sp, -cyaw * cp], side = [cyaw, 0, sy], up = [-sy * sp, cp, cyaw * sp];
+  const reactions = sea.schoolEncounters ??= new Map();
+  for (const [key, entry] of reactions) if (entry.until < frame.uTime) reactions.delete(key);
   let changed = patchChanged;
   for (const school of sea.schools) {
-    const { kind, course, tint } = school,
-      banner = kind === 'bannerfish';
+    const { kind } = school, banner = kind === 'bannerfish';
     // The paths also appear in SHOAL_VS. Bound the whole formation, including the
     // 4.3 m escape response and fin tips. Rocky cliffs can push a fish up as far as the surface.
-    const t = frame.uTime * (banner ? 0.14 : 0.19) + course,
-      width = banner ? 4.8 : 8.4;
-    const x = school.x + width * Math.sin(t);
-    const upperWater = -7 - 11 * Math.abs(tint);
-    const homeY = school.migrates ? school.y + (upperWater - school.y) * frame.uNight : school.y;
-    const y = homeY + 1.4 * Math.sin(1.72 * t + Math.abs(tint));
-    const z = school.z + width * (1.25 + Math.abs(tint)) * Math.sin(2 * t) * 0.48;
+    const center = path(school, frame.uTime, frame.uNight), { x, y, z } = center;
+    let reaction = reactions.get(school.key);
+    if (!reaction) {
+      reaction = encounter(sea, school, center, frame, swimmer, forward, side, up);
+      if (reaction) reactions.set(school.key, reaction);
+    }
+    const strokes = reaction?.strokes || null;
+    if (strokes !== school.strokes) changed = true;
+    school.strokes = strokes;
     const r = banner ? 12 : 17,
       dx = x - cx,
       dz = z - cz;
@@ -90,12 +172,15 @@ export function updateSchools(sea, frame, patchChanged) {
     const offset = g.n * 4;
     g.place.set(count === s.count ? s.place : s.place.subarray(0, count * 4), offset);
     g.shape.set(count === s.count ? s.shape : s.shape.subarray(0, count * 4), offset);
+    if (s.strokes) g.strokes.set(s.strokes.subarray(0, count * 4), offset);
+    else g.strokes.fill(0, offset, offset + count * 4);
     g.n += count;
   }
   for (const g of sea.schoolGroups) {
     if (!g.n) continue;
     g.model.update(2, g.place.subarray(0, g.n * 4));
     g.model.update(3, g.shape.subarray(0, g.n * 4));
+    g.model.update(5, g.strokes.subarray(0, g.n * 4));
   }
 }
 

@@ -154,7 +154,7 @@ out vec4 vPaint;
 out vec4 vJelly;
 void main(){
   float k=aPlace.w,turn=aShape.x,phase=aShape.y,age=uTime+phase;
-  vec3 p=aPos, base=aPlace.xyz;
+  vec3 p=aPos, base=aPlace.xyz, skinNormal=aNormal;
   if(uKind<=4 || (uKind>=8 && uKind<=13)){
     base.y=uKind==0 && aPlace.y<0.0 ? aPlace.y : bed(base.xz);
     if(uKind==3){p.x+=p.y*0.072*sin(p.y*0.57+age*0.92);p.z+=p.y*0.08*cos(p.y*0.43+age*0.7);}
@@ -172,7 +172,23 @@ void main(){
     base+=vec3(cos(travel)*32.0,sin(travel*1.3+phase)*1.1,sin(travel)*32.0);
     base.y=max(base.y,bed(base.xz)+2.4);
     turn=travel;
-    p.y+=pow(abs(p.x)*0.21,1.6)*1.42*sin(age*1.72-abs(p.x)*0.40);
+    // The wave runs out from each shoulder and lags aft through its flexible membrane.
+    float w=abs(p.x), span=clamp((w-.61)/4.54,0.0,1.0);
+    float lag=clamp((1.35-p.z)*.24,0.0,.90);
+    float beat=age*1.69+.11*sin(age*.51)-w*.34-lag, amplitude=1.56*pow(span,1.47);
+    p.y+=amplitude*sin(beat);
+    float dx=sign(p.x)*(.5051*pow(span,.47)*sin(beat)-amplitude*.34*cos(beat));
+    float dz=lag>0.0 && lag<.90 ? amplitude*.24*cos(beat) : 0.0;
+    skinNormal.xz-=skinNormal.y*vec2(dx,dz);
+    float lobe=smoothstep(1.51,2.58,p.z)*(1.0-smoothstep(1.18,1.6,w));
+    p.x+=sign(p.x)*.092*sin(age*.73+.26*sign(p.x))*lobe;
+    p.y+=.074*cos(age*.73+.26*sign(p.x))*lobe;
+    float tail=smoothstep(2.24,5.35,-p.z)*(1.0-smoothstep(.12,.55,w));
+    p.x+=.22*tail*sin(age*.83+p.z*.70);
+    p.y+=.083*tail*cos(age*1.04+p.z*.55);
+    float bank=.055+.042*sin(travel*2.0+phase);
+    mat2 lean=mat2(cos(bank),sin(bank),-sin(bank),cos(bank));
+    p.xy=lean*p.xy;skinNormal.xy=lean*skinNormal.xy;
   }else if(uKind==7){
     base+=vec3(sin(age*0.19)*1.9,0.7*sin(age*0.57),cos(age*0.17)*1.4);
     float pulse=pow(0.5+0.5*sin(age*1.68),3.0);
@@ -186,7 +202,7 @@ void main(){
   if(uKind==0 && aPlace.y<0.0 && aPos.y<aShape.z) {
     vWorld.y+=(bed(vWorld.xz)-base.y)*(1.0-smoothstep(0.0,aShape.z,aPos.y));
   }
-  vSkinNormal=vec3(c*aNormal.x-s*aNormal.z,aNormal.y,s*aNormal.x+c*aNormal.z);
+  vSkinNormal=vec3(c*skinNormal.x-s*skinNormal.z,skinNormal.y,s*skinNormal.x+c*skinNormal.z);
   vPaint=aPaint;
   vJelly=vec4(aPos,aShape.y);
   vPaint.rgb*=mix(vec3(1.0),vec3(0.82,1.13,1.08),aShape.w);
@@ -200,11 +216,11 @@ ${COMMON}
 ${LIGHT}
 uniform int uKind;
 uniform float uPolar;
-in vec3 vWorld;in vec4 vPaint;in vec3 vSkinNormal;
+in vec3 vWorld;in vec4 vPaint;in vec3 vSkinNormal;in vec4 vJelly;
 layout(location=0) out vec4 oColor; layout(location=1) out float oDist;
 void main(){
   vec3 n=normalize(cross(dFdx(vWorld),dFdy(vWorld)));
-  if(uKind==11){n=normalize(vSkinNormal);if(dot(n,uCamPos-vWorld)<0.0)n=-n;}
+  if(uKind==6 || uKind==11){n=normalize(vSkinNormal);if(dot(n,uCamPos-vWorld)<0.0)n=-n;}
   vec3 col=vPaint.rgb;
   if(uKind==0){
     float mottled=gnoise(vWorld.xz*0.68+vWorld.y*0.49), grain=gnoise(vWorld.xz*3.3+vWorld.y*2.3);
@@ -252,7 +268,26 @@ void main(){
     col*=0.97+0.13*living+visible*(0.17*rim-0.26*mouth);
     col+=visible*rim*vec3(0.068,0.045,0.025);
   }
-  vec3 light=waterLight(col,n,vWorld,max(0.0,vPaint.a));
+  if(uKind==6 && vJelly.y<-.075 && vJelly.z<-.26){
+    // A manta's ventral spot map is individual and stays fixed to its body as it banks.
+    vec2 q=vec2(vJelly.x*4.3+.28*sin(vJelly.z*2.4),vJelly.z*3.6+.13*cos(vJelly.x*3.1));
+    ivec2 cell=ivec2(floor(q));
+    uint seed=uint(vJelly.w*1891.)+193u;
+    vec2 rnd=hash22(cell,seed), uv=fract(q)-mix(vec2(.27),vec2(.73),rnd);
+    float radius=.10+.18*hash12(cell,seed+1u);
+    float ink=(1.-smoothstep(radius-.032,radius+.032,length(uv*vec2(1.,.85))))*smoothstep(.38,.62,rnd.y);
+    float zone=(1.-smoothstep(.96,1.51,abs(vJelly.x)))*smoothstep(-1.84,-1.49,vJelly.z)*(1.-smoothstep(-.6,-.27,vJelly.z));
+    col=mix(col,vec3(.054,.083,.092),.91*zone*ink);
+  }
+  vec3 light=waterLight(col,n,vWorld,uKind==6 ? 0.0 : max(0.0,vPaint.a));
+  if(uKind==6){
+    vec3 eye=normalize(uCamPos-vWorld),halfVec=normalize(eye+normalize(vec3(-.61,.86,-.35)));
+    float sun=(1.-.85*uNight)*exp(min(vWorld.y,0.)*.023);
+    float facing=max(dot(eye,n),0.), sky=smoothstep(-.2,.82,reflect(-eye,n).y);
+    float rough=clamp(vPaint.a,.1,.62), highlights=max(dot(n,halfVec),0.);
+    float wet=.021+.30*pow(1.-facing,3.8);
+    light+=sun*(vec3(.29,.54,.66)*wet*sky+vec3(1.09,1.20,1.12)*.18*pow(highlights,2./(rough*rough+.008)));
+  }
   oColor=vec4(light,1.0);oDist=length(vWorld-uCamPos);
 }`;
 

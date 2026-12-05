@@ -205,6 +205,38 @@ vec4 land(vec2 p, float texel) {
     float bankMask = 1.0 - smoothstep(0.28,1.0,bankEdge);
     float peak = -11.0 - 44.0 * bankSeed.w + spur * 0.48;
     reef = mix(reef, max(reef,peak), bankMask);
+
+    // Offshore basins cut across the closer-spaced fold belts. Rivers and the
+    // home shelf keep their relief. Only the submerged continental margin opens.
+    float margin = smoothstep(82.0,178.0,-h) * smoothstep(2000.0,3600.0,length(p));
+    if (margin > 0.0) {
+      // The long coast bends with the regional field; shorter folds notch its rim.
+      float province = gnoise(q/3300.0 + vec2(4.7,6.01)) +
+                       0.27 * gnoise(q/920.0 + vec2(13.12,2.22));
+      if (province > 0.09) {
+        float escarpment = smoothstep(0.09,0.34,province);
+        float apron = smoothstep(0.29,0.57,province);
+        float folds = gnoise(q/410.0 + 3.8);
+        float plain = 2.1*h - 123.0 - 132.0*apron + 38.0*folds + 1.3*spur;
+        // A few drowned headlands stand in the open basin. The older submarine
+        // valleys continue through them, leaving gaps in their long shoulders.
+        vec2 provinceCell = floor(q/1530.0);
+        vec4 headland = hash42(ivec2(provinceCell),7289u);
+        if (headland.w > 0.38) {
+          vec2 centre = (provinceCell + 0.30 + 0.40*headland.xy)*1530.0;
+          vec2 offset = q-centre;
+          float angle = headland.z*TAU;
+          vec2 axis = vec2(cos(angle),sin(angle));
+          vec2 along = vec2(dot(offset,axis),dot(offset,vec2(-axis.y,axis.x)));
+          float shoulder = length(along*vec2(0.71,1.18))/(160.0+80.0*headland.w) + 0.12*folds;
+          float crest = -54.0-82.0*headland.z+16.0*folds;
+          plain = mix(plain,max(plain,crest),1.0-smoothstep(0.19,1.0,shoulder));
+        }
+        // A sloping shoulder above the apron; older troughs can cross its lip.
+        float subsidence = margin * (0.63*escarpment + 0.37*apron);
+        reef = mix(reef,min(reef,plain),subsidence);
+      }
+    }
     h = mix(h, reef, ocean);
     // A sunny lip in the home bay: swim through its arch and the bottom falls away.
     float garden = 1.0 - smoothstep(73.0, 170.0, length(p * vec2(1.0, 0.74)));
