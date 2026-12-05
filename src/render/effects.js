@@ -7,7 +7,7 @@ import { program, mesh, fullscreen } from '../gl/gl.js';
 import { COMMON } from '../shaders/common.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
 import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL } from '../shaders/world.js';
-import { clamp, smoothstep, damp } from '../core/math.js';
+import { clamp, smoothstep, damp, V } from '../core/math.js';
 import { createRng } from '../core/rng.js';
 import { biomeWeights } from '../world/biomes.js';
 
@@ -254,7 +254,7 @@ void main() {
 }`;
 
 // Thrown things: lit once each, in the vertex shader. Sparks make their own light.
-const DUST = 0, DROP = 1, FEATHER = 2, LEAF = 3, SPARK = 4, FLAME = 5;
+export const DUST = 0, DROP = 1, FEATHER = 2, LEAF = 3, SPARK = 4, FLAME = 5;
 const BITS_VS = `
 ${SCENE}
 ${PROJECT_GLSL}
@@ -385,6 +385,69 @@ void main() {
   oColor = vec4(uColor * a, a * 0.1);
 }`;
 
+// Light that is somebody's own and not the world's: the other wizard's wingtip threads, the rings
+// about it, and the light of a blow between the two (hunt/feel.js). One stuff in three shapes, and
+// in each the soft glow is most of what is seen: a thin even line is a wire and a whole even circle
+// is a hoop, and neither is light.
+//   a thread  a soft line down the middle of its strip
+//   a ring    a wave: steep at the edge that leads and a long glow left behind it, brighter and
+//             fainter round its turn, in arcs
+//   a point   a round glow hottest at its middle, or a star of thin rays thrown out from it, each
+//             of its own length
+// It hides a little of what is behind it as well: light alone, over a pale sky, is only a stain.
+const OWN_FS = `
+${HIDE}
+uniform vec3 uColor;
+uniform float uKind;          // 0 a thread, 1 a ring, 2 a point
+uniform float uHeat;          // how hot its heart is, against a glow of a half (a ring's, about one); past 2 it whitens
+uniform float uDim;           // the wider the eye is open (dusk, night), the less of it there is
+uniform vec2 uNear;           // metres from the eye over which it fades in
+uniform vec3 uTurn;           // a ring: how far its arcs are broken, where round it they lie, and which edge leads (-1 the inner)
+                              // a point: how much of it is rays, where round it they lie, and which rays they are
+in vec3 vRel;
+in float vStrength;
+in float vSide;
+in float vAlong;              // a ring or a point: how far round it, 0 to 1
+out vec4 oColor;
+float chance(float n) { return fract(sin(n) * 43758.5453); }
+void main() {
+  hideBehind(vRel);
+  float heart, glow, soft = 0.5, broken = 1.0;
+  if (uKind < 0.5) {
+    float x = vSide;
+    heart = exp(-x * x * 16.0);
+    glow = max(1.0 - x * x, 0.0);
+    glow *= glow * glow;
+  } else if (uKind < 1.5) {
+    float s = vSide * uTurn.z, back = 0.7 - s;
+    glow = s > 0.7 ? smoothstep(1.0, 0.7, s) : exp(-back * 2.0) * smoothstep(-1.0, -0.3, s);
+    heart = exp(-back * back * 22.0);
+    soft = 0.95;
+    float a = vAlong * 6.28318531 + uTurn.y;
+    broken = mix(1.0, 0.08 + 0.92 * smoothstep(-0.5, 0.7, sin(a * 2.0) + 0.7 * sin(a * 5.0 + 1.3)), uTurn.x);
+  } else {
+    float x = vSide * 0.5 + 0.5;
+    float ball = max(1.0 - x * x, 0.0);
+    // Nine rays, one somewhere in each ninth of the turn, each as long as its own luck has it and
+    // drawn to a point. (The two ninths beside this one as well: near the middle they all meet.)
+    float at = fract(vAlong + uTurn.y) * 9.0, ray = 0.0, haze = 0.0;
+    for (float j = -1.0; j < 1.5; j += 1.0) {
+      float id = mod(floor(at) + j + 9.0, 9.0);
+      float off = (at - floor(at) - j - 0.25 - 0.5 * chance(id * 12.9898 + uTurn.z)) * 0.698131701;
+      float taper = max(1.0 - x / (0.38 + 0.62 * chance(id * 39.346 + uTurn.z * 1.7)), 0.0);
+      float d = off * x / (0.01 + 0.03 * taper);
+      ray = max(ray, exp(-d * d) * taper);
+      haze = max(haze, exp(-d * d * 0.1) * taper);
+    }
+    heart = mix(exp(-x * x * 11.0), ray, uTurn.x);
+    glow = mix(ball * ball * ball, haze * 0.7, uTurn.x);
+  }
+  float k = vStrength * broken * uDim * smoothstep(uNear.x, uNear.y, length(vRel));
+  // Its own colour, and nearer white where it is hottest.
+  vec3 c = uColor * (glow * soft + heart * uHeat) + vec3(1.0, 0.92, 0.85) * heart * heart * max(uHeat - 2.0, 0.0) * 0.25;
+  oColor = vec4(c * k, min(k * (glow * 0.22 + heart * 0.4), 0.6));
+}`;
+
 // A wave of light going out through the world: every surface the sphere is passing through
 // right now is lit, found from the scene's own distances. So it lies exactly on hills, trees,
 // water and cliffs, whatever their shape.
@@ -445,6 +508,9 @@ const CHIME_COLOUR = [[1.0, 0.66, 0.24], [1.0, 0.82, 0.34], [0.82, 0.95, 0.46], 
 
 const TRAIL_POINTS = 110;
 const SPRAY_MAX = 1400;
+// Somebody else's light has pools of its own, so that it takes nothing from the world's: the points
+// one wingtip thread may hold, and the rings and hot points alive at once.
+const THREAD = 64, RINGS = 6;
 
 export class Effects {
   constructor(gl, bird, land, seed) {
@@ -509,11 +575,20 @@ export class Effects {
     ]);
     this.shower = { left: 0, carry: 0 };
     this.embers = 0;
+    // Somebody else's light (OWN_FS). What draws it is not made until there is some to draw.
+    this.threads = [[], []];
+    this.threadLook = null;
+    this.threadBeat = 0;
+    this.rings = Array.from({ length: RINGS }, () => ({ live: false }));
+    this.ringsMade = 0;
+    this.own = null;
   }
 
   clear() {
     this.trails = [[], []];
     this.parts.fill(null);
+    this.threads = [[], []];
+    for (const r of this.rings) r.live = false;
     this.hush();
   }
 
@@ -570,6 +645,73 @@ export class Effects {
       if (o.age / o.life > h.age / h.life) h = o;
     }
     Object.assign(h, { live: true, x, y, z, age: 0, life, r0, r1, width, power, lie, colour, vx, vz, yaw, soft });
+  }
+
+  // A thread of light from each wingtip of a bird that is not the traveller (`pose` and `bird` are
+  // its own, `time` its clock), laid from the simulation tick: a new point every `every` ticks, the
+  // newest following the tip between them. The two threads hold no more than `keep` points between
+  // them and none for longer than `life`, and are drawn no further back than `reach` metres however
+  // fast it flies. A bird set down somewhere else starts new threads: the old ones are not drawn
+  // across the sky to it.
+  thread(pose, bird, time, dt, { strength, colour, life, reach, every, keep, width, far, heat }) {
+    const most = Math.min(keep >> 1, THREAD);
+    const lay = this.threadBeat++ % every === 0;
+    this.threadLook = { colour, life, reach, width, far, heat };
+    [-1, 1].forEach((side, i) => {
+      const t = this.threads[i], head = t[0], p = this.bird.tipOf(pose, bird, time, side);
+      const jumped = head && V.dist(p, head.p) > bird.speed * dt * 3 + 3;
+      if (head && !lay && !jumped) return void Object.assign(head, { p, s: strength, age: 0 });
+      // (`cut`: nothing joins this point to the one before it.)
+      t.unshift({ p, s: strength, age: 0, cut: !head || jumped });
+      if (t.length > most) t.length = most;
+    });
+  }
+
+  // A ring of that light about a point, or with `disc` a hot point of it (`rays`: 0 a round glow,
+  // 1 a star of rays). It stands across the direction `across`, or with none faces whoever is
+  // looking; opens or closes from one radius to the other over its life; drifts. A ring's wave is
+  // `band` of its radius broad to either side. With `sudden` it is there in full the tick it is
+  // asked for and dies away from then; without, it comes up, gathers and is gone at its end.
+  // `tag` says what it marks. One that is `through` goes on while the world is stopped (flare).
+  // What comes back is the ring itself, for whoever must move it (its `n` is its own: a ring that
+  // has made way for another has another's).
+  ring(tag, at, across, drift, { from, to, life, band = 0.25, colour, power, heat, disc = false, rays = 0, sudden = false, through = false }) {
+    let r = this.rings[0];
+    for (const o of this.rings) {
+      if (!o.live) { r = o; break; }
+      if (o.age / o.life > r.age / r.life) r = o;
+    }
+    let u = null, v = null;
+    if (across) {
+      u = V.cross(across, [0, 1, 0]);
+      u = V.len(u) > 1e-4 ? V.norm(u) : [1, 0, 0];
+      v = V.norm(V.cross(u, across));
+    }
+    return Object.assign(r, { live: true, tag, n: ++this.ringsMade, at: [...at], drift: [...drift], u, v, age: 0, life, from, to, band, colour, power, heat, disc, rays, sudden, through });
+  }
+
+  // The world is held still on a blow (hunt/feel.js) and update() is not run. The light of the blow
+  // alone goes on, where it is, so that the stop shows the contact and not a still picture.
+  flare(dt) {
+    for (const r of this.rings) {
+      if (!r.live || !r.through) continue;
+      r.age += dt;
+      if (r.age > r.life) r.live = false;
+    }
+  }
+
+  // Somebody else's light, one tick on.
+  ownLight(dt) {
+    for (const t of this.threads) {
+      for (const q of t) q.age += dt;
+      while (t.length && t[t.length - 1].age > this.threadLook.life) t.pop();
+    }
+    for (const r of this.rings) {
+      if (!r.live) continue;
+      r.age += dt;
+      for (let c = 0; c < 3; c++) r.at[c] += r.drift[c] * dt;
+      if (r.age > r.life) r.live = false;
+    }
   }
 
   // What lies under a point, as something to throw.
@@ -983,6 +1125,7 @@ export class Effects {
 
     if (this.juicy) this.stir(dt, pose, flight);
     else if (CUES.length || this.bitLive || this.shower.left > 0) this.hush();
+    this.ownLight(dt);
 
     // What drifts in the air here: pollen, petals, snow or fireflies.
     const w = biomeWeights(climate.temp, climate.moist);
@@ -1138,6 +1281,94 @@ export class Effects {
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, n);
   }
 
+  // Somebody else's light: the threads as ribbons turned to face the eye, then each ring or hot
+  // point. `view.unlit` names a tag whose rings are left out (the judges ask, through the duel).
+  drawOwn(frame, view, common) {
+    const { gl } = this, cam = view.camera, eye = cam.pos, look = this.threadLook;
+    const threads = this.threads.some((t) => t.length > 1), rings = this.rings.some((r) => r.live && r.tag !== view.unlit);
+    if (!threads && !rings) return;
+    const own = this.own ||= {
+      program: program(gl, 'own-light', RIBBON_VS, OWN_FS),
+      data: new Float32Array(THREAD * 2 * 6 * 4), side: new Float32Array(THREAD * 2 * 6), edge: new Float32Array(THREAD * 7),
+    };
+    own.mesh ||= mesh(gl, [{ loc: 0, data: own.data, size: 4, dynamic: true }, { loc: 1, data: own.side, size: 1, dynamic: true }]);
+    // (A ring's own strip, like the world's, with how far round it each point is.)
+    own.round ||= mesh(gl, [
+      { loc: 0, data: this.haloData, size: 4, dynamic: true },
+      { loc: 1, data: new Float32Array((SEG + 1) * 4).map((_, i) => (i % 2 ? (i >> 2) / SEG : i % 4 ? 1 : -1)), size: 2 },
+    ]);
+    // Dusk and night open the eye three and four times as wide as noon does. Left alone, the same
+    // light would be a bar of fire across the dark.
+    const dim = Math.min(1, 0.6 / (view.sky?.exposure || 0.6)) ** 1.8;
+    if (threads) {
+      const { data, side, edge } = own;
+      let n = 0;
+      for (const t of this.threads) {
+        // Both edges at every point, squared to the way the thread runs there, as buildRibbons has it.
+        let run = 0;
+        for (let i = 0; i < t.length; i++) {
+          const q = t[i], from = i > 0 && !t[i - 1].cut ? t[i - 1].p : q.p, to = i + 1 < t.length && !q.cut ? t[i + 1].p : q.p;
+          const rx = q.p[0] - eye[0], ry = q.p[1] - eye[1], rz = q.p[2] - eye[2];
+          const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
+          let ax = dy * rz - dz * ry, ay = dz * rx - dx * rz, az = dx * ry - dy * rx;
+          // As old as its age makes it, or as its place along the thread does: in a stoop the same
+          // half second is a hundred metres, and a hundred metres of it is a line ruled on the sky.
+          if (i) run += V.dist(q.p, t[i - 1].p);
+          const old = Math.min(1, Math.max(q.age / look.life, run / look.reach));
+          // Broader as it ages, and broader far off, where it would thin to less than a dot.
+          const w = (look.width[0] + (look.width[1] - look.width[0]) * old + Math.hypot(rx, ry, rz) * look.far) / (Math.hypot(ax, ay, az) || 1);
+          ax *= w; ay *= w; az *= w;
+          const k = i * 7;
+          edge[k] = rx - ax; edge[k + 1] = ry - ay; edge[k + 2] = rz - az;
+          edge[k + 3] = rx + ax; edge[k + 4] = ry + ay; edge[k + 5] = rz + az;
+          // It comes up out of the wingtip over a few ticks: between two of them the bird is
+          // drawn a little behind where its newest point was left.
+          edge[k + 6] = q.s * (1 - old) ** 2 * smoothstep(0, 0.025, q.age);
+        }
+        for (let i = 0; i + 1 < t.length; i++) {
+          const a = i * 7, b = a + 7;
+          if (t[i].cut || (edge[a + 6] < 0.004 && edge[b + 6] < 0.004)) continue;
+          for (let c = 0; c < 6; c++) {
+            const far = c === 2 || c === 3 || c === 5, right = c === 1 || c === 4 || c === 5;
+            const at = (far ? b : a) + (right ? 3 : 0), o = n * 4;
+            data[o] = edge[at]; data[o + 1] = edge[at + 1]; data[o + 2] = edge[at + 2]; data[o + 3] = edge[(far ? b : a) + 6];
+            side[n++] = right ? 1 : -1;
+          }
+        }
+      }
+      if (n) {
+        own.mesh.update(0, data);
+        own.mesh.update(1, side);
+        // (Faded out before the eye: a rival coming past from behind must not draw a bar across it.)
+        own.program.use(frame, common, { uColor: look.colour, uKind: 0, uHeat: look.heat, uDim: dim, uNear: [4, 11], uTurn: [0, 0, 0] });
+        own.mesh.draw(null, gl.TRIANGLES, n);
+      }
+    }
+    const out = this.haloData;
+    for (const r of this.rings) {
+      if (!r.live || r.tag === view.unlit) continue;
+      const t = r.age / r.life;
+      const radius = r.from + (r.to - r.from) * (1 - (1 - t) ** 2.4);
+      const power = r.power * (r.sudden ? (1 - t) ** 1.4 : smoothstep(0, 0.3, t) * (1 - smoothstep(0.8, 1, t)));
+      const u = r.u || cam.right, v = r.v || cam.up;
+      const inner = r.disc ? 0 : radius * Math.max(0, 1 - r.band), outer = r.disc ? radius : radius * (1 + r.band);
+      for (let i = 0; i <= SEG; i++) {
+        const a = (i / SEG) * 6.28318531, c = Math.cos(a), s = Math.sin(a);
+        for (let e = 0; e < 2; e++) {
+          const rad = e ? outer : inner, k = (i * 2 + e) * 4;
+          for (let j = 0; j < 3; j++) out[k + j] = r.at[j] + (u[j] * c + v[j] * s) * rad - eye[j];
+          out[k + 3] = power;
+        }
+      }
+      own.round.update(0, out);
+      // (A ring's arcs turn slowly as it goes, each ring's from a place of its own; a star's rays
+      // are its own and stay where they were thrown.)
+      const turn = r.disc ? [r.rays, r.n * 0.37, r.n * 7.3] : [1, r.n * 2.4 + r.age * 2.5, r.to < r.from ? -1 : 1];
+      own.program.use(frame, common, { uColor: r.colour, uKind: r.disc ? 2 : 1, uHeat: r.heat, uDim: dim, uNear: [3, 9], uTurn: turn });
+      own.round.draw(null, gl.TRIANGLE_STRIP, (SEG + 1) * 2);
+    }
+  }
+
   draw(frame, view, distTex) {
     const { gl, programs } = this;
     const common = { uSceneDist: distTex };
@@ -1186,6 +1417,7 @@ export class Effects {
       this.drawHalos(frame, view, common);
       if (this.bitLive) this.drawBits(frame, common);
     }
+    this.drawOwn(frame, view, common);
     gl.bindVertexArray(null);
     gl.disable(gl.BLEND);
   }

@@ -207,6 +207,15 @@ void main() {
   oDist = -length(vRel);
 }`;
 
+// How fast a flight is rolling and pitching, from its own last tick.
+const turningOf = (bird) => {
+  const was = bird.prev;
+  return {
+    roll: was ? clamp(wrapAngle(bird.roll + (bird.spin || 0) - was.roll) / STEP, -16, 16) : 0,
+    pitch: was ? clamp((bird.pitch - was.pitch) / STEP, -4, 4) : 0,
+  };
+};
+
 export class Bird {
   static async load(gl) {
     return new Bird(gl, await fetchHero(URL_HERO));
@@ -252,11 +261,7 @@ export class Bird {
     const dt = last ? view.time - last.time : 0;
     const jumped = !last || dt < 0 || dt > 0.25 || V.dist(pose.pos, last.pos) > Math.max(bird.speed, 40) * dt * 3 + 6;
     // How fast it is turning, from the flight's own last tick, eased so a pressed key does not snap the body.
-    const was = bird.prev;
-    const turning = {
-      roll: was ? clamp(wrapAngle(bird.roll + (bird.spin || 0) - was.roll) / STEP, -16, 16) : 0,
-      pitch: was ? clamp((bird.pitch - was.pitch) / STEP, -4, 4) : 0,
-    };
+    const turning = turningOf(bird);
     if (jumped) this.rates = turning;
     else if (dt > 0) this.rates = { roll: damp(this.rates.roll, turning.roll, 14, dt), pitch: damp(this.rates.pitch, turning.pitch, 8, dt) };
     if (jumped || dt > 0) this.last = { time: view.time, pos: [...pose.pos] };
@@ -307,6 +312,17 @@ export class Bird {
       this.tipsFor = pose;
     }
     return V.add(pose.pos, Q.rotate(pose.quat, wingTip(this.rig, this.tips, side)));
+  }
+
+  // The same for a bird of this build that is somebody else's (the other wizard's), asked from the
+  // simulation tick: posed from that bird's own flight and clock, not from how this one was last
+  // drawn, and leaving what tip() remembers alone. The light it leaves starts here (Effects.thread).
+  tipOf(pose, bird, time, side) {
+    if (this.othersFor !== pose) {
+      this.others = poseBird(this.rig, this.state(pose, { time, trim: bird.roll || 0, speed: bird.speed, agl: bird.agl ?? 100 }, turningOf(bird)), true);
+      this.othersFor = pose;
+    }
+    return V.add(pose.pos, Q.rotate(pose.quat, wingTip(this.rig, this.others, side)));
   }
 }
 
