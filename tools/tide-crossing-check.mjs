@@ -17,7 +17,14 @@ function observe() {
   renderer.render = frame => {
     report.pictures.push({ tick, y: frame.camera.pos[1], wet: frame.submerged,
       crossings: frame.crossings.map(({ kind }) => kind) });
-    return draw(frame);
+    const result = draw(frame);
+    if (!report.baseMeshes && renderer.undersea) {
+      // The lanternfish can stream a Blender replacement after this turn of
+      // the event loop. Compare what each path draws on its first wet frame.
+      report.baseMeshes = Object.fromEntries(Object.entries(renderer.undersea.groups)
+        .map(([name, group]) => [name, group.model.count]));
+    }
+    return result;
   };
   audio.update = (state, dt) => {
     report.pictures.at(-1).listener = state.submerged;
@@ -141,8 +148,8 @@ try {
       assert.equal((await advance(680, 'bird')).form, 'bird', 'returns to flight');
       await advance(110);
       if (!referenceMeshes || assist) {
-        const reefMeshes = await evaluate(`Object.fromEntries(Object.entries(__fernweh.debug.renderer.undersea.groups)
-          .map(([name, group]) => [name, group.model.count]))`);
+        const reefMeshes = await evaluate('report.baseMeshes');
+        assert.ok(reefMeshes?.lanternfish > 0 && reefMeshes?.lanternfishFar > 0);
         if (assist) {
           assert.equal(await evaluate('window.reefWorkerBlocked'), true);
           assert.deepEqual(reefMeshes, referenceMeshes, 'the worker fallback draws all original geometry');
