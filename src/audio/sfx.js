@@ -33,6 +33,7 @@ export function scaleStep(step, top = 9) {
 const hardWall = { taps: [0, .026], high: 2080, low: 620, tail: .025 };
 const softBed = { taps: [0], high: 880, low: 270, tail: .058 };
 const reflections = {
+  glassGarden: { taps: [0, .083, .21], high: 1270, low: 1190, tail: .29 },
   rockFace: hardWall, seabed: softBed, floor: softBed,
   reefArch: { taps: [0, .086], high: 1730, low: 470, tail: .042 },
   choirPillars: { taps: [0, .037, .079, .13], high: 2240, low: 570, tail: .028 },
@@ -241,7 +242,7 @@ export function createSfx(ctx, buses, noise, rng, voices) {
       const osc = ctx.createOscillator(), gain = ctx.createGain();
       osc.frequency.setValueAtTime(profile.high, at);
       osc.frequency.exponentialRampToValueAtTime(profile.low, at + .014);
-      const amplitude = kind === 'lanternfish' ? .10 : .28;
+      const amplitude = kind === 'lanternfish' ? .10 : kind === 'glassGarden' ? .085 : .28;
       const strength = returning ? amplitude * Math.exp(-5 * offset) / (1 + range / 130) : .14;
       gain.gain.setValueAtTime(.00001, at);
       gain.gain.exponentialRampToValueAtTime(strength, at + .0015);

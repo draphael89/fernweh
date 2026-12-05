@@ -121,7 +121,7 @@ function homeFossil(land) {
     id: 'sea-home-fossil',
     kind: 'fossilReef',
     name: 'The Ribbed Vault',
-    line: 'Two banks of fossil coral bend across a shelf. Through their ribs, the canyon opens into darkness.',
+    line: 'Two banks of fossil coral bend across a shelf. Through the last arch, pale crowns catch the light along the western ridge.',
     x,
     y: floor + 18,
     z,

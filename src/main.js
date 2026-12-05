@@ -6,6 +6,8 @@ import { Dolphin } from './render/dolphin.js';
 import { DolphinWake } from './render/dolphin-wake.js';
 import { prepareGiantKelp } from './render/giant-kelp.js';
 import { nearbyBlueHole } from './world/blue-holes.js';
+import { createGlassGarden } from './world/glass-garden.js';
+import { createGardenContact } from './world/glass-garden-contact.js';
 import { silverOar } from './world/oarfish.js';
 import { nearbySeaSites, seaObstacleAt } from './world/sea-sites.js';
 import { Effects } from './render/effects.js';
@@ -140,6 +142,8 @@ async function boot() {
   const flow = createFlow();
   const soundings = createEcholocation(land, seed);
   const abyssalEye = createAbyssalEye(seed, land);
+  const glassGarden = createGlassGarden(seed, land);
+  const gardenContact = createGardenContact();
   const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped, clues: sleeper.clues });
   const signs = new Signs(gl, land, seed);
   // The hunt (docs/wear-what-you-eat.md): a mode, loaded only when asked for. There is one way in, used
@@ -275,6 +279,13 @@ async function boot() {
       if (well) seaSites.push(well);
       const ribbon = silverOar(simTime, land, me.x, me.z);
       if (ribbon && Math.hypot(ribbon.x - me.x, ribbon.y - me.y, ribbon.z - me.z) < 74) seaSites.push(ribbon);
+      if (renderer.undersea?.garden.ribs && glassGarden.roots.length) {
+        const eye = camera.sample(1);
+        const sight = glassGarden.landmark(eye.pos, eye.forward, 35, .52, wonders.found);
+        if (sight && Math.hypot(sight.x-me.x, sight.y-me.y, sight.z-me.z) < 27) {
+          wonders.discover({ ...sight, pos: [sight.x,sight.y,sight.z], depth: Math.round(-sight.y) });
+        }
+      }
       soundingAt = simTime;
     }
     for (const site of seaSites) {
@@ -566,9 +577,11 @@ async function boot() {
       land.wide.update(previous[0], previous[2], true);
     }
     const abyssReady = Boolean(renderer.undersea?.oculusReady);
+    glassGarden.step(was);
+    camera.swimGarden = gardenContact(glassGarden.roots, renderer.undersea?.garden.ribs, was.pos);
     camera.swimMantle = was.form === 'dolphin' && abyssReady ? abyssalEye.view : null;
     traveller.update(dt, cmd, {
-      mantle: camera.swimMantle,
+      mantle: camera.swimMantle, gardenContact: camera.swimGarden,
       foldedPosition: was.form === 'dolphin' ? abyssalEye.retrace(simTime) : null,
       look, simTime,
       locked: document.pointerLockElement === canvas,
@@ -604,7 +617,7 @@ async function boot() {
       wonders.moveWhale(dt);
     }
     if (swimming || soundings.pulse || was.form === 'dolphin') {
-      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding, wonders.found, simTime, sky.night, abyssalEye.view);
+      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding, wonders.found, simTime, sky.night, abyssalEye.view, renderer.undersea?.garden.ribs ? glassGarden : null);
     }
     const present = mode === 'fly' && !traveller.caught;
     const active = present && !swimming;
@@ -682,6 +695,7 @@ async function boot() {
     const picture = {
       playing: mode === 'fly',
       camera: eye, submerged, form: me.form, crossings, calm, silverOar: submerged ? silverOar(simTime, land, me.x, me.z) : null, echo: submerged ? soundings.pulse : null,
+      glassGarden: submerged && dolphin ? glassGarden.roots : null,
       abyssalEye: submerged && dolphin ? abyssalEye.view : null,
       pose: traveller.pose(mode === 'photo' ? 1 : alpha),
       bird: walking || dolphin ? me : flight.state,
@@ -1076,7 +1090,7 @@ async function boot() {
     begin,
     openSheet,
     input: input.script,
-    debug: { abyssalEye, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects },
+    debug: { glassGarden, abyssalEye, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects },
     // Cost of one 60 Hz frame (two ticks and a draw), waiting for the GPU each time.
     bench(frames = 90) {
       loop.pause(true);

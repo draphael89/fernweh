@@ -261,7 +261,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     return true;
   }
 
-  function swim(dt, cmd, mantle, foldedPosition) {
+  function swim(dt, cmd, mantle, foldedPosition, gardenContact) {
     const s = swimmer.state;
     if (leap) {
       const before = s.pos;
@@ -288,7 +288,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
       swimLook[0] *= centre;
       swimLook[1] *= centre;
     }
-    const out = swimmer.update(dt, cmd, mantle, foldedPosition);
+    const out = swimmer.update(dt, cmd, mantle, foldedPosition, gardenContact);
     if (out === 'shore') return arrive(s.pos[0], s.pos[2], s.yaw, { speed: clamp(s.speed * 0.6, 3, 18) });
     if (out === 'breach') {
       leap = { t: 0, velocity: V.scale(forwardOf(s.course, s.pitch), s.speed) };
@@ -352,7 +352,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     return c.t < 0.75 ? smoothstep(0, 0.75, c.t) : c.t < 2.2 ? 1 : 1 - smoothstep(2.2, OVER, c.t);
   };
 
-  t.update = (dt, cmd, { look = [0, 0], locked = false, blockers = [], obstacles = [], simTime = 0, mantle = null, foldedPosition = null } = {}) => {
+  t.update = (dt, cmd, { look = [0, 0], locked = false, blockers = [], obstacles = [], simTime = 0, mantle = null, foldedPosition = null, gardenContact = null } = {}) => {
     const c = t.caught;
     if (c) {
       c.t += dt;
@@ -372,7 +372,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
       else if (t.form === 'bird' && t.lift < 0.6) comeDown(cmd);
     }
 
-    if (t.form === 'dolphin') swim(dt, held ? {} : cmd, mantle, foldedPosition);
+    if (t.form === 'dolphin') swim(dt, held ? {} : cmd, mantle, foldedPosition, gardenContact);
     else if (t.form === 'landing') glide(dt, cmd);
     else if (t.form === 'bird' && t.swoop) swoop(dt, cmd, obstacles, simTime);
     else if (t.form === 'bird') {

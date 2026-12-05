@@ -2,6 +2,7 @@ import { CROSSING_WAVES } from './crossing-waves.js';
 import { COMMON } from './common.js';
 import { PROJECT_GLSL, WORLD_GLSL } from './world.js';
 import { SEA_ICE_GLSL } from './sea-ice.js';
+import { GARDEN_LIGHT } from './garden-light.js';
 import { BIOME_GLSL } from './biome.js';
 import { CUT_GLSL } from '../world/carving.js';
 
@@ -67,6 +68,7 @@ vec3 waterLight(vec3 albedo,vec3 n,vec3 p,float glow) {
 export const OCEAN_FLOOR_FS = `
 ${COMMON}
 ${LIGHT}
+${GARDEN_LIGHT}
 uniform float uPolar;
 in vec3 vWorld;
 in vec2 vCoast;
@@ -142,7 +144,7 @@ void main(){
   }
   float vein=exp(-abs(strata+broken*2.7+fleck*0.47)*18.0)*smoothstep(0.02,0.47,broad)*deep;
   vein*=smoothstep(0.02,0.24,geology)*smoothstep(0.10,0.72,broken+0.4);
-  col=waterLight(col,n,p,0.0)+vein*vec3(0.041,0.34,0.38);
+  col=waterLight(col,n,p,0.0)+col*glassIrradiance(p-uCamPos,n)+vein*vec3(0.041,0.34,0.38);
   oColor=vec4(col,max(acoustic,vein));oDist=length(p-uCamPos);
 }`;
 // uKind: static rock, fan, plates, kelp, lantern, fish, manta, jelly, tube sponge.

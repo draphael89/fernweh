@@ -97,6 +97,12 @@ carries you.
 
 [Watch the dusk migration](docs/ocean/lantern-layer.mp4) · [Study the firebrow in Blender](docs/ocean/firebrow-study.jpg) · [Compare the dolphin’s iris in three light levels](docs/ocean/dolphin-iris.jpg)
 
+### The Glass Garden
+
+At the far end of the Ribbed Vault, bear left and follow the western ridge down to about 200 m. Two banks of glass sponges grow along its crest. Swim between the crowns to see the little animals inside, or follow the broken bells down the face into darker water. A dolphin click (**R**) sends a wash of light through the weave. Aim at a nearby crown to hear its hollow return. A close sighting puts the garden on your dive chart.
+
+[Swim through the garden](docs/ocean/glass-garden.mp4) · [See the three Blender specimens](docs/ocean/glass-garden-study.jpg) · [Open the editable scene](art/blender/glass-garden.blend)
+
 ### Below the Ember Vents
 
 Follow the canyon beyond the vents and dive toward 285 m. **The Oculus Below** turns its whole mantle toward the dolphin before its pupil narrows. Sound **R** while it is watching to close the eye, or turn away and sprint past. Hold its gaze and the dolphin retraces the last few seconds of its own swim. The journal keeps the sighting after you escape.

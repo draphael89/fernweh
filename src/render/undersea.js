@@ -11,6 +11,8 @@ import { distantSchools, pelagicKinds, plantShoal, updateSchools } from './shoal
 import { updateMantas } from './manta.js';
 import { Lanternfish } from './lanternfish.js';
 import { AbyssalEye } from './abyssal-eye.js';
+import { GlassGarden } from './glass-garden.js';
+import { GardenSilt } from './garden-silt.js';
 import { GiantKelp, stageKelpPasses } from './giant-kelp.js';
 import { FossilVault } from './fossil-vault.js';
 import { SilverDescent } from './silver-descent.js';
@@ -182,6 +184,8 @@ export class Undersea {
     this.salps = new SalpChains(gl, seed, land);
     this.lanternfish = new Lanternfish(gl);
     this.oculus = new AbyssalEye(gl);
+    this.garden = new GlassGarden(gl);
+    this.gardenSilt = new GardenSilt(gl);
     this.schoolGroups = [];
     for (const [batch, kind] of BATCHES) {
       const geometry = pending?.geometry.get(batch) ?? reefBuffers(kind, batch !== kind),
@@ -510,6 +514,7 @@ export class Undersea {
     gl.generateMipmap(gl.TEXTURE_2D);
   }
   draw(frame, view) {
+    this.gardenView = view;
     const { gl } = this,
       [x, y, z] = frame.uCamPos;
     this.shoalUniforms.uSwimmer = view.pose.pos;
@@ -557,6 +562,7 @@ export class Undersea {
     updateSchools(this, frame, patchChanged, view.pose);
     this.lanternfish.update(frame, this);
     this.oculus.update(frame, view, this.viewPlanes);
+    this.garden.update(frame, view, this.viewPlanes);
     gl.disable(gl.CULL_FACE);
     // Reflect vent light onto the rock around the nearest active field. A distant
     // plume is still drawn from its own chimney, even while its light is out of reach.
@@ -576,9 +582,10 @@ export class Undersea {
       this.ventUniforms.uVent.set([vent.x, vent.floor, vent.z, vent.scale]);
       this.ventUniforms.uVentYaw = vent.yaw;
     }
-    this.floorPaint.use(frame, this.ventUniforms);
+    this.floorPaint.use(frame, this.ventUniforms, this.garden.lights);
     this.floor.draw();
     this.oculus.draw(frame, this.ventUniforms);
+    this.garden.draw(frame, this.ventUniforms);
     this.kelp.draw(frame, this.ventUniforms);
     this.silverDescent.draw(frame, this.ventUniforms);
     for (const [kind, g] of Object.entries(this.groups)) {
@@ -634,6 +641,7 @@ export class Undersea {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.oculus.drawWebs(frame, this.ventUniforms, post.world);
+    if (this.garden.ribs) this.gardenSilt.draw(frame, this.gardenView, post.world, this.viewPlanes);
     this.ventClouds.draw(frame, this.viewPlanes, post.world);
     this.silverDescent.drawFins(frame, post.world, this.ventUniforms);
     this.lanternfish.drawFins(frame, this, post.world);

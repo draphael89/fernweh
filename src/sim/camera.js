@@ -288,7 +288,7 @@ export function createCamera(land) {
   }
 
   function wetLimit(from, arm, throughSurface = leaping) {
-    const open = p => land.heightAt(p[0], p[2]) + 0.24 <= p[1] && !seaObstacleAt(land.seed, ...p, land) && !mantleContact(c.swimMantle,...p);
+    const open = p => land.heightAt(p[0], p[2]) + 0.24 <= p[1] && !seaObstacleAt(land.seed, ...p, land) && !mantleContact(c.swimMantle,...p) && !c.swimGarden?.(p);
     let lo = 0;
     // A swimmer grazing a shaft can leave and re-enter open water before
     // the first metre. Include two short probes close to its shoulder.
