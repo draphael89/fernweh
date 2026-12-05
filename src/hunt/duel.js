@@ -121,7 +121,7 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say 
         if (z.id) {
           feel.called('follower', traveller.body(), { x: z.from[0], z: z.from[2] });
           const to = V.sub(you.from, z.from);
-          feel.coming(z.from, z.vel, V.norm(to), V.len(to), TUNE);
+          feel.coming(z.from, V.norm(to), V.len(to), TUNE);
         }
       }
       z.phase = phase;
@@ -153,7 +153,7 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say 
     note(b.type, { by: b.by, on: b.on, damage: b.damage, closing: b.closing });
     const from = V.sub(a.at, v.at), gap = V.len(from);
     const way = gap > 1e-3 ? V.scale(from, -1 / gap) : v.face;
-    return { on: v.id, damage: b.damage, glanced: b.type === 'glanced', at: V.mad(v.at, way, -Math.min(gap / 2, 1.2)), way, vel: v.vel };
+    return { on: v.id, damage: b.damage, glanced: b.type === 'glanced', at: V.mad(v.at, way, -Math.min(gap / 2, TUNE.spark.off)), way, vel: v.vel };
   }
 
   // After you have moved: the rival moves, then both swings are judged from how things stood before.

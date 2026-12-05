@@ -26,11 +26,14 @@ export const TUNE = {
   stop: [0.05, 0.1],   // how long it stops, at `heavy` and at `max`, in a straight line between; a glance never stops it
   flash: [0.012, 0.085],   // how far the whole picture is lifted toward white, for no weight and for full weight
   calm: 0.5,           // what calm mode leaves of that
+  thump: [0.3, 1],     // how hard the thump sounds, for no weight and for full weight: the lightest touch is still heard
+  cry: 300,            // metres off the cry of the one struck seems to come from for a blow of no weight; the hardest is at your ear
   // The light where it landed, in the colour of the one struck: a hot point and a star of thin rays
   // thrown out from it, there the tick it lands and going on through the stop. What was knocked
   // loose flies when the world moves again.
   spark: {
     on: true,                  // false leaves the light out of the picture and changes nothing else: the judges' control
+    off: 1.2,                  // metres from the one struck, toward the one striking, where the light is: never past half way between them
     rays: [1.4, 4.2],          // metres the longest ray reaches at last,
     start: 0.6,                // and how much of that it has the tick it lands
     life: [0.18, 0.26],
@@ -39,8 +42,10 @@ export const TUNE = {
     coreLife: [0.14, 0.22],
     corePower: [1.0, 1.4],
     heat: [2.6, 12],           // how hot the heart of a ray is, and of the point: hot enough to bloom
-    motes: [5, 18],            // points of light thrown off,
-    flecks: [10, 44],          // and bits of the one struck
+    motes: [5, 18],            // points of light thrown off: how fast by weight, how big and how long-lived by luck,
+    mote: { speed: [7, 13], size: [0.09, 0.21], life: [0.3, 0.7], drag: 1.2, fall: 1.5, glow: 2.6 },
+    flecks: [10, 44],          // and bits of the one struck: how big for you and for the rival (half to half as much again, by luck)
+    fleck: { speed: [3, 7], size: [0.07, 0.2], life: [0.45, 1.15], grow: 1.1 },
     carry: 0.85,               // how much of the struck one's speed all of it keeps
   },
 
@@ -52,7 +57,8 @@ export const TUNE = {
     reach: 26,                 // and metres back from the wingtip past which none is drawn, however fast it flies
     width: [0.1, 0.4],         // metres, half the breadth of its glow, new and old,
     far: 0.003,                // and more for each metre from the eye, or far off it thins to nothing
-    glow: [0.55, 1.0],         // how bright: flying, and stooping
+    glow: [0.55, 1.0],         // how bright: flying, and stooping,
+    ease: 8,                   // and how fast it goes from one to the other, per second
     heat: 2.4,                 // how hot the heart of the thread is
   },
   ring: {

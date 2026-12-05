@@ -23,7 +23,7 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
   // moves nothing the hunt throws, and things to throw once the world moves again.
   const luck = createRng(hashInts(seed, 0xb10e));
   const mix = ([a, b], k) => a + (b - a) * k;
-  let hold = 0, loose = [], lit = 0;
+  let hold = 0, loose = [], lit = 0, told = null;
 
   // `drift` is how the struck thing was moving: flecks from a bird on the wing go on with it for a
   // moment, or they are left behind before anyone has seen them.
@@ -117,23 +117,24 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
             const a = luck() * Math.PI * 2, along = (luck() - 0.3) * 0.7, k = speed * (0.4 + luck());
             return [0, 1, 2].map((c) => drift[c] + (side[c] * Math.cos(a) + up[c] * Math.sin(a) + b.way[c] * along) * k);
           };
+          const M = S.mote, K = S.fleck;
           for (let i = Math.round(mix(S.motes, w)); i > 0; i--) {
-            const v = out(7 + 6 * w);
-            effects.bit(SPARK, b.at[0], b.at[1], b.at[2], v[0], v[1], v[2], 0.09 + luck() * 0.12, 0.3 + luck() * 0.4, tint, 1, 1.2, 1.5, 0, 2.6);
+            const v = out(mix(M.speed, w));
+            effects.bit(SPARK, b.at[0], b.at[1], b.at[2], v[0], v[1], v[2], mix(M.size, luck()), mix(M.life, luck()), tint, 1, M.drag, M.fall, 0, M.glow);
           }
           for (let i = Math.round(mix(S.flecks, w)); i > 0; i--) {
-            effects.emit([...b.at], out(3 + 4 * w), tint, (b.on ? 0.2 : 0.07) * (0.5 + luck()), 0.45 + luck() * 0.7, 1.1);
+            effects.emit([...b.at], out(mix(K.speed, w)), tint, K.size[b.on] * (0.5 + luck()), mix(K.life, luck()), K.grow);
           }
         });
       }
       if (!blows.length) return;
-      // One knock for the tick: heard, and felt in the eye, as hard as it was.
+      // One knock for the tick: felt in the eye as hard as it was, and heard, the lightest too.
       juice.event('thud', { strength: weight });
-      audio.event('thud', { strength: weight });
+      audio.event('thud', { strength: mix(T.thump, weight) });
       const clean = blows.filter((b) => !b.glanced);
       // The cry of whoever took a clean one, from further off the lighter it was.
-      if (clean.some((b) => b.on)) audio.event('kill', { distance: (1 - weight) * 300, pan: 0, sp: 'raven' });
-      if (clean.some((b) => !b.on)) audio.event('growl', { distance: (1 - weight) * 300, pan: 0 });
+      if (clean.some((b) => b.on)) audio.event('kill', { distance: (1 - weight) * T.cry, pan: 0, sp: 'raven' });
+      if (clean.some((b) => !b.on)) audio.event('growl', { distance: (1 - weight) * T.cry, pan: 0 });
       const lift = mix(T.flash, weight) * (calm ? T.calm : 1);
       flash = Math.max(flash, lift);
       hold = Math.max(hold, still);
@@ -145,17 +146,21 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
       }
     },
     // The other wizard's wingtips leave threads of its red in the air while a fight is on, brighter
-    // while it stoops (`stooping`). Asked every tick, after it has moved.
+    // while it stoops (`stooping`). Asked every tick, after it has moved: the ring of its tell, if
+    // that is still closing, is kept about it wherever its stoop has taken it.
     wake(pose, bird, time, dt, stooping, T) {
       const L = T.trail;
-      lit += ((stooping ? L.glow[1] : L.glow[0]) - lit) * Math.min(1, dt * 8);
+      if (told && told.ring.live && told.ring.n === told.n) told.ring.at = [...pose.pos];
+      else told = null;
+      lit += ((stooping ? L.glow[1] : L.glow[0]) - lit) * Math.min(1, dt * L.ease);
       effects.thread(pose, bird, time, dt, { strength: lit, colour: T.coat.tip, life: L.life, reach: L.reach, every: L.every, keep: T.trailMax, width: L.width, far: L.far, heat: L.heat });
     },
     // It is coming: a wide ring of its red closes on it for as long as its tell lasts, stood across
     // the line from it to you (`gap` metres) and sized by that, so that it can be read from there.
-    coming(at, vel, toYou, gap, T) {
+    coming(at, toYou, gap, T) {
       const R = T.ring.tell;
-      effects.ring('tell', at, toYou, vel, { from: Math.max(gap * R.from, R.least), to: R.to, life: T.tell, band: R.band, colour: T.coat.tip, power: R.power, heat: R.heat });
+      const ring = effects.ring('tell', at, toYou, [0, 0, 0], { from: Math.max(gap * R.from, R.least), to: R.to, life: T.tell, band: R.band, colour: T.coat.tip, power: R.power, heat: R.heat });
+      told = { ring, n: ring.n };
     },
     // It strikes now: a small bright ring thrown out across its beak the tick its swing opens.
     striking(at, vel, face, T) {

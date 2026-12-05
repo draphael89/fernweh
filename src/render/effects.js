@@ -673,6 +673,8 @@ export class Effects {
   // `band` of its radius broad to either side. With `sudden` it is there in full the tick it is
   // asked for and dies away from then; without, it comes up, gathers and is gone at its end.
   // `tag` says what it marks. One that is `through` goes on while the world is stopped (flare).
+  // What comes back is the ring itself, for whoever must move it (its `n` is its own: a ring that
+  // has made way for another has another's).
   ring(tag, at, across, drift, { from, to, life, band = 0.25, colour, power, heat, disc = false, rays = 0, sudden = false, through = false }) {
     let r = this.rings[0];
     for (const o of this.rings) {
@@ -685,7 +687,7 @@ export class Effects {
       u = V.len(u) > 1e-4 ? V.norm(u) : [1, 0, 0];
       v = V.norm(V.cross(u, across));
     }
-    Object.assign(r, { live: true, tag, n: ++this.ringsMade, at: [...at], drift: [...drift], u, v, age: 0, life, from, to, band, colour, power, heat, disc, rays, sudden, through });
+    return Object.assign(r, { live: true, tag, n: ++this.ringsMade, at: [...at], drift: [...drift], u, v, age: 0, life, from, to, band, colour, power, heat, disc, rays, sudden, through });
   }
 
   // The world is held still on a blow (hunt/feel.js) and update() is not run. The light of the blow
