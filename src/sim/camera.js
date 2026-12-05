@@ -13,6 +13,28 @@ const TURN = 5.5;             // the fastest the view turns, rad/s (315°/s, sha
 const CALM_ZOOM = 0.004;      // the most a calm view widens or narrows in a tick, radians
 const SWIM_PROBES = [0.02, 0.055, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
 
+// In a fight the view leans toward the other wizard, so that both are in the picture. Angles are
+// radians across and up the picture as the bird's own view has it, and rates are per second.
+const LEAN = 0.3;             // the most it ever leans (17°)
+const LEAN_RATE = 0.5;        // the fastest the lean changes
+const LEAN_EASY = 0.8;        // the share of LEAN it uses until the other stoops
+const LEAN_CALM = 0.6;        // a calm view leans this share of what another would, at this share of the pace
+const LEAN_IN = 4;            // how briskly it leans in, quicker while the other stoops,
+const LEAN_STOOP = 6;
+const LEAN_OUT = 6;           // and how briskly it gives the view back: a tenth is left after 0.65 s
+const KEEP = [0.3, 0.16];     // how far off the middle the other may sit, across and up, before the view leans at all,
+const KEEP_STOOP = [0.16, 0.08];  // and while it stoops, when the dive ought to be well inside the picture
+const KEEP_SOFT = 0.1;        // the lean comes on over this much past KEEP, not at a line
+const REACH = [1.05, 1.45];   // off the view's middle: past the first no lean could show it, by the second it is behind you
+const BIRD_SIDE = 0.66;       // how far across your bird may be pushed, in half-heights of the frame: the middle half of any frame 4:3 or wider
+const TOO_NEAR = [12, 40];    // metres: closer than this it crosses the picture faster than a view should follow,
+const TOO_FAR = [450, 650];   // and beyond this the mark on the screen says more than a dot would
+const STEEP = [0.6, 0.85];    // the sine of the view's own pitch: looking this far up or down, it leaves the lean out
+const AWAY = [0.05, 0.2];     // how far the bird's heading has run ahead of the view, turning from the other, as the lean lets go
+const BY_HAND = [0.01, 0.1];  // how far a hand has turned the eye (c.look) as the lean lets go
+const HEADROOM = 3;           // metres the eye keeps over the ground before it will sink at all to look up
+const CROWDED = [0.4, 1.2];   // lengths of the eye's arm from a standing thing: at the first it does not lean, at the second freely
+
 // A critically damped spring: no overshoot, and no step in how fast it moves.
 function spring(s, to, rate, dt) {
   const off = s.x - to, k = (s.v + rate * off) * dt, e = Math.exp(-rate * dt);
@@ -27,6 +49,10 @@ export function createCamera(land) {
     fov: 1.05, yaw: 0, pitch: 0, roll: 0, dist: 15, time: 0, ready: false,
     look: [0, 0], orbit: 0,
     prevPos: [0, 0, 0],
+    // The lean toward another wizard (see frame, below). `framing` off, there is none: the judge's
+    // switch (tools/fight-camera.mjs). `looking` is for whoever holds a look control to set while it
+    // is held: the lean gives the view back. `lean` is how far it leans now, across and up, to be read.
+    framing: true, looking: false, lean: [0, 0],
   };
 
   const rise = { x: 0, v: 0 };      // metres the ground lifts the eye
@@ -41,12 +67,17 @@ export function createCamera(land) {
     return { forward, right, up: V.cross(right, forward) };
   }
 
+  // Right and up for a view along `f`: level, but for `roll`.
+  function banked(f, roll) {
+    const r = V.norm(V.cross(f, [0, 1, 0]));
+    const u = V.cross(r, f);
+    const cs = Math.cos(roll), sn = Math.sin(roll);
+    return [V.sub(V.scale(r, cs), V.scale(u, sn)), V.add(V.scale(u, cs), V.scale(r, sn))];
+  }
+
   function aim(from, to, roll) {
     const f = V.norm(V.sub(to, from));
-    let r = V.norm(V.cross(f, [0, 1, 0]));
-    let u = V.cross(r, f);
-    const cs = Math.cos(roll), sn = Math.sin(roll);
-    [r, u] = [V.sub(V.scale(r, cs), V.scale(u, sn)), V.add(V.scale(u, cs), V.scale(r, sn))];
+    const [r, u] = banked(f, roll);
     Object.assign(c, { forward: f, right: r, up: u });
   }
 
@@ -166,12 +197,120 @@ export function createCamera(land) {
     return free;
   }
 
+  // ---- the other wizard in the picture
+  // In a fight the bird's view leans toward the other wizard, a little, and gives way to you. It is
+  // laid over the view once that is settled and nothing above reads it, so with the lean at nothing
+  // the view is the bird's own to the last digit.
+  // It turns about the eye, never about the bird, and the eye rises or sinks straight up and down
+  // so that your bird stays exactly as high in the picture as it was: your bird sits near the
+  // bottom of the middle half, and a view that only tipped up would push it out. The eye never
+  // moves sideways. Whatever asks where the eye stands over the land (the ground read back about
+  // it, the standing things near it) is therefore asked nothing new, and a fight goes the same way
+  // with the lean or without.
+  const across = { x: 0, v: 0 }, upward = { x: 0, v: 0 };
+
+  function unlean() {
+    across.x = across.v = upward.x = upward.v = 0;
+    c.lean[0] = c.lean[1] = 0;
+  }
+
+  // How far past `keep` an angle is, coming on gently.
+  const past = (v, keep) => {
+    const o = Math.abs(v) - keep;
+    return o <= 0 ? 0 : Math.sign(v) * (o < KEEP_SOFT ? (o * o) / (2 * KEEP_SOFT) : o - KEEP_SOFT / 2);
+  };
+
+  // How far the view would lean for the other wizard, across and up. It is measured in the bird's
+  // own view, so the lean cannot chase itself. Left inside KEEP of the middle, the other is where
+  // it should be and nothing leans. Everything that takes the lean away takes it away by degrees.
+  function leanFor(foe, pose, turn, solids) {
+    const d = V.sub(foe.pos, c.pos), far = V.len(d) || 1, arm = V.dist(pose.pos, c.pos);
+    const x = V.dot(d, c.right), y = V.dot(d, c.up), z = V.dot(d, c.forward);
+    const stoop = foe.phase === 'stoop', keep = stoop ? KEEP_STOOP : KEEP;
+    const side = Math.atan2(x, z);
+    let a = past(side, keep[0]), e = past(Math.atan2(y, Math.hypot(x, z)), keep[1]);
+    // To look up the eye must sink, and it will not sink into the ground.
+    if (e > 0) e = Math.min(e, (Math.max(0, c.pos[1] - land.surfaceAt(c.pos[0], c.pos[2]) - HEADROOM) * 0.5) / arm);
+    let k = Math.min(1, (LEAN * (stoop ? 1 : LEAN_EASY)) / (Math.hypot(a, e) || 1)) * (c.calm ? LEAN_CALM : 1);
+    // Not for one behind you (the mark on the screen is for that), nor one too near or too far.
+    k *= 1 - smoothstep(REACH[0], REACH[1], Math.acos(clamp(z / far, -1, 1)));
+    k *= smoothstep(TOO_NEAR[0], TOO_NEAR[1], far) * (1 - smoothstep(TOO_FAR[0], TOO_FAR[1], far));
+    k *= 1 - smoothstep(STEEP[0], STEEP[1], Math.abs(c.forward[1]));
+    // Close by a standing thing the eye keeps to the place that was found for it. (They are listed
+    // by where they stand, however far below: what counts is how near the eye they come.)
+    let gap = Infinity;
+    for (const o of solids || []) {
+      const squash = o.r / (o.ry || o.r);
+      gap = Math.min(gap, (Math.hypot(c.pos[0] - o.c[0], (c.pos[1] - o.c[1]) * squash, c.pos[2] - o.c[2]) - o.r) / Math.max(1, squash));
+    }
+    k *= smoothstep(CROWDED[0], CROWDED[1], gap / arm);
+    // You turn away from it: the bird's heading runs ahead of the view on the side it is not.
+    k *= 1 - smoothstep(AWAY[0], AWAY[1], -turn * clamp(side / 0.2, -1, 1));
+    // A hand on the view has it.
+    k *= c.looking ? 0 : 1 - smoothstep(BY_HAND[0], BY_HAND[1], Math.hypot(c.look[0], c.look[1]));
+    return [a * k, e * k];
+  }
+
+  // Leans the bird's settled view. `turn` is how far the bird's heading is ahead of the view's.
+  function frame(dt, pose, foe, turn, solids) {
+    const to = foe && c.framing ? leanFor(foe, pose, turn, solids) : [0, 0];
+    const idle = !across.x && !across.v && !upward.x && !upward.v;
+    if (!c.framing || (idle && !to[0] && !to[1])) return unlean();
+
+    // Each way on a spring, so the lean starts and stops without a step, and never faster than LEAN_RATE.
+    const was = [across.x, upward.x];
+    const giving = Math.hypot(to[0], to[1]) < Math.hypot(was[0], was[1]);
+    const rate = giving ? LEAN_OUT : (foe?.phase === 'stoop' ? LEAN_STOOP : LEAN_IN) * (c.calm ? LEAN_CALM : 1);
+    spring(across, to[0], rate, dt);
+    spring(upward, to[1], rate, dt);
+    const step = [across.x - was[0], upward.x - was[1]], most = LEAN_RATE * (c.calm ? LEAN_CALM : 1) * dt;
+    const over = Math.hypot(step[0], step[1]) / most;
+    if (over > 1) {
+      Object.assign(across, { x: was[0] + step[0] / over, v: step[0] / over / dt });
+      Object.assign(upward, { x: was[1] + step[1] / over, v: step[1] / over / dt });
+    }
+    // A spring never quite arrives: this close to nothing, it is nothing.
+    if (!to[0] && !to[1] && Math.hypot(across.x, upward.x) < 1e-4 && Math.hypot(across.v, upward.v) < 1e-3) return unlean();
+
+    const eye = c.pos, f0 = c.forward, r0 = c.right, u0 = c.up;
+    const d = V.sub(pose.pos, eye), arm = V.len(d);
+    // Where your bird sits in the bird's own picture: how high, and how far across.
+    const high = V.dot(d, u0) / V.dot(d, f0), side = V.dot(d, r0) / V.dot(d, f0);
+    // How far the eye may sink or rise: not into the ground, and not far for a little lean.
+    const lo = -0.5 * arm, hi = Math.min(0.5 * arm, Math.max(0, eye[1] - land.surfaceAt(eye[0], eye[2]) - 1));
+    // And how far across the lean may push your bird, if it was not further already.
+    const wide = Math.max(Math.abs(side), BIRD_SIDE * Math.tan(c.fov / 2));
+    let k = 1, f, r, u, sink;
+    for (let i = 0; k > 0; i++) {
+      const a = across.x * k, e = upward.x * k, ce = Math.cos(e);
+      f = V.norm(V.add(V.add(V.scale(f0, ce * Math.cos(a)), V.scale(r0, ce * Math.sin(a))), V.scale(u0, Math.sin(e))));
+      [r, u] = banked(f, c.roll);
+      // With the eye `sink` lower, your bird is as high in the leaned picture as in the bird's own.
+      const den = u[1] - high * f[1];
+      sink = den > 1e-3 ? (high * V.dot(d, f) - V.dot(d, u)) / den : Infinity;
+      const pushed = (V.dot(d, r) + sink * r[1]) / (V.dot(d, f) + sink * f[1]);
+      // No room for that: less lean, by as much as there is less room, so that it is pressed out
+      // by degrees as the room goes. Failing that, none.
+      let fit = 1;
+      if (sink > hi || sink < lo) fit = (sink > hi ? hi : lo) / sink;
+      if (Math.abs(pushed) > wide) fit = Math.min(fit, (Math.sign(pushed) * wide - side) / (pushed - side));
+      if (fit === 1) break;
+      k = i < 8 && fit > 0 ? k * fit * 0.999 : 0;
+    }
+    c.lean[0] = across.x * k;
+    c.lean[1] = upward.x * k;
+    if (!k) return;
+    c.pos = [eye[0], eye[1] - sink, eye[2]];
+    Object.assign(c, { forward: f, right: r, up: u });
+  }
+
   // With the horse: behind and a little above, drawing back and opening up as it runs; or
   // from the saddle between its ears. Near something worth reading, it steps aside.
   let aside = 0;
   function follow(dt, who, { yaw, pitch }, { focus = null, solids = null } = {}) {
     walking = true;
     underwater = false;
+    unlean();
     const before = c.ready ? snap() : null;
     unshaken();
     c.time += dt;
@@ -200,14 +339,17 @@ export function createCamera(land) {
       aim(saddle, V.add(saddle, dir), c.roll);
       c.fov = damp(c.fov, 1.08 + quick * 0.2 + more * 0.34, 4, dt);
     } else {
-      const far = c.mode === 'wide' ? 15 : 5.7;
-      c.dist = damp(c.dist > 22 ? far : c.dist, far + quick * 2.1 - more * 1.5 + aside * 0.7, 3.2, dt);
-      const shoulder = c.mode === 'wide' ? 0 : 0.72 * (1 - quick * 0.7) + aside * 1.5;
+      const wide = c.mode === 'wide';
+      const far = wide ? 15 : 4.9;
+      c.dist = damp(c.dist > 22 ? far : c.dist, far + quick * (wide ? 2.1 : 1.55) - more * 1.5 + aside * 0.7, 3.2, dt);
+      // Keep an angle on the neck, barrel and far legs at every gait. The line the
+      // horse is running along remains in view to its right.
+      const shoulder = wide ? 0 : 2.05 + quick * 0.60 + aside * 0.65;
       const anchor = V.add(head, V.scale(right, shoulder));
       // Never under the grass.
       const eye = place(dt, head, V.add(V.mad(anchor, dir, -c.dist), [0, 0.28 + (c.mode === 'wide' ? 2 : 0) - quick * 0.22 - more * 0.3, 0]), solids, 0.6);
       c.pos = eye;
-      let at = V.add(V.mad(anchor, dir, 12), [0, 0.1 - quick * 0.5, 0]);
+      let at = V.add(V.mad(V.mad(head, right, shoulder * 0.28), dir, wide ? 12 : 7), [0, 0.1 - quick * 0.5, 0]);
       if (aside > 0.01 && focus) at = V.lerp(at, [focus.x, (focus.y ?? who.y) + 1.5, focus.z], aside * 0.34);
       aim(eye, at, c.roll);
       c.fov = damp(c.fov, 0.98 + quick * 0.27 + more * 0.36, 3.2, dt);
@@ -225,7 +367,9 @@ export function createCamera(land) {
   }
 
   // Places the eye for the bird, and says how hard the air is buffeting it.
-  function move(dt, pose, bird, { title = false, sunYaw = null, solids = null } = {}) {
+  // `foe` is the other wizard while a fight is on (hunt/duel.js foe()), or null: the view from
+  // behind leans to keep it in the picture (frame, above). Your own eyes and the title do not.
+  function move(dt, pose, bird, { title = false, sunYaw = null, solids = null, foe = null } = {}) {
     c.time += dt;
     const speed = bird.speed;
     const rush = smoothstep(45, 160, speed);
@@ -249,6 +393,7 @@ export function createCamera(land) {
       const left = [-Math.cos(a), 0, -Math.sin(a)];
       aim(eye, [pose.pos[0] + left[0] * 4.6, pose.pos[1] + 2.7, pose.pos[2] + left[2] * 4.6], 0);
       c.fov = 0.9;
+      unlean();
       return 0;
     }
 
@@ -262,6 +407,7 @@ export function createCamera(land) {
       c.right = Q.rotate(quat, [1, 0, 0]);
       c.up = Q.rotate(quat, [0, 1, 0]);
       c.fov = damp(c.fov, 1.12 + rush * 0.38, 3, dt);
+      unlean();
     } else {
       const wide = c.mode === 'wide';
       const wantDist = (wide ? 52 : 12.6) + rush * (wide ? 8 : 3.4) - bird.tuck * 1.6;
@@ -275,6 +421,7 @@ export function createCamera(land) {
       c.roll = damp(c.roll, clamp(bird.roll, -1.3, 1.3) * 0.3, 3.2, dt);
       aim(eye, target, c.roll);
       c.fov = damp(c.fov, 0.98 + rush * 0.46 + bird.skim * 0.09, 2.6, dt);
+      frame(dt, pose, foe, turn, solids);
     }
 
     return smoothstep(82, 175, speed) * 0.0052 + bird.skim * 0.0016;
@@ -394,6 +541,7 @@ export function createCamera(land) {
       if (travel > 1e-5 && travel < expected * 0.7) closeUntil = c.time + 0.30;
     }
     underwater = true;
+    unlean();
     const before = c.ready ? snap() : null;
     unshaken();
     c.time += dt;
@@ -480,6 +628,7 @@ export function createCamera(land) {
     c.fov = 0.9;
     held = null;
     cut = true;
+    unlean();
     prev = snap();
   };
   c.update = update;
@@ -496,6 +645,6 @@ export function createCamera(land) {
     c.blend(0.45);
     return c.mode;
   };
-  c.snap = () => { c.ready = false; c.dist = 13.2; c.roll = 0; mix = null; cut = true; };
+  c.snap = () => { c.ready = false; c.dist = 13.2; c.roll = 0; mix = null; cut = true; unlean(); };
   return c;
 }

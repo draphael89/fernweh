@@ -13,6 +13,12 @@ const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? proces
 const [width, height] = arg('--size', has('--time') ? '2429x1366' : arg('--frames', null) ? '1280x720' : '800x450').split('x').map(Number);
 const frames = arg('--frames', null);
 const root = arg('--root', undefined);
+// Where the trip starts. It is where seed 42 woke when the route below and its bars were settled,
+// and the bird is put there before Take wing, so that the trip goes on judging the journey and not
+// wherever the game has since chosen to wake. (The address's at= would not do: it moves the survey
+// that lays the whole land out, and the arch, the mark and the stone with it.)
+const START = { x: 2169.5678925397833, y: 62, z: 2738.9680027786235, yaw: -2.9075431984873896 };
+const place = (p) => `x ${p.x.toFixed(1)}, y ${p.y.toFixed(1)}, z ${p.z.toFixed(1)}, yaw ${p.yaw.toFixed(3)}`;
 
 // Runs inside the page. Each frame it looks at where it is and holds the keys a person would.
 const BOT = `(() => {
@@ -20,7 +26,7 @@ const BOT = `(() => {
   // Into the carving on the western bank: over its north side, and onto the cut coil there.
   const MARK = { gate: [262, 5612], entry: [186, 5672] };
   const PLACES = { arch: [929, 4896], ridgeIn: [1735, 5560], ridgeOut: [1760, 6150], turn: [1745, 5990], ford: [1712, 5879], bank: [1622, 5886], stone: [1548, 5352] };
-  const SHORE = [[1634, 5850], [1648, 5760], [1664, 5660], [1680, 5540], [1688, 5440], [1662, 5384], [1612, 5368]];
+  const SHORE = [[1634, 5850], [1648, 5760], [1664, 5660], [1680, 5540], [1688, 5440], [1662, 5384], [1634, 5369], [1610, 5360], [1580, 5356]];
   const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
   const NOTCH = 1.26;
   const held = new Set();
@@ -101,7 +107,8 @@ const BOT = `(() => {
       if (J.since > 120 * 3) next('around');
     } else if (J.stage === 'toridge') {
       fly(b, PLACES.ridgeIn, 70);
-      if (dist(b, PLACES.ridgeIn) < 130) { next('ridge'); J.low = b.y; J.climb = 0; }
+      // The climb is measured from where the ridge is met, until the bird is lower than that.
+      if (dist(b, PLACES.ridgeIn) < 130) { next('ridge'); J.low = b.y; J.climb = 0; J.entry = [+b.speed.toFixed(0), +b.pitch.toFixed(2)]; }
     } else if (J.stage === 'ridge') {
       // Wings still, level, along the windward wall: whatever climb there is, the wind gave.
       fly(b, PLACES.ridgeOut, 0, { still: true });
@@ -145,16 +152,20 @@ const BOT = `(() => {
       if (dist(b, PLACES.bank) < 16 || J.since > 120 * 30) { mark('ford water crossed (m)', Math.round(J.wet)); next('shore'); J.wp = 0; }
     } else if (J.stage === 'shore') {
       const p = J.wp < SHORE.length ? SHORE[J.wp] : PLACES.stone;
-      ride(b, feel(b, p), b.speed < 30 && J.wp < SHORE.length - 1);
-      if (dist(b, p) < 22) J.wp++;
+      // Releasing Shift while still holding forward keeps accelerating. Come down to
+      // a canter at the grove entrance and follow the path between its trunks.
+      const inGrove = dist(b, PLACES.stone) < 115;
+      hold('crouch', inGrove && b.speed > 8);
+      ride(b, inGrove ? toward(b, p) : feel(b, p), !inGrove && b.speed < 30);
+      if (dist(b, p) < (inGrove ? 8 : 22)) J.wp++;
       if (dist(b, PLACES.stone) < 26) next('approach');
       else if (J.since > 120 * 150) { J.log.push([J.t / 120, 'lost on the shore', Math.round(dist(b, PLACES.stone))]); next('end'); }
     } else if (J.stage === 'approach') {
       const d = dist(b, PLACES.stone);
       hold('dive', false);
-      hold('crouch', d < 14);
-      ride(b, toward(b, PLACES.stone), false, d > 4.4);
-      if (d <= 6 && b.speed <= 0.5) { mark('halted at the stone (m)', +d.toFixed(1)); next('read'); }
+      hold('crouch', true);
+      ride(b, toward(b, PLACES.stone), false, d > 3.6);
+      if (d <= 4.4 && b.speed <= 0.5) { mark('halted at the stone (m)', +d.toFixed(1)); next('read'); }
       else if (J.since > 120 * 40) { J.log.push([J.t / 120, 'never halted', +d.toFixed(1)]); next('end'); }
     } else if (J.stage === 'read') {
       for (const a of ['up', 'left', 'right', 'crouch']) hold(a, false);
@@ -211,6 +222,17 @@ try {
   await withPage({ width, height }, async ({ send, evaluate, waitFor, logs }) => {
     await send('Page.navigate', { url: `${server.url}index.html?seed=42&paused=1&mode=title&compass=0&quality=1` });
     await waitFor('window.__fernweh && window.__fernweh.ready', 'boot');
+    const woke = await evaluate(`(() => {
+      const flight = __fernweh.debug.flight, s = flight.state;
+      const woke = { x: s.pos[0], y: s.pos[1], z: s.pos[2], yaw: s.yaw };
+      flight.place(${JSON.stringify(START)});
+      return woke;
+    })()`);
+    // Not a bar: a moved start is no fault of the journey. It is said, so that nobody takes this
+    // trip for the game's own first minutes.
+    console.log(['x', 'y', 'z', 'yaw'].every((k) => woke[k] === START[k])
+      ? `note  the trip starts from the pinned place (${place(START)}), and the game still wakes there`
+      : `note  the trip starts from the pinned place (${place(START)}), but the game no longer wakes there: it wakes ${Math.hypot(woke.x - START.x, woke.y - START.y, woke.z - START.z).toFixed(1)} m away (${place(woke)}). This trip judges the journey from the old place, not from the game's own start`);
     await evaluate(`(window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter' })), window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Enter' })), true)`);
     await evaluate(BOT);
     // The no-wind control has only the climb to answer, and ends once it has.

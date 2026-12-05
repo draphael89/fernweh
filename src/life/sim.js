@@ -641,8 +641,56 @@ export class Life {
     return true;
   }
 
+  // The first warning needs witnesses within sight. Prefer animals already on the
+  // approach. Where the player finds an empty meadow, let a small local herd be there.
+  omenWitness(body) {
+    const fx = Math.sin(body.yaw), fz = -Math.cos(body.yaw);
+    const eye = body.y + 2;
+    const visible = (x, y, z) => {
+      const dx = x - body.x, dz = z - body.z, d = Math.hypot(dx, dz);
+      if (d < 8 || d > 125 || dx * fx + dz * fz < d * 0.79 || Math.abs(y - eye) > d * 0.43) return false;
+      for (let step = 1; step < 6; step++) {
+        const t = step / 6;
+        if (this.land.height(body.x + dx * t, body.z + dz * t) > eye + (y - eye) * t) return false;
+      }
+      return true;
+    };
+    const herd = this.groups.find(g => (g.sp === 'deer' || g.sp === 'aurochs')
+      && g.members.filter(c => c.alive && visible(c.x, c.y + 1.25, c.z)).length >= 2);
+    if (herd) return herd;
+    if (this.arena) return null;
+    const sp = this.removed.has('deer') ? 'aurochs' : 'deer';
+    if (!this.removed.has(sp)) {
+      for (const d of [38, 58, 85, 108]) for (const a of [0.34, -0.34, 0]) {
+        const x = body.x + Math.sin(body.yaw + a) * d, z = body.z - Math.cos(body.yaw + a) * d;
+        const positions = [];
+        for (const [side, ahead] of [[-6, 2], [-2, 0], [4, -2], [7, 4]]) {
+          const px = x - fz * side + fx * ahead, pz = z + fx * side + fz * ahead;
+          const h = this.land.height(px, pz);
+          if (h > 1 && this.land.slope(px, pz) < 0.42 && this.land.forest(px, pz) < 0.52 && visible(px, h + 1.25, pz)) positions.push([px, pz]);
+        }
+        if (positions.length < 3) continue;
+        const group = this.group(sp, x, z);
+        for (const [px, pz] of positions) this.spawn(sp, px, pz, { group });
+        return group;
+      }
+    }
+    // At sea or above the summits there is no ground in sight. A passing flight
+    // of ravens can show the same turn without planting land animals in water.
+    if (this.removed.has('raven')) return null;
+    const x = body.x + fx * 55, z = body.z + fz * 55;
+    const g = this.group('raven', x, z);
+    for (let j = 0; j < 4; j++) {
+      const side = (j - 1.5) * 4;
+      const c = this.spawn('raven', x - fz * side, z + fx * side, { group: g });
+      c.alt = c.py = c.y = Math.max(eye + 7 + j, this.land.height(c.x, c.z) + 7);
+    }
+    return g;
+  }
+
   unearthly(c, dt) {
     const o = this.omen, g = c.group;
+    if (o.witness != null && o.witness !== g.id) return false;
     if (g.omenOf !== o.ev || g.omenStage !== o.stage) {
       g.omenOf = o.ev;
       g.omenStage = o.stage;
@@ -655,7 +703,7 @@ export class Life {
     if (o.stage === 1) {
       // Everything stops, and faces the same way.
       this.setState(c, 'gaze');
-      c.want = 0;
+      c.want = c.S.realm === 'air' ? c.S.walk : 0;
       c.gx = o.x;
       c.gz = o.z;
     } else {

@@ -36,13 +36,13 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | Shift or right button | Fold and dive; pull up to turn speed back into height |
 | Q, E | Roll aside |
 | T (hold) | Hurry the sun |
-| F | Set down as a horse, from any height: from high up the bird swoops down (A and D steer, F again pulls out). Hold W to run on with your speed, Shift to gallop in, S to halt; F on hooves takes wing |
+| F | Set down as a horse, from any height: from high up the bird swoops down (A and D steer, F again pulls out). Hold Shift to keep your speed (the hooves take up 45% of it, never less than 13 m/s or more than 40), W to come in at a canter, S to halt; F on hooves takes wing |
 | On hooves | W runs where you look, and the run never stops gathering: the faster you go, the faster you gain, with no top speed. Shift spurs it on, and held alone keeps the pace you have; S pulls up; A and D steer. Space leaps, C creeps, E reads a stone, R (hold) calls. At a run you go through what gives (animals, and any tree once you are fast enough for its girth) and are stopped by what does not (rock and cliffs), harder the faster you were going. Well past a gallop the run takes fire, and the picture bends round where you are heading |
 | In the water | Dive as a bird, press F over open water, or wade in as a horse to become a dolphin. A/D turn, S dives, W or Space rises, and Shift accelerates. Release to coast, or roll with Q/E or the controller bumpers. Hold C and move the mouse or steering keys to look around while coasting, or hold down and tilt the right stick. Point the dolphin’s nose and press R to sound for a canyon wall, a formation or a moving school or the oarfish. A wall gives a quick double return, a fossil vault a scatter of echoes, and the soft seafloor a single low click. A nearby wild pod may whistle back and swim alongside. Press F to surface and take wing. Beneath pack ice, the dolphin seeks an open lead. Swim onto a beach to stand on hooves. |
 | N | Hide the compass (or open with `?compass=0`) |
 | V | Following, through your own eyes, or from afar |
 | P | Photo mode: drag, scroll, `[` `]` for time, Enter saves a PNG |
-| J | Journal and chart. Underwater, your dive holds while you read the contours and the next 400 m of seafloor. The arrow keys switch between Seabed and World. |
+| J | Pause and open the field journal. Its chart records the coasts you cross and the landmarks you discover. Underwater, your dive holds while you read the contours and the next 400 m of seafloor. The arrow keys switch between Seabed and World. |
 | H | Help |
 | M | Silence |
 | `-` `=` | Lighter or sharper picture |
@@ -66,8 +66,12 @@ today's game. In it the controls above all work, a catch costs the skin you wear
 Add `&duel=1` to `?hunt` and another wizard is in the sky with you (`docs/wizards.md`). It flies a bird like yours
 in a dark coat, red at the feather tips, and has a hundred health, as you have. Strike it on the wing: the faster
 you close, the harder the blow, and a roll (Q or E) just before a blow lands turns it. A small mark on the screen
-follows it, sits on the edge when it is behind you, and beats when it stoops. On the ground you are left alone, for
-now. This is the first fight of a game still being built, and `tools/duel-check.mjs` holds it to its rules.
+follows it, sits on the edge when it is behind you, and beats when it stoops. Red threads trail from its wingtips,
+and a ring of light opens round it when it turns to stoop and again when it strikes. The view leans a little to keep
+it in the picture and never takes the stick from you; hold look-back and the view is yours alone. Every blow throws
+a spark and has its sound, and only the heaviest hold the world still for a moment. On the ground you are left
+alone, for now. This is the first fight of a game still being built: `tools/duel-check.mjs` holds it to its rules,
+`tools/duel-feel.mjs` the weight of a blow and the rival's marks, and `tools/fight-camera.mjs` the view.
 
 ## Things to find
 
@@ -231,7 +235,13 @@ midnight zone, checks the journal, returns to flight and re-enters the water.
 `node tools/marine-life-check.mjs` follows the oarfish and dives into a charted blue hole.
 `node tools/polar-ice-check.mjs` tests a floe and its open lead, and `node tools/sea-sites-check.mjs`
 checks approaches to offshore landmarks and their foundations. `node tools/wildlife-crossing-check.mjs`
-follows the same wild animals across the surface and checks their detection range. `bench` times frames on this GPU.
+follows the same wild animals across the surface and checks their detection range. `node tools/trust-check.mjs` holds
+the places where the game once told you one thing and did another: the eye and a bird coming down to land, the
+Sleeper's prompt, the landing hint, music under a duck, distances on the compass, the help sheet, and shadows on
+high ground. `node tools/handoff-check.mjs` holds what the title hands to the flight and the horse to the bird,
+and `node tools/pace-check.mjs` the rule that picks the picture's resolution. `node tools/fight-strips.mjs` lays
+the frames round a blow side by side for the eye, and with `--clip` films a whole fight (needs ffmpeg).
+`bench` times frames on this GPU.
 `npm run capture -- --out out/captures` saves screenshots. `npm run check:music` renders the
 audio offline and verifies that the parts join, that the music follows the land and the gallop,
 that the keys agree and that the game plays on without the recordings.

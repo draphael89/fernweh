@@ -70,6 +70,9 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     w.beast = null;
     traveller.look.yaw = b.heading ?? b.yaw;
     traveller.takeWing();
+    // The push-off draws the horse springing from under the wings. A worn shape is not that
+    // horse, so its wings open at once, as they did before the push-off.
+    traveller.launch = null;
   };
   traveller.body = () => (w.beast ? w.beast.body(traveller.look) : raw.body());
   traveller.dive = (at) => {
@@ -153,7 +156,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
   };
 
   // ?duel=1: the other wizard (duel.js), which is only here when asked for.
-  const duel = createDuel?.({ w, land, traveller, flight, feel, ui, say });
+  const duel = createDuel?.({ w, land, habitat: living.habitat, traveller, flight, feel, ui, say });
 
   // What the rules say happened, for the ears, the eyes and the few words.
   function told(type, d) {
@@ -233,6 +236,8 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     if (cmd.change === 'horse' && !onFoot) cmd.change = null;
     if (cmd.change && flying) cmd.change = null;
     state.back = h.back;
+    // Looking back is a hand on the view: the fight camera's lean gives it up while the key is held.
+    camera.looking = h.back;
     if (w.beast) {
       // A skin's breath runs out like anything else's.
       cmd.run = cmd.run && !w.beast.winded;
@@ -322,6 +327,8 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     after,
     prompt,
     view,
+    // The other wizard, for the camera (duel.js), or null when there is no fight.
+    foe: () => duel?.foe() ?? null,
     debug: {
       get on() { return on; }, set on(v) { on = v; },
       get tells() { return tells; }, set tells(v) { tells = v; },

@@ -3,7 +3,7 @@
 // felt a quarter of a second ahead and bends the path before it arrives, what still touches
 // slides, and speed is gained or lost over time.
 import { clamp, lerp, damp, smoothstep, TAU, Q } from '../core/math.js';
-import { windAt, BREEZE } from '../world/gust.js';
+import { windAt, ridgeLiftAt, BREEZE } from '../world/gust.js';
 
 const GRAVITY = 15.5;
 const CRUISE = 43;
@@ -19,8 +19,7 @@ const FACE = 0.2;             // seconds from a face too tall to clear at which 
 const DODGE = 2.3;            // the fastest it turns itself away from a wall, rad/s
 const SURGE = 46, SURGE_RATE = 105;
 const STEP_CAP = 1.3;         // the most the speed may change in one tick, m/s
-const SLOPE_LIFT = 15;        // rising air on a windward slope in a full wind, m/s
-const FRONT_LIFT = 20;        // and in front of a wall the wind is running at
+const STROKE_TOP = -0.12 * TAU; // the raised-wing pose in bird-pose.js
 
 export const forwardOf = (yaw, pitch) => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
 const angleDelta = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
@@ -44,6 +43,7 @@ export function createFlight(land) {
     prev: null,
   };
   const api = { state: s, lifts: null };
+  let stroke = 1, queuedStroke = false, heldWing = false;
 
   const leanOf = () => clamp(s.steer * 0.34, -0.75, 0.75);
   const snapshot = () => ({ pos: [...s.pos], yaw: s.yaw, pitch: s.pitch, roll: s.roll + s.spin + leanOf(), flapPhase: s.flapPhase, flapAmp: s.flapAmp, tuck: s.tuck });
@@ -61,26 +61,9 @@ export function createFlight(land) {
     s.pos = [x, y, z];
     Object.assign(s, { yaw, pitch, speed, roll, spin: 0, spinDir: 0, boost: 0, tuck: 0, wall: 0, updraft: 0 });
     settle();
+    stroke = 1;
+    queuedStroke = heldWing = false;
     s.prev = snapshot();
-  }
-
-  function slopeAlong(dirX, dirZ, d) {
-    return (surfaceAt(s.pos[0] + dirX * d, s.pos[2] + dirZ * d) - surfaceAt(s.pos[0] - dirX * d, s.pos[2] - dirZ * d)) / (2 * d);
-  }
-
-  // Air rising to get over the land: on the windward face itself, and out in front of any
-  // wall the wind is running at, where it has already begun to climb.
-  function ridgeLift() {
-    const [x, y, z] = s.pos;
-    const onSlope = smoothstep(0.1, 0.85, slopeAlong(wind[0], wind[1], 55)) * smoothstep(380, 30, s.agl) * SLOPE_LIFT;
-    const here = surfaceAt(x, z);
-    let wall = 0;
-    for (const d of [80, 160]) {
-      const top = surfaceAt(x + wind[0] * d, z + wind[1] * d);
-      wall = Math.max(wall, smoothstep(0.15, 0.8, (top - here) / d) * smoothstep(top + 170, top - 20, y));
-    }
-    // Right over the ground the air slides along it rather than up.
-    return Math.max(onSlope, wall * smoothstep(12, 40, s.agl) * FRONT_LIFT);
   }
 
   // How badly a wall stands across a heading: nothing if pulling up would clear it all.
@@ -289,8 +272,26 @@ export function createFlight(land) {
     const k = 1 + FLOW_GAIN * clamp(s.flow || 0);
 
     // Wings.
+    const pressed = !!cmd.flap && !cmd.auto;
+    if (pressed && !heldWing) queuedStroke = true;
+    heldWing = pressed;
+    if (cmd.auto || cmd.held || (cmd.dive && !pressed)) {
+      stroke = 1;
+      queuedStroke = false;
+    }
+    if (stroke >= 1 && (pressed || queuedStroke)) {
+      stroke = 0;
+      queuedStroke = false;
+      // A glide has an arbitrary idle phase. Gather from it on the first beat.
+      s.prev.flapPhase = s.flapPhase = Math.round((s.flapPhase - STROKE_TOP) / TAU) * TAU + STROKE_TOP;
+    }
+    const stroking = stroke < 1;
+    const powering = stroking || cmd.flap;
+    const previousStroke = stroke;
+    if (stroking) stroke = Math.min(1, stroke + dt * (2.15 + s.sprint * 0.75));
+    const load = stroking && stroke < 0.57 ? Math.sin(Math.PI * stroke / 0.57) : 0;
     const wantTuck = cmd.dive ? 1 : smoothstep(-0.35, -1.0, s.pitch) * 0.55;
-    s.tuck = damp(s.tuck, cmd.flap ? 0 : wantTuck, 5, dt);
+    s.tuck = damp(s.tuck, powering ? 0 : wantTuck, 5, dt);
 
     // Attitude. The bird banks into a turn and the turn follows the bank.
     const bankTarget = cmd.x * 1.18;
@@ -330,7 +331,11 @@ export function createFlight(land) {
     const drag = lerp(DRAG_OPEN, DRAG_TUCKED, s.tuck) * (s.boost > 0 ? 0.5 : 1) / k;
     let accel = -GRAVITY * Math.sin(s.pitch) - drag * s.speed * s.speed;
     accel += Math.max(CRUISE - s.speed, 0) * 0.62 + 1.1;
-    if (cmd.flap) accel += 15 * k * (1 - smoothstep(55 * k, 92 * k, s.speed));
+    if (powering) {
+      // Give the loaded downstroke the thrust; preserve mean power across a full cycle.
+      const thrust = stroking ? 0.18 + load * 2.26 : 1;
+      accel += 15 * k * thrust * (1 - smoothstep(55 * k, 92 * k, s.speed));
+    }
     // Keep beating and the stroke deepens into a sprint, for as long as the breath lasts.
     s.beating = cmd.flap && !cmd.auto ? s.beating + dt : 0;
     if (s.breath <= 0.02) s.blown = true;
@@ -368,7 +373,7 @@ export function createFlight(land) {
     // Rising air: gently in the breeze, hard when a gust comes through, hardly at all in the
     // lee of higher ground. Anything else that lifts (set from outside) adds to it.
     s.air = windAt(s.pos[0], s.pos[1], s.pos[2], now, surfaceAt);
-    const lift = ridgeLift() * s.air.strength;
+    const lift = ridgeLiftAt(s.pos[0], s.pos[1], s.pos[2], surfaceAt, s.air);
     const more = api.lifts ? api.lifts(s.pos[0], s.pos[1], s.pos[2]) || 0 : 0;
     s.updraft = damp(s.updraft, lift + s.air.gust * smoothstep(90, 10, s.agl) * 2.2 + more, 2.4, dt);
     if (s.air.gust > 0.05) s.speed += s.air.gust * 3.2 * dt;
@@ -420,12 +425,14 @@ export function createFlight(land) {
     if (s.glideTimer < -1.9) s.glideTimer = 5 + ((Math.abs(s.pos[0]) % 7) + (s.speed % 3));
     plunging = false;
     const lazy = s.glideTimer < 0 && s.tuck < 0.2 && Math.abs(s.pitch) < 0.3 && s.speed < 62;
-    const amp = cmd.flap ? 1 : lazy ? 0.48 : 0.045;
-    s.flapAmp = damp(s.flapAmp, amp * (1 - s.tuck), cmd.flap ? 9 : 3, dt);
-    s.flapEffort = damp(s.flapEffort, cmd.flap ? 1 : 0, 6, dt);
+    const amp = powering ? 1 : lazy ? 0.48 : 0.045;
+    s.flapAmp = damp(s.flapAmp, amp * (1 - s.tuck), powering ? 13 : 3, dt);
+    s.flapEffort = damp(s.flapEffort, powering ? 1 : 0, 6, dt);
     const before = s.flapPhase;
-    s.flapPhase += dt * TAU * (cmd.flap ? 2.15 + s.sprint * 0.75 : 1.15);
-    if (Math.floor(before / TAU) !== Math.floor(s.flapPhase / TAU) && s.flapAmp > 0.3) {
+    s.flapPhase += stroking ? (stroke - previousStroke) * TAU : dt * TAU * (cmd.flap ? 2.15 : 1.15);
+    const downstroke = stroking && previousStroke < 0.18 && stroke >= 0.18;
+    const ambientBeat = !stroking && (lazy || cmd.flap) && Math.floor(before / TAU) !== Math.floor(s.flapPhase / TAU) && s.flapAmp > 0.3;
+    if (downstroke || ambientBeat) {
       s.events.push(['flap', { strength: s.flapAmp }]);
     }
   }

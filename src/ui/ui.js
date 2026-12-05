@@ -1,4 +1,5 @@
 // The thin layer of words over the world: title, compass, discoveries, journal, photographs.
+import { drawChart } from './chart.js';
 import { drawDiveChart, drawDiveProfile } from './dive-chart.js';
 import { SHAPES, STARS, NEED, BEGINS, WHOLE } from '../world/constellations.js';
 
@@ -47,7 +48,7 @@ const MARKUP = `
     <dt>Space or left button</dt><dd>Beat your wings. Keep beating to sprint, while your breath lasts.</dd>
     <dt>Shift or right button</dt><dd>Fold and dive. Pull up to turn speed back into height.</dd>
     <dt>Q &middot; E</dt><dd>Roll aside.</dd>
-    <dt>F</dt><dd>Set down as a horse. Hold W to run on with your speed, Shift to gallop in, S to halt. Press F again to take wing.</dd>
+    <dt>F</dt><dd>Set down as a horse. Hold Shift to keep your speed (as much of it as hooves can take), W to come in at a canter, S to halt. Press F again to take wing.</dd>
     <dt>Into the sea</dt><dd>Dive into open water or press F above it to become a dolphin. Walking a horse into deep water also changes your shape.</dd>
     <dt>Swim</dt><dd>A and D turn, S dives, W or Space rises. Hold Shift to swim fast and release to glide. Q and E roll, as do the controller bumpers. Press F to rise and take wing, or follow a beach onto land.</dd>
     <dt>Look and listen</dt><dd>Hold C and move the mouse or steering keys to look around while coasting. On a controller, press and hold the right stick while tilting it. Release to look ahead. Point the dolphin’s nose and press R or the controller’s View/Back button to sound for formations, the seafloor or something moving in the dark. A nearby pod may whistle back and swim alongside.</dd>
@@ -239,6 +240,18 @@ export function createUi() {
         g.fillText('NESW'[deg / 90], px, 22);
       } else g.fillRect(px - 0.5, 13, 1, deg % 45 === 0 ? 10 : 5);
     }
+    // Two places on nearly one bearing would have their distances written one over the other.
+    // The nearest keeps its distance, and one that would touch a distance already kept goes without.
+    const small = 'italic 12px "Iowan Old Style", Palatino, serif';
+    const kept = [], crowded = new Set();
+    g.font = small;
+    for (const m of [...marks].sort((a, b) => a.distance - b.distance)) {
+      const px = x(m.bearing);
+      if (px === null || m.found || Math.abs(px - w / 2) >= 34) continue;
+      const half = g.measureText(`${(m.distance / 1000).toFixed(1)} km`).width / 2 + 3;
+      if (kept.some((o) => Math.abs(o.px - px) < o.half + half)) crowded.add(m);
+      else kept.push({ px, half });
+    }
     for (const m of marks) {
       const px = x(m.bearing);
       if (px === null) continue;
@@ -250,8 +263,8 @@ export function createUi() {
       const s = m.found ? 3 : 5.2;
       g.fillRect(-s / 2, -s / 2, s, s);
       g.restore();
-      if (!m.found && Math.abs(px - w / 2) < 34) {
-        g.font = 'italic 12px "Iowan Old Style", Palatino, serif';
+      if (!m.found && Math.abs(px - w / 2) < 34 && !crowded.has(m)) {
+        g.font = small;
         g.fillText(`${(m.distance / 1000).toFixed(1)} km`, px, 51);
       }
     }
@@ -276,8 +289,8 @@ export function createUi() {
       soundings.querySelector('p').textContent = detail.caption;
       chart.setAttribute('aria-label', drawDiveChart(chart, journalPage, TINT));
     } else {
-      chart.setAttribute('aria-label', 'World chart, north up. Radius 15 kilometres.');
-      drawChart(journalPage);
+      chart.setAttribute('aria-label', 'World chart, north up: surveyed coastline, your route, and discovered landmarks.');
+      drawChart(chart, journalPage);
     }
   }
   for (const button of selector.children) {
@@ -295,52 +308,6 @@ export function createUi() {
       other.focus({ preventScroll: true });
     }
   });
-
-  function drawChart(data) {
-    const g = chart.getContext('2d');
-    const s = chart.width, mid = s / 2;
-    const reach = data.reach;
-    g.clearRect(0, 0, s, s);
-    g.strokeStyle = 'rgba(246,239,226,0.14)';
-    for (const r of [0.33, 0.66, 0.97]) {
-      g.beginPath();
-      g.arc(mid, mid, mid * r, 0, Math.PI * 2);
-      g.stroke();
-    }
-    g.fillStyle = 'rgba(246,239,226,0.55)';
-    g.font = '24px "Iowan Old Style", Palatino, serif';
-    g.textAlign = 'center';
-    g.fillText('N', mid, 34);
-    const at = (x, z) => [mid + ((x - data.pos[0]) / reach) * mid, mid + ((z - data.pos[2]) / reach) * mid];
-    for (const [x, z] of data.track) {
-      const [px, py] = at(x, z);
-      g.fillStyle = 'rgba(246,239,226,0.32)';
-      g.fillRect(px - 1.5, py - 1.5, 3, 3);
-    }
-    for (const m of data.marks) {
-      const [px, py] = at(m.x, m.z);
-      if (Math.hypot(px - mid, py - mid) > mid - 12) continue;
-      g.fillStyle = TINT[m.kind];
-      g.beginPath();
-      g.arc(px, py, m.found ? 8 : 5, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = 'rgba(246,239,226,0.85)';
-      g.font = 'italic 21px "Iowan Old Style", Palatino, serif';
-      g.fillText(m.found ? m.name : '?', px, py - 15);
-    }
-    g.save();
-    g.translate(mid, mid);
-    g.rotate(data.yaw);
-    g.fillStyle = '#fff6e6';
-    g.beginPath();
-    g.moveTo(0, -16);
-    g.lineTo(11, 11);
-    g.lineTo(0, 4);
-    g.lineTo(-11, 11);
-    g.closePath();
-    g.fill();
-    g.restore();
-  }
 
   return {
     // What the places and their signs did (src/world/calls.js).

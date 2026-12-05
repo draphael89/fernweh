@@ -1,3 +1,5 @@
+import { HERD_GLYPH_GLSL } from '../shaders/marks.js';
+
 // The one carving you can walk in. The coil of "the turning herd" on the western bank of the
 // home world (seed 42) has one turn cut properly into the ground: a trench of weathered stone
 // half a metre deep that a horse steps down into. Riding along it turns the eyes, with the
@@ -74,6 +76,7 @@ export function strokeAhead(x, z, heading, metres = 7) {
 }
 
 export const CUT_GLSL = `
+${HERD_GLYPH_GLSL}
 const vec2 CUT_CENTRE = vec2(${CUT.x}, ${CUT.z});
 const float CUT_HALF = ${CUT.half.toFixed(3)};
 const float CUT_DEPTH = ${CUT.depth.toFixed(3)};
@@ -100,9 +103,21 @@ float cutDrop(vec2 p) {
   vec3 k = cutStroke(p);
   return k.y > 0.0 ? k.y * cutSection(k.x, k.z) : 0.0;
 }
-// How much grass grows: none on the stone, thin and short at the lip.
+// The herd kept clear of grass beside the cut: 0 inside its lines, 1 everywhere else.
+// The planting pass already holds the stroke it found, so it asks for this part alone.
+float cutHerd(vec2 p) {
+  vec2 d = p - CUT_CENTRE;
+  if (uSeed != 42u || dot(d, d) > CUT_R * CUT_R) return 1.0;
+  // Looking across the lip, see the neighbouring turn and the beasts that face it.
+  const float co = ${Math.cos(CUT.turn).toFixed(7)}, si = ${Math.sin(CUT.turn).toFixed(7)};
+  vec2 q = vec2(co * d.x + si * d.y, -si * d.x + co * d.y) / CUT_R;
+  q += vec2(gnoise(p / 23.0), gnoise(p / 23.0 + 7.0)) * 0.011;
+  return smoothstep(0.020, 0.041, carvedHerd(q));
+}
+// How much grass grows: none on the stone, thin and short at the lip, none in the herd.
 float cutGrass(vec2 p) {
   vec3 k = cutStroke(p);
-  return k.y > 0.0 ? mix(1.0, smoothstep(CUT_HALF + 0.45, CUT_HALF + 2.2, cutReach(k.x, k.z)), k.y) : 1.0;
+  float grass = k.y > 0.0 ? mix(1.0, smoothstep(CUT_HALF + 0.45, CUT_HALF + 2.2, cutReach(k.x, k.z)), k.y) : 1.0;
+  return min(grass, cutHerd(p));
 }
 `;

@@ -3,7 +3,7 @@
 // found by their own rules; the new places are laid here from the seed and the land.
 import { clamp, smoothstep } from '../core/math.js';
 import { hashInts } from '../core/rng.js';
-import { windAt } from './gust.js';
+import { ridgeLiftAt, windAt } from './gust.js';
 import { CELL, layCells, layHome, liftOf, spoutLevel, leafColours, driftColours } from './places.js';
 import { createThread, tailOf, streamOf } from './thread.js';
 import { createRidge } from './ridge.js';
@@ -70,6 +70,33 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
   const beasts = createBeasts({ land, seed });
   let enabled = true;
   let now = 0;
+  // Two birds work opposite ends of the same face. The upwind pass earns the climb;
+  // in the lee they use that height to turn back. Their wings stay spread.
+  const gulls = [0, 1].map((i) => ({ type: 'gull', seed: 0.19 + i * 0.5, phase: 2.4 * i, y: null, amount: 0 }));
+  const ground = (x, z) => land.surfaceAt(x, z);
+  function rideFace(dt, body) {
+    if (seed !== 42 || Math.hypot(body.x - GORGE[0][0], body.z - GORGE[0][1]) > 1600) {
+      for (const bird of gulls) { bird.y = null; bird.amount = 0; }
+      return;
+    }
+    const [start, end] = GORGE;
+    const dx = end[0] - start[0], dz = end[1] - start[1];
+    for (const bird of gulls) {
+      const a = now * 0.115 + bird.phase;
+      const sin = Math.sin(a), cos = Math.cos(a);
+      const along = 0.49 + sin * 0.38;
+      bird.x = start[0] + dx * along + 26 * cos;
+      bird.z = start[1] + dz * along;
+      const floor = ground(bird.x, bird.z);
+      bird.y ??= floor + 50 + bird.phase * 5;
+      const wind = windAt(bird.x, bird.y, bird.z, now, ground);
+      const rising = ridgeLiftAt(bird.x, bird.y, bird.z, ground, wind) + gorgeLift(bird.x, bird.y, bird.z, wind.strength);
+      bird.y = Math.max(floor + 14, bird.y + dt * (Math.min(rising, 10) - 2.4 - Math.max(0, bird.y - floor - 80) * 0.19));
+      bird.heading = Math.atan2(dx * 0.38 * cos - 26 * sin, -dz * 0.38 * cos);
+      bird.bank = 0.22 + 0.76 * sin ** 8;
+      bird.amount += (Math.min(1, rising / 2.5) - bird.amount) * Math.min(1, dt * 0.9);
+    }
+  }
   let wait = 0, tidy = 10;
   let surveyedAt = null;
   let seenStones = 0, seenFigures = 0, seenWonders = 0;
@@ -366,12 +393,21 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     stir(dt, body);
     thread.update(dt, body, (id) => !!byId.get(id)?.found, events);
     ridge.update(dt, body);
+    rideFace(dt, body);
     beasts.update(dt, body, events);
     const down = beasts.body;
     if (down && down.age > 5 && !came.includes(down.index)) {
       came.push(down.index);
       save();
     }
+  }
+
+  function gorgeLift(x, y, z, blow) {
+    const [a, b] = GORGE, dx = b[0] - a[0], dz = b[1] - a[1];
+    const t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz));
+    const off = Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t);
+    const agl = y - ground(x, z);
+    return RIDGE_LIFT * blow * (1 - smoothstep(35, 85, off)) * smoothstep(25, 55, agl) * (1 - smoothstep(90, 170, agl));
   }
 
   function lift(x, y, z) {
@@ -382,13 +418,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
       up = Math.max(up, liftOf(p, x, y, z, now));
     }
     if (seed === 42 && x > 1650 && x < 1850 && z > 5520 && z < 6190) {
-      const [a, b] = GORGE;
-      const t = clamp(((x - a[0]) * (b[0] - a[0]) + (z - a[1]) * (b[1] - a[1])) / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2));
-      const off = Math.hypot(x - a[0] - (b[0] - a[0]) * t, z - a[1] - (b[1] - a[1]) * t);
-      const agl = y - land.surfaceAt(x, z);
-      const blow = windAt(x, y, z, now, (px, pz) => land.surfaceAt(px, pz)).strength;
-      // Nothing close to the ground: the ford lies at the foot of this wall and must be landed on.
-      up += RIDGE_LIFT * blow * (1 - smoothstep(35, 85, off)) * smoothstep(25, 55, agl) * (1 - smoothstep(90, 170, agl));
+      up += gorgeLift(x, y, z, windAt(x, y, z, now, ground).strength);
     }
     return up;
   }
@@ -452,7 +482,9 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
       // One streamer from the light back along the way it came.
       out.push({ type: 'stream', x: L.pos[0], y: L.pos[1], z: L.pos[2], amount, wisp: L.wisp, d: 0, seed: 0.5, points: L.wisp ? streamOf(L) : tailOf(L) });
     }
-    const ground = (x, z) => land.surfaceAt(x, z);
+    for (const bird of gulls) {
+      if (bird.amount > 0.03) out.push(bird);
+    }
     for (const s of ridge.spots) {
       const d = Math.hypot(s.x - camPos[0], s.z - camPos[2]);
       if (d > 560) continue;
@@ -469,6 +501,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     update,
     lift,
     signs,
+    windwardBank: seed === 42 ? GORGE.flat() : [0, 0, 0, 0],
     stars: () => (enabled ? summary() : { found: 0, figure: null, filled: 0, need: 1, have: 0, active: 0, creature: null, beast: null, sets: [], visited: [], flare: 1e9 }),
     // For judges and pictures: bring a figure's creature down now, `age` seconds into its visit.
     summon: (index, body, age = 0) => beasts.summon(index, body, age),

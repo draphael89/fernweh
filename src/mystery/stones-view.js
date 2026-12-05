@@ -1,6 +1,7 @@
 // Standing stones, taller than a person, with writing that is faintly its own light.
 import { program, mesh } from '../gl/gl.js';
 import { COMMON } from '../shaders/common.js';
+import { HERD_GLYPH_GLSL } from '../shaders/marks.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
 import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL } from '../shaders/world.js';
@@ -30,6 +31,7 @@ out vec3 vLocal;
 out vec3 vFace;
 out vec4 vInfo;
 out float vGround;
+flat out float vHerd;
 vec3 turned(vec3 v) {
   float c = cos(iAt.z), s = sin(iAt.z);
   return vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
@@ -41,13 +43,15 @@ void main() {
   vNormal = turned(aNormal);
   vLocal = aPos;
   vFace = aNormal;
-  vInfo = iInfo;
+  vInfo = vec4(iInfo.xy, abs(iInfo.z), iInfo.w);
+  vHerd = float(iInfo.z < 0.0);
   vGround = ground;
   gl_Position = project(vRel);
 }`;
 
 const FS = `
 ${SHARED}
+${HERD_GLYPH_GLSL}
 uniform sampler2DArray uDetail;
 uniform float uFrame;
 uniform float uNight;
@@ -58,6 +62,7 @@ in vec3 vLocal;
 in vec3 vFace;
 in vec4 vInfo;
 in float vGround;
+flat in float vHerd;
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out float oDist;
 
@@ -102,6 +107,14 @@ void main() {
   albedo = mix(albedo, mix(vec3(0.035, 0.07, 0.012), vec3(0.12, 0.18, 0.03), clamp(pit * 1.6 + 0.5, 0.0, 1.0)), clamp(moss, 0.0, 1.0) * 0.9);
   float front = smoothstep(0.55, 0.75, vFace.z);
   float cut = front * script(vLocal.xy + vec2(gnoise(vLocal.xy * 9.0), 0.0) * 0.012, vInfo.z);
+  if (vHerd > 0.5 && dist < 65.0) {
+    vec2 seal = (vLocal.xy - vec2(0.025, 1.72)) / vec2(0.37, 0.39);
+    seal.y = -seal.y;
+    float d = carvedHerd(seal + vec2(grain, pit) * 0.009);
+    float width = max(dist * 0.0009, 0.013);
+    float incised = (1.0 - smoothstep(0.025, 0.035 + width, d)) * (1.0 - smoothstep(0.90, 0.98, length(seal)));
+    cut = mix(cut, front * incised, (1.0 - smoothstep(0.95, 1.1, length(seal))) * (1.0 - smoothstep(36.0, 65.0, dist)));
+  }
   float ring = front * vInfo.y * (1.0 - smoothstep(0.012, 0.032, abs(length(vLocal.xy - vec2(0.0, 2.3)) - 0.12)));
   albedo *= 1.0 - max(cut, ring) * 0.6;
   float keepFine = 1.0 - smoothstep(14.0, 50.0, dist);
@@ -199,7 +212,8 @@ export class StonesView {
     for (let i = 0; i < n; i++) {
       const s = list[i];
       this.at.set([s.x, s.z, s.yaw, s.scale], i * 4);
-      this.info.set([s.read, s.heart, s.seed, s.heart ? Math.max(s.song, s.answered * 0.35) : 0], i * 4);
+      // A negative noise seed marks the journey stone without another instance attribute.
+      this.info.set([s.read, s.heart, s.id === 'sjourney' ? -s.seed : s.seed, s.heart ? Math.max(s.song, s.answered * 0.35) : 0], i * 4);
     }
     this.mesh.update(2, this.at);
     this.mesh.update(3, this.info);

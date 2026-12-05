@@ -96,6 +96,7 @@ uniform vec2 uJitter;
 uniform float uPixelAngle;
 uniform float uFrame;
 uniform vec4 uWake[24];     // x, z, age, strength of the bird's trail on the water
+uniform vec4 uWindwardBank; // windward wall endpoints, or zero outside the home gorge
 uniform float uCalm;        // water that has stopped moving
 uniform vec4 uDeep;         // something vast under the sea: x, z, heading, presence
 uniform float uRainbow;
@@ -181,6 +182,15 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   // The shared wind: where a gust front is running, the water darkens and ruffles in a cat's
   // paw that travels with it; in the lee of the hills it stays smooth.
   float paw = tw < 4200.0 ? gustAt(p.xz, uTime) : 0.0;
+  // At the foot of the gorge fronts run down a fetch of open water. Their combs narrow
+  // toward the rock; the lee stays quiet. Match the direction and phase of the flight wind.
+  vec2 bank = uWindwardBank.zw - uWindwardBank.xy;
+  float fetch = 0.0;
+  if (paw > 0.004 && tw < 1800.0 && abs(p.z - uWindwardBank.y) < 820.0 && bank.y > 0.0) {
+    float t = clamp(dot(p.xz - uWindwardBank.xy, bank) / dot(bank, bank), 0.0, 1.0);
+    vec2 foot = uWindwardBank.xy + t * bank - p.xz;
+    fetch = (1.0 - smoothstep(120.0, 250.0, length(foot))) * smoothstep(-5.0, 26.0, dot(foot, BREEZE));
+  }
   if (paw > 0.004) {
     // A front touches the water in patches, not along a ruled line; the patches travel with it.
     vec2 drift = p.xz - BREEZE * uTime * 15.0;
@@ -200,6 +210,11 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
     impact = crossingWaves(p.xz, footprint);
     n = normalize(n + vec3(impact.x, 0., impact.y));
   }
+  if (fetch * paw > 0.008) {
+    float comb = sin(dot(p.xz, BREEZE) * 0.63 - uTime * 3.7 + sin(dot(p.xz, vec2(-BREEZE.y, BREEZE.x)) * 0.08));
+    vec2 ridgeWave = BREEZE * (comb * fetch * paw * 0.115 * (1.0 - smoothstep(0.7, 3.0, footprint)));
+    n = normalize(n - vec3(ridgeWave.x, 0.0, ridgeWave.y));
+  }
   if (ford > 0.001 && tw < 600.0) {
     vec2 g = fordRipple(p.xz, uTime, 1.0 - smoothstep(0.04, 0.35, footprint)) * ford * (1.0 - uCalm) * (1.0 - smoothstep(180.0, 600.0, tw));
     n = normalize(n - vec3(g.x, 0.0, g.y));
@@ -217,6 +232,15 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   r = normalize(r);
 
   vec3 refl = skyColor(r, false);
+  if (uOmenSky.w > 0.01) {
+    // Only the light survives on a moving surface. Broaden each reflected ray by
+    // its roughness before the clouds, banks and Fresnel term attenuate it below.
+    vec3 delta = r - uOmenSky.xyz;
+    float spread = 0.010 + roughness * 0.14;
+    float lamp = exp(-dot(delta, delta) / spread);
+    vec3 glow = mix(vec3(0.026, 0.11, 0.087), vec3(0.38, 0.225, 0.067), lamp * lamp);
+    refl += glow * lamp * min(uOmenSky.w, 1.0);
+  }
   float rise = uCloud.y + 520.0;
   if (r.y > 0.025) {
     float c = coverageAt(p.xz + r.xz * rise / r.y);

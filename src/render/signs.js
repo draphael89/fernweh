@@ -167,7 +167,9 @@ export class Signs {
       const here = [s.x, s.y, s.z];
       if (s.type === 'wheel') {
         if (!fine || !sees(s, 190, -40, 300)) continue;
-        add('bird', 31, { ...at, uBase: here, uRadius: 120, uTall: 250 });
+        add('bird', 31, { ...at, uBase: here, uRadius: 120, uTall: 250, uGull: [0, 0, 0] });
+      } else if (s.type === 'gull') {
+        if (fine && sees(s, 8, -7, 7)) add('bird', 1, { ...at, uBase: here, uRadius: 1, uTall: 0, uGull: [1, s.heading, s.bank] });
       } else if (s.type === 'shaft') {
         if (!sees(s, 30, 0, 460)) continue;
         const colour = mix3([1.0, 0.76, 0.3], [0.46, 0.66, 1.0], night);

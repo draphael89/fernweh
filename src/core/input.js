@@ -39,6 +39,9 @@ export function createInput(canvas) {
   let titleStick = 0, acceptHeld = false;
 
   const emit = (key) => listeners.forEach((fn) => fn(key));
+  // Keys down now, and those that were down when the input was cleared. A spent key does
+  // nothing until it is let go, so the Space that begins the flight is not also a wingbeat.
+  const pressed = new Set(), spent = new Set();
 
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -48,21 +51,26 @@ export function createInput(canvas) {
         (e.code === 'Tab' || (e.target instanceof HTMLButtonElement && (e.code === 'Enter' || e.code === 'Space')))) return;
     const action = KEYS[e.code];
     if (action || e.code === 'Tab') e.preventDefault();
-    if (!e.repeat) {
-      emit(e.code);
-      if (action) taps.add(action);
-    }
-    if (action) held.add(action);
+    pressed.add(e.code);
     idle = 0;
+    if (!e.repeat) emit(e.code);
+    if (spent.has(e.code)) return;
+    if (action && !e.repeat) taps.add(action);
+    if (action) held.add(action);
   });
   addEventListener('keyup', (e) => {
+    pressed.delete(e.code);
+    spent.delete(e.code);
     const action = KEYS[e.code];
     if (!action) return;
     // Another key may still hold the same action.
     held.delete(action);
   });
   addEventListener('blur', () => {
+    pressed.clear();
+    spent.clear();
     held.clear();
+    taps.clear();
     mouse.buttons.clear();
   });
   addEventListener('mousemove', (e) => {
@@ -80,6 +88,7 @@ export function createInput(canvas) {
   canvas.addEventListener('mousedown', (e) => {
     padActive = false;
     mouse.buttons.add(e.button);
+    if (e.button === 0) taps.add('wingClick');
     idle = 0;
   });
   addEventListener('mouseup', (e) => mouse.buttons.delete(e.button));
@@ -94,7 +103,7 @@ export function createInput(canvas) {
     const h = hunting = { keys: new Set(), taps: new Set(), buttons: new Set(), clicks: new Set(), wheeled: false, wheelAt: -Infinity, time: 0, foot: false, padWas: [], right: { down: false, onFoot: false, held: 0, at: -Infinity, stamp: -Infinity, doubled: false } };
     const bare = (e) => !(e.metaKey || e.ctrlKey || e.altKey);
     addEventListener('keydown', (e) => {
-      if (!bare(e)) return;
+      if (!bare(e) || spent.has(e.code)) return;
       h.keys.add(e.code);
       if (!e.repeat) h.taps.add(e.code);
     });
@@ -159,6 +168,23 @@ export function createInput(canvas) {
   return {
     onKey: (fn) => listeners.push(fn),
     enableHunt,
+    clear() {
+      for (const code of pressed) spent.add(code);
+      scripted.clear();
+      held.clear();
+      taps.clear();
+      mouse.buttons.clear();
+      stick.x = stick.y = mouse.dx = mouse.dy = 0;
+      const pad = navigator.getGamepads?.().find((p) => p?.connected);
+      padWas.clear();
+      pad?.buttons.forEach((b, i) => { if (b.pressed) padWas.add(i); });
+      if (hunting) {
+        for (const set of [hunting.keys, hunting.taps, hunting.buttons, hunting.clicks]) set.clear();
+        hunting.wheeled = false;
+        hunting.padWas = pad?.buttons.map((b) => b.pressed) || [];
+        Object.assign(hunting.right, { down: false, held: 0, at: -Infinity, doubled: false });
+      }
+    },
     get idle() { return idle; },
     get usingPad() { return padActive; },
     wake() { idle = 0; },
@@ -189,7 +215,7 @@ export function createInput(canvas) {
       stick.y *= ease;
       let x = stick.x + (down('right') ? 1 : 0) - (down('left') ? 1 : 0);
       let y = stick.y + (down('up') ? 1 : 0) - (down('down') ? 1 : 0) * 1;
-      let flap = down('flap') || mouse.buttons.has(0);
+      let flap = taps.has('flap') || down('flap') || mouse.buttons.has(0) || (!freeLook && taps.has('wingClick'));
       let dive = down('dive') || mouse.buttons.has(2);
       let hurry = down('hurry');
       let rollLeft = taps.has('rollLeft'), rollRight = taps.has('rollRight');

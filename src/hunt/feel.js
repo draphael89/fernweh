@@ -2,12 +2,15 @@
 // except the short pause on contact and where a struck body comes to rest.
 import { createRng, hashInts } from '../core/rng.js';
 import { clamp, V } from '../core/math.js';
+import { SPARK } from '../render/effects.js';
 
 const COAT = {
   deer: [0.42, 0.24, 0.1], hare: [0.5, 0.4, 0.26], wolf: [0.28, 0.28, 0.3], bear: [0.14, 0.09, 0.05], aurochs: [0.18, 0.12, 0.07],
   eagle: [0.3, 0.2, 0.1], raven: [0.04, 0.04, 0.06], flamingo: [0.92, 0.45, 0.52], fish: [0.72, 0.84, 0.95], follower: [0.07, 0.02, 0.12], person: [0.3, 0.05, 0.04],
   // The other wizard sheds the colour of its own health bar, so a blow on it is not taken for one on you.
   wizard: [1.0, 0.62, 0.53],
+  // And you, struck by it, shed a cold pale blue: nothing of the other wizard's is cold.
+  you: [0.4, 0.68, 1.0],
 };
 const FLIGHT = 0.55;     // seconds a struck body is off its feet
 
@@ -16,6 +19,11 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
   let stop = 0, flash = 0, dustIn = 0, chewIn = 0, shadeIn = 0;
   const thrown = new Map();          // creature id -> { vx, vy, vz, t, lift }
   const stats = { hits: 0, swings: 0, glances: 0, stopMs: 0, flash: 0, lastHit: null, lift: 0 };
+  // Between wizards (duel.js) a blow has a stop of its own, luck of its own, so that what it throws
+  // moves nothing the hunt throws, and things to throw once the world moves again.
+  const luck = createRng(hashInts(seed, 0xb10e));
+  const mix = ([a, b], k) => a + (b - a) * k;
+  let hold = 0, loose = [], lit = 0, told = null;
 
   // `drift` is how the struck thing was moving: flecks from a bird on the wing go on with it for a
   // moment, or they are left behind before anyone has seen them.
@@ -34,6 +42,16 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
     stats,
     // True while the world holds still on a contact.
     frozen(dt) {
+      // A blow between wizards: while the world is held its light goes on, and nothing else does.
+      if (hold > 1e-6) {
+        hold -= dt;
+        effects.flare(dt);
+        return true;
+      }
+      if (loose.length) {
+        for (const fly of loose) fly();
+        loose = [];
+      }
       if (stop <= 0) return false;
       stop -= dt;
       return true;
@@ -72,6 +90,82 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
       juice.event('thud', { strength: 0.35 });
       audio.event('thud', { strength: 0.35 });
       burst([prey.x, prey.y, prey.z], COAT[prey.coat] || COAT[prey.sp] || COAT.deer, 12, 3, prey.fleck, prey.drift);
+    },
+    // ---- Between wizards (duel.js). `T` is duel-tune.js, handed in with every call: this file is
+    // loaded for any hunt and that one only for a fight.
+    //
+    // The blows that landed this tick, each { on: 0 you or 1 the rival, damage, glanced, at: where
+    // it landed, way: the way it was going, vel: how the one struck was moving }. A blow weighs what
+    // it cost. Two in one tick are one knock, as hard as the harder, and each has its own light.
+    blow(blows, T) {
+      let weight = 0, still = 0;
+      for (const b of blows) {
+        const w = clamp(b.damage / T.max), S = T.spark, tint = b.on ? COAT.wizard : COAT.you;
+        weight = Math.max(weight, w);
+        if (!b.glanced && b.damage >= T.heavy) still = Math.max(still, mix(T.stop, (b.damage - T.heavy) / (T.max - T.heavy)));
+        // Light first, the tick it lands: a hot point where it landed and a star of rays thrown out
+        // from it, both facing the eye. They stay where they are through any stop and then go on
+        // with the one struck.
+        const drift = V.scale(b.vel, S.carry), reach = mix(S.rays, w), size = mix(S.core[0], w);
+        effects.ring('blow', b.at, null, drift, { from: reach * S.start, to: reach, life: mix(S.life, w), colour: tint, power: mix(S.power, w), heat: S.heat[0], disc: true, rays: 1, sudden: true, through: true });
+        effects.ring('blow', b.at, null, drift, { from: size, to: size * S.core[1], life: mix(S.coreLife, w), colour: tint, power: mix(S.corePower, w), heat: S.heat[1], disc: true, sudden: true, through: true });
+        // Then what it knocked loose: points of light and bits of the one struck, thrown out round
+        // the way the blow went and on with them.
+        loose.push(() => {
+          const side = V.norm(V.cross(b.way, [0.3, 1, 0.2])), up = V.cross(side, b.way);
+          const out = (speed) => {
+            const a = luck() * Math.PI * 2, along = (luck() - 0.3) * 0.7, k = speed * (0.4 + luck());
+            return [0, 1, 2].map((c) => drift[c] + (side[c] * Math.cos(a) + up[c] * Math.sin(a) + b.way[c] * along) * k);
+          };
+          const M = S.mote, K = S.fleck;
+          for (let i = Math.round(mix(S.motes, w)); i > 0; i--) {
+            const v = out(mix(M.speed, w));
+            effects.bit(SPARK, b.at[0], b.at[1], b.at[2], v[0], v[1], v[2], mix(M.size, luck()), mix(M.life, luck()), tint, 1, M.drag, M.fall, 0, M.glow);
+          }
+          for (let i = Math.round(mix(S.flecks, w)); i > 0; i--) {
+            effects.emit([...b.at], out(mix(K.speed, w)), tint, K.size[b.on] * (0.5 + luck()), mix(K.life, luck()), K.grow);
+          }
+        });
+      }
+      if (!blows.length) return;
+      // One knock for the tick: felt in the eye as hard as it was, and heard, the lightest too.
+      juice.event('thud', { strength: weight });
+      audio.event('thud', { strength: mix(T.thump, weight) });
+      const clean = blows.filter((b) => !b.glanced);
+      // The cry of whoever took a clean one, from further off the lighter it was.
+      if (clean.some((b) => b.on)) audio.event('kill', { distance: (1 - weight) * T.cry, pan: 0, sp: 'raven' });
+      if (clean.some((b) => !b.on)) audio.event('growl', { distance: (1 - weight) * T.cry, pan: 0 });
+      const lift = mix(T.flash, weight) * (calm ? T.calm : 1);
+      flash = Math.max(flash, lift);
+      hold = Math.max(hold, still);
+      Object.assign(stats, { blows: (stats.blows || 0) + blows.length, blow: { weight, stopMs: Math.round(still * 1000), flash: lift, calm: !!calm } });
+      // With no stop there is nothing to wait for.
+      if (hold <= 0) {
+        for (const fly of loose) fly();
+        loose = [];
+      }
+    },
+    // The other wizard's wingtips leave threads of its red in the air while a fight is on, brighter
+    // while it stoops (`stooping`). Asked every tick, after it has moved: the ring of its tell, if
+    // that is still closing, is kept about it wherever its stoop has taken it.
+    wake(pose, bird, time, dt, stooping, T) {
+      const L = T.trail;
+      if (told && told.ring.live && told.ring.n === told.n) told.ring.at = [...pose.pos];
+      else told = null;
+      lit += ((stooping ? L.glow[1] : L.glow[0]) - lit) * Math.min(1, dt * L.ease);
+      effects.thread(pose, bird, time, dt, { strength: lit, colour: T.coat.tip, life: L.life, reach: L.reach, every: L.every, keep: T.trailMax, width: L.width, far: L.far, heat: L.heat });
+    },
+    // It is coming: a wide ring of its red closes on it for as long as its tell lasts, stood across
+    // the line from it to you (`gap` metres) and sized by that, so that it can be read from there.
+    coming(at, toYou, gap, T) {
+      const R = T.ring.tell;
+      const ring = effects.ring('tell', at, toYou, [0, 0, 0], { from: Math.max(gap * R.from, R.least), to: R.to, life: T.tell, band: R.band, colour: T.coat.tip, power: R.power, heat: R.heat });
+      told = { ring, n: ring.n };
+    },
+    // It strikes now: a small bright ring thrown out across its beak the tick its swing opens.
+    striking(at, vel, face, T) {
+      const R = T.ring.swing;
+      effects.ring('swing', at, face, vel, { from: R.from, to: R.to, life: R.life, band: R.band, colour: T.coat.tip, power: R.power, heat: R.heat, sudden: true });
     },
     // Something has been torn from you.
     torn(me, kind, drift) {

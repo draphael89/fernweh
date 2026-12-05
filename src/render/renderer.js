@@ -164,7 +164,7 @@ export class Renderer {
     gl.disable(gl.DEPTH_TEST);
 
     bindTarget(gl, post.world.target);
-    this.composite.use(frame, { uColor: post.opaque.tex, uDist: post.opaque.dist, uWake: view.wake });
+    this.composite.use(frame, { uColor: post.opaque.tex, uDist: post.opaque.dist, uWake: view.wake, uWindwardBank: view.windwardBank || [0, 0, 0, 0] });
     if (!this.skip.composite) fullscreen(gl);
 
     if (!this.skip.clouds) this.clouds.render(frame, view, post);
@@ -305,7 +305,7 @@ export class Renderer {
       sunUv, shaftAmount: view.submerged ? 0 : shaft,
       exposure: view.submerged || split ? 1 : view.sky.exposure * (view.exposureBias ?? 1),
       rush: view.rush ?? 0, fade: view.fade ?? 1, flash: view.flash ?? 0,
-      night: view.sky.night, frame: this.frameCount % 1024, droplets: view.droplets ?? 0, time: view.time,
+      night: view.sky.night, frame: this.frameCount % 1024, time: view.time,
       dread: view.omen?.dread || 0, caught: view.caught || 0,
     });
 

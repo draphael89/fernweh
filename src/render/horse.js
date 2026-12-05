@@ -320,6 +320,10 @@ void main() {
       albedo = mix(albedo, vec3(0.282, 0.284, 0.304), zone * (1.0 - spot) * clamp(0.62 + speckle * 0.5 * (1.0 - far), 0.0, 1.0));
       albedo = mix(albedo, vec3(0.742, 0.708, 0.640), zone * spot * 0.34);
     }
+    // Dark stockings and a cool flank give the pale back a clear edge at galloping distance.
+    float stocking = 1.0 - smoothstep(0.35, 0.91, vRest.y);
+    float flank = smoothstep(0.15, 0.36, abs(vRest.x)) * (1.0 - smoothstep(1.12, 1.55, vRest.y));
+    albedo *= mix(vec3(1.0), vec3(0.47, 0.51, 0.62), max(stocking * 0.85, flank * 0.50));
     albedo *= 1.0 + grain;
     // Cavities stay darker even in full sun, or a white coat shows no muscle at all.
     float hollow = smoothstep(0.30, 0.96, ao);
