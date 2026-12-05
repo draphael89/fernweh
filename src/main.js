@@ -549,6 +549,7 @@ async function boot() {
     traveller.aim(dt, {
       title: mode === 'title', sunYaw: Math.atan2(sky.sun[0], -sky.sun[2]),
       solids: swimming ? [] : wonders.obstacles(camera.pos), focus: human ? mystery.focus(me) : null,
+      foe: hunt?.foe() ?? null,
     });
     flash = Math.max(0, flash - dt * 0.9);
     for (const [name, data] of [...flight.drain(), ...wonders.drain()]) handle(name, data);

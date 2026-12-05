@@ -220,6 +220,13 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say 
     input,
     after,
     view,
+    // What a camera may know of the other wizard while the two are fighting, and nothing otherwise:
+    // where it is, how it moves, what it is doing ('climb', 'stoop', 'break' or null; a stoop begins
+    // with its tell), and how long its swing stays open.
+    foe() {
+      if (!on || !rival.shown || state !== 'fighting') return null;
+      return { pos: rival.flight.state.pos, vel: rival.vel, phase: rival.phase, swing: rival.swing };
+    },
     debug: {
       get state() { return state; },
       get wizards() {

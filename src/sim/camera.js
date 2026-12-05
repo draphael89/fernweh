@@ -226,7 +226,8 @@ export function createCamera(land) {
   }
 
   // Places the eye for the bird, and says how hard the air is buffeting it.
-  function move(dt, pose, bird, { title = false, sunYaw = null, solids = null } = {}) {
+  // `foe` is the other wizard while a fight is on (hunt/duel.js foe()), or null. Nothing reads it yet.
+  function move(dt, pose, bird, { title = false, sunYaw = null, solids = null, foe = null } = {}) {
     c.time += dt;
     const speed = bird.speed;
     const rush = smoothstep(45, 160, speed);

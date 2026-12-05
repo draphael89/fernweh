@@ -322,6 +322,8 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     after,
     prompt,
     view,
+    // The other wizard, for the camera (duel.js), or null when there is no fight.
+    foe: () => duel?.foe() ?? null,
     debug: {
       get on() { return on; }, set on(v) { on = v; },
       get tells() { return tells; }, set tells(v) { tells = v; },
