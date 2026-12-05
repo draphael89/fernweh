@@ -46,7 +46,7 @@ export function createEcholocation(land, seed) {
   let pulse = null, held = false, sounded = false;
   return {
     get pulse() { return pulse; },
-    update(dt, call, body, sites, right, emit, charted, time, night, beast, garden) {
+    update(dt, call, body, sites, right, emit, charted, time, night, beast, garden, reef) {
       if (body.form !== 'dolphin') {
         pulse = null;
         held = false;
@@ -83,6 +83,16 @@ export function createEcholocation(land, seed) {
             const distance = Math.hypot(dx,dy,dz);
             const aimed = dx*nose[0]+dy*nose[1]+dz*nose[2] > .955*distance;
             if (!site || !aimed || Math.hypot(shoal.x-body.x,shoal.y-body.y,shoal.z-body.z) < distance) site = shoal;
+          }
+        }
+        if (reef) {
+          const nose = forwardOf(body.yaw,body.pitch);
+          const distance = reef.raycast(body.pos,nose,REACH);
+          if (distance !== null && (!site || distance < Math.hypot(site.x-body.x,site.y-body.y,site.z-body.z))) {
+            // Before the breath this immense surface returns the same hard
+            // echo as the canyon. A sounding shouldn't give the secret away.
+            site = land?.soundSeabed(body,nose,distance) ??
+              {kind:'rockFace', x:body.x+nose[0]*distance, y:body.y+nose[1]*distance, z:body.z+nose[2]*distance};
           }
         }
         if (site) {

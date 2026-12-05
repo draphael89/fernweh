@@ -33,7 +33,7 @@ export function createSwimmer(land) {
     return true;
   }
 
-  function update(dt, cmd, mantle = null, foldedPosition = null, gardenContact = null) {
+  function update(dt, cmd, mantle = null, foldedPosition = null, gardenContact = null, reef = null) {
     previous = snapshot();
     if (foldedPosition && !s.airborne) {
       // Retrace only positions that this swimmer previously reached on this
@@ -169,7 +169,7 @@ export function createSwimmer(land) {
     const bodyAxis = forwardOf(s.yaw, s.pitch + s.contourPitch);
     for (let contact = 0; contact < 3; contact++) {
       const hit = seaObstacleAt(land.seed, ...s.pos, land, bodyAxis) || swimmerMantleContact(mantle, s.pos, bodyAxis)
-        || gardenContact?.(s.pos, bodyAxis);
+        || gardenContact?.(s.pos, bodyAxis) || reef?.probe(s.pos, bodyAxis);
       if (!hit || hit.depth < .0001) break;
       s.pos[0] += hit.nx * hit.depth;
       s.pos[1] += hit.ny * hit.depth;

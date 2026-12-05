@@ -3,6 +3,7 @@
 // Every voice registers its nodes with the voice tracker and has a cap.
 
 import { clamp, clamp01, lerp, mtof, smoothstep } from './util.js';
+import { REEF_BREATH_SECONDS } from '../sim/unblinking-choir.js';
 
 // Little notes are asked for in bursts: a wisp chase, a ring of singing stones, links of the
 // tailwind landing together. They are set on one slow pulse, so that a chase comes out as a
@@ -284,6 +285,42 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('choirNote', now + duration + .21, nodes);
   }
 
+  // The eye chord has a much lower fundamental. Only the moving reef
+  // sounds it. Offset its harmonics across the basin like water in long pipes.
+  function reefBreath(now, direction) {
+    if (voices.count('reefBreath')) return;
+    const nodes = [], end = now + REEF_BREATH_SECONDS;
+    for (const [i, hz] of [27.5, 55.2, 82.1, 137.4].entries()) {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      const side = pan(.52 * direction + [-.11,.19,-.48,.54][i]);
+      const at = now + i * .23, peak = [.115,.085,.051,.028][i];
+      osc.frequency.setValueAtTime(hz * 1.04, at);
+      osc.frequency.exponentialRampToValueAtTime(hz * .967, now + 4.5);
+      osc.frequency.exponentialRampToValueAtTime(hz, end);
+      gain.gain.setValueAtTime(.0001, at);
+      gain.gain.linearRampToValueAtTime(peak, now + 3.9 + i * .16);
+      gain.gain.exponentialRampToValueAtTime(peak * .35, now + 6.8);
+      gain.gain.exponentialRampToValueAtTime(.0001, end);
+      osc.connect(gain).connect(side).connect(buses.far);
+      osc.start(at); osc.stop(end);
+      nodes.push(osc, gain, side);
+    }
+    const wash = src(noise.pink, .72), throat = filt('bandpass', 175, .78);
+    const gust = ctx.createGain(), side = pan(direction * .3);
+    wash.loop = true;
+    throat.frequency.setValueAtTime(160, now);
+    throat.frequency.exponentialRampToValueAtTime(480, now + 5.9);
+    throat.frequency.exponentialRampToValueAtTime(115, end);
+    gust.gain.setValueAtTime(.0001, now);
+    gust.gain.linearRampToValueAtTime(.10, now + 3);
+    gust.gain.linearRampToValueAtTime(.025, now + 4.5);
+    gust.gain.linearRampToValueAtTime(.17, now + 6.2);
+    gust.gain.exponentialRampToValueAtTime(.0001, end);
+    wash.connect(throat).connect(gust).connect(side).connect(buses.far);
+    wash.start(now); wash.stop(end);
+    voices.add('reefBreath', end + .3, [...nodes, wash, throat, gust, side]);
+  }
+
   // Close, slightly beating partials rise apart when the eye fixes on the
   // swimmer and collapse toward a single low note as the route folds.
   function abyssalEye(now, action, direction, choir) {
@@ -535,5 +572,5 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('ui', end + 0.05, [n, hp, g, o, og]);
   }
 
-  return { flap, gate, roll, splash, dolphinClick, abyssalEye, choirNote, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
+  return { flap, gate, roll, splash, dolphinClick, abyssalEye, choirNote, reefBreath, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
 }

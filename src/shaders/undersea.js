@@ -756,9 +756,26 @@ ${COMMON}
 ${PROJECT_GLSL}
 ${ECHO_GLSL}
 uniform vec3 uCamPos;uniform float uTime,uPixelAngle;
+uniform vec4 uReefIntake;
 out float vBrightness, vDistance;
 void main() {
   int i=gl_VertexID;
+  if(i>=1331) {
+    // Loose floc hangs outside the two large branchial clefts. Its parallax
+    // gives the arches a middle distance; on the inhale it slips between them.
+    int j=i-1331;
+    vec4 grain=hash42(ivec2(j,29),72931u);
+    vec3 mouth=(j%2==0) ? vec3(-56.,-16.,-31.) : vec3(49.,-19.,-39.);
+    vec3 bank=vec3((grain.x-.5)*63.,(grain.y-.5)*25.,-5.-grain.z*49.);
+    float flow=uReefIntake.w*(.22+.78*smoothstep(-59.,-7.,bank.z));
+    vec3 drift=vec3(.85*sin(.14*uTime+18.*grain.z),.56*cos(.21*uTime+31.*grain.x),.71*sin(.11*uTime+15.*grain.y));
+    vec3 ray=(uReefIntake.xyz-uCamPos)+mouth+bank*(1.-.34*flow)+drift;
+    vDistance=length(ray);
+    vBrightness=(.065+.30*grain.w*grain.w)*(.7+.3*flow)*(1.-smoothstep(50.,159.,vDistance));
+    gl_Position=project(ray);
+    gl_PointSize=clamp((.045+.12*grain.w)/(uPixelAngle*max(.4,gl_Position.w)),1.,4.);
+    return;
+  }
   ivec3 cell=ivec3(floor(uCamPos/4.5))+ivec3(i%11,(i/11)%11,i/121)-5;
   vec4 h=hash42(cell.xz,uint(cell.y)*349u+346751u);
   vec3 p=(vec3(cell)+h.xyz)*4.5;

@@ -625,6 +625,7 @@ export class Undersea {
     const lightFrame = { ...frame, uOrtho: 1, uViewProj: this.shadowMatrix };
     this.depthFloor.use(lightFrame);
     this.floor.draw();
+    this.oculus.reef.drawShadow(lightFrame);
     for (const [kind, g] of Object.entries(this.groups))
       if (g.scenery?.count) {
         if (kind === 'fossilReef' && this.vault.draw(lightFrame, this.ventUniforms, true)) continue;
@@ -680,9 +681,11 @@ export class Undersea {
       gl.drawArrays(gl.TRIANGLES, 0, 6 * 64);
     }
     gl.blendFunc(gl.ONE, gl.ONE);
-    this.plankton.use(frame, this.echoUniforms, { uDist: post.world.dist });
+    const reef = this.oculus.reef;
+    this.plankton.use(frame, this.echoUniforms, { uDist: post.world.dist,
+      uReefIntake: reef?.shown ? [...reef.uniforms.uReefCenter,reef.uniforms.uBreath[0]] : [0,0,0,0] });
     gl.bindVertexArray(gl.emptyVao);
-    gl.drawArrays(gl.POINTS, 0, 11 * 11 * 11);
+    gl.drawArrays(gl.POINTS, 0, 11 * 11 * 11 + (reef?.shown ? 192 : 0));
     gl.disable(gl.BLEND);
   }
 }

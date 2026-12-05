@@ -4,7 +4,7 @@ import { V, clamp, damp, smoothstep } from '../core/math.js';
 import { abyssalPod, nearbyAbyssalTerritories } from '../world/abyssal-eye.js';
 import { seaObstacleAt } from '../world/sea-sites.js';
 import { createOculusAwakening } from './oculus-awakening.js';
-import { approachChoir, choirPose, choirEyeAim, CHOIR_NOTES } from './unblinking-choir.js';
+import { approachChoir, choirPose, choirEyeAim, CHOIR_NOTES, lookBackAtChoir, reefPose } from './unblinking-choir.js';
 import { forwardOf } from './flight.js';
 
 const sonarLid = remaining => smoothstep(4.6, 4.39, remaining) * smoothstep(0, .68, remaining);
@@ -69,7 +69,7 @@ export function createAbyssalEye(seed, land) {
       if (seaObstacleAt(seed, ...V.mad(from, direction, d), land)) return false;
     return true;
   }
-  function step(dt, body, eye, time, ready, emit) {
+  function step(dt, body, eye, time, ready, emit, reefReady = true, reefCollider = null) {
     if (body.form !== 'dolphin' || body.y > -115 || body.airborne || (last && V.dist(last, body.pos) > 28)) {
       reset();
       if (body.form !== 'dolphin' || body.y > -115 || body.airborne) return;
@@ -160,17 +160,30 @@ export function createAbyssalEye(seed, land) {
     });
     if (visibleAt <= time || !clearEyes.length) {
       visibleAt = time + 0.14;
-      clearEyes = metrics.map(({pupil}) => V.dist(pupil, body.pos) < 112 &&
+      const clearReef = (from, to) => !reefCollider?.between(from, to);
+      clearEyes = metrics.map(({pupil}) => V.dist(pupil, body.pos) < (site.choir ? 164 : 112) &&
+        clearReef(body.pos, pupil) && clearReef(eye.pos, pupil) &&
         lineOfSight(body.pos, pupil) &&
         (V.dist(eye.pos, body.pos) < 2 || lineOfSight(eye.pos, pupil)));
     }
     let choirAge = -1;
+    let firstBreath = false;
     if (choirClock) {
       const first = metrics[0];
       const observed = ready && clearEyes[0] && first.d < 103 && first.inFrame && first.sight > .70;
       choirAge = approachChoir(choirClock, dt, time, observed);
+      const offset = V.sub(body.pos, [site.x, site.y, site.z]);
+      if (choirAge >= 0 && !choirClock.arrival) choirClock.arrival = V.norm(offset);
+      const watching = clearEyes.every(Boolean) && closed.every(lid => lid <= 0);
+      const framed = metrics.filter(m => m.inFrame).length;
+      const enoughInFrame = framed === 3 || (eye.aspect < 1 && framed >= 2);
+      firstBreath = lookBackAtChoir(choirClock, offset, dt, time,
+        choirAge >= 3.65 && !folding && watching && enoughInFrame && first.sight > .58, ready && reefReady);
       for (let i = 0; i < animals.length; i++) Object.assign(animals[i], choirPose(site.id, i, choirAge));
     }
+    const deepBasin = site.choir ? site : neighbours.find(other => other.choir);
+    const choirReef = deepBasin ? reefPose(deepBasin, choirs.get(deepBasin.id), time) : null;
+    const breathing = site.choir && choirReef.phase >= 0 && choirReef.phase < 1;
     // Pick an actual visible, open eye. The first light belongs to the
     // middle singer even if one of the watchers happens to be nearer.
     let active = 0, best = -Infinity;
@@ -185,7 +198,7 @@ export function createAbyssalEye(seed, land) {
     grace = Math.max(0, grace - dt);
     const eyeContact =
       clear && ready && d < 81 && facing > 0.36 && sight > 0.18 && grace === 0 && closed[active] === 0 &&
-      (!site.onRidge || reveal.turn > .80) && (!site.choir || choirAge > 3.65);
+      (!site.onRidge || reveal.turn > .80) && (!site.choir || (choirAge > 3.65 && !breathing));
     if (!folding) {
       gaze = clamp(
         gaze + dt * (eyeContact ? (0.26 + 0.37 * (1 - smoothstep(18, 77, d))) * (site.choir ? 1.18 : 1) : -0.96),
@@ -210,10 +223,10 @@ export function createAbyssalEye(seed, land) {
         (1 - smoothstep(0, 0.72, closed[index])) * (0.85 - 0.67 * gaze + 0.045 * Math.sin(time * 0.8 + a.phase)),
     }));
     const stirs = site.onRidge && view?.id === site.id && view.shut >= .82 && shots[active].shut < .82;
-    const deepBasin = site.choir ? site : neighbours.find(other => other.choir);
     view = {
       ...shots[active],
-      choirBasin: deepBasin ? [deepBasin.x, deepBasin.y, deepBasin.z] : null,
+      choirBasin: choirReef?.center ?? null,
+      choirReef,
       id: site.id,
       name: site.choir ? 'The Unblinking Choir' : 'The Oculus Below',
       kind: 'abyssalEye',
@@ -245,6 +258,7 @@ export function createAbyssalEye(seed, land) {
       grace,
     };
     if (!ready) return;
+    if (firstBreath) emit('reefBreath', view);
     if (site.choir) {
       for (let i = 0; i < shots.length; i++) {
         const bit = 1 << i;

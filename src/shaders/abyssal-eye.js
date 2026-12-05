@@ -26,6 +26,7 @@ uniform vec4 uLife;         // scale, breathing phase, attention, pupil dilation
 uniform vec4 uLook;         // focus direction in the creature's frame, choir membership
 uniform vec3 uAwaken;       // native wake, first turn, angular bend (negative wake on other animals)
 uniform vec4 uChoir;        // singer / sister identity, local reveal, light from singer, reduced motion
+uniform float uOrganBreath;
 uniform vec3 uEyeAim;       // simulated retinal slopes, 1 when supplied
 uniform vec3 uCamPos;
 uniform float uTime;
@@ -56,6 +57,8 @@ void main() {
   if(choirOrgan) {
     float current=sin(uTime*.49+uLife.y+4.1*aMotion.w-2.6*aMotion.y);
     p.z+=.24*aMotion.z*spread*current*(1.-.8*uChoir.w);
+    p.xy*=1.+.084*uOrganBreath*aMotion.z;
+    p.z-=.39*uOrganBreath*aMotion.z;
   } else if(branch>12.5) {
     // The sculpt owns the large change of silhouette. Only the unsupported
     // tips of the opened pipes and the thin caul move with the water.
@@ -105,7 +108,7 @@ void main() {
     n=mix(n,track*n,mobile);
   } else {
     float mantle=1.-smoothstep(-8.,2.,p.z);
-    p.xy*=1.+.025*mantle*breath;
+    p.xy*=1.+mantle*(.025*breath+.045*uOrganBreath);
     p.z+=.22*mantle*cos(uTime*.53+uLife.y)*(.13+.87*awake);
     // Pleated hoods and their supporting rays carry the same opening weights.
     // The taller pair rises above the mantle when the choir looks back.
@@ -127,6 +130,7 @@ void main() {
 const CHOIR_LIGHT = `
 uniform vec4 uChoir;
 uniform vec3 uSinger;
+uniform float uOrganBreath;
 // Light leaves the throat of the singer. Each sister's nearer valves receive
 // a broad reflection, and the wet ridges alone carry a sharp second image.
 vec3 singerLight(vec3 p,vec3 n,vec3 eye,out float glint) {
@@ -286,6 +290,7 @@ void main() {
       float conduit=gillLight(vMotion.y);
       color+=borrowed*(.17+wet*(.21+.53*mirror))*(.14+.86*conduit);
       color+=nacre*conduit*layer*(.035+.11*glancing);
+      color+=nacre*(.06+.14*layer)*uOrganBreath*(.45+.55*glancing);
     } else {
       float shoulder=exp(-dot(p,p)/245.);
       color=color*vec3(.66,.81,.96)+borrowed*shoulder*(.026+.14*glancing+.28*mirror)*wet;

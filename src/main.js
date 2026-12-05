@@ -17,6 +17,7 @@ import { CreatureView } from './render/creatures.js';
 import { Elements } from './render/elements.js';
 import { createLiving } from './life/living.js';
 import { createAbyssalEye } from './sim/abyssal-eye.js';
+import { createChoirReefContact } from './world/choir-reef-contact.js';
 import { createEcholocation } from './sim/echolocation.js';
 import { createTraveller } from './sim/traveller.js';
 import { createMystery } from './mystery/mystery.js';
@@ -144,6 +145,7 @@ async function boot() {
   const abyssalEye = createAbyssalEye(seed, land);
   const glassGarden = createGlassGarden(seed, land);
   const gardenContact = createGardenContact();
+  const choirContact = createChoirReefContact();
   const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped, clues: sleeper.clues });
   const signs = new Signs(gl, land, seed);
   // The hunt (docs/wear-what-you-eat.md): a mode, loaded only when asked for. There is one way in, used
@@ -229,10 +231,10 @@ async function boot() {
   }
 
   function hearAbyss(action, creature) {
-    const me = traveller.body(), delta = V.sub(creature.center, me.pos);
+    const me = traveller.body(), delta = V.sub(action === 'reefBreath' ? creature.choirReef.center : creature.center, me.pos);
     const pan = V.dot(delta, camera.right) / Math.max(1, V.len(delta));
     audio.event('abyssalEye', { action, pan, choir: creature.choir, role: creature.choirRole, ridge: creature.wake !== undefined });
-    if (action === 'stir' || action === 'choirNote') return;
+    if (action === 'stir' || action === 'choirNote' || action === 'reefBreath') return;
     if (action === 'sighting') {
       if (wonders.found[creature.id]) return;
       wonders.discover({
@@ -585,8 +587,11 @@ async function boot() {
     glassGarden.step(was);
     camera.swimGarden = gardenContact(glassGarden.roots, renderer.undersea?.garden.ribs, was.pos);
     camera.swimMantle = was.form === 'dolphin' && abyssReady ? abyssalEye.view : null;
+    const reefArt = renderer.undersea?.oculus.reef;
+    const reef = choirContact(reefArt?.contactData, camera.swimMantle);
+    camera.swimReef = reef;
     traveller.update(dt, cmd, {
-      mantle: camera.swimMantle, gardenContact: camera.swimGarden,
+      mantle: camera.swimMantle, gardenContact: camera.swimGarden, reef,
       foldedPosition: was.form === 'dolphin' ? abyssalEye.retrace(simTime) : null,
       look, simTime,
       locked: document.pointerLockElement === canvas,
@@ -599,7 +604,7 @@ async function boot() {
     if (swimming && me.y <= -115) {
       const sightline = camera.sample(1);
       sightline.aspect = renderer.width / Math.max(1, renderer.height);
-      abyssalEye.step(dt, me, sightline, simTime, abyssReady && mode === 'fly' && !sheet, hearAbyss);
+      abyssalEye.step(dt, me, sightline, simTime, abyssReady && mode === 'fly' && !sheet, hearAbyss, !!reefArt?.loaded, reef);
     } else if (abyssalEye.view) abyssalEye.reset();
     const climate = land.infoAt(me.pos[0], me.pos[2]);
     clock.advance(dt, { hurry: cmd.hurry, climate });
@@ -624,7 +629,7 @@ async function boot() {
       wonders.moveWhale(dt);
     }
     if (swimming || soundings.pulse || was.form === 'dolphin') {
-      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding, wonders.found, simTime, sky.night, abyssalEye.view, renderer.undersea?.garden.ribs ? glassGarden : null);
+      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding, wonders.found, simTime, sky.night, abyssalEye.view, renderer.undersea?.garden.ribs ? glassGarden : null, reef);
     }
     const present = mode === 'fly' && !traveller.caught;
     const active = present && !swimming;

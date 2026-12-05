@@ -11,12 +11,18 @@ const HOME = [
 // The cantor sits in front. Staggering the sisters in depth and height keeps
 // their long arms clear of the first iris on the descent from the garden.
 const CHOIR_STATIONS = [[0, 0, 0, 1.03], [-35, 16, -17, .78], [29, -7, -19, .87]];
+// The buried western flank continues over 300 m from the eye stations.
+// Stream the extended body by its occupied volume, including the full inhale.
+export function choirReefDistance(site, pos) {
+  const x = pos[0]-site.x, y = pos[1]-site.y, z = pos[2]-site.z;
+  return Math.hypot(Math.max(0,-232-x,x-125), Math.max(0,-206-y,y-30), Math.max(0,-148-z,z-53));
+}
 export function nearbyAbyssalTerritories(seed, body, land) {
   if (body.y > -115) return [];
   const sites = [];
   function consider(site) {
     const flat = Math.hypot(body.x - site.x, body.z - site.z);
-    if (flat > 236) return;
+    if (flat > (site.choir ? 445 : 236)) return;
     // Sample the bed beneath the arms as well as the hovering bell.
     const span = site.choir ? 40 : 23;
     const bed = Math.max(
@@ -31,7 +37,8 @@ export function nearbyAbyssalTerritories(seed, body, land) {
     if (bed > (site.choir ? -322 : -235)) return;
     const y = Math.max(site.y, bed + 36);
     const distance = Math.hypot(flat, body.y - y);
-    if (distance < 236) sites.push({ ...site, y, distance });
+    const territory = { ...site, y, distance };
+    if (distance < 236 || (site.choir && choirReefDistance(territory,[body.x,body.y,body.z]) < 165)) sites.push(territory);
   }
   HOME.forEach(consider);
   const span = 440,

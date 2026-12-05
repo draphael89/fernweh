@@ -113,9 +113,13 @@ You can swim on. If you turn to face the Oculus and hold its gaze, it draws you 
 
 ### The Unblinking Choir
 
-Keep diving north below the Glass Garden until the canyon opens around 370–380 m. Level out and let the dolphin coast. A nacre seam parts in the dark and a low note carries across the basin. Watch where its light falls. You can swim between the three animals and leave. If a gaze starts to hold you, sound **R** and turn away while the eye closes.
+Keep diving north below the Glass Garden until the canyon opens around 370–380 m. Level out and let the dolphin coast. A nacre seam parts in the dark and a low note carries across the basin. Watch where its light falls. If a gaze starts to hold you, sound **R** and turn away while the eye closes.
+
+Swim past the eyes, rising a little over the reef. Hold **C** and turn the view back with the mouse or steering keys. Keep the three eyes in sight long enough to see what moves behind them.
 
 [Watch the seven-second descent with stereo sound](docs/ocean/unblinking-choir.mp4) · [Compare the eyes before and after the light](docs/ocean/unblinking-choir-study.jpg) · [Open the animated ensemble in Blender](art/blender/unblinking-choir.blend)
+
+[Watch the return swim and the reef’s breath](docs/ocean/choir-breath.mp4) · [Compare the reef at rest and at full inhale](docs/ocean/choir-reef-study.jpg) · [Explore the living reef in Blender](art/blender/choir-reef.blend)
 
 ## A living world
 

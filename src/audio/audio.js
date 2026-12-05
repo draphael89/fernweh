@@ -373,6 +373,7 @@ export function createAudio(options = {}) {
         }
         case 'abyssalEye':
           if (d.action === 'choirNote') graph.sfx.choirNote(now, d.role, num(d.pan,0));
+          else if (d.action === 'reefBreath') graph.sfx.reefBreath(now, num(d.pan,0));
           else if (d.action !== 'sighting' || !(d.ridge || d.choir)) graph.sfx.abyssalEye(now,d.action,num(d.pan,0),!!d.choir);
           if (d.action==='fold') duck(now,.47,1.8);
           break;

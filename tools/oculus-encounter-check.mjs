@@ -186,3 +186,34 @@ const approaching=[0,1,10];
 assert.equal(mantleContact(pod,...approaching),null);
 assert.ok(swimmerMantleContact(pod,approaching,[0,0,-1])?.depth>.2,
   'the nose touches the cornea before the dolphin body does');
+
+// A camera glance is enough after the swimmer crosses the Choir. Its opening
+// eye and the creature's much slower breath are two independent encounters.
+function passTheChoir(rate, reverse, blocked, streamed) {
+  const eye = createAbyssalEye(42,{...land, soundSeabed:()=>null});
+  const events=[], phases=[];
+  const side = reverse ? -1 : 1;
+  for (let i=0; i<20*rate; i++) {
+    const time=i/rate;
+    const transit = Math.max(0, Math.min(1,(time-4)/4));
+    const pos = [-108,-371,-508+side*(80-166*transit)];
+    const body = { pos,form:'dolphin',x:pos[0],y:pos[1],z:pos[2],yaw:Math.PI/2,pitch:0 };
+    const watching = time < 4 ? -side : time < 8.5 ? 0 : side;
+    const forward = watching ? [0,0,watching] : [0,1,0];
+    const up = watching ? [0,1,0] : [0,0,1];
+    const camera = {pos,forward,right:V.norm(V.cross(forward,up)),up,aspect:16/9,fov:1.04};
+    const obstructed = {between:(from,to)=>blocked && time>8 && to[0]<-132};
+    eye.step(1/rate,body,camera,time,true,(action)=>events.push({action,time}),streamed || time<8,obstructed);
+    phases.push(eye.view.choirReef.phase);
+  }
+  return { phases, breaths: events.filter(e=>e.action==='reefBreath'), events };
+}
+for (const rate of [60,120]) for (const reverse of [true,false]) {
+  const pass=passTheChoir(rate,reverse,false,true);
+  assert.equal(pass.breaths.length,1);
+  assert.ok(pass.breaths[0].time>8.7 && pass.phases.at(-1)===1);
+  assert.ok(!pass.events.some(e=>e.action==='fold'));
+  assert.ok(passTheChoir(rate,reverse,true,true).phases.every(p=>p===-1));
+  assert.ok(passTheChoir(rate,reverse,false,false).phases.every(p=>p===-1));
+}
+console.log('Across both sides at 60/120 Hz a visible return glance earns one breath; a missing reef or hidden eye stays silent.');

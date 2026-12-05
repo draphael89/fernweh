@@ -1,6 +1,8 @@
 import { boxVisible, clamp, smoothstep, V } from '../core/math.js';
 import { bindTarget, fullscreen, mesh, stageProgram } from '../gl/gl.js';
 import { EYE_PIVOT, OCULUS_FS, OCULUS_LENS, OCULUS_VEIL, OCULUS_VS } from '../shaders/abyssal-eye.js';
+import { ChoirReef } from './choir-reef.js';
+import { reefBreath } from '../world/choir-reef-pose.js';
 
 function upload(gl, form) {
   const attributes = [
@@ -58,6 +60,7 @@ function drawRanges(gl, model, ranges) {
 export class AbyssalEye {
   constructor(gl) {
     this.gl = gl;
+    this.reef = new ChoirReef(gl);
     this.visible = [];
     this.warp = 0;
     this.turnBend = 0;
@@ -94,10 +97,11 @@ export class AbyssalEye {
     this.visible.length = 0;
     this.warp = 0;
     this.turnBend = 0;
-    if (!state) return;
+    if (!state) { this.reef.shown = null; return; }
     this.prepare(frame.uTime);
-    if (!this.loaded) return;
     const roster = [state, ...(state.kin ?? []), ...(state.neighbours ?? [])];
+    this.reef.update(frame,state.choirReef,roster,planes);
+    if (!this.loaded) return;
     const singers = new Map(roster.filter(animal => animal.choirRole === 0)
       .map(animal => [animal.choirId, animal]));
     for (const animal of roster) {
@@ -106,7 +110,10 @@ export class AbyssalEye {
       const scale = animal.scale ?? 1, yaw = animal.yaw, r = 38 * scale;
       if (!boxVisible(planes, dx-r, dy-r, dz-r, dx+r, dy+r, dz+r)) continue;
       const distance = Math.hypot(dx, dy, dz);
-      const presence = 1 - smoothstep(125, 185, distance);
+      // A swimmer can coast over a hundred metres during a single breath.
+      // Keep the three low-detail eyes with their reef through the exhale.
+      const following = state.choirReef?.witnessed && animal.choirId === state.choirReef.id;
+      const presence = 1 - (following ? smoothstep(192,258,distance) : smoothstep(125,185,distance));
       if (!presence) continue;
       const eyePixels = 4 * scale / (frame.uPixelAngle * Math.max(2, distance - 8 * scale));
       const form = this.bodies[eyePixels > 28 ? 0 : 1];
@@ -123,11 +130,13 @@ export class AbyssalEye {
       const role = animal.choirRole ?? -1;
       const singer = role >= 0 ? singers.get(animal.choirId) : null;
       const bloom = clamp(singer?.choirBloom ?? 0, 0, 1)*(1-smoothstep(.12,.98,singer?.shut ?? 0));
+      const organ = role >= 0 && animal.choirId === state.choirReef?.id ? state.choirReef : null;
       const uniforms = {
         uAnimal: [x, y, z, yaw],
         uPitch: pitch, uPresence: presence, uEyeWorld: [gx, gy, gz], uShut: shut,
         uAwaken: [wake, reveal, animal.turnBend ?? 0],
         uChoir: [role, clamp(animal.choirReveal ?? 0,0,1), bloom, view.calm ? 1 : 0],
+        uOrganBreath: organ ? reefBreath(x-organ.center[0],z-organ.center[2],organ.breath,organ.phase) : 0,
         uSinger: singer && singer !== animal ? globeOf(singer) : globeWorld,
         uEyeAim: aim ? [aim[0], aim[1], 1] : [0, 0, 0],
         uLife: [scale, animal.phase ?? 0, clamp(animal.gaze ?? 0, 0, 1), clamp(animal.pupil ?? .5, 0, 1)],
@@ -164,6 +173,7 @@ export class AbyssalEye {
   }
 
   draw(frame, light) {
+    this.reef.draw(frame);
     for (const { form, opaque, uniforms } of this.visible) {
       this.solid.use(frame, light, uniforms);
       drawRanges(this.gl, form.model, opaque);
