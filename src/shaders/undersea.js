@@ -316,7 +316,7 @@ ${WORLD_GLSL}
 ${SEA_ICE_GLSL}
 ${ECHO_GLSL}
 uniform vec3 uCamRight,uCamUp,uCamFwd,uCamPos,uSunDir;
-uniform float uPolar, uSilt;
+uniform float uPolar, uSilt, uOchre, uDeepSuspension;
 uniform vec2 uTan,uJitter;
 uniform float uTime,uNight;
 ${VENT_LIGHT}
@@ -416,6 +416,82 @@ vec3 surfaceMirror(vec3 hit,vec3 reflection,float chop) {
   vec3 bottom=mix(vec3(0.71,0.60,0.35),vec3(0.087,0.24,0.114),max(kelp,rocks));
   bottom*=0.78+0.25*sand+0.14*chop;
   return mix(marine,bottom,exp(-dist*0.029))*(1.0-uNight*0.76);
+}
+
+// Shelf water carries fine sediment down a slope. Some settles at its toe;
+// some spreads sideways at a density boundary. Read the folds of the actual bed
+// beneath each sample, so the veil clings to a bank and thins over open water.
+struct Suspension {
+  vec3 height;    // Signed height in layer half-widths.
+  vec3 load;      // Inverse scattering length, per metre.
+};
+Suspension suspensionAt(vec3 p) {
+  vec2 uv=(p.xz-uClip[3].xy)*uClip[3].z;
+  vec2 across=vec2(89.0,39.0)*uClip[3].z;
+  float floor=textureLod(uHeight,vec3(uv,3.0),0.0).r;
+  float left=textureLod(uHeight,vec3(uv-across,3.0),0.0).r;
+  float right=textureLod(uHeight,vec3(uv+across,3.0),0.0).r;
+  float channel=min(floor,min(left,right));
+  float relief=clamp(max(left,right)-channel,0.0,650.0);
+  float bank=smoothstep(64.0,410.0,relief);
+  // The density break at a basin rim spills towards deeper water. Use the
+  // broader bathymetry here; a flat basin interior contributes little sediment.
+  float inflow=0.0;
+  if(bank<0.98) {
+    vec2 rim=vec2(310.0,258.0)*uClip[3].z;
+    vec2 crossRim=vec2(-rim.y,rim.x);
+    float high=max(textureLod(uHeight,vec3(uv+rim,3.0),0.0).r,
+                   textureLod(uHeight,vec3(uv-rim,3.0),0.0).r);
+    high=max(high,max(textureLod(uHeight,vec3(uv+crossRim,3.0),0.0).r,
+                      textureLod(uHeight,vec3(uv-crossRim,3.0),0.0).r));
+    inflow=(1.0-bank)*smoothstep(60.0,340.0,high-floor);
+  }
+  float phase=float(uSeed%257u)*0.63;
+  vec2 q=p.xz+vec2(-0.11,0.052)*uTime;
+  float bend=sin(dot(q,vec2(0.0061,0.0032))+phase+0.85*sin(q.y*0.0087-phase));
+  float fold=sin(dot(q,vec2(-0.014,0.008))+phase+1.9*bend);
+  float current=sin(dot(q,vec2(0.032,0.019))+fold*1.7+bend*0.9);
+  float plume=0.085+0.915*smoothstep(-0.55,0.73,fold+0.62*current);
+  float broad=0.5*(floor+channel);
+  vec3 level=vec3(-120.0+0.15*broad+24.0*bend+7.0*fold+29.0*inflow,
+                  -225.0-34.0*uSilt+0.22*broad-21.0*bend+14.0*fold+3.0*current,
+                  channel+25.0+0.18*relief+8.0*fold);
+  Suspension s;
+  s.height=(p.y-level)/vec3(5.5+3.5*bank,7.0+4.0*bank,11.0+5.0*bank);
+  s.load=vec3(0.0013+0.0022*bank+0.0036*inflow,0.00035+0.0034*bank,0.0035*bank);
+  s.load*=vec3(0.32+0.68*plume,plume,0.33+0.67*plume);
+  return s;
+}
+
+// Integrate the bell-shaped vertical profile along each segment. Sampling
+// density only at its midpoint would make thin layers jump while swimming.
+vec3 meanDensity(vec3 a,vec3 b) {
+  vec3 fa=a*inversesqrt(1.0+a*a), fb=b*inversesqrt(1.0+b*b);
+  vec3 mid=0.5*(a+b), d=b-a;
+  vec3 invWidth=inversesqrt(1.0+mid*mid);
+  return mix((fb-fa)/max(abs(d),vec3(0.001))*sign(d),invWidth*invWidth*invWidth,lessThan(abs(d),vec3(0.015)));
+}
+vec3 deepWaterLight(vec3 rd,float dist,vec3 behind) {
+  float reach=min(dist,395.0);
+  Suspension nearState=suspensionAt(uCamPos);
+  vec3 optical=vec3(0.0);
+  float start=0.0;
+  for(int i=0;i<5;i++) {
+    float u=float(i+1)/5.0;
+    float end=reach*u*(0.36+0.64*u);
+    Suspension farState=suspensionAt(uCamPos+rd*end);
+    float path=(end-start)*exp(-0.0028*(start+end)*0.5);
+    optical+=path*meanDensity(nearState.height,farState.height)*(nearState.load+farState.load)*0.5;
+    start=end;
+    nearState=farState;
+  }
+  float total=dot(optical,vec3(1));
+  vec3 dust=mix(vec3(0.033,0.092,0.106),vec3(0.083,0.148,0.111),uSilt);
+  dust=mix(dust,vec3(0.106,0.090,0.072),uOchre);
+  vec3 source=(vec3(0.051,0.146,0.194)*optical.x+dust*optical.y+dust*0.84*optical.z)/max(0.00001,total);
+  source*=1.0-0.65*smoothstep(560.0,1070.0,-uCamPos.y);
+  source*=1.0-0.18*uNight;
+  return mix(behind,source,1.0-exp(-total));
 }
 void main(){
   vec2 ndc=vUv*2.0-1.0-uJitter;
@@ -518,6 +594,10 @@ void main(){
   vec3 attenuation=mix(vec3(0.011,0.0068,0.0077),vec3(0.0065,0.0048,0.0038),deep);
   vec3 trans=exp(-attenuation*dist);
   vec3 result=mix(water,lit,trans);
+  if(uDeepSuspension>0.0 && dist>16.0) {
+    result=mix(result,deepWaterLight(rd,dist,result),
+               uDeepSuspension*smoothstep(16.0,28.0,dist));
+  }
   if (uEcho.w >= 0.0 && reefReturn) {
     result += echoLight(rd * dist) * (0.12 + 0.65 * sqrt(trans));
   }

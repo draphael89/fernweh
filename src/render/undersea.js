@@ -7,6 +7,7 @@ import { SHOAL_VS, SHOAL_FS } from '../shaders/shoals.js';
 import { FEEDING_VS, MINERAL_VS, MINERAL_FS } from '../shaders/vent-current.js';
 import { distantSchools, pelagicKinds, plantShoal, updateSchools } from './shoals.js';
 import { updateMantas } from './manta.js';
+import { SalpChains } from './salps.js';
 import { reefSculpture } from './reef-meshes.js';
 import {
   OCEAN_FLOOR_VS,
@@ -125,6 +126,7 @@ export class Undersea {
     this.groups = {};
     this.schools = [];
     this.rays = [];
+    this.salps = new SalpChains(gl, seed, land);
     this.schoolGroups = [];
     const batches = Object.keys(KINDS).map(kind => [kind, kind]);
     batches.push(['rayFar', 'ray']);
@@ -470,6 +472,7 @@ export class Undersea {
     }
     this.cullScenery(frame);
     updateMantas(this, frame, patchChanged);
+    this.salps.update(frame, this.viewPlanes);
     this.visibleCurrents = this.currents.filter(({ min, max }) =>
       boxVisible(this.viewPlanes, min[0] - x, min[1] - y, min[2] - z, max[0] - x, max[1] - y, max[2] - z)
     );
@@ -482,6 +485,8 @@ export class Undersea {
     this.ventUniforms.uWarmCoast = Math.max(0,Math.min(1,(coastTemperature-0.56)/0.11));
     this.ventUniforms.uSilt = smoothstep(0.37,0.48,coastTemperature) *
       (1-smoothstep(0.60,0.67,coastTemperature)) * (1-smoothstep(0.38,0.52,moist));
+    this.ventUniforms.uOchre = smoothstep(0.62,0.69,coastTemperature) * (1-smoothstep(0.38,0.52,moist));
+    this.ventUniforms.uDeepSuspension = smoothstep(115, 175, -frame.uCamPos[1]);
     this.ventUniforms.uVent[3] = 0;
     let nearest = Infinity;
     for (const vent of this.vents) {
@@ -545,6 +550,7 @@ export class Undersea {
       });
       jellies.model.draw(jellies.n);
     }
+    this.salps.draw(frame, post.world);
     for (const vent of this.vents) {
       this.plume.use(frame, {
         uDist: post.world.dist,
