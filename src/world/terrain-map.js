@@ -30,7 +30,7 @@ void main() {
   float best = -4000.0;
   float t = texel * 1.5;
   for (int i = 0; i < 48; i++) {
-    float lod = max(float(uLevel), log2(max(t * 0.045, 2.0) / 2.0));
+    float lod = max(float(uLevel), log2(max(t * 0.045, uClip[0].w) / uClip[0].w));
     float h = max(terrainAt(p + dir * t, lod).x, 0.0);
     best = max(best, h - t * rise - max(h0, 0.0));
     t += max(texel * 1.25, t * 0.115);
@@ -120,14 +120,17 @@ class Probe {
 }
 
 export class TerrainMap {
-  constructor(gl, seed) {
+  constructor(gl, seed, device = null) {
     this.gl = gl;
     this.seed = seed >>> 0;
+    this.size = device?.terrainSize ?? SIZE;
+    this.texel0 = device?.terrainTexel0 ?? TEXEL0;
+    this.snap = device?.terrainSnap ?? SNAP;
     this.carved = this.seed === 42;     // off only to judge what the cut does
     this.gen = program(gl, 'terrain-gen', null, TERRAIN_GEN_FS);
     this.bake = program(gl, 'terrain-shade', null, SHADE_FS);
-    this.height = texture(gl, { w: SIZE, h: SIZE, d: LEVELS, array: true, format: 'rgba32f' });
-    this.shade = texture(gl, { w: SIZE, h: SIZE, d: LEVELS, array: true, format: 'rg32f' });
+    this.height = texture(gl, { w: this.size, h: this.size, d: LEVELS, array: true, format: 'rgba32f' });
+    this.shade = texture(gl, { w: this.size, h: this.size, d: LEVELS, array: true, format: 'rg16f' });
     this.heightTargets = [];
     this.shadeTargets = [];
     for (let l = 0; l < LEVELS; l++) {
@@ -178,42 +181,49 @@ export class TerrainMap {
 
   // Keep the nested squares centred. `all` rebuilds everything that is stale at once.
   update(x, z, keyDir, { all = false, immediate = false } = {}) {
-    const { gl } = this;
+    const { gl, size, texel0, snap: snapCells } = this;
     const stale = [];
     for (let l = LEVELS - 1; l >= 0; l--) {
-      const texel = TEXEL0 * 2 ** l;
-      const snap = texel * SNAP;
+      const texel = texel0 * 2 ** l;
+      const snap = texel * snapCells;
       const c = this.centers[l];
       if (!c || Math.abs(x - c[0]) > snap * 0.8 || Math.abs(z - c[1]) > snap * 0.8) stale.push(l);
     }
     const first = this.centers.some((c) => !c);
-    const doing = all || first ? stale : stale.slice(-1); // finest first when rationed
+    const sync = all || immediate || first;
+    // Split height-gen and shade-bake across consecutive frames during live motion so a snap
+    // never runs both full clipmap passes in the same frame.
+    const pendingShade = !sync && this.shadeDir.some((d) => !d);
+    const doing = all || first ? stale : pendingShade ? [] : stale.slice(-1); // finest first when rationed
     this.regens = (this.regens || 0) + doing.length;
     for (const l of doing) {
-      const texel = TEXEL0 * 2 ** l;
-      const snap = texel * SNAP;
+      const texel = texel0 * 2 ** l;
+      const snap = texel * snapCells;
       const cx = Math.round(x / snap) * snap;
       const cz = Math.round(z / snap) * snap;
-      const origin = [cx - (SIZE / 2 + 0.5) * texel, cz - (SIZE / 2 + 0.5) * texel];
+      const origin = [cx - (size / 2 + 0.5) * texel, cz - (size / 2 + 0.5) * texel];
       this.generate(this.heightTargets[l], origin, texel);
-      this.clip.set([origin[0], origin[1], 1 / (SIZE * texel), texel], l * 4);
+      this.clip.set([origin[0], origin[1], 1 / (size * texel), texel], l * 4);
       this.centers[l] = [cx, cz];
       this.shadeDir[l] = null;
     }
 
     // Shadows: rebuilt where the land changed, and refreshed one level at a time as the light moves.
     const dirty = [];
-    for (let l = LEVELS - 1; l >= 0; l--) if (!this.shadeDir[l]) dirty.push(l);
-    if (!dirty.length) {
-      const l = this.shadeCursor++ % LEVELS;
-      const d = this.shadeDir[l];
-      if (d[0] * keyDir[0] + d[1] * keyDir[1] + d[2] * keyDir[2] < 0.99998) dirty.push(l);
-    }
-    for (const l of dirty) {
-      bindTarget(gl, this.shadeTargets[l]);
-      this.bake.use({ uSeed: this.seed, uHeight: this.height, uClip: this.clip, uLevel: l, uKeyDir: keyDir });
-      fullscreen(gl);
-      this.shadeDir[l] = [...keyDir];
+    if (sync || doing.length === 0) {
+      for (let l = LEVELS - 1; l >= 0; l--) if (!this.shadeDir[l]) dirty.push(l);
+      if (!sync && dirty.length > 1) dirty.length = 1;
+      if (!dirty.length) {
+        const l = this.shadeCursor++ % LEVELS;
+        const d = this.shadeDir[l];
+        if (d && d[0] * keyDir[0] + d[1] * keyDir[1] + d[2] * keyDir[2] < 0.99998) dirty.push(l);
+      }
+      for (const l of dirty) {
+        bindTarget(gl, this.shadeTargets[l]);
+        this.bake.use({ uSeed: this.seed, uHeight: this.height, uClip: this.clip, uLevel: l, uKeyDir: keyDir });
+        fullscreen(gl);
+        this.shadeDir[l] = [...keyDir];
+      }
     }
 
     this.fine.update(x, z, immediate);

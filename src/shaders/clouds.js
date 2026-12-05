@@ -60,7 +60,11 @@ float hg(float c, float g) {
 void main() {
   vec2 ndc = vUv * 2.0 - 1.0 - uJitter;
   vec3 rd = normalize(uCamFwd + uCamRight * ndc.x * uTan.x + uCamUp * ndc.y * uTan.y);
+#ifdef MOBILE_TIER
+  vec2 tx = 1.0 / vec2(textureSize(uSceneDist, 0));
+#else
   vec2 tx = 0.5 / vec2(textureSize(uSceneDist, 0));
+#endif
   float scene = max(max(abs(texture(uSceneDist, vUv + tx).r), abs(texture(uSceneDist, vUv - tx).r)),
                     max(abs(texture(uSceneDist, vUv + vec2(tx.x, -tx.y)).r), abs(texture(uSceneDist, vUv - vec2(tx.x, -tx.y)).r)));
 
@@ -87,6 +91,24 @@ void main() {
 
   if (t1 > t0) {
     float t = t0;
+#ifdef MOBILE_TIER
+    float dt = max(56.0, t * 0.022);
+    t += dt * jitter;
+    for (int i = 0; i < 56; i++) {
+      if (t >= t1 || through < 0.015) break;
+      vec3 p = uCamPos + rd * t;
+      float lod = clamp(log2(max(t, 1.0) / 2600.0), 0.0, 4.0);
+      float d = cloudDensity(p, lod, t < 10000.0);
+      dt = max(56.0, t * 0.022);
+      if (d > 0.0005) {
+        float tau = 0.0;
+        float reach = 48.0, at = 0.0;
+        for (int k = 0; k < 4; k++) {
+          at += reach;
+          tau += cloudDensity(p + key * (at - reach * 0.5), lod + float(k) * 0.45, k < 1) * reach;
+          reach *= 2.05;
+        }
+#else
     float dt = max(34.0, t * 0.0135);
     t += dt * jitter;
     for (int i = 0; i < 128; i++) {
@@ -103,6 +125,7 @@ void main() {
           tau += cloudDensity(p + key * (at - reach * 0.5), lod + float(k) * 0.35, k < 2) * reach;
           reach *= 1.75;
         }
+#endif
         tau *= SIGMA * 0.72;
         float h = clamp((p.y - uCloud.y) / (uCloud.z - uCloud.y), 0.0, 1.0);
         // Direct light plus cheaper, softer echoes standing in for many bounces.
@@ -116,7 +139,11 @@ void main() {
         weighted += through * (1.0 - step_) * t;
         through *= step_;
       } else {
+#ifdef MOBILE_TIER
+        dt *= 1.8;
+#else
         dt *= 1.65;
+#endif
       }
       t += dt;
     }
@@ -137,10 +164,16 @@ void main() {
     if (tc < 190000.0) {
       vec2 p = uCamPos.xz + rd.xz * tc + uWind * 5.0;
       vec2 q = vec2(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6);
+#ifdef MOBILE_TIER
+      float sweep = fbm(q / vec2(21000.0, 5200.0) + gnoise(q / 17000.0) * 1.3, 3);
+      float where_ = smoothstep(-0.08, 0.42, fbm(p / 63000.0 + 9.0, 2));
+      float a = smoothstep(-0.02, 0.52, sweep) * where_ * 0.55 * exp(-tc / 90000.0) * smoothstep(0.012, 0.09, rd.y);
+#else
       float sweep = fbm(q / vec2(21000.0, 5200.0) + fbm(q / 17000.0, 3) * 1.7, 5);
       float fine = fbm(q / vec2(7000.0, 1100.0) + sweep * 2.0, 4);
       float where_ = smoothstep(-0.08, 0.42, fbm(p / 63000.0 + 9.0, 3));
       float a = smoothstep(-0.02, 0.52, sweep + fine * 0.55) * where_ * 0.55 * exp(-tc / 90000.0) * smoothstep(0.012, 0.09, rd.y);
+#endif
       vec3 high = uSunE * lightTransmittance(RG + 8.5, uSunDir.y + 0.045) * (hg(dot(rd, uSunDir), 0.55) * 0.75 + 0.045) * smoothstep(-0.16, -0.02, uSunDir.y)
                 + skyUp * 0.75 + uMoonLight * (hg(dot(rd, uMoonDir), 0.6) + 0.04);
       light += through * a * high;

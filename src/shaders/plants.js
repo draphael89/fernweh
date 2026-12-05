@@ -505,7 +505,12 @@ void main() {
   if (mat != 2) col = mix(col, col * vec3(1.55, 1.58, 1.7) + vec3(0.05, 0.068, 0.038), smoothstep(0.06, 0.7, gust) * smoothstep(0.1, 0.9, shade) * 0.9);
   col = mix(col, vec3(0.035, 0.028, 0.022), smoothstep(0.15, 0.5, burnt));
   vec2 sh = shadeAt(wp);
-  vLight = vec3(horizonLight(aA.y + 0.4, aA.y, sh.r) * cloudShadow(world) * mix(0.13, 1.0, birdShadow(world)), sh.g * (0.55 + 0.45 * smoothstep(0.0, 0.6, shade)), 0.28 + 0.72 * shade);
+#ifdef MOBILE_TIER
+  float gShad = (uFine < 0.5 && d > 25.0) ? 1.0 : birdShadow(world);
+#else
+  float gShad = birdShadow(world);
+#endif
+  vLight = vec3(horizonLight(aA.y + 0.4, aA.y, sh.r) * cloudShadow(world) * mix(0.13, 1.0, gShad), sh.g * (0.55 + 0.45 * smoothstep(0.0, 0.6, shade)), 0.28 + 0.72 * shade);
   vColor = col;
   vec3 ground = vec3(aC.x, sqrt(max(1.0 - dot(aC.xy, aC.xy), 0.0)), aC.y);
   vNormal = normalize(mix(mix(ground, n, 0.42), vec3(0.0, 1.0, 0.0), gust * 0.45));

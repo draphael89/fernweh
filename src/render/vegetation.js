@@ -1,7 +1,7 @@
 // Forests, meadows and the small things at your feet. A patch of ground is planted once, on
 // the GPU, the first time it comes within range; the result is kept and only the plants that
 // took are drawn. The same plants are drawn again from the sun to cast their shadows.
-import { program, texture, target, bindTarget, fullscreen } from '../gl/gl.js';
+import { program, prelink, texture, target, bindTarget, fullscreen } from '../gl/gl.js';
 import { PLANT_PASS_FS, TREE_VS, TREE_DEPTH_VS, GRASS_VS, PLANT_DEPTH_FS, plantFs, GRASS_OPAQUE_FS, GRASS_CUT_FS, BATCH_WIDTH, MOTE_VS, MOTE_FS, MOTE_SIDE } from '../shaders/plants.js';
 import { boxVisible } from '../core/math.js';
 import { SPECIES, CLUTTER, TRUNK_RADIUS, FLOATS, grassClump, layGrove } from './plant-meshes.js';
@@ -23,8 +23,8 @@ const GRASS_RINGS = [
 const CLEAR = { uClear: 1 };
 
 export class Vegetation {
-  constructor(gl, land) {
-    Object.assign(this, { gl, land });
+  constructor(gl, land, device = null) {
+    Object.assign(this, { gl, land, device });
     this.felled = [];             // trees run down, by where they stood
     this.sow = program(gl, 'planting', null, PLANT_PASS_FS);
     this.tree = program(gl, 'tree', TREE_VS, plantFs(false, false));
@@ -33,6 +33,7 @@ export class Vegetation {
     this.grassCut = program(gl, 'grass-cut', GRASS_VS, GRASS_CUT_FS);
     this.depth = program(gl, 'plant-shadow', TREE_DEPTH_VS, PLANT_DEPTH_FS);
     this.motes = program(gl, 'fireflies', MOTE_VS, MOTE_FS);
+    prelink(gl, [this.sow, this.tree, this.nearTree, this.grass, this.grassCut, this.depth]);
     this.out = [0, 1, 2, 3].map(() => texture(gl, { w: WIDTH, h: ROWS, format: 'rgba32f', filter: 'nearest' }));
     this.outTarget = target(gl, this.out);
     this.tileTex = texture(gl, { w: WIDTH, h: 1, format: 'rg32f', filter: 'nearest' });
@@ -47,12 +48,24 @@ export class Vegetation {
     this.read = [0, 1, 2, 3].map(() => new Float32Array(CELLS * 4));
     this.clock = 0;
 
-    this.rings = [...TREE_RINGS, CLUTTER_RING, ...GRASS_RINGS].map((spec, index) => {
+    const grassRings = [
+      { ...GRASS_RINGS[0], outer: device?.grassFineOuter ?? GRASS_RINGS[0].outer },
+      {
+        ...GRASS_RINGS[1],
+        inner: device?.grassCoarseInner ?? GRASS_RINGS[1].inner,
+        outer: device?.grassCoarseOuter ?? GRASS_RINGS[1].outer,
+        margin: device?.grassCoarseMargin ?? GRASS_RINGS[1].margin,
+      },
+    ];
+    const fineCap = device?.grassFineCap ?? 16384;
+    const coarseCap = device?.grassCoarseCap ?? 56000;
+    const farCap = device?.farTreeCap ?? 40000;
+    this.rings = [...TREE_RINGS, CLUTTER_RING, ...grassRings].map((spec, index) => {
       let kinds;
-      if (spec.grass) kinds = [this.kind(grassClump(spec.fine), spec.fine ? 16384 : 56000, 16)];
+      if (spec.grass) kinds = [this.kind(grassClump(spec.fine), spec.fine ? fineCap : coarseCap, 16)];
       else if (spec.clutter) kinds = CLUTTER.map((f) => this.kind(f(), 2400, 12));
       else if (spec.alt) kinds = SPECIES.map((s) => this.kind(s[spec.detail](), 640, 12, s[spec.alt](), 2400));
-      else kinds = SPECIES.map((s) => this.kind(s[spec.detail](), spec.detail === 'far' ? 40000 : 8192, 12));
+      else kinds = SPECIES.map((s) => this.kind(s[spec.detail](), spec.detail === 'far' ? farCap : 8192, 12));
       return { ...spec, index, kinds, cache: new Map() };
     });
     this.clutterRing = this.rings.findIndex((r) => r.clutter);
@@ -315,18 +328,19 @@ export class Vegetation {
     this.frame = { uSeed: frame.uSeed, uHeight: frame.uHeight, uClip: frame.uClip };
     this.clock++;
     const prevTarget = gl._target;
-    this.collect(view.immediate);
+    const immediate = view.immediate && view.immediatePlants !== false;
+    this.collect(immediate);
     const above = cam[1] - this.land.surfaceAt(cam[0], cam[2]);
     const visible = this.rings.map((ring) => (ring.ceiling && above > ring.ceiling ? [] : this.around(ring, cam)));
 
-    // Plant what is missing: everything at once when stepping, else one batch a frame for
-    // whichever ring has the gap closest in, measured against its own reach.
+    // Plant what is missing: everything at once when stepping/desktop boot, else async PBO batches
+    // for whichever ring has the gap closest in, measured against its own reach.
     let planted = false;
     const gaps = this.rings.map((ring, i) => {
-      const missing = visible[i].filter((t) => !t.data && (view.immediate || !t.asked)).sort((a, b) => a.near - b.near);
+      const missing = visible[i].filter((t) => !t.data && (immediate || !t.asked)).sort((a, b) => a.near - b.near);
       return { ring, missing, urgency: missing.length ? 1 - missing[0].near / (ring.outer + 60) + Math.min(missing.length, 400) / 4000 : -1 };
     });
-    if (view.immediate) {
+    if (immediate) {
       for (const { ring, missing } of gaps) {
         if (!missing.length) continue;
         if (!planted) { gl.disable(gl.DEPTH_TEST); planted = true; }
@@ -334,14 +348,19 @@ export class Vegetation {
         for (let at = 0; at < missing.length; at += batch) this.plant(ring, missing.slice(at, at + batch), null);
       }
     } else {
-      const slot = this.slots.find((s) => !s.job);
-      // Each ring gets a turn now and then, so none can crowd out the others.
-      const turn = gaps[this.clock % gaps.length];
-      const pick = this.clock % 2 && turn.missing.length ? turn : gaps.reduce((a, b) => (b.urgency > a.urgency ? b : a));
-      if (slot && pick.missing.length) {
-        gl.disable(gl.DEPTH_TEST);
-        planted = true;
-        this.plant(pick.ring, pick.missing.slice(0, Math.floor(CELLS / (pick.ring.n * pick.ring.n))), slot);
+      // On smooth mobile startup, allow up to 2 async PBO batches/frame while filling initial gaps.
+      const limit = view.smoothPlant && this.clock <= 20 ? 2 : 1;
+      for (let step = 0; step < limit; step++) {
+        const slot = this.slots.find((s) => !s.job);
+        if (!slot) break;
+        const turn = gaps[(this.clock + step) % gaps.length];
+        const pick = (this.clock + step) % 2 && turn.missing.length ? turn : gaps.reduce((a, b) => (b.urgency > a.urgency ? b : a));
+        if (!pick.missing.length) break;
+        if (!planted) { gl.disable(gl.DEPTH_TEST); planted = true; }
+        const take = Math.floor(CELLS / (pick.ring.n * pick.ring.n));
+        const batch = pick.missing.splice(0, take);
+        this.plant(pick.ring, batch, slot);
+        pick.urgency = pick.missing.length ? 1 - pick.missing[0].near / (pick.ring.outer + 60) + Math.min(pick.missing.length, 400) / 4000 : -1;
       }
     }
     if (planted) bindTarget(gl, prevTarget);

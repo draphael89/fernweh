@@ -1,5 +1,5 @@
 // Builds the atmosphere lookup tables: two once, two each frame.
-import { program, texture, target, bindTarget, fullscreen } from '../gl/gl.js';
+import { program, prelink, texture, target, bindTarget, fullscreen } from '../gl/gl.js';
 import { TRANSMITTANCE_FS, MULTISCATTER_FS, SKYVIEW_FS, AMBIENT_FS } from '../shaders/atmosphere.js';
 
 export class SkyTables {
@@ -19,6 +19,7 @@ export class SkyTables {
       view: program(gl, 'skyview', null, SKYVIEW_FS),
       ambient: program(gl, 'ambient', null, AMBIENT_FS),
     };
+    prelink(gl, [this.programs.trans, this.programs.multi, this.programs.view, this.programs.ambient]);
     this.mie = null;
     this.lastSunY = null;
     this.lastAlt = null;

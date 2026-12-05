@@ -112,7 +112,7 @@ void main() {
   float dist = length(rel);
   vec3 view = rel / dist;
   vec2 p = vWorld.xz;
-  float lod = clamp(log2(max(dist * uPixelAngle * 1.5, 2.0) / 2.0), 0.0, 6.0);
+  float lod = clamp(log2(max(dist * uPixelAngle * 1.5, uClip[0].w) / uClip[0].w), 0.0, 6.0);
   lod = max(lod, finestLod(p));
   vec4 t = terrainAt(p, lod);
   vec3 n = terrainNormal(p, lod);
@@ -335,7 +335,11 @@ void main() {
   }
   // What lies at your feet, by biome.
   float gloss = 1.0 - soil;
+#ifdef MOBILE_TIER
+  if (dist < 22.0 && h > -0.5 && buried < 0.999) {
+#else
   if (dist < 46.0 && h > -0.5 && buried < 0.999) {
+#endif
     float conifer = clamp(smoothstep(0.64, 0.38, clim.x) + smoothstep(170.0, 620.0, h) * 0.65, 0.0, 1.0);
     conifer *= (1.0 - b.blossom * 0.92) * (1.0 - b.steppe * 0.7) * (1.0 - b.karst * 0.85);
     conifer = clamp(conifer + gnoise(p / 260.0 + 2.0) * 0.45, 0.0, 1.0);

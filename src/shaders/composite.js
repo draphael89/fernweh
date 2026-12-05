@@ -19,7 +19,11 @@ vec3 aerial(vec3 surface, vec3 rd, float dist, float jitter) {
   float moonNu = dot(rd, uMoonDir);
   vec3 lum = vec3(0.0), moonLum = vec3(0.0), through = vec3(1.0);
   float prev = 0.0;
+#ifdef MOBILE_TIER
+  const int N = 5;
+#else
   const int N = 9;
+#endif
   float day = step(-0.04, uSunDir.y);
   for (int i = 0; i < N; i++) {
     float k = float(i + 1) / float(N);
@@ -62,7 +66,11 @@ vec3 valleyMist(vec3 col, vec3 rd, float dist) {
   // Sample the patchiness where the ray runs through the mist layer.
   float reach = rd.y < -0.01 ? clamp((80.0 - uCamPos.y) / rd.y, 0.0, d) : min(d, 2600.0);
   vec2 p = uCamPos.xz + rd.xz * (rd.y < -0.01 ? mix(reach, d, 0.45) : reach);
+#ifdef MOBILE_TIER
+  float patchy = clamp(fbm(p / 1350.0 + uWind / 5200.0, 2) * 1.9 + 0.62, 0.0, 1.7);
+#else
   float patchy = clamp(fbm(p / 1350.0 + uWind / 5200.0, 4) * 1.9 + 0.62, 0.0, 1.7);
+#endif
   float T = exp(-uMist * integral * patchy);
   float nu = max(dot(rd, uSunDir), 0.0);
   vec3 fog = skyLight(vec3(0.0, 1.0, 0.0)) / PI * 1.05
@@ -133,15 +141,23 @@ vec4 reflectedLand(vec3 p, vec3 r, float footprint, float jitter) {
   if (r.y > 0.55) return vec4(0.0);
   float t = 5.0 + jitter * 8.0;
   float prev = 0.0;
+#ifdef MOBILE_TIER
+  for (int i = 0; i < 10; i++) {
+#else
   for (int i = 0; i < 22; i++) {
+#endif
     vec3 q = p + r * t;
     if (q.y > 2700.0 || t > 26000.0) break;
-    float lod = clamp(log2(max(t * 0.012, 2.0) / 2.0), 0.0, 6.0);
+    float lod = clamp(log2(max(t * 0.012, uClip[0].w) / uClip[0].w), 0.0, 6.0);
     vec4 s = terrainAt(q.xz, max(lod, finestLod(q.xz)));
     float canopy = 6.0 * smoothstep(3.0, 14.0, s.x) * (1.0 - smoothstep(700.0, 1000.0, s.x));
     if (q.y < s.x + canopy) {
       float lo = prev, hi = t;
+#ifdef MOBILE_TIER
+      for (int j = 0; j < 2; j++) {
+#else
       for (int j = 0; j < 4; j++) {
+#endif
         float mid = 0.5 * (lo + hi);
         vec3 m = p + r * mid;
         if (m.y < terrainAt(m.xz, lod).x + canopy) hi = mid; else lo = mid;
@@ -162,7 +178,11 @@ vec4 reflectedLand(vec3 p, vec3 r, float footprint, float jitter) {
       return vec4(col, 1.0);
     }
     prev = t;
+#ifdef MOBILE_TIER
+    t += max(18.0, t * 0.55);
+#else
     t += max(9.0, t * 0.29);
+#endif
   }
   return vec4(0.0);
 }

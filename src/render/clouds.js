@@ -1,14 +1,16 @@
 // The cloud passes, and a one-pixel probe that tells the traveller when they are inside one.
-import { program, texture, target, destroyTarget, bindTarget, fullscreen } from '../gl/gl.js';
+import { program, prelink, texture, target, destroyTarget, bindTarget, fullscreen } from '../gl/gl.js';
 import { CLOUD_MARCH_FS, CLOUD_STEADY_FS, CLOUD_JOIN_FS, CLOUD_PROBE_FS } from '../shaders/clouds.js';
 
 export class Clouds {
-  constructor(gl) {
+  constructor(gl, device = null) {
     this.gl = gl;
+    this.scale = device?.cloudScale ?? 2;
     this.march = program(gl, 'cloud-march', null, CLOUD_MARCH_FS);
     this.steady = program(gl, 'cloud-steady', null, CLOUD_STEADY_FS);
     this.join = program(gl, 'cloud-join', null, CLOUD_JOIN_FS);
     this.probe = program(gl, 'cloud-probe', null, CLOUD_PROBE_FS);
+    prelink(gl, [this.march, this.steady, this.join]);
     const tex = texture(gl, { w: 1, h: 1, format: 'rgba32f', filter: 'nearest' });
     this.probeTarget = target(gl, [tex]);
     this.pbo = gl.createBuffer();
@@ -25,7 +27,7 @@ export class Clouds {
 
   resize(w, h) {
     const { gl } = this;
-    const hw = Math.max(1, Math.ceil(w / 2)), hh = Math.max(1, Math.ceil(h / 2));
+    const hw = Math.max(1, Math.ceil(w / this.scale)), hh = Math.max(1, Math.ceil(h / this.scale));
     for (const s of this.slots) {
       destroyTarget(gl, s.target);
       gl.deleteTexture(s.color.tex);

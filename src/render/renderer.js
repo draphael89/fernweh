@@ -29,10 +29,11 @@ const halton = (i, b) => {
 const NO_HOOVES = new Float32Array(16);
 
 export class Renderer {
-  constructor(gl, seed) {
+  constructor(gl, seed, device = null) {
     this.gl = gl;
     this.seed = seed >>> 0;
-    this.land = new TerrainMap(gl, seed);
+    this.device = device;
+    this.land = new TerrainMap(gl, seed, device);
     this.sky = new SkyTables(gl);
     this.ground = new Ground(gl, this.seed);
     this.ground.carved = this.seed === 42;
@@ -43,8 +44,8 @@ export class Renderer {
     this.solids = [];     // drawn into the opaque pass
     this.veils = [];      // drawn over the finished scene, then filtered with it
     this.overlays = [];   // drawn after filtering: small fast things
-    this.clouds = new Clouds(gl);
-    this.shadows = new Shadows(gl);
+    this.clouds = new Clouds(gl, device);
+    this.shadows = new Shadows(gl, device);
     this.frameCount = 0;
     this.prevViewProj = null;
     this.prevCam = null;

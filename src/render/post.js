@@ -1,5 +1,5 @@
 // Screen-sized targets, the temporal filter and the final image.
-import { program, texture, target, destroyTarget, bindTarget, fullscreen } from '../gl/gl.js';
+import { program, prelink, texture, target, destroyTarget, bindTarget, fullscreen } from '../gl/gl.js';
 import { TAA_FS, BLOOM_DOWN_FS, BLOOM_UP_FS, SHAFT_MASK_FS, SHAFT_BLUR_FS, EXPOSURE_FS, FINAL_FS } from '../shaders/post.js';
 
 const BLOOM_STEPS = 6;
@@ -17,6 +17,7 @@ export class Post {
       exposure: program(gl, 'exposure', null, EXPOSURE_FS),
       final: program(gl, 'final', null, FINAL_FS),
     };
+    prelink(gl, [this.programs.taa, this.programs.down, this.programs.up, this.programs.exposure, this.programs.final]);
     const adaptTex = texture(gl, { w: 1, h: 1, format: 'r32f', filter: 'nearest' });
     this.adapt = { tex: adaptTex, target: target(gl, [adaptTex]) };
     this.owned = [];

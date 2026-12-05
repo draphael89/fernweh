@@ -19,7 +19,11 @@ vec4 groundCells(vec2 p, uint salt) {
 // conifer: how much of the forest overhead is needles rather than leaves.
 void groundDetail(inout vec3 albedo, inout vec2 bump, inout float gloss, vec2 p, float dist, vec2 dx, vec2 dy,
                   Biome b, float soil, float forest, float beach, float snow, float steep, float conifer) {
+#ifdef MOBILE_TIER
+  float k = 1.0 - smoothstep(9.0, 22.0, dist);
+#else
   float k = 1.0 - smoothstep(18.0, 46.0, dist);
+#endif
   if (k <= 0.0) return;
   float n1 = gnoise(p / 1.7 + 31.0), n2 = gnoise(p / 0.55 + 7.0);
   float grassy = soil * (1.0 - beach) * (1.0 - snow) * (1.0 - b.desert * 0.8);

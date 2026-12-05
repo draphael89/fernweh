@@ -1,4 +1,4 @@
-import { createContext } from './gl/gl.js';
+import { createContext, warmPrograms } from './gl/gl.js';
 import { Renderer } from './render/renderer.js';
 import { Bird, OtherBird } from './render/bird.js';
 import { HorseView } from './render/horse.js';
@@ -22,6 +22,7 @@ import { createCamera } from './sim/camera.js';
 import { createInput } from './core/input.js';
 import { createLoop, STEP } from './core/loop.js';
 import { createPerfMonitor } from './core/perf.js';
+import { detectDevice, isLikelyMobile, computeCanvasSize } from './core/device.js';
 import { createUi } from './ui/ui.js';
 import { createAudio } from './audio/audio.js';
 import { createCalls } from './world/calls.js';
@@ -50,15 +51,32 @@ async function boot() {
   const seed = Number(params.get('seed') ?? 42) >>> 0;
   const stepped = params.get('paused') === '1';
 
+  // Register context-loss/recovery handlers before context creation and heavy boot work.
+  let activeLoop = null, activeAudio = null, contextLost = false;
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    contextLost = true;
+    activeLoop?.stop();
+    activeAudio?.setPaused(true);
+    ui.toast('Graphics paused — restoring…');
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    if (!contextLost) return;
+    contextLost = false;
+    if (!stepped) location.reload();
+  });
+
   // For finding one's way by the land alone: ?compass=0, or the N key.
   let needle = params.get('compass') !== '0';
   ui.compass(needle);
   ui.loading('Raising the mountains');
   await breathe();
-  const gl = createContext(canvas);
+  const gl = createContext(canvas, { isMobile: isLikelyMobile(params) });
+  const device = detectDevice(gl, params);
+  gl._defines = device.isMobile ? '#define MOBILE_TIER 1\n' : '';
   perf.attachGL(gl);
   perf.mark('context');
-  const renderer = new Renderer(gl, seed);
+  const renderer = new Renderer(gl, seed, device);
   perf.mark('renderer');
   const land = renderer.land;
   const clock = createClock(Number(params.get('time') ?? 17.9));
@@ -66,7 +84,7 @@ async function boot() {
   ui.loading('Finding a place to wake');
   await breathe();
   const first = clock.state();
-  land.update(0, 0, first.key, { all: true, immediate: true });
+  // findSpawn uses land.query() directly and does not read clipmaps, so update clipmaps once at spawn.
   let spawn = findSpawn(land, first.sun);
   if (params.get('at')) {
     const [x, y, z, yaw = 0] = params.get('at').split(',').map(Number);
@@ -82,11 +100,12 @@ async function boot() {
   const camera = createCamera(land);
   const input = createInput(canvas);
   const audio = createAudio({ seed, music: params.get('music') });
+  activeAudio = audio;
   const bird = await Bird.load(gl);
   const horse = await HorseView.load(gl);
   perf.mark('assets');
   const effects = new Effects(gl, bird, land, seed);
-  const plants = new Vegetation(gl, land);
+  const plants = new Vegetation(gl, land, device);
   const wonders = new Wonders(land, seed, spawn, { persist: !stepped });
   // Survey the lands around the waking place now, so nothing stalls the first flight.
   for (let i = 0; i < 25; i++) wonders.explore(spawn.x, spawn.z);
@@ -176,7 +195,7 @@ async function boot() {
   let autoQuality = !params.has('quality');
   let drifting = false;
   const frameTimes = [];
-  const pace = { steady: 0, ceiling: 1, since: 0, climbed: false, resizes: 0 };
+  const pace = { steady: 0, ceiling: 1, since: 0, climbed: false, resizes: 0, cooldown: 0, probe30: false, lpm30: false };
   const trail = [];
   const wake = new Float32Array(24 * 4);
   let wakeTimer = 0;
@@ -187,11 +206,9 @@ async function boot() {
   const gates = { count: 0, since: 99 };
 
   function resize() {
-    const w = Math.max(innerWidth, 16), h = Math.max(innerHeight, 16);
-    const budget = 2560 * 1440 * 0.9;
-    const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(budget / (w * h))) * quality;
-    canvas.width = Math.max(16, Math.round(w * ratio));
-    canvas.height = Math.max(16, Math.round(h * ratio));
+    const [cw, ch] = computeCanvasSize(device, innerWidth, innerHeight, devicePixelRatio || 1, quality);
+    canvas.width = cw;
+    canvas.height = ch;
     renderer.resize(canvas.width, canvas.height);
   }
 
@@ -518,7 +535,8 @@ async function boot() {
     }
   }
 
-  function draw(alpha, dt, immediate = loop.paused) {
+  function draw(alpha, dt, immediate = loop.paused, immediatePlants = immediate) {
+    if (contextLost) return;
     const me = traveller.body();
     const walking = traveller.form === 'human';
     // Photographs hold still: no kick or shake in them.
@@ -539,6 +557,8 @@ async function boot() {
       time: simTime,
       wake,
       immediate,
+      immediatePlants,
+      smoothPlant: device.smoothPlant && !stepped,
       fade: smoothstep(0, 1, fade),
       flash: Math.max(flash, alive.flash),
       rush: mode === 'fly' && !walking ? Math.max(smoothstep(80, 172, me.speed), (me.sprint || 0) * 0.28) : 0,
@@ -603,26 +623,53 @@ async function boot() {
   }
 
   // Trade resolution for smoothness when the frame rate sags.
+  // Reacts within ~30 frames, respects resize hysteresis, and detects 30 Hz Low Power Mode
+  // so a hardware 30 Hz cap does not slam quality down to 0.5.
   function adapt(dt) {
     frameTimes.push(dt);
-    if (frameTimes.length < 80) return;
+    if (frameTimes.length < 30) return;
     const sorted = frameTimes.splice(0).sort((a, b) => a - b);
-    const typical = sorted[40];
+    const typical = sorted[15];
+    const spread = sorted[25] - sorted[4];
     if (!autoQuality || document.hidden) return;
-    // Each change rebuilds the picture, so drop quickly and climb back only after a steady spell.
+    const tight30 = typical >= 0.031 && typical <= 0.036 && spread < 0.0028;
+    if (pace.lpm30) {
+      if (typical < 0.022) {
+        pace.lpm30 = false;
+        pace.steady = 0;
+      }
+    } else if (pace.probe30 && tight30) {
+      pace.lpm30 = true;
+      pace.probe30 = false;
+      pace.ceiling = 1;
+      pace.steady = 3;
+    } else if (!tight30) {
+      pace.probe30 = false;
+    }
+    const dropAt = pace.lpm30 ? 0.0385 : 0.0215;
+    const climbAt = pace.lpm30 ? 0.0355 : 0.0172;
     let next = quality;
     if (++pace.since > 45) pace.ceiling = 1;
-    if (typical > 0.0215) {
+    if (pace.cooldown > 0) {
+      pace.cooldown--;
+      if (typical > dropAt) pace.steady = 0;
+      return;
+    }
+    if (typical > dropAt) {
       if (pace.climbed) pace.ceiling = quality * 0.96;
+      pace.probe30 = !pace.lpm30 && tight30;
       next = Math.max(0.5, quality * 0.85);
       pace.steady = 0;
-    } else if (typical < 0.0172 && ++pace.steady >= 5) {
+    } else if (typical < climbAt && ++pace.steady >= 3) {
       next = Math.min(pace.ceiling, quality * 1.16);
       pace.steady = 0;
-    } else if (typical >= 0.0172) pace.steady = 0;
-    if (Math.abs(next - quality) > 0.04) {
+    } else if (typical >= climbAt) {
+      pace.steady = 0;
+    }
+    if (Math.abs(next - quality) > 0.045) {
       pace.climbed = next > quality;
       if (!pace.climbed) pace.since = 0;
+      pace.cooldown = pace.climbed ? 2 : 1;
       quality = next;
       pace.resizes++;
       resize();
@@ -635,6 +682,7 @@ async function boot() {
     cssWidth: innerWidth,
     cssHeight: innerHeight,
     dpr: devicePixelRatio || 1,
+    tier: device.tier,
     quality: Number(quality.toFixed(2)),
     autoQuality,
     resizes: pace.resizes,
@@ -645,6 +693,7 @@ async function boot() {
     draw,
     onFrame: (now, rawMs) => { if (perf.enabled) perf.onFrameEnd(now, rawMs); },
   });
+  activeLoop = loop;
 
   function lockPointer() {
     try {
@@ -802,11 +851,6 @@ async function boot() {
 
   resize();
   camera.update(STEP, flight.pose(1), flight.state, { title: mode === 'title', sunYaw: Math.atan2(clock.state().sun[0], -clock.state().sun[2]) });
-  canvas.addEventListener('webglcontextlost', (e) => {
-    e.preventDefault();
-    loop.stop();
-    document.getElementById('ui').textContent = 'The picture was lost. Reload the page to fly again.';
-  });
 
   window.__fernweh = {
     ready: false,
@@ -898,7 +942,7 @@ async function boot() {
     openSheet,
     input: input.script,
     perfMonitor: perf,
-    debug: { sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects },
+    debug: { device, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects },
     // Cost of one 60 Hz frame (two ticks and a draw), waiting for the GPU each time.
     bench(frames = 90) {
       loop.pause(true);
@@ -953,8 +997,10 @@ async function boot() {
     },
   };
 
-  // The first picture is drawn complete, with every patch planted, before the curtain lifts.
-  draw(1, STEP, true);
+  // The first picture is drawn complete before the curtain lifts. On live mobile boot,
+  // plant vegetation smoothly across the opening frames rather than stalling firstFrame
+  // with synchronous float readbacks; stepped/paused and desktop keep immediate planting.
+  draw(1, STEP, true, !(device.smoothPlant && !stepped));
   perf.mark('firstFrame');
   if (stepped) loop.pause(true);
   if (mode === 'title') ui.title(true);
@@ -963,6 +1009,7 @@ async function boot() {
   ui.ready();
   window.__fernweh.ready = true;
   perf.mark('ready');
+  if (!stepped) setTimeout(() => warmPrograms(gl), 4000);
 }
 
 boot().catch((e) => {
