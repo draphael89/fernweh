@@ -66,17 +66,40 @@ export function skeleton(sp) {
   return sk;
 }
 
+// The small results below are written into these and handed back: each is read at once by its
+// caller and may be written over by the next call.
+const YZ = [0, 0], POINT = [0, 0, 0, 0], ANGLES = [0, 0], FOOT = [0, 0], MIX = [0, 0, 0];
+const KEYS = ['LF', 'RF', 'LH', 'RH'];
+const LEG_LEN = { F: 0, H: 0 };
+const BIRD_LEGS = [0, 0, 0, 0];     // a bird's two legs, thigh and shin of each
+// Where each foot is to go, (up, forward) from its place at rest; one creature's at a time.
+const FEET = { LF: [0, 0], RF: [0, 0], LH: [0, 0], RH: [0, 0] };
+const step = (foot, y, z) => { foot[0] = y; foot[1] = z; };
+const front = (y, z) => { step(FEET.LF, y, z); step(FEET.RF, y, z); };
+const hind = (y, z) => { step(FEET.LH, y, z); step(FEET.RH, y, z); };
+// A twitch now and then, each creature at its own moments.
+const flick = (tt, id, rate, salt) => {
+  const x = fract(tt * rate + hashId(id * 7 + salt));
+  return x < 0.12 ? Math.sin((x / 0.12) * Math.PI * 2) : 0;
+};
+
 // The torso transform, mirrored exactly in the vertex shader (see torsoT in creature-shaders.js).
 function rotYZ(y, z, a) {
   const c = Math.cos(a), s = Math.sin(a);
-  return [c * y + s * z, -s * y + c * z];
+  YZ[0] = c * y + s * z;
+  YZ[1] = -s * y + c * z;
+  return YZ;
 }
 export function torsoPoint(sk, p, pitch, flex, lift) {
   const zN = clamp((p[2] - sk.cz) / sk.halfLen, -1, 1);
   const a = flex * 0.5 * zN;
-  let [y, z] = rotYZ(p[1] - sk.cy, p[2] - sk.cz, a);
-  [y, z] = rotYZ(y, z, pitch);
-  return [p[0], y + sk.cy + lift, z + sk.cz, pitch + a];
+  rotYZ(p[1] - sk.cy, p[2] - sk.cz, a);
+  rotYZ(YZ[0], YZ[1], pitch);
+  POINT[0] = p[0];
+  POINT[1] = YZ[0] + sk.cy + lift;
+  POINT[2] = YZ[1] + sk.cz;
+  POINT[3] = pitch + a;
+  return POINT;
 }
 
 // Two-bone IK in the leg's plane. d: foot minus hip (y, z) in torso space. bend +1 knee forward.
@@ -88,18 +111,25 @@ function ik(dy, dz, l1, l2, bend) {
   const thigh = base + bend * a;
   const ky = -Math.cos(thigh) * l1, kz = Math.sin(thigh) * l1;
   const s = (dist / Math.hypot(dy, dz)) || 1;
-  const shin = Math.atan2(dz * s - kz, -(dy * s - ky));
-  return [thigh, shin];
+  ANGLES[0] = thigh;
+  ANGLES[1] = Math.atan2(dz * s - kz, -(dy * s - ky));
+  return ANGLES;
 }
 
 function footTarget(gait, key, gp, legLen, avgLen) {
   const g = GAITS[gait];
   const phi = fract(gp - g.off[key]);
   const sweep = g.sweep * avgLen;      // the same ground speed under every foot
-  if (phi < g.duty) return [0, sweep * (0.5 - phi / g.duty)];
+  if (phi < g.duty) {
+    FOOT[0] = 0;
+    FOOT[1] = sweep * (0.5 - phi / g.duty);
+    return FOOT;
+  }
   const s = (phi - g.duty) / (1 - g.duty);
   const e = s * s * (3 - 2 * s);
-  return [g.lift * legLen * Math.sin(Math.PI * s) ** 1.2, sweep * (-0.5 + e)];
+  FOOT[0] = g.lift * legLen * Math.sin(Math.PI * s) ** 1.2;
+  FOOT[1] = sweep * (-0.5 + e);
+  return FOOT;
 }
 
 // Gait cycles per simulation cycle: chosen so stance sweep (duty x stride) is the sweep above.
@@ -115,7 +145,10 @@ function gaitMix(sp, v) {
   const S = SPECIES[sp];
   const t1 = (S.walk + S.trot) / 2, t2 = (S.trot + S.run) / 2;
   const a = sstep(t1 * 0.85, t1 * 1.15, v), b = sstep(t2 * 0.85, t2 * 1.15, v);
-  return [(1 - a), a * (1 - b), b];
+  MIX[0] = 1 - a;
+  MIX[1] = a * (1 - b);
+  MIX[2] = b;
+  return MIX;
 }
 
 // Per-creature memory: integrated gait phase, smoothed speed, turning for banking.
@@ -150,7 +183,8 @@ function poseQuadruped(c, st, dt, time, out, o) {
   st.v = st.init ? c.speed : lerp(st.v, c.speed, 1 - Math.exp(-6 * dt));
   const mix = gaitMix(sp, st.v);
   const names = SPECIES_GAITS[sp];
-  const k = names.reduce((a, g, i) => a + gaitK(sp, g) * mix[i], 0);
+  let k = 0;
+  for (let i = 0; i < names.length; i++) k = k + gaitK(sp, names[i]) * mix[i];
   let d = c.phase - st.last;
   d -= Math.round(d);
   st.last = c.phase;
@@ -162,10 +196,11 @@ function poseQuadruped(c, st, dt, time, out, o) {
 
   let pitch = 0, flex = 0, lift = 0, roll = 0;
   let neckP = 0, neckY = 0, headP = 0, jaw = 0, tailP = 0, tailY = 0, ear = 0, breath = 0;
-  const legLen = { F: sk.upperF + sk.lowerF, H: sk.upperH + sk.lowerH };
-  const feet = {};
-  for (const key of ['LF', 'RF', 'LH', 'RH']) {
-    const L = legLen[key[1]];
+  const legLen = LEG_LEN, feet = FEET;
+  legLen.F = sk.upperF + sk.lowerF;
+  legLen.H = sk.upperH + sk.lowerH;
+  for (let leg = 0; leg < 4; leg++) {
+    const key = KEYS[leg], L = legLen[key[1]];
     let y = 0, z = 0;
     if (walkAmt > 0) {
       for (let i = 0; i < 3; i++) {
@@ -177,7 +212,7 @@ function poseQuadruped(c, st, dt, time, out, o) {
       y *= walkAmt;
       z *= walkAmt;
     }
-    feet[key] = [y, z];
+    step(feet[key], y, z);
   }
   // Body motion of the gait.
   if (walkAmt > 0) {
@@ -200,13 +235,9 @@ function poseQuadruped(c, st, dt, time, out, o) {
   // Life when standing still: breathing, a shift of weight, ears and tail.
   const tt = time + h * 50;
   breath = anim === ANIM.dead ? 0 : Math.sin(tt * (sp === 'hare' ? 6 : 1.6 + h * 0.4) * (anim === ANIM.rest ? 0.7 : 1));
-  const flick = (rate, salt) => {
-    const x = fract(tt * rate + hashId(c.id * 7 + salt));
-    return x < 0.12 ? Math.sin((x / 0.12) * Math.PI * 2) : 0;
-  };
   if (anim !== ANIM.dead) {
-    tailY += 0.35 * flick(0.23, 1) + (sp === 'aurochs' ? 0.5 * Math.sin(tt * 1.3) * (anim === ANIM.graze ? 1 : 0.3) : 0);
-    ear += 0.4 * flick(0.31, 2);
+    tailY += 0.35 * flick(tt, c.id, 0.23, 1) + (sp === 'aurochs' ? 0.5 * Math.sin(tt * 1.3) * (anim === ANIM.graze ? 1 : 0.3) : 0);
+    ear += 0.4 * flick(tt, c.id, 0.31, 2);
     if (!moving) {
       lift += 0.004 * Math.sin(tt * 0.37) * legLen.F;
       roll += 0.015 * Math.sin(tt * 0.29);
@@ -214,8 +245,6 @@ function poseQuadruped(c, st, dt, time, out, o) {
     }
   }
 
-  const front = (yy, zz) => { feet.LF = [yy, zz]; feet.RF = [yy, zz]; };
-  const hind = (yy, zz) => { feet.LH = [yy, zz]; feet.RH = [yy, zz]; };
   switch (anim) {
     case ANIM.graze: {
       // Head to the ground; a slow step now and then.
@@ -223,7 +252,7 @@ function poseQuadruped(c, st, dt, time, out, o) {
       headP = -0.25 + 0.05 * Math.sin(tt * 3);
       jaw = 0.08 * Math.max(Math.sin(tt * 5), 0);
       ear -= 0.2;
-      feet.LF = [0, 0.08 * legLen.F];
+      step(feet.LF, 0, 0.08 * legLen.F);
       break;
     }
     case ANIM.alert: {
@@ -308,7 +337,8 @@ function poseQuadruped(c, st, dt, time, out, o) {
       pitch = up + sway;
       const hz = sk.hipH[2] - sk.cz;
       // Keep the hind hips over the hind feet as the body tips up about them.
-      const [hy2, hz2] = rotYZ(sk.hipH[1] - sk.cy, hz, pitch);
+      rotYZ(sk.hipH[1] - sk.cy, hz, pitch);
+      const hy2 = YZ[0], hz2 = YZ[1];
       lift = (sk.hipH[1] - sk.cy) - hy2 - 0.05 * legLen.H;
       const shiftZ = hz2 - hz;
       hind(0, shiftZ);
@@ -316,16 +346,16 @@ function poseQuadruped(c, st, dt, time, out, o) {
       headP = -0.1;
       jaw = sp === 'bear' ? 0.3 + 0.25 * Math.sin(t * 2) : 0.1;
       ear -= 0.4;
-      feet.LF = [legLen.F * 0.5 + 0.1 * Math.sin(t * 3), legLen.F * 0.2];
-      feet.RF = [legLen.F * 0.55 + 0.1 * Math.sin(t * 3 + 2), legLen.F * 0.25];
+      step(feet.LF, legLen.F * 0.5 + 0.1 * Math.sin(t * 3), legLen.F * 0.2);
+      step(feet.RF, legLen.F * 0.55 + 0.1 * Math.sin(t * 3 + 2), legLen.F * 0.25);
       break;
     }
     default: break;
   }
 
   // Legs by IK, in torso space.
-  const legs = [['LF', 12], ['RF', 14], ['LH', 16], ['RH', 18]];
-  for (const [key, idx] of legs) {
+  for (let leg = 0; leg < 4; leg++) {
+    const key = KEYS[leg], idx = 12 + leg * 2;
     const fr = key[1] === 'F';
     const hip = fr ? sk.hipF : sk.hipH;
     const l1 = fr ? sk.upperF : sk.upperH, l2 = fr ? sk.lowerF : sk.lowerH;
@@ -339,12 +369,14 @@ function poseQuadruped(c, st, dt, time, out, o) {
     const f = feet[key];
     const fz = hip[2] + f[1] + (fr ? 0.03 : 0) * legLen.F;
     let dy = f[0] - ht[1], dz = fz - ht[2];
-    [dy, dz] = rotYZ(dy, dz, -ht[3]);
+    rotYZ(dy, dz, -ht[3]);
+    dy = YZ[0];
+    dz = YZ[1];
     let bend = fr ? 1 : -1;
     
-    const [a, b] = ik(dy, dz, l1, l2, bend);
-    out[o + idx] = a;
-    out[o + idx + 1] = b;
+    ik(dy, dz, l1, l2, bend);
+    out[o + idx] = ANGLES[0];
+    out[o + idx + 1] = ANGLES[1];
   }
   out[o + 8] = pitch; out[o + 9] = roll; out[o + 10] = lift; out[o + 11] = flex;
   out[o + 20] = neckP; out[o + 21] = neckY; out[o + 22] = headP; out[o + 23] = jaw;
@@ -371,7 +403,8 @@ function poseBird(c, st, dt, time, out, o) {
   let pitch = c.pitch || 0, roll = 0, lift = 0;
   let wingLift = 0, fold = 1, hand = 0, tailSpread = 0;
   let neckP = 0, neckY = 0, headP = 0, jaw = 0;
-  const legs = [0, 0, 0, 0];
+  const legs = BIRD_LEGS;
+  legs[0] = legs[1] = legs[2] = legs[3] = 0;
   const by = P.standY;
   if (!perched) {
     // In the air: flap with the stroke phase, glide and soar between bouts.
@@ -412,8 +445,8 @@ function poseBird(c, st, dt, time, out, o) {
         const gp = st.gp + (st.last !== undefined ? (() => { let d = c.phase - st.last; d -= Math.round(d); return d * 1.8; })() : 0);
         st.gp = gp;
         st.last = c.phase;
-        for (const [i, off] of [[0, 0], [2, 0.5]]) {
-          const phi = fract(gp - off);
+        for (let i = 0; i < 4; i += 2) {
+          const phi = fract(gp - i * 0.25);
           const swing = phi > 0.55 ? Math.sin(((phi - 0.55) / 0.45) * Math.PI) : 0;
           const z = phi <= 0.55 ? 0.2 * (0.5 - phi / 0.55) : 0.2 * (-0.5 + sstep(0.55, 1, phi));
           legs[i] = Math.atan2(z, by) + swing * 0.5;

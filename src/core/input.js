@@ -1,4 +1,4 @@
-// Keyboard, pointer, gamepad and scripts all become the same few intentions.
+// Keyboard, pointer, gamepad, touch and scripts all become the same few intentions.
 import { clamp } from './math.js';
 
 const KEYS = {
@@ -30,7 +30,12 @@ export function createInput(canvas) {
   const taps = new Set();
   const padWas = new Set();
   const stick = { x: 0, y: 0 };
+  const thumb = { x: 0, y: 0 };   // the stick drawn under a thumb (src/ui/touch.js)
   const mouse = { buttons: new Set(), dx: 0, dy: 0, glanceX: 0, glanceY: 0 };
+  // Fingers are the hand in use where they are all there is, until a key or a mouse says otherwise.
+  let touch = !!globalThis.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
+  let fingerAt = -Infinity;       // when a finger last came down or lifted
+  const hands = [];               // told when the hand in use changes
   const listeners = [];
   let idle = 0;
   let invert = false;
@@ -42,6 +47,21 @@ export function createInput(canvas) {
   // Keys down now, and those that were down when the input was cleared. A spent key does
   // nothing until it is let go, so the Space that begins the flight is not also a wingbeat.
   const pressed = new Set(), spent = new Set();
+  const setTouch = (on) => {
+    if (on === touch) return;
+    touch = on;
+    hands.forEach((fn) => fn(on));
+  };
+  // A finger's touch comes round again as a mouse's, a moment after it lifts. That echo is not a mouse.
+  for (const type of ['pointerdown', 'pointerup']) {
+    addEventListener(type, (e) => {
+      if (e.pointerType !== 'touch') return;
+      fingerAt = e.timeStamp;
+      idle = 0;
+      setTouch(true);
+    }, true);
+  }
+  const echo = (e) => e.timeStamp - fingerAt < 800;
 
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -53,6 +73,7 @@ export function createInput(canvas) {
     if (action || e.code === 'Tab') e.preventDefault();
     pressed.add(e.code);
     idle = 0;
+    setTouch(false);
     if (!e.repeat) emit(e.code);
     if (spent.has(e.code)) return;
     if (action && !e.repeat) taps.add(action);
@@ -66,13 +87,17 @@ export function createInput(canvas) {
     // Another key may still hold the same action.
     held.delete(action);
   });
-  addEventListener('blur', () => {
+  const letGo = () => {
     pressed.clear();
     spent.clear();
     held.clear();
     taps.clear();
     mouse.buttons.clear();
-  });
+    thumb.x = thumb.y = 0;
+  };
+  addEventListener('blur', letGo);
+  // A phone that is locked or turned to another page sends no blur and lifts no finger.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) letGo(); });
   addEventListener('mousemove', (e) => {
     const locked = document.pointerLockElement === canvas;
     if (inWater && held.has('crouch') && (locked || e.target === canvas)) {
@@ -86,10 +111,12 @@ export function createInput(canvas) {
     idle = 0;
   });
   canvas.addEventListener('mousedown', (e) => {
+    if (echo(e)) return;
     padActive = false;
     mouse.buttons.add(e.button);
     if (e.button === 0) taps.add('wingClick');
     idle = 0;
+    setTouch(false);
   });
   addEventListener('mouseup', (e) => mouse.buttons.delete(e.button));
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -117,6 +144,7 @@ export function createInput(canvas) {
     addEventListener('blur', drop);
     document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== canvas) drop(); });
     addEventListener('mousedown', (e) => {
+      if (echo(e)) return;
       h.buttons.add(e.button);
       h.clicks.add(e.button);
       const r = h.right;
@@ -167,6 +195,8 @@ export function createInput(canvas) {
 
   return {
     onKey: (fn) => listeners.push(fn),
+    // A key pressed by something that is not a key: a word tapped in a menu.
+    key: (code) => { idle = 0; emit(code); },
     enableHunt,
     clear() {
       for (const code of pressed) spent.add(code);
@@ -188,6 +218,30 @@ export function createInput(canvas) {
     get idle() { return idle; },
     get usingPad() { return padActive; },
     wake() { idle = 0; },
+    // The hands that are not keys speak through these four (src/ui/touch.js): a thing held down
+    // and let go, the stick under a thumb, and a finger dragged to look, in the mouse's own units.
+    get touch() { return touch; },
+    // For judges: where the thumb's stick stands, and whether a thing is held down.
+    get thumb() { return [thumb.x, thumb.y]; },
+    holding: (action) => held.has(action),
+    onHands: (fn) => hands.push(fn),
+    press(action) {
+      held.add(action);
+      taps.add(action);
+      idle = 0;
+    },
+    release(action) { held.delete(action); },
+    steer(x, y) {
+      thumb.x = x;
+      thumb.y = y;
+      if (x || y) idle = 0;
+    },
+    look(dx, dy) {
+      mouse.dx += dx;
+      mouse.dy += dy;
+      idle = 0;
+    },
+    letGo,
     toggleInvert() { invert = !invert; return invert; },
     set sensitivity(v) { sensitivity = v; },
     takeLook() {
@@ -213,8 +267,8 @@ export function createInput(canvas) {
       const ease = Math.exp(-dt * 1.35);
       stick.x *= ease;
       stick.y *= ease;
-      let x = stick.x + (down('right') ? 1 : 0) - (down('left') ? 1 : 0);
-      let y = stick.y + (down('up') ? 1 : 0) - (down('down') ? 1 : 0) * 1;
+      let x = stick.x + thumb.x + (down('right') ? 1 : 0) - (down('left') ? 1 : 0);
+      let y = stick.y + thumb.y * (invert && !freeLook ? -1 : 1) + (down('up') ? 1 : 0) - (down('down') ? 1 : 0) * 1;
       let flap = taps.has('flap') || down('flap') || mouse.buttons.has(0) || (!freeLook && taps.has('wingClick'));
       let dive = down('dive') || mouse.buttons.has(2);
       let hurry = down('hurry');
@@ -308,6 +362,7 @@ export function createInput(canvas) {
         scripted.clear();
         held.clear();
         stick.x = stick.y = 0;
+        thumb.x = thumb.y = 0;
       },
     },
   };

@@ -1,5 +1,6 @@
 // A thin layer over WebGL2: programs that bind uniforms by name, textures, targets, meshes.
-export function createContext(canvas) {
+// filter: false stands in for a GPU that will not blend whole-float texels, for judging.
+export function createContext(canvas, { filter = true } = {}) {
   const gl = canvas.getContext('webgl2', {
     alpha: false,
     antialias: false,
@@ -8,12 +9,34 @@ export function createContext(canvas) {
     powerPreference: 'high-performance',
   });
   if (!gl) throw new Error('This world needs WebGL2.');
-  for (const name of ['EXT_color_buffer_float', 'OES_texture_float_linear']) {
-    if (!gl.getExtension(name)) throw new Error(`This browser is missing ${name}.`);
-  }
+  if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('This browser is missing EXT_color_buffer_float.');
   gl.getExtension('EXT_float_blend');
   gl.emptyVao = gl.createVertexArray();
+  // What has been asked of the graphics memory so far, for judging (src/core/probe.js).
+  gl.tally = { bytes: 0, textures: 0, buffers: 0, programs: 0 };
+  // Whole-float texels are blended by the GPU only where it says it can and is then seen to: most
+  // phones do not say so, and some have said so and not done it. Elsewhere those textures are read
+  // texel by texel and the land's shaders blend by hand (LAND_BLEND, src/shaders/world.js).
+  gl.floatLinear = filter && !!gl.getExtension('OES_texture_float_linear');
+  if (gl.floatLinear) gl.floatLinear = blendsFloats(gl);
   return gl;
+}
+
+// Halfway between a texel of 0 and a texel of 1 there is a half, if the GPU blends them.
+function blendsFloats(gl) {
+  const source = texture(gl, { w: 2, h: 1, format: 'r32f', data: new Float32Array([0, 1]) });
+  const out = texture(gl, { w: 1, h: 1 });
+  const to = target(gl, [out]);
+  bindTarget(gl, to);
+  program(gl, 'blend-test', null, 'uniform sampler2D uSource; out vec4 oColor; void main() { oColor = vec4(texture(uSource, vec2(0.5)).r); }').use({ uSource: source });
+  fullscreen(gl);
+  const px = new Uint8Array(4);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  bindTarget(gl, null);
+  destroyTarget(gl, to);
+  destroyTexture(gl, out);
+  destroyTexture(gl, source);
+  return px[0] > 96 && px[0] < 160;
 }
 
 const HEADER = `#version 300 es
@@ -50,11 +73,13 @@ void main() {
 
 export function program(gl, name, vs, fs) {
   const p = gl.createProgram();
-  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, HEADER + (vs || FULLSCREEN_VS), name + '.vs'));
-  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, HEADER + fs, name + '.fs'));
+  const header = gl.floatLinear ? HEADER : `${HEADER}#define LAND_BLEND\n`;
+  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, header + (vs || FULLSCREEN_VS), name + '.vs'));
+  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, header + fs, name + '.fs'));
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`Program ${name}: ${gl.getProgramInfoLog(p)}`);
 
+  gl.tally.programs++;
   const uniforms = new Map();
   let unit = 0;
   gl.useProgram(p);
@@ -110,6 +135,7 @@ export function program(gl, name, vs, fs) {
   };
 }
 
+const BYTES = { rgba8: 4, r8: 1, r32f: 4, rg32f: 8, rgba16f: 8, rgba32f: 16, depth32f: 4 };
 const FORMATS = (gl) => ({
   rgba8: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE],
   r8: [gl.R8, gl.RED, gl.UNSIGNED_BYTE],
@@ -134,7 +160,9 @@ export function texture(gl, { w, h, d = 0, format = 'rgba8', array = false, filt
     gl.texStorage2D(target, levels, internal, w, h);
     if (data) gl.texSubImage2D(target, 0, 0, 0, w, h, fmt, type, data);
   }
-  const mag = filter === 'nearest' ? gl.NEAREST : gl.LINEAR;
+  // A whole-float texture the GPU will not blend is only complete when read texel by texel.
+  const plain = filter === 'nearest' || (!gl.floatLinear && /^r\w*32f$/.test(format));
+  const mag = plain ? gl.NEAREST : gl.LINEAR;
   const min = mips ? gl.LINEAR_MIPMAP_LINEAR : mag;
   gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, mag);
   gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, min);
@@ -147,7 +175,16 @@ export function texture(gl, { w, h, d = 0, format = 'rgba8', array = false, filt
     gl.texParameteri(target, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
     gl.texParameteri(target, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
   }
-  return { tex, target, w, h, d, format, mips };
+  const bytes = w * h * Math.max(d, 1) * BYTES[format] * (mips ? 4 / 3 : 1);
+  gl.tally.bytes += bytes;
+  gl.tally.textures++;
+  return { tex, target, w, h, d, format, mips, bytes };
+}
+
+export function destroyTexture(gl, t) {
+  gl.deleteTexture(t.tex);
+  gl.tally.bytes -= t.bytes;
+  gl.tally.textures--;
 }
 
 export function generateMips(gl, t) {
@@ -178,16 +215,28 @@ export function target(gl, colors, { depth = false } = {}) {
     gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
     gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT32F, w, h);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
+    gl.tally.bytes += w * h * 4;
+    gl.tally.buffers++;
   }
   const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-  if (status !== gl.FRAMEBUFFER_COMPLETE) throw new Error(`Framebuffer incomplete: 0x${status.toString(16)}`);
+  if (status !== gl.FRAMEBUFFER_COMPLETE) {
+    // Said in full: on a phone there is no console to look in, only this line on the glass.
+    const made = colors.map((c) => (Array.isArray(c) ? `${c[0].format} layer ${c[1]} of ${c[0].d}` : c.format)).join(' + ');
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fb);
+    if (rb) gl.deleteRenderbuffer(rb);
+    throw new Error(`Framebuffer incomplete: 0x${status.toString(16)} (${made}${depth ? ' + depth' : ''}, ${w}×${h})`);
+  }
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   return { fb, w, h, rb };
 }
 
 export function destroyTarget(gl, t) {
   gl.deleteFramebuffer(t.fb);
-  if (t.rb) gl.deleteRenderbuffer(t.rb);
+  if (!t.rb) return;
+  gl.deleteRenderbuffer(t.rb);
+  gl.tally.bytes -= t.w * t.h * 4;
+  gl.tally.buffers--;
 }
 
 export function bindTarget(gl, t) {

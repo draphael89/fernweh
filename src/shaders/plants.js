@@ -26,10 +26,22 @@ uniform int uKind;          // 0 trees, 1 grass, 2 things at your feet
 uniform int uN;
 uniform float uCell, uLod;
 uniform sampler2D uTiles;
+// Four whole-float records for each plant. Where a GPU will not take four such targets at once
+// (some of Apple's count the bits), the pass is run twice and writes two each time (Vegetation).
+#if defined(FIRST_HALF)
+layout(location = 0) out vec4 oA;
+layout(location = 1) out vec4 oB;
+vec4 oC, oD;
+#elif defined(SECOND_HALF)
+vec4 oA, oB;
+layout(location = 0) out vec4 oC;
+layout(location = 1) out vec4 oD;
+#else
 layout(location = 0) out vec4 oA;
 layout(location = 1) out vec4 oB;
 layout(location = 2) out vec4 oC;
 layout(location = 3) out vec4 oD;
+#endif
 
 float snowAt(float h, vec2 clim, Biome b) {
   return max(smoothstep(0.0, 160.0, h - mix(-90.0, 1510.0, smoothstep(0.21, 0.62, clim.x)) + 90.0), b.frost * 0.8);

@@ -1,4 +1,6 @@
-// Frame cost on this machine's GPU in the heavier places.  node tools/bench.mjs [--size 2560x1440]
+// Frame cost on this machine's GPU in the heavier places.
+//   node tools/bench.mjs [--size 2560x1440] [--seed 7|42] [--root DIR]
+// --root serves another copy of the game (a build to compare with); --seed runs one world's scenes.
 // Each scene is timed over 90 frames of two ticks and a draw, waiting for the GPU each time.
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
@@ -97,9 +99,10 @@ const worlds = [
   ]],
 ];
 
-const server = await startServer({ quiet: true });
+const root = arg('--root', undefined), one = arg('--seed', null);
+const server = await startServer({ quiet: true, ...(root ? { root } : {}) });
 try {
-  for (const [seed, scenes] of worlds) {
+  for (const [seed, scenes] of worlds.filter(([seed]) => !one || seed === Number(one))) {
     await withPage({ width, height }, async ({ evaluate, waitFor, send, logs }) => {
       await send('Page.navigate', { url: `${server.url}index.html?seed=${seed}&paused=1` });
       await waitFor('window.__fernweh && window.__fernweh.ready', 'boot');

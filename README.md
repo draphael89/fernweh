@@ -11,8 +11,8 @@ you are taken; you wake on the wing somewhere else.
 
 ## Fly
 
-**Play it online:** <https://draphael89.github.io/fernweh/> in a desktop browser with WebGL2, then
-click **Take wing** or **Enter the sea**. On a controller, choose with the D-pad or left stick and press A or Start.
+**Play it online:** <https://draphael89.github.io/fernweh/> in a browser with WebGL2, on a desk or
+in the hand, then choose **Take wing** or **Enter the sea**. On a controller, choose with the D-pad or left stick and press A or Start.
 
 Or run it yourself:
 
@@ -41,6 +41,14 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | M | Silence |
 | `-` `=` | Lighter or sharper picture |
 | Gamepad | Left stick steers and B changes shape. In flight the right trigger beats and the left trigger dives. Underwater either trigger sprints, A rises, and View/Back sounds ahead. |
+
+On a phone or tablet there are no keys to learn. The left thumb steers wherever it comes down:
+up to climb on the wing, up to run on hooves. Under the right thumb are the things to hold, named
+for what they do: **Beat**, **Dive** and **Land** on the wing; **Spur**, **Leap**, **Creep**,
+**Call** and **Fly** on hooves, with **Read** when a stone is near. On hooves, drag anywhere on the
+right to look around; on the wing, flick sideways there to roll. The three bars open the journal,
+the view, photo mode and the rest. Turn the phone on its side for a wider sky; kept on the home
+screen, the game opens with no browser bars.
 
 ### Hunt
 
@@ -122,7 +130,8 @@ its key.
 ## Link options
 
 `?compass=0` find your way by the land · `?seed=7` another world (the default is 42) · `?time=6.3` start hour · `?quality=1` fix the
-picture scale instead of adapting it · `?calm=1` no camera shake, sudden zooms or bending of the picture at a run (also on when the
+picture scale instead of adapting it · `?perf=1` write where each frame's time goes in a corner (frame times and their
+worst, draws, triangles, memory, thumb to frame) · `?calm=1` no camera shake, sudden zooms or bending of the picture at a run (also on when the
 system asks for reduced motion) · `?music=sand` play one piece wherever you are (`fjord`, `steppe`,
 `green`, `sand`, `aurora`) · `?music=off` the generated score only.
 
@@ -187,9 +196,16 @@ the frames round a blow side by side for the eye, and with `--clip` films a whol
 audio offline and verifies that the parts join, that the music follows the land and the gallop,
 that the keys agree and that the game plays on without the recordings.
 
+`node tools/touch.mjs` sends real touches to a page shaped like a phone and judges the thumb
+controls; `node tools/pace.mjs` judges how the picture is sized to the machine, against the way it
+was sized before; `node tools/away.mjs` judges what happens when the page is hidden, thrown out
+or loses its picture; `node tools/mobile-cost.mjs` measures what a phone-shaped page costs.
+`docs/mobile.md` is the log of that work.
+
 ## Known limits
 
-- Desktop only: there are no touch controls.
+- Phones and tablets: built and judged in a phone-shaped Chromium, not yet on a real phone.
+  `docs/mobile.md` lists what to check on one.
 - Tested in Chromium. Safari and Firefox are untried.
 - Water exists only at sea level, so there are no mountain lakes or rivers.
 - Trees, boulders, the whale and your wingtips do not collide; land, cliffs and the standing
