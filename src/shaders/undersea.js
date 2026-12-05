@@ -17,9 +17,12 @@ float bed(vec2 p) {
 export const OCEAN_FLOOR_VS = `${BED}
 layout(location=0) in vec2 aGrid;
 out vec3 vWorld;
+out vec2 vCoast;
 void main(){
   vec2 p=floor(uCamPos.xz*0.5)*2.0+aGrid;
-  vWorld=vec3(p.x,bed(p),p.y);
+  vec4 terrain=textureLod(uHeight,vec3((p-uClip[0].xy)*uClip[0].z,0),0.0);
+  vWorld=vec3(p.x,terrain.r-cutDrop(p),p.y);
+  vCoast=terrain.ba;
   gl_Position=project(vWorld-uCamPos);
 }`;
 const VENT_LIGHT = `
@@ -65,6 +68,7 @@ ${COMMON}
 ${LIGHT}
 uniform float uPolar;
 in vec3 vWorld;
+in vec2 vCoast;
 layout(location=0) out vec4 oColor; layout(location=1) out float oDist;
 void main(){
   vec3 p=vWorld;
@@ -93,6 +97,31 @@ void main(){
   basalt=mix(basalt,vec3(0.20,0.17,0.22),smoothstep(0.63,0.92,shelfBand)*smoothstep(-0.29,0.33,geology+0.2*fleck)*0.58);
   float algae=smoothstep(-0.10,0.28,geology+0.22*broad)*smoothstep(0.54,0.76,n.y);
   chalk=mix(chalk,chalk*vec3(0.49,0.84,0.57),algae*0.67);
+  // Bedding at canyon scale carries the geology of the adjacent coast down the wall.
+  // The same temperature and moisture samples travel with the rock across camera moves.
+  float arid=1.0-smoothstep(0.38,0.52,vCoast.y);
+  float redBeds=smoothstep(0.62,0.69,vCoast.x)*arid;
+  float fans=smoothstep(0.37,0.48,vCoast.x)*(1.0-smoothstep(0.60,0.67,vCoast.x))*arid;
+  if(deep>0.0 && max(redBeds,fans)>0.001) {
+    float section=dot(p.xz,vec2(0.67,0.74));
+    float lens=gnoise(vec2(section*0.014,p.y*0.023));
+    float folded=p.y+dot(p.xz,vec2(0.105,-0.065))+18.0*lens+7.0*sin(section*0.015);
+    float bedding=sin(folded*0.12+0.7*sin(folded*0.041)+geology*0.84+0.25*broken);
+    float fineEdge=abs(fract(folded*0.067+0.09*geology)-0.5);
+    float seam=(1.0-smoothstep(0.018,0.087+min(fwidth(folded)*0.036,0.10),fineEdge))
+               *smoothstep(-0.16,0.45,lens+0.37*geology);
+    float exposure=smoothstep(-0.55,0.14,lens+0.20*geology);
+    vec3 umber=mix(vec3(0.12,0.058,0.069),vec3(0.49,0.235,0.159),smoothstep(-0.48,0.70,bedding));
+    umber=mix(umber,vec3(0.64,0.51,0.35),seam*0.80);
+    basalt=mix(basalt,umber*(0.81+0.32*broken+0.15*fleck),redBeds*(0.42+0.49*exposure));
+    // Muddy gravity flows spread pale wedges across the canyon toes. The steep
+    // exposed faces carry thinner inclined layers above the unconsolidated fan.
+    float drape=smoothstep(0.24,0.85,n.y+0.18*geology);
+    float ribbon=smoothstep(0.23,0.93,sin(folded*0.18+1.4*sin(p.y*0.046)+1.4*geology)+0.4*lens);
+    vec3 mudstone=mix(vec3(0.057,0.082,0.104),vec3(0.23,0.32,0.32),0.14+0.52*ribbon+0.14*seam);
+    vec3 silt=mix(vec3(0.22,0.28,0.27),vec3(0.51,0.53,0.43),0.5+0.36*bedding);
+    basalt=mix(basalt,mix(mudstone,silt,drape)*(0.88+0.26*broken+0.11*gravel),fans*(0.41+0.51*exposure));
+  }
   vec3 col=mix(chalk,basalt,deep);
   if(uPolar>0.0) {
     // Silt collects between the dark glacial erratics. Striations run through

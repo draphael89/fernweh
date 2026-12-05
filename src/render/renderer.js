@@ -74,7 +74,9 @@ export class Renderer {
     const k = (this.frameCount % 8) + 1;
     const jitter = [((halton(k, 2) - 0.5) * 2) / this.width, ((halton(k, 3) - 0.5) * 2) / this.height];
     const rot = M.viewRotation(cam.right, cam.up, cam.forward);
-    const proj = M.perspective(cam.fov, aspect, NEAR, FAR);
+    // Underwater sight is short, and a steep wall can cross the eye plane just
+    // centimetres away. Let hardware clip those triangles in perspective.
+    const proj = M.perspective(cam.fov, aspect, view.submerged ? 0.025 : NEAR, view.submerged ? 2000 : FAR);
     const steady = M.mul(proj, rot);
     const jittered = new Float32Array(proj);
     jittered[8] = -jitter[0];
@@ -89,7 +91,7 @@ export class Renderer {
       uJitter: jitter,
       uPixelAngle: (2 * tan) / this.height,
       uViewProj: M.mul(jittered, rot),
-      uLogDepth: 2 / Math.log2(FAR + 1),
+      uLogDepth: view.submerged ? 0 : 2 / Math.log2(FAR + 1),
       uSunDir: sky.sun, uMoonDir: sky.moon, uSunE: sky.sunE,
       uMoonLight: sky.moonLight, uNightAmbient: sky.nightAmbient,
       uNight: sky.night, uAurora: sky.aurora, uStarRot: sky.starRot,

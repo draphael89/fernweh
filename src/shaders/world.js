@@ -264,7 +264,7 @@ vec4 project(vec3 rel) {
   vec4 c = uViewProj * vec4(rel, 1.0);
   // In a shadow map, casters far up toward the sun are pressed onto the near face, not clipped.
   if (uOrtho > 0.5) { c.z = max(c.z, -0.9999 * c.w); return c; }
-  c.z = (log2(max(1e-6, 1.0 + c.w)) * uLogDepth - 1.0) * c.w;
+  if (uLogDepth > 0.0) c.z = (log2(max(1e-6, 1.0 + c.w)) * uLogDepth - 1.0) * c.w;
   return c;
 }
 `;
