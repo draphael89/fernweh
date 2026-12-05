@@ -1,6 +1,7 @@
 // The dolphin keeps gliding between strokes. Pitch is neutral when the hands are
 // released, so a swimmer can follow a contour or cruise at any depth.
 import { Q, TAU, V, clamp, damp, lerp, smoothstep } from '../core/math.js';
+import { swimmerMantleContact } from '../world/abyssal-eye.js';
 import { openLead, openWaterAt } from '../world/ice-map.js';
 import { forwardOf } from './flight.js';
 import { seaObstacleAt } from '../world/sea-sites.js';
@@ -32,8 +33,19 @@ export function createSwimmer(land) {
     return true;
   }
 
-  function update(dt, cmd) {
+  function update(dt, cmd, mantle = null, foldedPosition = null) {
     previous = snapshot();
+    if (foldedPosition && !s.airborne) {
+      // Retrace only positions that this swimmer previously reached on this
+      // dive. Snapshotting first preserves interpolation through the reversal.
+      s.pos = [...foldedPosition];
+      s.bed = land.heightAt(s.pos[0],s.pos[2]);
+      s.pos[1] = Math.max(s.pos[1],s.bed+BELLY);
+      s.speed = damp(s.speed,CRUISE,4,dt);
+      s.effort = damp(s.effort,.09,6,dt);
+      s.swimPhase += dt*2.1;
+      return null;
+    }
     if (!s.surfacing) {
       lead = null;
       leadRetry = 0;
@@ -156,7 +168,7 @@ export function createSwimmer(land) {
     // Slide along a rib of limestone; the hollow between its legs stays open.
     const bodyAxis = forwardOf(s.yaw, s.pitch + s.contourPitch);
     for (let contact = 0; contact < 3; contact++) {
-      const hit = seaObstacleAt(land.seed, ...s.pos, land, bodyAxis);
+      const hit = seaObstacleAt(land.seed, ...s.pos, land, bodyAxis) || swimmerMantleContact(mantle, s.pos, bodyAxis);
       if (!hit || hit.depth < .0001) break;
       s.pos[0] += hit.nx * hit.depth;
       s.pos[1] += hit.ny * hit.depth;

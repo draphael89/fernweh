@@ -371,6 +371,10 @@ export function createAudio(options = {}) {
           graph.sfx.gate(index, graph.score.gateMidi(index), now);
           break;
         }
+        case 'abyssalEye':
+          graph.sfx.abyssalEye(now,d.action,num(d.pan,0),!!d.choir);
+          if (d.action==='fold') duck(now,.47,1.8);
+          break;
         case 'dolphinClick':
           graph.sfx.dolphinClick(now);
           break;

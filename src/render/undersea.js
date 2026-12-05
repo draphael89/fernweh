@@ -10,6 +10,7 @@ import { FEEDING_VS, MINERAL_VS, MINERAL_FS } from '../shaders/vent-current.js';
 import { distantSchools, pelagicKinds, plantShoal, updateSchools } from './shoals.js';
 import { updateMantas } from './manta.js';
 import { Lanternfish } from './lanternfish.js';
+import { AbyssalEye } from './abyssal-eye.js';
 import { GiantKelp, stageKelpPasses } from './giant-kelp.js';
 import { FossilVault } from './fossil-vault.js';
 import { SilverDescent } from './silver-descent.js';
@@ -180,6 +181,7 @@ export class Undersea {
     this.silverDescent = new SilverDescent(gl, seed, land);
     this.salps = new SalpChains(gl, seed, land);
     this.lanternfish = new Lanternfish(gl);
+    this.oculus = new AbyssalEye(gl);
     this.schoolGroups = [];
     for (const [batch, kind] of BATCHES) {
       const geometry = pending?.geometry.get(batch) ?? reefBuffers(kind, batch !== kind),
@@ -478,6 +480,10 @@ export class Undersea {
       this.plant('oarfish', -29, -103, -139, 1.43, -1, 1.6, 1);
     }
   }
+  get oculusReady() {
+    return this.oculus.loaded;
+  }
+
   updateSurfaceSky(frame, skyTables) {
     const [x, y, z] = frame.uCamPos;
     const topRay = frame.uCamFwd[1] + Math.abs(frame.uCamUp[1] * frame.uTan[1]) +
@@ -550,6 +556,7 @@ export class Undersea {
     );
     updateSchools(this, frame, patchChanged, view.pose);
     this.lanternfish.update(frame, this);
+    this.oculus.update(frame, view, this.viewPlanes);
     gl.disable(gl.CULL_FACE);
     // Reflect vent light onto the rock around the nearest active field. A distant
     // plume is still drawn from its own chimney, even while its light is out of reach.
@@ -571,6 +578,7 @@ export class Undersea {
     }
     this.floorPaint.use(frame, this.ventUniforms);
     this.floor.draw();
+    this.oculus.draw(frame, this.ventUniforms);
     this.kelp.draw(frame, this.ventUniforms);
     this.silverDescent.draw(frame, this.ventUniforms);
     for (const [kind, g] of Object.entries(this.groups)) {
@@ -622,9 +630,10 @@ export class Undersea {
       ...this.ventUniforms,
     });
     fullscreen(gl);
-    post.pass(post.scene, this.copy, { uSource: post.world.tex });
+    if (!this.oculus.refract(frame, post)) post.pass(post.scene, this.copy, { uSource: post.world.tex });
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.oculus.drawWebs(frame, this.ventUniforms, post.world);
     this.ventClouds.draw(frame, this.viewPlanes, post.world);
     this.silverDescent.drawFins(frame, post.world, this.ventUniforms);
     this.lanternfish.drawFins(frame, this, post.world);

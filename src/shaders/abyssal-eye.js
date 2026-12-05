@@ -1,0 +1,258 @@
+import { COMMON } from './common.js';
+import { PROJECT_GLSL } from './world.js';
+import { LIGHT } from './undersea.js';
+
+// The pivot is inside the protruding globe. The iris and pupil turn together
+// while their surrounding lids and the fan of branch roots stay in the mantle.
+export const EYE_PIVOT = [0, 1, 5];
+
+// Identical opaque and transparent coverage keeps the distant silhouette and
+// its distance buffer in agreement as another territory comes into range.
+const PRESENCE = `
+uniform float uPresence;
+int bayer2(ivec2 p) { return (((p.x^p.y)&1)<<1)|(p.y&1); }
+bool present() {
+  ivec2 p=ivec2(gl_FragCoord.xy);
+  int pattern=4*bayer2(p)+bayer2(p/2);
+  return uPresence>(float(pattern)+.5)/16.;
+}`;
+
+export const OCULUS_VS = `
+${PROJECT_GLSL}
+uniform vec4 uAnimal;       // mantle origin, yaw
+uniform float uPitch;
+uniform float uShut;
+uniform vec4 uLife;         // scale, breathing phase, attention, pupil dilation
+uniform vec4 uLook;         // focus direction in the creature's frame, choir membership
+uniform vec3 uCamPos;
+uniform float uTime;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec4 aPaint;
+layout(location=3) in vec4 aMotion;
+out vec3 vWorld,vNormal,vLocal;
+out vec4 vPaint,vMotion;
+const vec3 pivot=vec3(${EYE_PIVOT.map(x=>x.toFixed(1)).join(',')});
+void main() {
+  vec3 p=aPos, n=aNormal;
+  float branch=aMotion.x, flex=clamp(aMotion.y,0.,1.);
+  float breath=sin(uTime*.53+uLife.y);
+  float tissue=floor(aPaint.a+.0001);
+  if(branch>10.5) {
+    // The Blender closure shape follows the spherical corneal coat. Both lips
+    // meet on the same gently crooked seam; their anchored corners stay put.
+    float v=clamp(aMotion.z,0.,1.), angle=3.14159265*aMotion.w;
+    float sn=sin(angle), cs=cos(angle);
+    vec2 seam=vec2(2.43*cs,1.+.085*cs-.20*sn+.095*sin(3.*angle)*sn);
+    seam.y+=(branch<11.5?-.08:.08)*sn;
+    p.xy=mix(p.xy,seam,v*uShut);
+    vec2 xy=p.xy-pivot.xy;
+    float r=min(1.,length(xy/vec2(2.43,1.88)));
+    float ball=sqrt(max(.01,2.78*2.78-dot(xy,xy)));
+    float front=pivot.z+ball+.238+.28*pow(max(0.,1.-r*r),1.7)+.085*sn;
+    float rise=smoothstep(0.,.72,uShut*sqrt(v));
+    p.z=mix(p.z,max(p.z,front),rise);
+    n=mix(n,normalize(vec3(xy,ball)),rise*.78);
+  } else if(branch>.5) {
+    // Opposing arms peel open at slightly different speeds. Motion travels
+    // from the attached root to the free tip and out along the webbing.
+    vec2 radial=normalize(aPos.xy+vec2(.001,.002));
+    vec2 across=vec2(-radial.y,radial.x);
+    float wave=uTime*(branch>8.5?.68:.47)+6.283*aMotion.w+uLife.y-4.6*flex;
+    float tip=flex*flex, fan=aMotion.z;
+    p.xy+=across*tip*(1.28*sin(wave)+.49*sin(1.74*wave+.31*branch));
+    p.xy+=radial*flex*(.49*breath+(.68+fan)*uLife.z);
+    p.z+=tip*(1.07*cos(wave*.91)-.56*uLife.z);
+    n.xy-=across*.09*flex*cos(wave)*n.z;
+  } else if(tissue==2. || tissue==3. || tissue==6.) {
+    vec3 q=p-pivot;
+    // Keep colour sectors and the raised cornea attached during dilation.
+    q.xy*=1.+(uLife.w-.5)*.41*clamp(aMotion.z,0.,1.);
+    float stalk=clamp(uLife.z,0.,1.);
+    vec2 turn=clamp(uLook.xy,vec2(-.64,-.48),vec2(.64,.48))*(.46+.54*stalk);
+    vec3 front=normalize(vec3(turn,1.));
+    vec3 right=normalize(cross(vec3(0,1,0),front)), up=cross(front,right);
+    mat3 track=mat3(right,up,front);
+    float mobile=smoothstep(0.,.77,aMotion.z);
+    p=pivot+mix(q,track*q,mobile);
+    n=mix(n,track*n,mobile);
+  } else {
+    float mantle=1.-smoothstep(-8.,2.,p.z);
+    p.xy*=1.+.025*mantle*breath;
+    p.z+=.22*mantle*cos(uTime*.53+uLife.y);
+    // Pleated hoods and their supporting rays carry the same opening weights.
+    // The taller pair rises above the mantle when the choir looks back.
+    float fan=aMotion.z, hood=step(.8,aMotion.w);
+    float opening=uLife.z*(.50+.50*uLook.w);
+    float furl=sin(uTime*.65+uLife.y+p.z*.24+sign(p.x)*.58);
+    p.x+=sign(p.x)*fan*(.52*furl+1.52*opening);
+    p.y+=fan*(.59*furl+opening*(.72+1.67*hood));
+    p.z+=fan*.40*cos(uTime*.65+uLife.y+p.z*.24);
+  }
+  float c=cos(uAnimal.w), s=sin(uAnimal.w);
+  float cp=cos(uPitch), sp=sin(uPitch);
+  mat3 turn=mat3(c,0.,-s, 0.,1.,0., s,0.,c)*mat3(1.,0.,0., 0.,cp,-sp, 0.,sp,cp);
+  vWorld=uAnimal.xyz+turn*p*uLife.x;
+  vNormal=turn*n; vPaint=aPaint; vLocal=aPos; vMotion=aMotion;
+  gl_Position=project(vWorld-uCamPos);
+}`;
+
+export const OCULUS_FS = `
+${COMMON}
+${LIGHT}
+${PRESENCE}
+uniform vec3 uEyeWorld;
+uniform float uShut;
+uniform vec4 uLife;
+in vec3 vWorld,vNormal,vLocal;
+in vec4 vPaint,vMotion;
+layout(location=0) out vec4 oColor;
+layout(location=1) out float oDist;
+const vec3 pivot=vec3(${EYE_PIVOT.map(x=>x.toFixed(1)).join(',')});
+void main() {
+  if(!present()) discard;
+  vec3 toEye=uCamPos-vWorld;
+  float distanceToEye=length(toEye);
+  vec3 eye=toEye/max(.001,distanceToEye), n=normalize(vNormal);
+  if(dot(n,eye)<0.)n=-n;
+  float tissue=floor(vPaint.a+.0001), finish=fract(vPaint.a);
+  vec3 p=vLocal-pivot, base=vPaint.rgb;
+  float watch=uLife.z, phase=uLife.y, emission=0.;
+  vec3 color=waterLight(base,n,vWorld,0.);
+  vec3 reflected=reflect(-eye,n);
+  float skim=1.-clamp(dot(n,eye),0.,1.);
+  float sky=smoothstep(-.32,.78,reflected.y);
+  float localLight=exp(-dot(p,p)/115.);
+  if(tissue==2.) {
+    // Pigmented iris sectors retain their own warm/cool identity. Concentric
+    // crypts and radial fibres resolve only while the swimmer is close.
+    float angle=atan(p.y,p.x+.00001), r=length(p.xy);
+    float stria=67.*angle+2.3*sin(15.*angle+.6)+r*5.4;
+    float fine=1.-smoothstep(.55,2.9,fwidth(stria));
+    float fibre=.5+.5*cos(stria)*fine;
+    float pigment=dot(base,vec3(.24,.61,.15));
+    float crypt=smoothstep(.066,.42,pigment);
+    float bronze=smoothstep(.04,.45,base.r-base.b);
+    vec3 tissueLight=mix(base*vec3(.71,1.24,1.15),base*vec3(1.17,1.07,.81),bronze);
+    float wavyRing=.5+.5*cos(r*12.+.9*sin(angle*8.));
+    emission=(.23+.77*crypt)*(.72+.56*watch)*(.51+.55*fibre+.17*wavyRing)*(1.-.97*uShut);
+    color+=tissueLight*(emission*1.48+crypt*.26)*(1.-.66*uShut)+base*.13;
+  } else if(tissue==3.) {
+    float band=reflected.y-.43;
+    float reflection=exp(-52.*band*band)*smoothstep(-.12,.79,reflected.x+.22*reflected.z);
+    color=base*(.13+.21*sky)+vec3(.31,.60,.72)*(.30*reflection+.069*skim*skim);
+  } else if(tissue==4.) {
+    float tide=.79+.21*sin(phase+vMotion.w+vMotion.y*5.6-uTime*.82);
+    emission=finish*tide*(.60+.52*watch)*(1.-.81*uShut);
+    color+=max(base,vec3(.045,.15,.14))*emission*1.85;
+  } else {
+    float iridescence=.5+.5*sin(2.6*reflected.y+3.5*reflected.x+.23*vLocal.z);
+    vec3 nacre=mix(vec3(.045,.23,.27),vec3(.15,.19,.37),iridescence);
+    float close=1.-smoothstep(21.,96.,distanceToEye);
+    vec2 skin=vLocal.xz*1.23+vLocal.y*vec2(.47,.81);
+    float mottling=gnoise(skin*.73)+.29*gnoise(skin*3.8);
+    float pores=smoothstep(-.32,.33,mottling);
+    float diffuse=smoothstep(-.66,.71,dot(n,normalize(vec3(-.56,.75,-.35))));
+    // Under the chromatophores the mantle is blue-black. Grazing light
+    // catches the exposed shoulder and only the wet side of a sucker's rim.
+    float scatter=dot(color,vec3(.23,.54,.23));
+    vec3 ink=color*vec3(.18,.36,.60)+scatter*vec3(.013,.045,.10);
+    color=ink*mix(.34,.81,close)*(.40+.60*diffuse)*(.75+.31*pores);
+    float silver=exp(-13.*(reflected.y-.57)*(reflected.y-.57))*
+                 smoothstep(-.13,.82,-reflected.x+.21*reflected.z);
+    float ridge=tissue==5.?(.17+.83*silver)*(.27+.73*localLight):.37;
+    color+=nacre*(.18+.82*finish)*ridge*(.11*sky+.35*skim*skim+.12*silver);
+    vec3 toGlobe=uEyeWorld-vWorld;
+    float facing=max(0.,dot(n,toGlobe/max(.001,length(toGlobe))));
+    color+=base*localLight*(.013+.27*facing*facing)*(.53+.47*watch)*(1.-.90*uShut)*vec3(.83,.74,.56);
+  }
+  oColor=vec4(color,1.+min(1.,emission));
+  oDist=distanceToEye;
+}`;
+
+export const OCULUS_VEIL = `
+${COMMON}
+${LIGHT}
+${PRESENCE}
+uniform vec4 uLife;
+uniform float uShut;
+uniform vec3 uCamRight,uCamUp;
+uniform vec2 uTan;
+uniform sampler2D uScene,uSceneDist;
+in vec3 vWorld,vNormal,vLocal;
+in vec4 vPaint,vMotion;
+out vec4 oColor;
+void main() {
+  if(!present()) discard;
+  vec3 eye=uCamPos-vWorld;
+  float dist=length(eye);
+  vec2 size=vec2(textureSize(uSceneDist,0)), uv=gl_FragCoord.xy/size;
+  if(dist>abs(texture(uSceneDist,uv).r)+.004) discard;
+  eye/=max(.001,dist);
+  vec3 n=normalize(vNormal);
+  if(dot(n,eye)<0.) n=-n;
+  float rim=1.-clamp(dot(n,eye),0.,1.);
+  float ripple=.5+.5*sin(vMotion.y*17.+vMotion.w+1.85*sin(vLocal.z*.31-uTime*.38));
+  bool cornea=floor(vPaint.a+.0001)==6.;
+  vec2 bend=vec2(dot(n,uCamRight),dot(n,uCamUp))*(cornea?.044:.11*(.41+.59*ripple))/(max(2.,dist)*uTan);
+  vec2 displaced=clamp(uv+bend,vec2(0.),vec2(1.));
+  if(abs(texture(uSceneDist,displaced).r)<dist-.15) displaced=uv;
+  vec3 image=texture(uScene,displaced).rgb;
+  if(cornea) {
+    vec3 reflected=reflect(-eye,n);
+    float slope=reflected.y-.49;
+    float glint=exp(-57.*slope*slope)*smoothstep(-.27,.84,reflected.x-.17*reflected.z);
+    float haze=exp(-.012*dist), a=(.20+.37*rim)*haze*(1.-uShut);
+    vec3 clear=image+vec3(.43,.81,.88)*(.76*glint+.11*rim*rim);
+    oColor=vec4(clear*a,a);
+    return;
+  }
+  vec3 pigment=waterLight(vPaint.rgb,n,vWorld,0.);
+  float vein=fract(vPaint.a), haze=exp(-.018*dist);
+  pigment*=vec3(.60,.83,.95);
+  pigment+=vec3(.085,.31,.30)*(.13+.41*ripple*rim+.31*rim*rim)*(.72+.28*uLife.z);
+  float a=clamp(.11+.28*vein+.28*rim,.12,.66)*haze;
+  oColor=vec4(mix(image,pigment,.28+.49*vein)*a,a);
+}`;
+
+export const OCULUS_LENS = `
+uniform vec3 uCamRight,uCamUp,uCamFwd;
+uniform vec2 uTan,uJitter;
+uniform vec4 uLens;          // ray-space origin of the globe, radius of affected water
+uniform float uWarp,uTime,uLensPhase;
+uniform sampler2D uScene,uSceneDist;
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+  vec4 original=texture(uScene,vUv);
+  oColor=original;
+  vec2 ndc=vUv*2.-1.-uJitter;
+  vec3 ray=normalize(uCamFwd+uCamRight*ndc.x*uTan.x+uCamUp*ndc.y*uTan.y);
+  float along=dot(uLens.xyz,ray);
+  if(along<=0.) return;
+  vec3 field=ray*along-uLens.xyz;
+  float rings=dot(field,field)/(uLens.w*uLens.w);
+  if(rings>=1.) return;
+  float front=along-uLens.w*sqrt(max(0.,1.-rings));
+  // Foreground terrain and the passing dolphin remain in front of the lens.
+  float surface=texture(uSceneDist,vUv).r;
+  if(surface<0. || surface<front) return;
+  float r=sqrt(max(0.,rings));
+  float envelope=smoothstep(.11,.33,r)*(1.-smoothstep(.68,1.,r))*uWarp;
+  if(envelope<.001) return;
+  vec2 radial=vec2(dot(field,uCamRight),dot(field,uCamUp))/uLens.w;
+  vec2 tangent=vec2(-radial.y,radial.x);
+  float angle=atan(radial.y,radial.x);
+  float phase=.64*uTime+uLensPhase;
+  // A broad annulus shears nearby canyon lines around the watching pupil.
+  // The inner globe stays coherent and straight-ahead flight remains legible.
+  float fold=cos(7.8*r-phase+.53*sin(2.*angle+phase*.29));
+  vec2 shift=uLens.w*envelope*(radial*(.21+.21*fold)+tangent*(.19*sin(phase*.64)+.16*fold));
+  vec2 bent=clamp(vUv+shift/(2.*max(1.,along)*uTan),vec2(0.),vec2(1.));
+  float through=texture(uSceneDist,bent).r;
+  if(through<0. || through<front) return;
+  oColor=texture(uScene,bent);
+  // Light falling through the bent water loses intensity toward the fold.
+  // The central globe and the undisturbed water outside the shell stay clear.
+  oColor.rgb*=vec3(1.)-envelope*(.65+.35*fold*fold)*vec3(.27,.21,.12);
+}`;

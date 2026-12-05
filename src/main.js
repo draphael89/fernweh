@@ -14,6 +14,7 @@ import { WonderView } from './render/wonders.js';
 import { CreatureView } from './render/creatures.js';
 import { Elements } from './render/elements.js';
 import { createLiving } from './life/living.js';
+import { createAbyssalEye } from './sim/abyssal-eye.js';
 import { createEcholocation } from './sim/echolocation.js';
 import { createTraveller } from './sim/traveller.js';
 import { createMystery } from './mystery/mystery.js';
@@ -138,6 +139,7 @@ async function boot() {
   const juice = createJuice({ calm });
   const flow = createFlow();
   const soundings = createEcholocation(land, seed);
+  const abyssalEye = createAbyssalEye(seed, land);
   const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped, clues: sleeper.clues });
   const signs = new Signs(gl, land, seed);
   // The hunt (docs/wear-what-you-eat.md): a mode, loaded only when asked for. There is one way in, used
@@ -222,9 +224,34 @@ async function boot() {
     audio.event('region', { biome, name: region.name });
   }
 
+  function hearAbyss(action, creature) {
+    const me = traveller.body(), delta = V.sub(creature.center, me.pos);
+    const pan = V.dot(delta, camera.right) / Math.max(1, V.len(delta));
+    audio.event('abyssalEye', { action, pan, choir: creature.choir });
+    if (action === 'sighting') {
+      if (wonders.found[creature.id]) return;
+      wonders.discover({
+        id: creature.id, name: creature.name, kind: creature.kind,
+        line: creature.choir ? 'Three bells hung in the dark. When one eye closed, the others kept watch.' :
+          'A folded mantle in the dark. The great eye opened, and the water seemed to remember my way here.',
+        pos: creature.center, depth: Math.round(-creature.center[1]),
+      });
+    } else if (!sheet) {
+      const messages = {
+        watch: 'Its eye is opening · turn away or sound R',
+        fold: 'The water carries you back',
+        break: creature.choir ? 'One eye closes. Another turns.' : 'The eye closes',
+      };
+      ui.toast(messages[action]);
+    }
+  }
+
   function hearSounding(name, data) {
     audio.event(name === 'click' ? 'dolphinClick' : 'dolphinEcho', data);
-    if (name === 'click') living.life.answerPodCall(traveller.body());
+    if (name === 'click') {
+      living.life.answerPodCall(traveller.body());
+      abyssalEye.blink(hearAbyss);
+    }
     if (name === 'echo') lastSeaEcho = data.target ? { ...data.target, heardAt: simTime } : null;
     if (data.text && !sheet) ui.toast(data.text);
   }
@@ -538,7 +565,11 @@ async function boot() {
       land.fine.update(previous[0], previous[2], true);
       land.wide.update(previous[0], previous[2], true);
     }
+    const abyssReady = Boolean(renderer.undersea?.oculusReady);
+    camera.swimMantle = was.form === 'dolphin' && abyssReady ? abyssalEye.view : null;
     traveller.update(dt, cmd, {
+      mantle: camera.swimMantle,
+      foldedPosition: was.form === 'dolphin' ? abyssalEye.retrace(simTime) : null,
       look, simTime,
       locked: document.pointerLockElement === canvas,
       blockers: walking ? solidsAround(was) : [],
@@ -547,6 +578,9 @@ async function boot() {
     const me = traveller.body();
     const human = traveller.form === 'human';
     const swimming = traveller.form === 'dolphin';
+    if (swimming && me.y <= -115) {
+      abyssalEye.step(dt, me, camera.sample(1), simTime, abyssReady && mode === 'fly' && !sheet, hearAbyss);
+    } else if (abyssalEye.view) abyssalEye.reset();
     const climate = land.infoAt(me.pos[0], me.pos[2]);
     clock.advance(dt, { hurry: cmd.hurry, climate });
     const sky = clock.state();
@@ -570,7 +604,7 @@ async function boot() {
       wonders.moveWhale(dt);
     }
     if (swimming || soundings.pulse || was.form === 'dolphin') {
-      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding, wonders.found, simTime, sky.night);
+      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding, wonders.found, simTime, sky.night, abyssalEye.view);
     }
     const present = mode === 'fly' && !traveller.caught;
     const active = present && !swimming;
@@ -648,6 +682,7 @@ async function boot() {
     const picture = {
       playing: mode === 'fly',
       camera: eye, submerged, form: me.form, crossings, calm, silverOar: submerged ? silverOar(simTime, land, me.x, me.z) : null, echo: submerged ? soundings.pulse : null,
+      abyssalEye: submerged && dolphin ? abyssalEye.view : null,
       pose: traveller.pose(mode === 'photo' ? 1 : alpha),
       bird: walking || dolphin ? me : flight.state,
       sky,
@@ -1041,7 +1076,7 @@ async function boot() {
     begin,
     openSheet,
     input: input.script,
-    debug: { sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects },
+    debug: { abyssalEye, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects },
     // Cost of one 60 Hz frame (two ticks and a draw), waiting for the GPU each time.
     bench(frames = 90) {
       loop.pause(true);

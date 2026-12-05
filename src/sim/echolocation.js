@@ -5,7 +5,7 @@ import { forwardOf } from './flight.js';
 
 const REACH = 240, SPEED = 105;
 const bearings = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
-const voices = { reefArch: 'A hollow arch', ventField: 'A cluster of chimneys', choirPillars: 'Tall pillars', fossilReef: 'A vault of ribs', oarfish: 'A long, moving echo', lanternfish: 'A shoal in midwater', blueHole: 'A deep open shaft' };
+const voices = { reefArch: 'A hollow arch', ventField: 'A cluster of chimneys', choirPillars: 'Tall pillars', fossilReef: 'A vault of ribs', oarfish: 'A long, moving echo', lanternfish: 'A shoal in midwater', abyssalEye: 'Something answers in three voices', blueHole: 'A deep open shaft' };
 
 function chooseContact(body, sites, charted, sounded, land) {
   const nose = forwardOf(body.yaw, body.pitch);
@@ -46,7 +46,7 @@ export function createEcholocation(land, seed) {
   let pulse = null, held = false, sounded = false;
   return {
     get pulse() { return pulse; },
-    update(dt, call, body, sites, right, emit, charted, time, night) {
+    update(dt, call, body, sites, right, emit, charted, time, night, beast) {
       if (body.form !== 'dolphin') {
         pulse = null;
         held = false;
@@ -56,6 +56,14 @@ export function createEcholocation(land, seed) {
       if (call && !held && (!pulse || pulse.returned && pulse.age > 1)) {
         let target = null, range = REACH;
         let site = chooseContact(body, sites, charted, sounded, land);
+        if (beast?.visible) {
+          const [x,y,z]=beast.eyePosition;
+          const dx=x-body.x, dy=y-body.y, dz=z-body.z;
+          const distance=Math.hypot(dx,dy,dz), nose=forwardOf(body.yaw,body.pitch);
+          const aimed=dx*nose[0]+dy*nose[1]+dz*nose[2]>.89*distance;
+          const closer = !site || Math.hypot(site.x-body.x,site.y-body.y,site.z-body.z)>distance;
+          if (aimed && closer) site={id:beast.id,kind:'abyssalEye',x,y,z};
+        }
         if (seed !== undefined && time !== undefined && body.swimming !== false) {
           const nose = forwardOf(body.yaw, body.pitch);
           const shoal = soundLanternSchool(seed, body, nose, time, night, land, SPEED);

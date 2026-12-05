@@ -304,7 +304,7 @@ export function nearbySeaSites(seed, x, z, land) {
 // Centre-only queries serve the camera and echo tests. The moving swimmer also
 // has a tapered melon, rostrum and tailstock along its posed longitudinal axis.
 const POINT_PROBE = [[0, .65]];
-const DOLPHIN_SECTIONS = [[0, .65], [1.34, .39], [2.28, .15], [-1.22, .31], [-2.10, .20]];
+export const DOLPHIN_SECTIONS = [[0, .65], [1.34, .39], [2.28, .15], [-1.22, .31], [-2.10, .20]];
 export function seaObstacleAt(seed, x, y, z, land, swimAxis) {
   let site;
   if (Math.hypot(x + 52, z + 105) < 45) site = homeFossil(land);

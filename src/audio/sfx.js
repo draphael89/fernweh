@@ -39,6 +39,7 @@ const reflections = {
   fossilReef: { taps: [0, .028, .058, .091, .129, .173], high: 1570, low: 430, tail: .028 },
   ventField: { taps: [0, .041, .104], high: 1230, low: 305, tail: .045 },
   blueHole: { taps: [0, .146], high: 1060, low: 315, tail: .057 },
+  abyssalEye: { taps: [0,.131,.324], high: 790, low: 168, tail: .083 },
   lanternfish: { high: 2180, low: 780, tail: .019 },
   oarfish: { taps: [0, .018, .044], high: 2660, low: 1120, tail: .021 },
 };
@@ -254,6 +255,32 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('dolphin', end + .04, nodes);
   }
 
+  // Close, slightly beating partials rise apart when the eye fixes on the
+  // swimmer and collapse toward a single low note as the route folds.
+  function abyssalEye(now, action, direction, choir) {
+    if (voices.count('abyssalEye') >= 3) return;
+    const fold=action==='fold', blink=action==='break';
+    const duration=blink ? .70 : fold ? 1.75 : 2.3;
+    const panner=pan(direction);
+    panner.connect(buses.far);
+    const nodes=[panner];
+    const tones=choir ? [54,81,116,167] : [49,75.3,123];
+    for (const [i,hz] of tones.entries()) {
+      const start=now+.013+i*(blink?.022:.064), end=start+duration;
+      const oscillator=ctx.createOscillator(), gain=ctx.createGain();
+      oscillator.type=i===0 ? 'sine' : 'triangle';
+      oscillator.frequency.setValueAtTime(hz*(blink?1.45:1),start);
+      oscillator.frequency.exponentialRampToValueAtTime(fold?38+i*2.3:blink?hz*1.82:hz*(1.12+i*.018),end);
+      gain.gain.setValueAtTime(.0001,start);
+      gain.gain.exponentialRampToValueAtTime((fold?.21:blink?.10:.136)/(1+i*.8),start+duration*(blink?.10:.31));
+      gain.gain.exponentialRampToValueAtTime(.0001,end);
+      oscillator.connect(gain).connect(panner);
+      oscillator.start(start); oscillator.stop(end);
+      nodes.push(oscillator,gain);
+    }
+    voices.add('abyssalEye',now+duration+.38,nodes);
+  }
+
   // A thump as heavy as the blow: a brush is a soft pat, a full strike has weight under it.
   function thud(strength, now) {
     if (voices.count('thud') >= 2) return;
@@ -458,5 +485,5 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('ui', end + 0.05, [n, hp, g, o, og]);
   }
 
-  return { flap, gate, roll, splash, dolphinClick, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
+  return { flap, gate, roll, splash, dolphinClick, abyssalEye, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
 }
