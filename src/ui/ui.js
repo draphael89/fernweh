@@ -622,21 +622,25 @@ export function createUi() {
     const box = el.querySelector('.hunt-summary');
     box.hidden = !summary;
     if (!summary) return;
-    const wins = summary.wins ?? summary.duels?.wins ?? 0;
-    const losses = summary.losses ?? summary.duels?.losses ?? 0;
+    const wins = summary.wins ?? summary.duels?.wins ?? summary.duel?.wins ?? 0;
+    const losses = summary.losses ?? summary.duels?.losses ?? summary.duel?.losses ?? 0;
+    const hasDuel = Boolean(wins || losses || summary.duels || summary.duel);
     const rec = box.querySelector('.hunt-record');
-    rec.textContent = (wins || losses || summary.duels) ? `Air duels: ${wins} won · ${losses} lost` : (summary.wearing ? `Wearing ${summary.wearing}` : '');
+    rec.textContent = hasDuel ? `Air duels: ${wins} won · ${losses} lost` : (summary.wearing ? `Wearing ${summary.wearing}` : '');
     const rawSkins = Array.isArray(summary.skins) ? summary.skins : [];
-    const chips = rawSkins.map((s) => {
-      const sp = typeof s === 'string' ? s : (s.sp || s.name || 'skin');
-      const state = typeof s === 'object' ? (s.set || s.state === 'set' ? 'set' : s.raw || s.state === 'raw' ? 'raw' : (s.state || '')) : '';
-      const wearing = (typeof s === 'object' && s.wearing) || summary.wearing === sp;
-      const span = document.createElement('span');
-      span.className = `milestone${wearing ? ' worn' : state === 'set' ? ' done' : ''}`;
-      const name = sp.charAt(0).toUpperCase() + sp.slice(1);
-      span.textContent = state ? `${name} (${state})` : name;
-      return span;
-    });
+    const chips = rawSkins
+      .filter((s) => !(typeof s === 'object' && s.status === 'locked' && !s.wearing))
+      .map((s) => {
+        const sp = typeof s === 'string' ? s : (s.sp || s.kind || s.name || 'skin');
+        const st = typeof s === 'object' ? (s.state || s.status || '') : '';
+        const state = typeof s === 'object' ? (s.set || st === 'set' ? 'set' : s.raw || st === 'raw' ? 'raw' : (st === 'locked' ? '' : st)) : '';
+        const wearing = (typeof s === 'object' && s.wearing) || summary.wearing === sp;
+        const span = document.createElement('span');
+        span.className = `milestone${wearing ? ' worn' : state === 'set' ? ' done' : ''}`;
+        const name = sp.charAt(0).toUpperCase() + sp.slice(1);
+        span.textContent = state ? `${name} (${state})` : name;
+        return span;
+      });
     if (!chips.length) {
       const empty = document.createElement('span');
       empty.className = 'milestone';

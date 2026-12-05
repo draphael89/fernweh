@@ -566,7 +566,7 @@ export function createAudio(options = {}) {
           graph.sfx.duelDeflect(graph.score.tonic(), clamp(num(d.pan, 0), -1, 1), clamp01(num(d.strength, 0.95)), now);
           break;
         case 'duelHit':
-          graph.sfx.duelHit(clamp(num(d.pan, 0), -1, 1), clamp01(num(d.strength, 0.85)), !!d.self, now);
+          graph.sfx.duelHit(clamp(num(d.pan, 0), -1, 1), clamp01(num(d.strength, 0.85)), d.self !== undefined ? !!d.self : d.on === 0, now);
           break;
         // ---- Ecology, Ocean & 3-Act Ritual events
         case 'call':

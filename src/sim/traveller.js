@@ -329,11 +329,10 @@ export function createTraveller({ land, flight, camera, effects, seed, deckAt = 
       swimLook[1] *= centre;
     }
     const out = swimmer.update(dt, cmd);
-    if (typeof swimmer.drain === 'function') {
-      for (const [name, data] of swimmer.drain()) t.events.push([name, data]);
-    }
+    const drained = typeof swimmer.drain === 'function' ? swimmer.drain() : [];
+    for (const [name, data] of drained) t.events.push([name, data]);
     if (out && typeof out === 'object' && out.event) {
-      t.events.push([out.event, out]);
+      if (!drained.some(([n]) => n === out.event)) t.events.push([out.event, out]);
       return;
     }
     if (out === 'shore') return arrive(s.pos[0], s.pos[2], s.yaw, { speed: clamp(s.speed * 0.6, 3, 18) });
@@ -489,7 +488,7 @@ export function createTraveller({ land, flight, camera, effects, seed, deckAt = 
 
     if (cmd.transform && !held) {
       if (t.form === 'dolphin') {
-        if (swimmer.state.pos[1] > 0.05 || swimmer.state.airborne) breachToBird(swimmer.state);
+        if (swimmer.state.pos[1] > 0.05 || swimmer.state.breaching || swimmer.state.airborne) breachToBird(swimmer.state);
         else swimmer.state.surfacing = !swimmer.state.surfacing;
       } else if (t.form === 'human') {
         if (canTakeoffImmediate(walker.state)) takeWing();
@@ -603,7 +602,7 @@ export function createTraveller({ land, flight, camera, effects, seed, deckAt = 
       return {
         form: 'dolphin', pos, x: pos[0], y: pos[1], z: pos[2], yaw, heading: yaw, pitch, roll, speed,
         agl: pos[1] - bed, depth: -pos[1], surfacing, swimming: true, surface: 'water',
-        airborne: !!swimmer.state.airborne || pos[1] > 0.05,
+        airborne: !!(swimmer.state.breaching || swimmer.state.airborne) || pos[1] > 0.05,
         crouch: false, singing: false, callPulse: false, rearKick: false, swooping: false, windup: 0, deflecting: false,
         breath: flight.state.breath, wind: walker.state.wind,
         flapEffort: 0, tuck: 0, skim: smoothstep(2.4, 0.65, -pos[1]),
