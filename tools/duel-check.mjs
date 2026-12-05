@@ -1,6 +1,6 @@
 // The first fight (docs/wizards.md): is the other wizard there, does it fight by its rules, and does
 // it leave everything else alone. Sixteen rows, fifteen judged and the cost printed.
-//   node tools/duel-check.mjs [--control idle | --control nodamage]
+//   node tools/duel-check.mjs [--control idle | --control nodamage] [--rules-only]
 // A control breaks one thing and runs only the rows that must then fail: with `idle` the rival never
 // flies at you (rows 2, 3, 4), with `nodamage` no blow costs anything (rows 3, 4, 5, 6, 7). Under a
 // control this exits 0 only if every one of those rows fails.
@@ -339,7 +339,7 @@ try {
 
   // Row 16: what the duel costs the main thread a frame, on and off by turns in one session, the way
   // tools/hunt-cost.mjs takes it. Printed, not judged.
-  if (!control) {
+  if (!control && !process.argv.includes('--rules-only')) {
     await withPage({ width: 2429, height: 1366 }, async ({ send, evaluate, waitFor }) => {
       await send('Page.navigate', { url: `${server.url}${GAME}&duel=1` });
       await waitFor('window.__fernweh && window.__fernweh.ready', 'boot', 240000);

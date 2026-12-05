@@ -17,8 +17,8 @@ const TREE_RINGS = [
 ];
 const CLUTTER_RING = { n: 12, cell: 2.1, inner: 0, outer: 46, lod: 0, clutter: true, margin: 8, ceiling: 70 };
 const GRASS_RINGS = [
-  { n: 16, cell: 0.42, inner: 0, outer: 20, lod: 0, grass: true, fine: true, margin: 5, ceiling: 40 },
-  { n: 12, cell: 1.12, inner: 14, outer: 130, lod: 0, grass: true, margin: 50, ceiling: 150 },
+  { n: 16, cell: 0.46, inner: 0, outer: 18, lod: 0, grass: true, fine: true, margin: 6, ceiling: 40 },
+  { n: 10, cell: 1.42, inner: 9, outer: 88, lod: 0, grass: true, margin: 20, ceiling: 115 },
 ];
 const CLEAR = { uClear: 1 };
 
@@ -48,7 +48,7 @@ export class Vegetation {
 
     this.rings = [...TREE_RINGS, CLUTTER_RING, ...GRASS_RINGS].map((spec, index) => {
       let kinds;
-      if (spec.grass) kinds = [this.kind(grassClump(spec.fine), spec.fine ? 60000 : 90000, 16)];
+      if (spec.grass) kinds = [this.kind(grassClump(spec.fine), spec.fine ? 12000 : 24000, 16)];
       else if (spec.clutter) kinds = CLUTTER.map((f) => this.kind(f(), 6000, 12));
       else kinds = SPECIES.map((s) => this.kind(s[spec.detail](), spec.detail === 'far' ? 60000 : 16000, 12, spec.alt ? s[spec.alt]() : null));
       return { ...spec, index, kinds, cache: new Map() };
@@ -69,6 +69,7 @@ export class Vegetation {
       hand(SPECIES[4].near(), this.grove.ford.records, this.grove.ford.count, this.grove.ford.centre, 620, true);
     }
     this.stats = { trees: 0, grass: 0, clutter: 0 };
+    this.grassReach = this.grassTarget = 1;
   }
 
   // A mesh drawn many times. Each way of looking at it (the eye, and each shadow map) keeps
@@ -201,7 +202,15 @@ export class Vegetation {
       for (let k = t * per; k < (t + 1) * per; k++) {
         if (A[k * 4 + 3] <= 0) continue;
         const s = kindOf(k);
-        for (let a = 0; a < attachments; a++) data[s].set(this.read[a].subarray(k * 4, k * 4 + 4), at[s] + a * 4);
+        // Do not allocate three or four temporary typed-array views per plant as tiles stream.
+        const out = data[s], from = k * 4;
+        for (let a = 0; a < attachments; a++) {
+          const src = this.read[a], to = at[s] + a * 4;
+          out[to] = src[from];
+          out[to + 1] = src[from + 1];
+          out[to + 2] = src[from + 2];
+          out[to + 3] = src[from + 3];
+        }
         at[s] += stride;
       }
       for (const r of mine) {
@@ -303,6 +312,7 @@ export class Vegetation {
     const viewport = gl.getParameter(gl.VIEWPORT);
     this.collect(view.immediate);
     const above = cam[1] - this.land.surfaceAt(cam[0], cam[2]);
+    this.grassReach += (this.grassTarget - this.grassReach) * 0.06;
     const visible = this.rings.map((ring) => (ring.ceiling && above > ring.ceiling ? [] : this.around(ring, cam)));
 
     // Plant what is missing: everything at once when stepping, else one batch a frame for
@@ -334,11 +344,15 @@ export class Vegetation {
   // Gathers the records of one ring that fall inside the planes into one set of buffers.
   gather(ring, tiles, cam, planes, viewOf) {
     const top = ring.grass ? 2 : ring.clutter ? 8 : 30;
+    const pad = ring.grass ? 1.7 : 9;
+    const outer = ring.grass && !ring.fine ? ring.outer * this.grassReach : ring.outer;
     const views = ring.kinds.map(viewOf);
     for (const v of views) v.count = 0;
     for (const t of tiles) {
       if (!t.data || t.hi < t.lo) continue;
-      if (!boxVisible(planes, t.x - cam[0] - 9, t.lo - 4 - cam[1], t.z - cam[2] - 9, t.x + t.size - cam[0] + 9, t.hi + top - cam[1], t.z + t.size - cam[2] + 9)) continue;
+      // Keep the extra tiles planted ahead of the player, but don't submit their blades yet.
+      if (ring.grass && t.near > outer) continue;
+      if (!boxVisible(planes, t.x - cam[0] - pad, t.lo - 4 - cam[1], t.z - cam[2] - pad, t.x + t.size - cam[0] + pad, t.hi + top - cam[1], t.z + t.size - cam[2] + pad)) continue;
       t.data.forEach((records, s) => {
         if (!records) return;
         const kind = ring.kinds[s], view = views[s];
@@ -424,7 +438,7 @@ export class Vegetation {
         const v = views[s];
         if (!v.count) return;
         if (ring.grass) {
-          this.grass.use(frame, { uOuter: ring.outer, uInner: ring.inner, uSoft: 0.7, uFine: ring.fine ? 1 : 0, uClear: 0 });
+          this.grass.use(frame, { uOuter: ring.fine ? ring.outer : ring.outer * this.grassReach, uInner: ring.inner, uSoft: 0.7, uFine: ring.fine ? 1 : 0, uClear: 0 });
           this.stats.grass += v.count;
         } else if (ring.clutter) {
           this.nearTree.use(frame, CLEAR, { uOuter: ring.outer, uInner: 0, uSoft: 0.55, uGroup: 1, uBlend: 0, uPixelLit: 1 });

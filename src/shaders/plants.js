@@ -194,15 +194,17 @@ void main() {
                 * (1.0 - smoothstep(snowLine - 60.0, snowLine + 40.0, t.x));
   // Under the grove the sward thins to moss; the path is bare, its edges worn.
   density *= (1.0 - 0.68 * shade) * smoothstep(1.05, 2.1, grove.y);
-  float thin = cutGrass(wp);
+  float thin = cut.y > 0.0 ? mix(1.0, smoothstep(CUT_HALF + 0.45, CUT_HALF + 2.2, cutFrom), cut.y) : 1.0;
+  float stand = meadowStand(wp, t.x, n2);
+  density *= mix(0.51, 0.98, stand);
   if (r.z > density * thin) return;
   bool fine = uCell < 0.8;
   float flowers = max(flowerPatch(wp, b) * smoothstep(3.0, 8.0, t.x), grove.z * smoothstep(0.0, 0.5, gnoise(wp / 3.0 + 4.0)) * 0.5) * (fine ? 0.5 : 1.0);
   // Mostly ankle to knee; lusher in patches, short on dry or high ground.
   float lush = smoothstep(-0.35, 0.45, gnoise(wp / 19.0)) * 0.7 + smoothstep(-0.2, 0.6, gnoise(wp / 5.0 + 9.0)) * 0.3;
-  float tall = mix(0.55, 1.2, r.w) * (0.7 + 0.75 * lush) * (1.0 - b.desert * 0.35) * (1.0 - b.steppe * 0.2) * (1.0 - 0.4 * smoothstep(line - 200.0, line + 200.0, t.x));
+  float tall = mix(0.55, 1.2, r.w) * (0.71 + 0.45 * lush + 0.35 * stand) * (1.0 - b.desert * 0.35) * (1.0 - b.steppe * 0.2) * (1.0 - 0.4 * smoothstep(line - 200.0, line + 200.0, t.x));
   tall *= (1.0 - 0.3 * shade) * (1.0 - 0.34 * grove.z) * mix(0.5, 1.0, smoothstep(1.2, 3.2, grove.y)) * (1.0 - 0.34 * smoothstep(0.2, 0.42, steep));
-  vec3 base = meadowColor(b, n1, n2) * (0.86 + 0.32 * r.y);
+  vec3 base = standColor(meadowColor(b, n1, n2), stand, b) * (0.89 + 0.22 * r.y);
   base = mix(base, base * 0.55, forestDensity(wp, t.x, steep, clim));
   base = mix(base, base * vec3(0.7, 0.92, 0.72), shade);
   if (cut.y > 0.0) {
@@ -219,7 +221,7 @@ void main() {
   oA = vec4(wp.x, t.x - cutDrop(wp) - 0.04, wp.y, tall);
   oB = vec4(base, 1.0 + shelter * 0.49);
   oC = vec4(ground.x, ground.z, r.x * 91.0, fract(r.y * 13.7) <= flowers ? 1.0 : 0.0);
-  oD = vec4(flowerColor(wp + r.xy * 9.0, b) * 1.08, 0.035 * (1.0 - b.karst));
+  oD = vec4(flowerColor(wp + r.xy * 9.0, b) * 1.08, mix(0.006, 0.033, stand) * (1.0 - b.karst));
 }`;
 
 const SHARED = `
@@ -452,8 +454,8 @@ void main() {
   vec2 wp = aA.xz;
   float d = distance(vec3(wp.x, aA.y, wp.y), uCamPos);
   float j = fract(aC.z * 3.7);
-  float fade = 1.0 - smoothstep(uOuter * (uFine > 0.5 ? 0.7 : 0.55), uOuter, d + j * (uFine > 0.5 ? 3.0 : 20.0));
-  if (uInner > 0.5) fade *= smoothstep(uInner, uInner + 7.0, d + j * 3.0);
+  float fade = 1.0 - smoothstep(uOuter * (uFine > 0.5 ? 0.68 : 0.56), uOuter, d + j * (uFine > 0.5 ? 1.8 : 7.0));
+  if (uInner > 0.5) fade *= smoothstep(uInner, uInner + 5.0, d + j * 2.0);
   int mat = int(aExtra.y + 0.5);
   bool bloom = mat >= 100;
   if (bloom) mat -= 100;
@@ -490,6 +492,7 @@ void main() {
   bend += normalize(away + vec2(0.001)) * pass * 1.3;
   p.xz += bend * up * up * tall * 0.46;
   p.y *= 1.0 - clamp(pass * 0.55 + gust * 0.36 + (0.04 * ripple * calm + 0.04) * storm, 0.0, 0.72) * min(up, 1.0);
+  p.y -= dot(p.xz, aC.xy) / sqrt(max(0.15, 1.0 - dot(aC.xy, aC.xy)));
   vec3 world = aA.xyz + p;
   float blade = aUv.x;
   float shade = aExtra.x;

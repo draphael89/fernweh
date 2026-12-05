@@ -60,6 +60,9 @@ export function createMount(land) {
     // Pulling back to land means halting, not backing off, until the rein is let go.
     Object.assign(m, { x, z, y: Math.max(h, -1.3), vy: 0, heading, speed, onGround: h >= -1.3, swimming: h < -1.3, busy: 0, held: speed > 6 ? 2 : 0, still: 0, turn: 0, lean: 0, braced: speed < 0.5, asked: 0, footing: 0, leapt: false, stagger: 0, skid: 0, shaken: 0, sprung: 0, rung: speed > RUNG ? Math.floor(Math.log2(speed / RUNG)) : -1 });
     m.gait = gaitFor(speed, speed > 11 ? 'gallop' : speed > 6 ? 'canter' : speed > 2.7 ? 'trot' : 'stand');
+    m.surface = surfaceAt(x, z, h);
+    m.phase = 0; // first bearing hoof lands on contact; subsequent feet follow the gait
+    setAnim(m.swimming ? 'swim' : m.gait === 'stand' ? 'idle' : 'move');
     m.prev = snapshot();
   }
 

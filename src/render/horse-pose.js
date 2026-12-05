@@ -780,9 +780,10 @@ export function poseHorse(mount, heightAt, rig, memory) {
 
   const M = new Array(sk.bones.length);
   const axial = (sink) => {
-    const gather = pulse.flex * (memory.beats.gallop * (1 - 0.3 * stretch) + memory.beats.canter * 0.55 + memory.beats.trot);
-    const pitch = memory.ground.slope + hold.pitch + pulse.pitch + memory.air;
-    const dy = memory.ground.y - mount.y - hold.drop - pulse.drop + pulse.bob - sink - 0.10 * (1 - appear);
+    const brace = mount.gather || 0, extension = mount.spring || 0;
+    const gather = pulse.flex * (memory.beats.gallop * (1 - 0.3 * stretch) + memory.beats.canter * 0.55 + memory.beats.trot) + brace * 0.65;
+    const pitch = memory.ground.slope + hold.pitch + pulse.pitch + memory.air - brace * 0.08 + extension * 0.19;
+    const dy = memory.ground.y - mount.y - hold.drop - pulse.drop + pulse.bob - sink - 0.10 * (1 - appear) - brace * 0.16;
     const body = compose(shift([0, dy, 0]), compose(about(ry(-mount.heading), [0, 0, 0]),
       compose(about(rz(-(mount.lean || 0) - pulse.roll), [0, 0.35, 0]), about(rx(pitch), [0, 1.25, 0]))));
     const yaw = -clamp((mount.turn || 0) * 0.075, -0.16, 0.16);
@@ -796,7 +797,7 @@ export function poseHorse(mount, heightAt, rig, memory) {
     const turns = {
       pelvis: rx(0.085 * gather), 'spine.1': rx(-0.075 * gather), 'spine.2': rx(-0.058 * gather + heave * breathe),
       chest: rx(0.035 * gather - heave * breathe),
-      'neck.1': mm(ry(yaw + look * 0.5), rx(hold.n1 + pulse.neck + nod * 0.5 + 0.004 * breathe + tug)),
+      'neck.1': mm(ry(yaw + look * 0.5), rx(hold.n1 + pulse.neck + nod * 0.5 + 0.004 * breathe + tug - brace * 0.16 + extension * 0.13)),
       'neck.2': mm(ry(yaw + look * 0.5), rx(hold.n2 + pulse.neck * 0.35)),
       'neck.3': mm(ry(yaw * 0.8 + look * 0.5), rx(hold.n3)),
       'neck.4': mm(ry(yaw * 0.6 + look * 0.4), rx(hold.n4 + nod * 0.4)),

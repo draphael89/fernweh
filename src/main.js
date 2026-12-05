@@ -21,6 +21,8 @@ import { createFlight } from './sim/flight.js';
 import { createCamera } from './sim/camera.js';
 import { createInput } from './core/input.js';
 import { createLoop, STEP } from './core/loop.js';
+import { createSurvey } from './world/survey.js';
+import { FIGURES } from './mystery/lore.js';
 import { createUi } from './ui/ui.js';
 import { createAudio } from './audio/audio.js';
 import { createCalls } from './world/calls.js';
@@ -58,18 +60,21 @@ async function boot() {
   ui.loading('Finding a place to wake');
   await breathe();
   const first = clock.state();
-  land.update(0, 0, first.key, { all: true, immediate: true });
   let spawn = findSpawn(land, first.sun);
   if (params.get('at')) {
     const [x, y, z, yaw = 0] = params.get('at').split(',').map(Number);
     spawn = { x, y, z, yaw };
   }
-  land.update(spawn.x, spawn.z, first.key, { all: true, immediate: true });
 
   ui.loading('Scattering wonders');
   await breathe();
+  const wonders = new Wonders(land, seed, spawn, { persist: !stepped });
+  // Survey the lands around the waking place now, so nothing stalls the first flight.
+  for (let i = 0; i < 25; i++) wonders.explore(spawn.x, spawn.z);
+  const departure = params.has('at') || params.has('zoo') ? spawn : wonders.departure;
+  land.update(departure.x, departure.z, first.key, { all: true, immediate: true });
   const flight = createFlight(land);
-  flight.place(spawn);
+  flight.place(departure);
   const camera = createCamera(land);
   const input = createInput(canvas);
   const audio = createAudio({ seed, music: params.get('music') });
@@ -77,16 +82,13 @@ async function boot() {
   const horse = await HorseView.load(gl);
   const effects = new Effects(gl, bird, land, seed);
   const plants = new Vegetation(gl, land);
-  const wonders = new Wonders(land, seed, spawn, { persist: !stepped });
-  // Survey the lands around the waking place now, so nothing stalls the first flight.
-  for (let i = 0; i < 25; i++) wonders.explore(spawn.x, spawn.z);
   const wonderView = new WonderView(gl, wonders, land, seed);
   const creatureView = new CreatureView(gl);
   renderer.solids.push(plants, wonderView, creatureView, bird, horse);
   const zoo = params.has('zoo') ? makeZoo(spawn, (x, z) => land.surfaceAt(x, z)) : null;
   renderer.veils.push(wonderView.veil());
   renderer.overlays.push(effects, new Elements(gl));
-  wonderView.stream([spawn.x, spawn.y, spawn.z], true);
+  wonderView.stream(flight.state.pos, true);
 
   ui.loading('Waking the creatures');
   await breathe();
@@ -117,6 +119,9 @@ async function boot() {
     ],
   });
   mystery.attach(sleeper);
+  // Seeded home sites use the original survey. At departure the journal and local animals
+  // need the habitat under the bird, including when the player opens the book immediately.
+  living.habitat.update(departure.x, departure.z, true);
   const giantView = new SleeperView(gl, land, seed);
   renderer.solids.push(giantView);
   renderer.veils.unshift(giantView.veil());
@@ -157,24 +162,27 @@ async function boot() {
 
   let mode = params.get('mode') || (stepped ? 'fly' : 'title');
   let sheet = null;               // 'journal' | 'help'
-  let simTime = 0;
+  let journalFrames = 0, restorePointer = false;
+  let simTime = 0, titleTime = 0;
   let fade = stepped ? 1 : 0;
   let flash = 0;
   let quality = Number(params.get('quality') ?? 1);
   let autoQuality = !params.has('quality');
   let drifting = false;
   const frameTimes = [];
-  const pace = { steady: 0, ceiling: 1, since: 0, climbed: false, resizes: 0 };
+  const pace = { steady: 0, meadowSteady: 0, ceiling: 1, since: 0, climbed: false, resizes: 0 };
   const trail = [];
   const wake = new Float32Array(24 * 4);
   let wakeTimer = 0;
 
   // What the journal remembers about this flight.
   const log = { flown: 0, walked: 0, track: [], lands: [], trackTimer: 0 };
+  const survey = createSurvey(living.habitat, stepped ? null : `fernweh:${seed}:coast`);
   const region = { biome: null, name: '', candidate: null, held: 0, timer: 0 };
   const gates = { count: 0, since: 99 };
 
   function resize() {
+    journalFrames = 0;
     const w = Math.max(innerWidth, 16), h = Math.max(innerHeight, 16);
     const budget = 2560 * 1440 * 0.9;
     const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(budget / (w * h))) * quality;
@@ -234,7 +242,7 @@ async function boot() {
     }
     if (name === 'discover') {
       flash = Math.max(flash, 0.2);
-      if (mode !== 'title') ui.discover(data);
+      ui.discover(data);
     }
     audio.event(name, data);
   }
@@ -404,7 +412,13 @@ async function boot() {
   }
 
   function update(dt) {
-    if (mode === 'photo') return;
+    if (mode === 'photo' || sheet === 'journal') return;
+    if (mode === 'title') {
+      titleTime += dt;
+      fade = Math.min(1, fade + dt / 2.6);
+      camera.update(dt, flight.pose(1), flight.state, { title: true, sunYaw: Math.atan2(first.sun[0], -first.sun[2]) });
+      return;
+    }
     if (hunt?.frozen(dt)) return;
     simTime += dt;
     fade = Math.min(1, fade + dt / 2.6);
@@ -415,7 +429,7 @@ async function boot() {
       cmd = { ...cmd, x: 0, y: 0, jump: false, run: false, transform: false, rollRight: false, sing: false, lookX: 0, lookY: 0 };
       look = [0, 0];
     }
-    const drift = !walking && traveller.form === 'bird' && (mode === 'title' || sheet !== null || (!stepped && input.idle > 45));
+    const drift = !walking && traveller.form === 'bird' && (sheet !== null || (!stepped && input.idle > 45));
     if (drift && !drifting && mode === 'fly' && !sheet) ui.toast('The wind takes you');
     drifting = drift;
     if (drift) cmd = { ...flight.autopilot(simTime), hurry: cmd.hurry, transform: cmd.transform };
@@ -440,18 +454,15 @@ async function boot() {
     clock.advance(dt, { hurry: cmd.hurry, climate });
     const sky = clock.state();
     const moved = V.dist(previous, me.pos);
-    if (mode !== 'title') {
-      wonders.update(dt, me, previous);
-      watchRegion(dt, climate);
-      if (moved < 20) log[human ? 'walked' : 'flown'] += moved;
-      log.trackTimer -= dt;
-      if (log.trackTimer <= 0) {
-        log.trackTimer = 2.5;
-        log.track.push([me.pos[0], me.pos[2]]);
-        if (log.track.length > 900) log.track.shift();
-      }
-    } else {
-      wonders.moveWhale(dt);
+    wonders.update(dt, me, previous);
+    watchRegion(dt, climate);
+    if (moved < 20) log[human ? 'walked' : 'flown'] += moved;
+    log.trackTimer -= dt;
+    if (log.trackTimer <= 0) {
+      log.trackTimer = 2.5;
+      survey.visit(me.pos, me.agl);
+      log.track.push([me.pos[0], me.pos[2]]);
+      if (log.track.length > 900) log.track.shift();
     }
     const active = mode === 'fly' && !traveller.caught;
     living.update(dt, { body: me, sky, immediate: loop.paused, present: active });
@@ -485,7 +496,7 @@ async function boot() {
     for (const [name, data] of [...flight.drain(), ...wonders.drain()]) handle(name, data);
     for (const [name, data] of traveller.drain()) travel(name, data);
     for (const [name, data] of mystery.drain()) mysterious(name, data);
-    if (mode !== 'title') calls.update(dt, traveller.body(), simTime);
+    calls.update(dt, traveller.body(), simTime);
     for (const [name, data] of calls.drain()) called(name, data);
     // Tailwind: built from how the body moves and what just happened; the wings read it next tick.
     const body = traveller.body();
@@ -507,6 +518,12 @@ async function boot() {
   }
 
   function draw(alpha, dt, immediate = loop.paused) {
+    if (sheet === 'journal') {
+      // Let temporal antialiasing settle, then keep the last presented canvas behind the page.
+      if (!immediate && journalFrames >= 8) return;
+      journalFrames++;
+      alpha = 1;
+    }
     const me = traveller.body();
     const walking = traveller.form === 'human';
     // Photographs hold still: no kick or shake in them.
@@ -519,12 +536,17 @@ async function boot() {
     const mount = camera.mode === 'eyes' ? null : traveller.figure(alpha, living.life.wind);
     const wanderer = shown ? shown.wanderer : null;
     const feet = walking ? [traveller.walker.state.x, traveller.walker.state.y, traveller.walker.state.z] : null;
+    const pose = traveller.pose(mode === 'photo' ? 1 : alpha);
+    if (mode === 'title') {
+      pose.flapPhase = titleTime * 1.4;
+      pose.flapAmp = 0.14;
+    }
     const picture = {
       camera: eye,
-      pose: traveller.pose(mode === 'photo' ? 1 : alpha),
+      pose,
       bird: walking ? me : flight.state,
       sky,
-      time: simTime,
+      time: mode === 'title' ? titleTime : simTime,
       wake,
       immediate,
       fade: smoothstep(0, 1, fade),
@@ -539,7 +561,7 @@ async function boot() {
       wanderer,
       mount,
       heightAt: (x, z) => land.heightAt(x, z),
-      hideBird: walking,
+      hideBird: walking || Boolean(mount?.launching),
       playerPos: feet,
       ground: alive.ground,
       elements: alive.elements,
@@ -548,13 +570,14 @@ async function boot() {
       stones: mystery.stonesNear(eye.pos[0], eye.pos[2]),
       caught: traveller.dark(),
       signs: calls.signs(eye.pos),
+      windwardBank: calls.enabled ? calls.windwardBank : null,
       stars: calls.stars(),
       flow: flow.value,
       sleeper: { skeleton: sleeper.skeleton(), state: sleeper.state, enabled: sleeper.enabled },
     };
     hunt?.view(picture, alpha);
     renderer.render(picture);
-    if (immediate || loop.paused || stepped) return;
+    if (immediate || loop.paused || stepped || sheet === 'journal') return;
     const heard = living.sounds(me);
     audio.update({
       speed: me.speed, dive: me.tuck, flapping: me.flapEffort, agl: me.agl, height: me.pos[1],
@@ -597,6 +620,23 @@ async function boot() {
     const sorted = frameTimes.splice(0).sort((a, b) => a - b);
     const typical = sorted[40];
     if (!autoQuality || document.hidden) return;
+    // A busy meadow gives up distant grass before the whole sky and horse lose resolution.
+    // Near blades keep their silhouette; the middle ring fades into the same coloured turf.
+    if (plants.stats.grass > 2000) {
+      const late = sorted[Math.floor(sorted.length * 0.95)];
+      if (late > 0.022) {
+        pace.meadowSteady = 0;
+        if (plants.grassTarget > 0.65) {
+          plants.grassTarget = Math.max(0.65, plants.grassTarget - 0.18);
+          return;
+        }
+      } else if (late < 0.0185 && typical < 0.0172 && quality >= 0.99) {
+        if (++pace.meadowSteady >= 6) {
+          plants.grassTarget = Math.min(1, plants.grassTarget + 0.12);
+          pace.meadowSteady = 0;
+        }
+      } else pace.meadowSteady = 0;
+    }
     // Each change rebuilds the picture, so drop quickly and climb back only after a steady spell.
     let next = quality;
     if (++pace.since > 45) pace.ceiling = 1;
@@ -640,6 +680,8 @@ async function boot() {
     input.wake();
     input.script.releaseAll();
     camera.snap();
+    camera.update(STEP, flight.pose(1), flight.state);
+    renderer.resetHistory();
     lockPointer();
   }
 
@@ -652,17 +694,34 @@ async function boot() {
     return d < 950 ? `(${Math.round(d / 10) * 10} m ${point} of here.)` : `(${(d / 1000).toFixed(1)} km ${point} of here.)`;
   }
 
-  function openSheet(next) {
+  function openSheet(next, resumePointer = true) {
+    if (!sheet && next) restorePointer = document.pointerLockElement === canvas;
+    if (sheet === 'journal' || next === 'journal') input.clear();
     sheet = next;
+    journalFrames = 0;
+    audio.setPaused(document.hidden || mode === 'photo' || sheet === 'journal');
+    if (next === 'journal') survey.visit(traveller.body().pos, traveller.body().agl);
     ui.help(next === 'help');
     ui.journal(next === 'journal' ? {
-      pos: traveller.body().pos, yaw: traveller.body().yaw, reach: 15000, track: log.track, flown: log.flown, lands: log.lands,
+      pos: traveller.body().pos, yaw: traveller.body().yaw, survey, track: log.track, flown: log.flown, lands: log.lands,
       stories: living.stories.slice(0, 30).map((s) => (s.x === undefined ? s : { ...s, text: `${s.text} ${whereFrom(s)}` })), signs: mystery.journal(),
       entries: Object.values(wonders.found).sort((a, b) => a.at - b.at),
       stars: calls.stars(),
-      marks: marks().filter((m) => m.found || m.distance < 12000),
+      marks: [
+        ...Object.values(wonders.found),
+        ...mystery.sites.stones.filter((s) => mystery.read.includes(s.id)).map((s) => ({
+          x: s.x, z: s.z, kind: 'stone', name: s.id === mystery.read[0] ? 'The first stone' : 'Standing stone',
+        })),
+        ...mystery.sites.figures.filter((f) => f.understood || mystery.understood.some((u) => u.id === f.id)).map((f) => ({
+          x: f.x, z: f.z, kind: 'figure', name: FIGURES[f.type]?.title || 'Hill carving',
+        })),
+      ],
     } : null);
     if (next) document.exitPointerLock?.();
+    else {
+      if (restorePointer && resumePointer && mode === 'fly') lockPointer();
+      restorePointer = false;
+    }
     input.wake();
   }
 
@@ -673,8 +732,8 @@ async function boot() {
   }
   function setPhoto(on) {
     if (on) {
-      openSheet(null);
       mode = 'photo';
+      openSheet(null, false);
       const me = traveller.body();
       orbit.yaw = me.yaw;
       orbit.pitch = clamp(me.pitch - 0.12, -1.2, 1.2);
@@ -688,7 +747,7 @@ async function boot() {
     }
     ui.hideAll(on);
     ui.photo(on);
-    audio.setPaused(on);
+    audio.setPaused(on || document.hidden);
     input.wake();
   }
   function shutter() {
@@ -722,7 +781,8 @@ async function boot() {
     if (code === 'KeyP') setPhoto(true);
     else if (code === 'KeyJ' || code === 'Tab') openSheet(sheet === 'journal' ? null : 'journal');
     else if (code === 'KeyH') openSheet(sheet === 'help' ? null : 'help');
-    else if (code === 'Escape') openSheet(null);
+    else if (code === 'Escape') openSheet(null, false);
+    else if (sheet === 'journal') return;
     else if (code === 'KeyV') ui.toast({ chase: 'Following', eyes: 'Through your own eyes', wide: 'From afar' }[camera.cycle()]);
     else if (code === 'KeyN') {
       needle = !needle;
@@ -734,6 +794,7 @@ async function boot() {
     } else if (code === 'KeyI') ui.toast(input.toggleInvert() ? 'Pitch inverted' : 'Pitch restored');
     else if (code === 'Minus' || code === 'Equal') {
       autoQuality = false;
+      plants.grassTarget = 1;
       quality = clamp(quality * (code === 'Minus' ? 0.85 : 1.18), 0.4, 1.4);
       resize();
       ui.toast(`Picture ${Math.round(quality * 100)}%`);
@@ -771,7 +832,11 @@ async function boot() {
     resize();
     if (loop.paused) draw(1, STEP);
   });
-  document.addEventListener('visibilitychange', () => audio.setPaused(document.hidden || mode === 'photo'));
+  addEventListener('pagehide', survey.save);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) survey.save();
+    audio.setPaused(document.hidden || mode === 'photo' || sheet === 'journal');
+  });
 
   resize();
   camera.update(STEP, flight.pose(1), flight.state, { title: mode === 'title', sunYaw: Math.atan2(clock.state().sun[0], -clock.state().sun[2]) });

@@ -57,6 +57,7 @@ export function createInput(canvas) {
   });
   addEventListener('blur', () => {
     held.clear();
+    taps.clear();
     mouse.buttons.clear();
   });
   addEventListener('mousemove', (e) => {
@@ -67,6 +68,7 @@ export function createInput(canvas) {
   });
   canvas.addEventListener('mousedown', (e) => {
     mouse.buttons.add(e.button);
+    if (e.button === 0) taps.add('wingClick');
     idle = 0;
   });
   addEventListener('mouseup', (e) => mouse.buttons.delete(e.button));
@@ -146,6 +148,22 @@ export function createInput(canvas) {
   return {
     onKey: (fn) => listeners.push(fn),
     enableHunt,
+    clear() {
+      scripted.clear();
+      held.clear();
+      taps.clear();
+      mouse.buttons.clear();
+      stick.x = stick.y = mouse.dx = mouse.dy = 0;
+      const pad = navigator.getGamepads?.().find((p) => p?.connected);
+      padWas.clear();
+      pad?.buttons.forEach((b, i) => { if (b.pressed) padWas.add(i); });
+      if (hunting) {
+        for (const set of [hunting.keys, hunting.taps, hunting.buttons, hunting.clicks]) set.clear();
+        hunting.wheeled = false;
+        hunting.padWas = pad?.buttons.map((b) => b.pressed) || [];
+        Object.assign(hunting.right, { down: false, held: 0, at: -Infinity, doubled: false });
+      }
+    },
     get idle() { return idle; },
     wake() { idle = 0; },
     toggleInvert() { invert = !invert; return invert; },
@@ -170,7 +188,7 @@ export function createInput(canvas) {
       stick.y *= ease;
       let x = stick.x + (down('right') ? 1 : 0) - (down('left') ? 1 : 0);
       let y = stick.y + (down('up') ? 1 : 0) - (down('down') ? 1 : 0) * 1;
-      let flap = down('flap') || mouse.buttons.has(0);
+      let flap = taps.has('flap') || down('flap') || mouse.buttons.has(0) || (!freeLook && taps.has('wingClick'));
       let dive = down('dive') || mouse.buttons.has(2);
       let hurry = down('hurry');
       let rollLeft = taps.has('rollLeft'), rollRight = taps.has('rollRight');

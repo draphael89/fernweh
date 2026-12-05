@@ -8,18 +8,20 @@ uniform float uCutPlain;        // 1 takes away the trench's own shadow, to judg
 // Flags: distance to the nearest seam, and a number for the stone it belongs to.
 vec3 cutFlags(vec2 q) {
   vec2 i = floor(q);
-  float f1 = 9.0, f2 = 9.0, id = 0.0;
-  vec2 lean = vec2(0.0);
+  float f1 = 81.0, f2 = 81.0;
+  ivec2 nearest = ivec2(i);
   for (int y = -1; y <= 1; y++) {
     for (int x = -1; x <= 1; x++) {
       ivec2 c = ivec2(i) + ivec2(x, y);
       vec2 h = hash22(c, 731u);
-      float d = length(vec2(c) + 0.15 + 0.7 * h - q);
-      if (d < f1) { f2 = f1; f1 = d; id = hash12(c, 745u); lean = hash22(c, 759u) - 0.5; }
+      vec2 offset = vec2(c) + 0.15 + 0.7 * h - q;
+      float d = dot(offset, offset);
+      if (d < f1) { f2 = f1; f1 = d; nearest = c; }
       else if (d < f2) f2 = d;
     }
   }
-  return vec3(f2 - f1, id, lean.x + lean.y * 0.5);
+  vec2 lean = hash22(nearest, 759u) - 0.5;
+  return vec3(sqrt(f2) - sqrt(f1), hash12(nearest, 745u), lean.x + lean.y * 0.5);
 }
 
 // Dresses the ground in and beside the trench. 'before' is the ground before anything was
@@ -57,7 +59,8 @@ float dressCut(inout vec3 albedo, inout vec3 n, inout float gloss, inout float a
   float bank = 1.0 - smoothstep(CUT_HALF + 1.4, CUT_HALF + 2.2, d);
   c *= 1.0 - 0.3 * bank * far;                     // the dark bank every carved line has, from the air
 
-  float drop = cutDrop(p);
+  float depth = k.y * CUT_DEPTH * (0.92 + 0.08 * sin(k.z * 47.0));
+  float drop = depth * (1.0 - smoothstep(CUT_HALF - 0.42, CUT_HALF + 0.12, d));
   float deep = drop / max(k.y * CUT_DEPTH, 0.01);  // 0 at the lip, 1 on the floor
   float wall = smoothstep(CUT_HALF - 0.50, CUT_HALF - 0.37, d) * (1.0 - smoothstep(CUT_HALF + 0.03, CUT_HALF + 0.11, d));
 
@@ -82,8 +85,24 @@ float dressCut(inout vec3 albedo, inout vec3 n, inout float gloss, inout float a
   floorCol = mix(floorCol, siltCol, silt * 0.85);
   floorCol = mix(floorCol, floorCol * 0.45, seam * (1.0 - far));
 
+  // A few broad flags carry the same turning herd that surrounds the rider. A cut into
+  // pale stone leaves a dark channel and a thin fresh edge, even in the evening light.
+  vec2 seal = vec2(k.x / 1.24, (mod(along + 8.5, 17.0) - 8.5) / 1.48);
+  if (dot(seal, seal) < 1.12 && dist < 55.0) {
+    float fade = 1.0 - smoothstep(32.0, 55.0, dist);
+    float field = (1.0 - smoothstep(0.88, 1.05, length(seal) + blot * 0.07)) * fade;
+    float etch = carvedHerd(seal + 0.009 * vec2(grain, pit));
+    float aa = 0.01 + px * 0.6;
+    float cut = 1.0 - smoothstep(0.028, 0.032 + aa, etch);
+    float edge = 1.0 - smoothstep(0.042, 0.05 + aa, etch);
+    vec3 slab = vec3(0.405, 0.344, 0.246) * (0.87 + 0.22 * blot + 0.12 * grain);
+    slab += vec3(0.16, 0.13, 0.075) * edge;
+    slab = mix(slab, vec3(0.074, 0.060, 0.034), cut * (0.9 + pit * 0.12));
+    floorCol = mix(floorCol, slab, field);
+  }
+
   // The walls: the hill's own beds, broken into blocks, damp and dark at the foot.
-  vec3 blocks = cutFlags(vec2(along / 0.62 + side * 17.0, drop / 0.19 + gnoise(p * 1.6) * 0.5) + vec2(grain, pit) * 0.12);
+  vec3 blocks = wall > 0.0 ? cutFlags(vec2(along / 0.62 + side * 17.0, drop / 0.19 + gnoise(p * 1.6) * 0.5) + vec2(grain, pit) * 0.12) : vec3(1.0);
   float joint = 1.0 - smoothstep(0.03, 0.16 + px * 2.0, blocks.x);
   vec3 wallCol = mix(vec3(0.150, 0.122, 0.092), vec3(0.305, 0.255, 0.180), blocks.y);
   wallCol = mix(wallCol, vec3(0.215, 0.215, 0.200), step(0.76, fract(blocks.y * 5.7)));
@@ -135,10 +154,15 @@ float dressCut(inout vec3 albedo, inout vec3 n, inout float gloss, inout float a
   vec2 outward = normalize(p - CUT_CENTRE);
   vec3 key = uSunDir.y > -0.04 ? uSunDir : uMoonDir;
   float lean = dot(key.xz, outward) / max(key.y, 0.03);             // metres across per metre up
+  // Along this light ray only the side of the cut changes. Its two ragged edges stay put.
+  float leftLip = cutReach(-1.0, k.z) - 1.0;
+  float rightLip = cutReach(1.0, k.z) - 1.0;
   float worst = -1.0;
   for (int i = 1; i <= 10; i++) {
     float up = drop * float(i) / 10.0;
-    worst = max(worst, drop - up - k.y * cutSection(k.x + lean * up, k.z));
+    float crossAt = k.x + lean * up;
+    float edge = abs(crossAt) + (crossAt > 0.0 ? rightLip : leftLip);
+    worst = max(worst, drop - up - depth * (1.0 - smoothstep(CUT_HALF - 0.42, CUT_HALF + 0.12, edge)));
   }
   float lit = 1.0 - smoothstep(-0.012, 0.026, worst + grain * 0.012);
   // In shade the stone is lit mostly by the sky; light thrown off the sunlit side and the

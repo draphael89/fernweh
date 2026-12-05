@@ -83,6 +83,7 @@ export class Shadows {
     // Under a lid of cloud the light comes from everywhere, and shadows go soft and faint.
     const overcast = smoothstep(0.62, 0.9, sky.coverage);
     const strength = enabled ? smoothstep(0.02, 0.12, light[1]) * (sunUp ? 1 : 0.8) * (1 - 0.75 * overcast) : 0;
+    this.stats.drawn = 0;
     if (strength <= 0 || view.camera.pos[1] - (view.floor ?? 0) > 900) return this.uniforms(view.camera.pos, 0);
     this.frame++;
     const was = gl.getParameter(gl.FRAMEBUFFER_BINDING);
@@ -92,9 +93,13 @@ export class Shadows {
     gl.depthMask(true);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1.6, 3.0);
-    this.stats.drawn = 0;
+    // When the horse rests, its hooves stay on the same ground. Stagger those maps
+    // across frames, keeping the nearest shadow at half the display rate.
+    const resting = view.playerPos && view.bird.speed < 0.5;
     for (let k = 0; k < 3; k++) {
-      if (!immediate && this.centres[k] && (this.frame + k) % EVERY[k] !== 0) continue;
+      const cadence = resting ? EVERY[k] * 2 : EVERY[k];
+      const phase = resting ? (1 << k) - 1 : k;
+      if (!immediate && this.centres[k] && (this.frame + phase) % cadence !== 0) continue;
       this.place(k, view, light);
       const m = this.matrix(k, view.camera.pos);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbs[k]);

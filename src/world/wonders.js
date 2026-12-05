@@ -103,14 +103,43 @@ export class Wonders {
     const { x, z, yaw } = this.spawn;
     const at = (d, off) => [x + Math.sin(yaw + off) * d, z - Math.cos(yaw + off) * d];
     const arch = this.settle('arch', ...at(1500, -0.12), rng, 420);
-    this.add('arch', arch, 'home-arch', rng, { yaw: -yaw + 0.25 });
+    this.departure = this.frameArch(arch);
+    this.add('arch', arch, 'home-arch', rng, { yaw: -this.departure.bearing });
     const isles = this.settle('isles', ...at(4300, 0.42), rng, 600);
     const high = this.add('isles', isles, 'home-isles', rng);
     this.add('tree', this.settle('tree', ...at(3900, -0.9), rng, 1300), 'home-tree', rng);
     this.add('spire', this.settle('spire', ...at(5600, 1.35), rng, 1400), 'home-spire', rng);
     // A path of rings climbing from the water toward the floating isles.
-    const start = [...at(520, 0.1)];
+    const { bearing } = this.departure;
+    const towardIsles = Math.atan2(isles.x - this.departure.x, this.departure.z - isles.z);
+    const side = bearing + (Math.sin(towardIsles - bearing) >= 0 ? 0.84 : -0.84);
+    const start = [this.departure.x + Math.sin(side) * 620, this.departure.z - Math.cos(side) * 620];
     this.layRings('home', [start[0], 85, start[1]], V.add(high.pos, [0, 130, 0]), 9);
+  }
+
+  // Look through the aperture from open water. A low skyline on its far side leaves sky
+  // between the piers. Keep the original survey point for existing wonders and saves.
+  frameArch(arch) {
+    const { x, y, z } = this.spawn;
+    const bearing = Math.atan2(arch.x - x, z - arch.z);
+    const distance = Math.min(1040, Math.hypot(arch.x - x, arch.z - z));
+    const range = [-distance, -distance * 0.8, -distance * 0.6, -distance * 0.38, 250, 600, 1100, 1850, 3200, 5000];
+    const shots = [-0.75, -0.55, -0.35, -0.15, 0, 0.15, 0.35, 0.55, 0.75].map((offset) => {
+      const angle = bearing + offset;
+      return { angle, offset, points: range.map((r) => [arch.x + Math.sin(angle) * r, arch.z - Math.cos(angle) * r]) };
+    });
+    const samples = this.land.query(shots.flatMap((s) => s.points), 18);
+    let best = { ...this.spawn, bearing, yaw: bearing - 0.085 }, low = Infinity;
+    for (const [i, shot] of shots.entries()) {
+      const heights = samples.slice(i * range.length, (i + 1) * range.length).map((s) => s.h);
+      if (heights[0] >= -1 || Math.max(...heights.slice(0, 4)) > y - 30) continue;
+      const horizon = Math.max(...heights.slice(4).map((h, j) => (h - y) / (distance + range[4 + j])));
+      const score = horizon + Math.abs(shot.offset) * 0.015;
+      if (score >= low) continue;
+      low = score;
+      best = { x: shot.points[0][0], y, z: shot.points[0][1], yaw: shot.angle - 0.085, bearing: shot.angle };
+    }
+    return best;
   }
 
   layRings(id, from, to, count) {

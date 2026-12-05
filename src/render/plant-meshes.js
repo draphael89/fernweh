@@ -555,24 +555,45 @@ function bush() {
   return b.data;
 }
 
-// A clump of grass blades, finer close to the eye. Some carry seed heads; one may flower
-// (its petals only show where the planting pass says flowers grow).
+// A few broad fans hold the silhouette on the middle slope. Each blade ends in a real
+// point, so there is no alpha-tested lawn of intersecting rectangular cards.
 export function grassClump(fine = false) {
   const b = builder();
   const rng = createRng(fine ? 57 : 53);
-  const blades = fine ? 20 : 10;
-  const spread = fine ? 0.24 : 0.55;
+  if (!fine) {
+    for (let fan = 0; fan < 3; fan++) {
+      const angle = fan * TAU / 3 + rng.range(-0.32, 0.32);
+      const axis = [Math.cos(angle), 0, Math.sin(angle)];
+      const base = [axis[0] * 0.25, -0.035, axis[2] * 0.25];
+      const across = [-axis[2], 0, axis[0]];
+      const normal = V.norm([axis[0] * 0.28, 1, axis[2] * 0.28]);
+      for (let blade = 0; blade < 5; blade++) {
+        const spread = (blade - 2) * 0.12;
+        const root = V.mad(base, across, spread * 0.55);
+        const width = rng.range(0.044, 0.071);
+        const tip = V.mad(V.mad(root, across, spread), axis, rng.range(0.08, 0.22));
+        tip[1] += rng.range(0.25, 0.54) - 0.2 * Math.abs(spread);
+        const id = rng.range(0.02, 0.96);
+        b.tri(V.mad(root, across, -width), V.mad(root, across, width), tip,
+          normal, normal, normal, 0.16, 0.24, 0.90, MAT.BLADE, [id, 0], [id, 0], [id, 1]);
+      }
+    }
+    return b.data;
+  }
+  // Up close the blades curl and the tufts carry seed heads and occasional petals.
+  const blades = 16;
+  const spread = 0.26;
   for (let i = 0; i < blades; i++) {
     const a = rng() * TAU, r = Math.sqrt(rng()) * spread;
     const base = [Math.cos(a) * r, 0, Math.sin(a) * r];
     const face = rng() * TAU;
-    const w = fine ? rng.range(0.009, 0.02) : rng.range(0.018, 0.036);
-    const h = fine ? rng.range(0.1, 0.4) : rng.range(0.16, 0.48);
+    const w = rng.range(0.011, 0.023);
+    const h = rng.range(0.10, 0.42);
     const side = [Math.cos(face) * w, 0, Math.sin(face) * w];
     const curl = rng.range(0.25, 0.75) * h;
     const lean = [-Math.sin(face), 0, Math.cos(face)];
     const pts = [], ws = [], ns = [], sh = [];
-    const segs = 3;
+    const segs = 2;
     for (let s = 0; s <= segs; s++) {
       const u = s / segs;
       pts.push(V.add(base, [lean[0] * curl * u * u, h * (u - u * u * curl / h * 0.35), lean[2] * curl * u * u]));
@@ -593,11 +614,11 @@ export function grassClump(fine = false) {
   for (let i = 0; i < stalks; i++) {
     const a = rng() * TAU, r = rng() * spread * 0.6;
     const base = [Math.cos(a) * r, 0, Math.sin(a) * r];
-    const h = fine ? rng.range(0.42, 0.62) : rng.range(0.5, 0.7);
+    const h = rng.range(0.42, 0.62);
     const top = V.add(base, [rng.range(-0.08, 0.08), h, rng.range(-0.08, 0.08)]);
     const face = rng() * TAU, side = [Math.cos(face) * 0.004, 0, Math.sin(face) * 0.004];
     b.card(base, V.sub(top, base), side, [0, 1, 0], 0.5, MAT.STEM, 0, 0.9);
-    const hs = fine ? 0.08 : 0.11;
+    const hs = 0.08;
     for (const k of [0, 1]) {
       const f2 = face + k * 1.57, s2 = [Math.cos(f2) * 0.018, 0, Math.sin(f2) * 0.018];
       b.card(V.sub(top, [0, hs * 0.15, 0]), [rng.range(-0.02, 0.02), hs, rng.range(-0.02, 0.02)], s2, V.norm([s2[2], 0.5, -s2[0]]), 0.8, MAT.SEED, rng.int(8), 1);
@@ -606,10 +627,10 @@ export function grassClump(fine = false) {
   // A flower head (shown only where the planting pass marks flowers).
   {
     const a = rng() * TAU, r = rng() * spread * 0.5;
-    const top = [Math.cos(a) * r, fine ? 0.34 : 0.46, Math.sin(a) * r];
+    const top = [Math.cos(a) * r, 0.34, Math.sin(a) * r];
     const base = [top[0], 0, top[2]];
     b.card(base, V.sub(top, base), [0.004, 0, 0], [0, 0.3, 1], 0.5, MAT.STEM + 100, 0, 0.9);
-    const s = fine ? 0.04 : 0.07;
+    const s = 0.04;
     for (let k = 0; k < 5; k++) {
       const p = (k / 5) * TAU;
       const dir = [Math.cos(p), 0.18, Math.sin(p)];

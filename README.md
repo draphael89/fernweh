@@ -33,7 +33,7 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | N | Hide the compass (or open with `?compass=0`) |
 | V | Following, through your own eyes, or from afar |
 | P | Photo mode: drag, scroll, `[` `]` for time, Enter saves a PNG |
-| J | Journal and chart |
+| J | Pause and open the field journal. Its chart records the coasts you cross and the landmarks you discover. |
 | H | Help |
 | M | Silence |
 | `-` `=` | Lighter or sharper picture |

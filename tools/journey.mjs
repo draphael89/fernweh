@@ -20,7 +20,7 @@ const BOT = `(() => {
   // Into the carving on the western bank: over its north side, and onto the cut coil there.
   const MARK = { gate: [262, 5612], entry: [186, 5672] };
   const PLACES = { arch: [929, 4896], ridgeIn: [1735, 5560], ridgeOut: [1760, 6150], turn: [1745, 5990], ford: [1712, 5879], bank: [1622, 5886], stone: [1548, 5352] };
-  const SHORE = [[1634, 5850], [1648, 5760], [1664, 5660], [1680, 5540], [1688, 5440], [1662, 5384], [1612, 5368]];
+  const SHORE = [[1634, 5850], [1648, 5760], [1664, 5660], [1680, 5540], [1688, 5440], [1662, 5384], [1634, 5369], [1610, 5360], [1580, 5356]];
   const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
   const NOTCH = 1.26;
   const held = new Set();
@@ -145,16 +145,20 @@ const BOT = `(() => {
       if (dist(b, PLACES.bank) < 16 || J.since > 120 * 30) { mark('ford water crossed (m)', Math.round(J.wet)); next('shore'); J.wp = 0; }
     } else if (J.stage === 'shore') {
       const p = J.wp < SHORE.length ? SHORE[J.wp] : PLACES.stone;
-      ride(b, feel(b, p), b.speed < 30 && J.wp < SHORE.length - 1);
-      if (dist(b, p) < 22) J.wp++;
+      // Releasing Shift while still holding forward keeps accelerating. Come down to
+      // a canter at the grove entrance and follow the path between its trunks.
+      const inGrove = dist(b, PLACES.stone) < 115;
+      hold('crouch', inGrove && b.speed > 8);
+      ride(b, inGrove ? toward(b, p) : feel(b, p), !inGrove && b.speed < 30);
+      if (dist(b, p) < (inGrove ? 8 : 22)) J.wp++;
       if (dist(b, PLACES.stone) < 26) next('approach');
       else if (J.since > 120 * 150) { J.log.push([J.t / 120, 'lost on the shore', Math.round(dist(b, PLACES.stone))]); next('end'); }
     } else if (J.stage === 'approach') {
       const d = dist(b, PLACES.stone);
       hold('dive', false);
-      hold('crouch', d < 14);
-      ride(b, toward(b, PLACES.stone), false, d > 4.4);
-      if (d <= 6 && b.speed <= 0.5) { mark('halted at the stone (m)', +d.toFixed(1)); next('read'); }
+      hold('crouch', true);
+      ride(b, toward(b, PLACES.stone), false, d > 3.6);
+      if (d <= 4.4 && b.speed <= 0.5) { mark('halted at the stone (m)', +d.toFixed(1)); next('read'); }
       else if (J.since > 120 * 40) { J.log.push([J.t / 120, 'never halted', +d.toFixed(1)]); next('end'); }
     } else if (J.stage === 'read') {
       for (const a of ['up', 'left', 'right', 'crouch']) hold(a, false);

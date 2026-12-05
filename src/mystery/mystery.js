@@ -21,7 +21,7 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
   const key = `fernweh:${seed}:signs`;
   const m = {
     phase: 'quiet', t: 0, next: rng.range(330, 430), waited: 0,
-    read: [], understood: [], deeds: [],
+    read: [], understood: [], deeds: [], sawWarning: false,
     attention: 0, noticed: false, rainedOut: false, song: 0, watched: 0,
     bearing: 0, lift: 0.3, point: [0, 0], presence: 0, eye: 0, dread: 0, hush: 0, glow: 0,
     walker: 0, walkerAt: 0, walked: 0,
@@ -31,12 +31,16 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
   if (persist) {
     try {
       const saved = JSON.parse(localStorage.getItem(key) || 'null');
-      if (saved) Object.assign(m, { read: saved.read || [], understood: saved.understood || [], deeds: saved.deeds || [] });
+      if (saved) {
+        const deeds = saved.deeds || [];
+        Object.assign(m, { read: saved.read || [], understood: saved.understood || [], deeds });
+        m.sawWarning = saved.sawWarning ?? deeds.some(d => ['passed', 'answered', 'rained', 'walker'].includes(d));
+      }
     } catch { /* nothing remembered */ }
   }
   const save = () => {
     if (!persist) return;
-    try { localStorage.setItem(key, JSON.stringify({ read: m.read, understood: m.understood, deeds: m.deeds })); } catch { /* private window */ }
+    try { localStorage.setItem(key, JSON.stringify({ read: m.read, understood: m.understood, deeds: m.deeds, sawWarning: m.sawWarning })); } catch { /* private window */ }
   };
   const push = (name, data = {}) => m.events.push([name, data]);
 
@@ -68,10 +72,23 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
 
   // ------------------------------------------------------------ the visitation
 
+  let soughtWitness = false;
+  function firstWarning(body) {
+    if (m.sawWarning || soughtWitness) return;
+    soughtWitness = true;
+    const herd = life.omenWitness(body);
+    if (!herd) return;
+    const ev = life.emit('omen', [], { x: m.point[0], z: m.point[1], by: 'unearthly' });
+    life.omen = { x: m.point[0], z: m.point[1], stage: 1, ev, witness: herd.id };
+    m.sawWarning = true;
+    save();
+  }
+
   function enter(phase, body) {
     m.phase = phase;
     m.t = 0;
     if (phase === 'hush') {
+      soughtWitness = false;
       // It stands where the sky is open: ahead if it can, above the ridges if it must.
       const eye = openest(body, [0, -0.35, 0.35, -0.75, 0.75, -1.2, 1.2, 2.4].map((a) => body.yaw + a + rng.range(-0.12, 0.12)), 0.13);
       m.bearing = eye.bearing;
@@ -85,7 +102,8 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
       push('omen', { stage: 0 });
       push('note', { text: 'The birds have stopped' });
     } else if (phase === 'turning') {
-      const ev = life.emit('omen', [], { x: m.point[0], z: m.point[1], by: 'unearthly' });
+      firstWarning(body);
+      const ev = life.omen?.ev ?? life.emit('omen', [], { x: m.point[0], z: m.point[1], by: 'unearthly' });
       life.omen = { x: m.point[0], z: m.point[1], stage: 1, ev };
       push('omen', { stage: 1 });
       push('note', { text: 'Everything is looking the same way' });
@@ -156,6 +174,7 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
       return;
     }
     m.t += dt;
+    if (m.phase === 'hush' && m.t > 2.5 && !m.sawWarning && !life.arena) firstWarning(body);
     if (m.phase === 'opening' && life.omen && m.t > 1.5) life.omen.stage = 2;
     if (m.phase === 'watching') {
       m.watched += dt;
@@ -273,7 +292,8 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
     return {
       ...sky,
       sunE: sky.sunE * (1 - 0.66 * dim),
-      coverage: sky.coverage + (0.1 - sky.coverage) * dim,
+      // Keep a moving veil between the traveller and the opening.
+      coverage: sky.coverage + (0.1 - sky.coverage) * dim * 0.64,
       night: Math.max(sky.night, 0.62 * dim),
       mist: sky.mist * (1 + dim * 0.5),
       exposure: sky.exposure * (1 + 0.28 * dim * (1 - sky.night)),
