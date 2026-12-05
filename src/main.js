@@ -465,13 +465,9 @@ async function boot() {
 
   function update(dt) {
     // An open sheet holds the world still. Under the help sheet the keys are still read and
-    // let go, as they were when the world went on beneath it, so none waits for it to close;
-    // and the sound is held down as the journal holds it, until a sheet is opened or closed.
+    // let go, as they were when the world went on beneath it, so none waits for it to close.
     if (mode === 'photo' || sheet) {
-      if (sheet === 'help') {
-        input.sample(dt);
-        audio.setPaused(true);
-      }
+      if (sheet === 'help') input.sample(dt);
       return;
     }
     if (mode === 'title') {
@@ -486,15 +482,15 @@ async function boot() {
     const walking = traveller.form === 'human';
     let cmd = input.sample(dt, { freeLook: walking });
     let look = walking ? input.takeLook() : [0, 0];
-    if (mode !== 'fly' || sheet) {
+    if (mode !== 'fly') {
       cmd = { ...cmd, x: 0, y: 0, flap: false, dive: false, jump: false, run: false, transform: false, rollRight: false, sing: false, lookX: 0, lookY: 0 };
       look = [0, 0];
     }
-    const drift = !walking && traveller.form === 'bird' && (sheet !== null || (!stepped && input.idle > 45));
-    if (drift && !drifting && mode === 'fly' && !sheet) ui.toast('The wind takes you');
+    const drift = !walking && traveller.form === 'bird' && !stepped && input.idle > 45;
+    if (drift && !drifting && mode === 'fly') ui.toast('The wind takes you');
     drifting = drift;
     if (drift) cmd = { ...flight.autopilot(simTime), hurry: cmd.hurry, transform: cmd.transform };
-    if (hunt && mode === 'fly' && !sheet && traveller.form !== 'dolphin') cmd = hunt.input(cmd, dt);
+    if (hunt && mode === 'fly' && traveller.form !== 'dolphin') cmd = hunt.input(cmd, dt);
 
     const was = traveller.body();
     const previous = [...was.pos];
@@ -534,7 +530,7 @@ async function boot() {
       if (log.track.length > 900) log.track.shift();
     }
     if (swimming || soundings.pulse || was.form === 'dolphin') {
-      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding);
+      soundings.update(dt, cmd.sing && mode === 'fly', me, seaSites, camera.right, hearSounding);
     }
     const active = mode === 'fly' && !traveller.caught && !swimming;
     living.update(dt, { body: me, sky, immediate: loop.paused, present: active });
@@ -583,7 +579,7 @@ async function boot() {
     flight.state.flow = flow.value;
     juice.update(dt, body, flow.value);
     prompts(me);
-    if (hunt && mode === 'fly' && !sheet && !swimming) {
+    if (hunt && mode === 'fly' && !swimming) {
       hunt.after(dt);
       const line = hunt.prompt(traveller.body());
       if (line) ui.prompt(line);
@@ -652,7 +648,8 @@ async function boot() {
     };
     if (!submerged) hunt?.view(picture, alpha);
     renderer.render(picture);
-    if (immediate || loop.paused || stepped || sheet === 'journal') return;
+    // Under a sheet the sound is held down and told nothing new.
+    if (immediate || loop.paused || stepped || sheet) return;
     const heard = submerged ? { rain: 0, storm: 0, fire: 0 } : living.sounds(me);
     audio.update({
       speed: me.speed, dive: me.tuck, flapping: me.flapEffort, agl: me.agl, height: me.pos[1],
@@ -764,7 +761,7 @@ async function boot() {
     if (sheet === 'journal' || next === 'journal') input.clear();
     sheet = next;
     journalFrames = 0;
-    audio.setPaused(document.hidden || mode === 'photo' || sheet === 'journal');
+    audio.setPaused(document.hidden || mode === 'photo' || !!sheet);
     if (next === 'journal') survey.visit(traveller.body().pos, traveller.body().agl);
     ui.help(next === 'help');
     ui.journal(next === 'journal' ? {
@@ -901,7 +898,7 @@ async function boot() {
   addEventListener('pagehide', survey.save);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) survey.save();
-    audio.setPaused(document.hidden || mode === 'photo' || sheet === 'journal');
+    audio.setPaused(document.hidden || mode === 'photo' || !!sheet);
   });
 
   resize();
