@@ -1,6 +1,6 @@
 // The first fight (docs/wizards.md): is the other wizard there, does it fight by its rules, and does
 // it leave everything else alone. Sixteen rows, fifteen judged and the cost printed.
-//   node tools/duel-check.mjs [--control idle | --control nodamage] [--rules-only]
+//   node tools/duel-check.mjs [--control idle | --control nodamage] [--rules-only] [--root checkout]
 // A control breaks one thing and runs only the rows that must then fail: with `idle` the rival never
 // flies at you (rows 2, 3, 4), with `nodamage` no blow costs anything (rows 3, 4, 5, 6, 7). Under a
 // control this exits 0 only if every one of those rows fails.
@@ -204,7 +204,8 @@ const num = (v, places = 1) => (v === null || v === undefined ? 'never' : Number
 const hitsOn = (log, on) => log.filter((e) => e.type === 'hit' && e.on === on && e.damage > 0);
 const median = (v) => { const s = [...v].sort((a, b) => a - b); return (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2; };
 
-const server = await startServer({ quiet: true });
+const rootAt = process.argv.indexOf('--root');
+const server = await startServer({ quiet: true, root: rootAt > 0 ? process.argv[rootAt + 1] : undefined });
 if (control) console.log(`control ${control}: rows ${BREAKS[control].join(', ')} must fail`);
 try {
   await withPage({ width: 640, height: 360 }, async ({ send, evaluate, waitFor, logs }) => {

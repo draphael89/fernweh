@@ -141,7 +141,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   };
 
   // ?duel=1: the other wizard (duel.js), which is only here when asked for.
-  const duel = createDuel?.({ w, land, traveller, flight, feel, ui, say });
+  const duel = createDuel?.({ w, land, habitat: living.habitat, traveller, flight, feel, ui, say });
 
   // What the rules say happened, for the ears, the eyes and the few words.
   function told(type, d) {
