@@ -504,10 +504,10 @@ async function boot() {
     simTime += dt;
     fade = Math.min(1, fade + dt / 2.6);
     const walking = traveller.form === 'human';
-    let cmd = input.sample(dt, { freeLook: walking });
+    let cmd = input.sample(dt, { freeLook: walking, swimming: traveller.form === 'dolphin' });
     let look = walking ? input.takeLook() : [0, 0];
     if (mode !== 'fly' || sheet) {
-      cmd = { ...cmd, x: 0, y: 0, flap: false, dive: false, jump: false, run: false, transform: false, rollRight: false, sing: false, lookX: 0, lookY: 0 };
+      cmd = { ...cmd, x: 0, y: 0, flap: false, dive: false, jump: false, run: false, transform: false, rollRight: false, sing: false, lookX: 0, lookY: 0, glance: null };
       look = [0, 0];
     }
     const drift = !walking && traveller.form === 'bird' && (mode === 'title' || sheet !== null || (!stepped && input.idle > 45));

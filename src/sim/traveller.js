@@ -18,6 +18,7 @@ const WINGS = 180;      // m/s: the most of a run the wings can take up as they 
 export function createTraveller({ land, flight, camera, effects, seed }) {
   const walker = createMount(land);
   const swimmer = createSwimmer(land);
+  const swimLook = [0, 0];
   const rng = createRng(hashInts(seed, 0x7a5e));
   const t = {
     form: 'bird',                       // 'bird' | 'landing' | 'human' | 'dolphin'
@@ -232,6 +233,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     if (!swimmer.place(at)) return false;
     stopSong();
     t.form = 'dolphin';
+    swimLook[0] = swimLook[1] = 0;
     t.landing = t.swoop = null;
     t.lift = 0;
     if (quiet) camera.snap();
@@ -244,6 +246,14 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
 
   function swim(dt, cmd) {
     const s = swimmer.state;
+    if (cmd.glance) {
+      swimLook[0] = clamp(swimLook[0] + cmd.glance[0], -Math.PI, Math.PI);
+      swimLook[1] = clamp(swimLook[1] + cmd.glance[1], -1.25, 1.25);
+    } else {
+      const centre = Math.exp(-3.5 * dt);
+      swimLook[0] *= centre;
+      swimLook[1] *= centre;
+    }
     const out = swimmer.update(dt, cmd);
     if (out === 'shore') return arrive(s.pos[0], s.pos[2], s.yaw, { speed: clamp(s.speed * 0.6, 3, 18) });
     if (out === 'breach') {
@@ -432,7 +442,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   t.figure = (alpha, breeze) => (t.form === 'human' ? { ...walker.pose(alpha), breeze, appear: t.appear } : null);
 
   t.aim = (dt, opts = {}) => {
-    if (t.form === 'dolphin') camera.swim(dt, swimmer.pose(1));
+    if (t.form === 'dolphin') camera.swim(dt, swimmer.pose(1), swimLook);
     else if (t.form === 'human') camera.follow(dt, walker.pose(1), t.look, opts);
     else camera.update(dt, flight.pose(1), flight.state, opts);
   };

@@ -30,11 +30,12 @@ export function createInput(canvas) {
   const taps = new Set();
   const padWas = new Set();
   const stick = { x: 0, y: 0 };
-  const mouse = { buttons: new Set(), dx: 0, dy: 0 };
+  const mouse = { buttons: new Set(), dx: 0, dy: 0, glanceX: 0, glanceY: 0 };
   const listeners = [];
   let idle = 0;
   let invert = false;
   let sensitivity = 1;
+  let inWater = false;
 
   const emit = (key) => listeners.forEach((fn) => fn(key));
 
@@ -63,9 +64,14 @@ export function createInput(canvas) {
     mouse.buttons.clear();
   });
   addEventListener('mousemove', (e) => {
-    if (document.pointerLockElement !== canvas) return;
-    mouse.dx += e.movementX;
-    mouse.dy += e.movementY;
+    const locked = document.pointerLockElement === canvas;
+    if (inWater && held.has('crouch') && (locked || e.target === canvas)) {
+      mouse.glanceX += e.movementX;
+      mouse.glanceY += e.movementY;
+    } else if (locked) {
+      mouse.dx += e.movementX;
+      mouse.dy += e.movementY;
+    } else return;
     idle = 0;
   });
   canvas.addEventListener('mousedown', (e) => {
@@ -160,9 +166,14 @@ export function createInput(canvas) {
       return out;
     },
     // Sampled once per simulation tick.
-    sample(dt, { freeLook = false } = {}) {
+    sample(dt, { freeLook = false, swimming = false } = {}) {
       idle += dt;
-      if (!freeLook) {
+      inWater = swimming;
+      const pad = navigator.getGamepads?.().find((p) => p && p.connected);
+      const glance = swimming && (down('crouch') || !!pad?.buttons[11]?.pressed);
+      if (glance) {
+        stick.x = stick.y = 0;
+      } else if (!freeLook) {
         stick.x = clamp(stick.x + mouse.dx * 0.0032 * sensitivity, -1, 1);
         stick.y = clamp(stick.y - mouse.dy * 0.0032 * sensitivity * (invert ? -1 : 1), -1, 1);
         mouse.dx = 0;
@@ -184,7 +195,6 @@ export function createInput(canvas) {
       let crouch = down('crouch');
       let sing = down('sing');
       let lookX = 0, lookY = 0;
-      const pad = navigator.getGamepads?.().find((p) => p && p.connected);
       if (pad) {
         const dead = (v) => (Math.abs(v) < 0.14 ? 0 : v);
         const ax = dead(pad.axes[0] || 0), ay = dead(pad.axes[1] || 0);
@@ -224,6 +234,15 @@ export function createInput(canvas) {
       }
       taps.clear();
       const cmd = { x: clamp(x, -1, 1), y: clamp(y, -1, 1), flap, dive, hurry, rollLeft, rollRight, transform, jump, run, crouch, sing, lookX, lookY };
+      if (glance) {
+        cmd.glance = [
+          (mouse.dx + mouse.glanceX) * .0024 * sensitivity + clamp(cmd.x + lookX, -1, 1) * dt * 2.35,
+          -(mouse.dy + mouse.glanceY) * .002 * sensitivity * (invert ? -1 : 1) + clamp(cmd.y - lookY, -1, 1) * dt * 1.65,
+        ];
+        mouse.dx = mouse.dy = 0;
+        cmd.x = cmd.y = cmd.lookX = cmd.lookY = 0;
+      }
+      mouse.glanceX = mouse.glanceY = 0;
       return hunt ? { ...cmd, hunt } : cmd;
     },
     script: {

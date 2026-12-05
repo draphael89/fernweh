@@ -312,6 +312,7 @@ export function createCamera(land) {
   // When a cliff folds the chase arm onto the dolphin, swing around its side.
   // Check the swept arm as it moves, including while returning to the open sea.
   let swimReach = 1, swivel = 0, detour = 0, nextProbe = 0, closeUntil = 0;
+  let glanceYaw = 0, glancePitch = 0;
   function swimEye(from, wanted, dt) {
     const arm = V.sub(wanted, from);
     const turned = angle => {
@@ -375,11 +376,12 @@ export function createCamera(land) {
     return wetPoint(from, route, swimReach);
   }
 
-  function swim(dt, pose) {
+  function swim(dt, pose, look = [0, 0]) {
     walking = false;
     if (!underwater || !c.ready) {
       swimReach = 1;
       swivel = detour = nextProbe = closeUntil = 0;
+      glanceYaw = glancePitch = 0;
     } else if (pose.speed > 42 && subject) {
       // On a sprint into a wall the swimmer slides before the trailing eye
       // reaches it. Draw in during those few metres to shorten the correction.
@@ -400,11 +402,18 @@ export function createCamera(land) {
     c.pitch = damp(c.pitch, pose.pitch * 0.87, 4.4, dt);
     c.roll = damp(c.roll, bank * (c.calm ? 0.08 : 0.20), 4, dt);
     const rush = smoothstep(16, 73, pose.speed), wide = c.mode === 'wide';
-    const dir = forwardOf(c.yaw, c.pitch), right = [Math.cos(c.yaw), 0, Math.sin(c.yaw)];
+    // A single pointer event can cover half the screen. Move the camera arm
+    // around the animal at the same bounded rate as the view itself.
+    const dx = look[0] - glanceYaw, dy = look[1] - glancePitch;
+    const k = Math.min(1, TURN * dt / Math.max(1e-6, Math.hypot(dx, dy)));
+    glanceYaw += dx * k;
+    glancePitch += dy * k;
+    const yaw = c.yaw + glanceYaw, pitch = clamp(c.pitch + glancePitch, -1.4, 1.4);
+    const dir = forwardOf(yaw, pitch), right = [Math.cos(yaw), 0, Math.sin(yaw)];
     if (c.mode === 'eyes') {
       const nose = Q.rotate(pose.quat, [0, 0.2, -1.7]);
       c.pos = wetEye(subject, V.add(subject, nose));
-      aim(c.pos, V.mad(c.pos, forwardOf(pose.yaw, pose.pitch), 10), c.roll);
+      aim(c.pos, V.mad(c.pos, forwardOf(pose.yaw + glanceYaw, clamp(pose.pitch + glancePitch, -1.4, 1.4)), 10), c.roll);
     } else {
       // Swim alongside at an angle so the snout and the fluke stroke both read.
       // At a sprint, fall farther behind to give the player room to steer.
