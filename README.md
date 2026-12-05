@@ -9,7 +9,7 @@ sky. Plunge into the sea and you become a dolphin. In the home bay, swim between
 and under the coral arch. Where the last kelp thins out, silver hatchetfish tip over the shelf.
 Bank left and dive with them through the fossil coral of the Ribbed Vault. Beyond its last arch,
 a cloud of minerals hangs over the canyon. Follow it down to the Ember Vents. At night your flukes and the
-passing pods stir blue sea sparkle. Beyond the arch the sand falls away into a canyon of lantern jellies
+passing pods stir blue sea sparkle. Below the vents, a lone amber eye hangs in the midnight water. Beyond the arch the sand falls away into a canyon of lantern jellies
 and volcanic vents. Nothing is lost when
 you are taken; you wake on the wing somewhere else.
 
@@ -96,6 +96,38 @@ Golden rings give a gust of speed. Leave the controls alone for 45 seconds and t
 carries you.
 
 [Watch the dusk migration](docs/ocean/lantern-layer.mp4) · [Study the firebrow in Blender](docs/ocean/firebrow-study.jpg) · [Compare the dolphin’s iris in three light levels](docs/ocean/dolphin-iris.jpg)
+
+### The Glass Garden
+
+At the far end of the Ribbed Vault, bear left and follow the western ridge down to about 200 m. Two banks of glass sponges grow along its crest. Swim between the crowns to see the little animals inside, or follow the broken bells down the face into darker water. A dolphin click (**R**) sends a wash of light through the weave. Aim at a nearby crown to hear its hollow return. A close sighting puts the garden on your dive chart.
+
+[Swim through the garden](docs/ocean/glass-garden.mp4) · [See the three Blender specimens](docs/ocean/glass-garden-study.jpg) · [Open the editable scene](art/blender/glass-garden.blend)
+
+### The Oculus Below
+
+Past the last crowns of the Glass Garden, bear right and dive along the basalt toward 278 m. A stand of pale fluted fans lies against the ridge. As you swim past, its folds part over an amber eye. The water bends around it as it turns to follow you. Hold **C** and move the mouse or steering keys to glance back as you go. The western passage takes you clear of the sleeping animal.
+
+You can swim on. If you turn to face the Oculus and hold its gaze, it draws you back along the last few seconds of your own route. A dolphin click (**R**) closes the eye long enough to slip away. Reduced motion keeps the water steady through the turn.
+
+[Watch the swim past the Oculus](docs/ocean/oculus-awakening.mp4) · [Study the sleeping and open forms](docs/ocean/oculus-awakening-study.jpg) · [Open the editable sculpt in Blender](art/blender/oculus.blend)
+
+### The Unblinking Choir
+
+Keep diving north below the Glass Garden until the canyon opens around 370–380 m. Level out and let the dolphin coast. A nacre seam parts in the dark and a low note carries across the basin. Watch where its light falls. If a gaze starts to hold you, sound **R** and turn away while the eye closes.
+
+Swim past the eyes, rising a little over the reef. Hold **C** and turn the view back with the mouse or steering keys. Keep the three eyes in sight long enough to see what moves behind them.
+
+In the home canyon, follow the pale seam on the Choir’s western shoulder. It turns down a side passage. As the reef by the eyes settles, a ridge across the canyon lifts and sheds silt. Bank into the fork and swim over its crest. You can sound the shell with **R** while the canyon floor is still hundreds of metres below.
+
+There’s another way through the far ridge. Dive under its eastern lip to about 500 m and follow the luminous thread between the pillars. Let the dolphin coast and hold **C** to look up along the vault. Watch a fixed pillar as the suspended silt changes direction. **Shift** gives you the stroke to reach the blue opening on the far side.
+
+[Watch the seven-second descent with stereo sound](docs/ocean/unblinking-choir.mp4) · [Compare the eyes before and after the light](docs/ocean/unblinking-choir-study.jpg) · [Open the animated ensemble in Blender](art/blender/unblinking-choir.blend)
+
+[Watch the return swim and the reef’s breath](docs/ocean/choir-breath.mp4) · [Compare the reef at rest and at full inhale](docs/ocean/choir-reef-study.jpg) · [Explore the living reef in Blender](art/blender/choir-reef.blend)
+
+[Follow the breath down the canyon](docs/ocean/choir-ridge.mp4) · [See the ridge from the dolphin’s camera](docs/ocean/choir-ridge.jpg) · [Blender study](docs/ocean/choir-ridge-study.jpg) · [Open the animated canyon in Blender](art/blender/choir-ridge.blend)
+
+[Swim beneath the far ridge](docs/ocean/choir-gill.mp4) · [See the gill from the water](docs/ocean/choir-gill.jpg) · [Study the folds in Blender](docs/ocean/choir-gill-study.jpg) · [Open the editable gill](art/blender/choir-gill.blend)
 
 ## A living world
 

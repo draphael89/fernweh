@@ -1,6 +1,7 @@
 // The dolphin keeps gliding between strokes. Pitch is neutral when the hands are
 // released, so a swimmer can follow a contour or cruise at any depth.
 import { Q, TAU, V, clamp, damp, lerp, smoothstep } from '../core/math.js';
+import { swimmerMantleContact } from '../world/abyssal-eye.js';
 import { openLead, openWaterAt } from '../world/ice-map.js';
 import { forwardOf } from './flight.js';
 import { seaObstacleAt } from '../world/sea-sites.js';
@@ -32,8 +33,19 @@ export function createSwimmer(land) {
     return true;
   }
 
-  function update(dt, cmd) {
+  function update(dt, cmd, mantle = null, foldedPosition = null, gardenContact = null, reef = null) {
     previous = snapshot();
+    if (foldedPosition && !s.airborne) {
+      // Retrace only positions that this swimmer previously reached on this
+      // dive. Snapshotting first preserves interpolation through the reversal.
+      s.pos = [...foldedPosition];
+      s.bed = land.heightAt(s.pos[0],s.pos[2]);
+      s.pos[1] = Math.max(s.pos[1],s.bed+BELLY);
+      s.speed = damp(s.speed,CRUISE,4,dt);
+      s.effort = damp(s.effort,.09,6,dt);
+      s.swimPhase += dt*2.1;
+      return null;
+    }
     if (!s.surfacing) {
       lead = null;
       leadRetry = 0;
@@ -95,11 +107,14 @@ export function createSwimmer(land) {
     if (pitch > 0 && !s.surfacing) pitch *= smoothstep(0.5, 3.5, -s.pos[1]);
     s.pitch = damp(s.pitch, pitch, 2.9, dt);
     const [x, y, z] = s.pos, dir = forwardOf(s.course, s.pitch);
-    const dx = (dir[0] * s.speed + Math.cos(s.course) * slip) * dt;
-    const dz = (dir[2] * s.speed + Math.sin(s.course) * slip) * dt;
+    // Drift is relative to the rock. It does not change thrust, yaw or the
+    // dolphin's own speed through the water, and goes through full collision.
+    const current = mantle?.choirRidge?.gill?.velocity;
+    const dx = (dir[0] * s.speed + Math.cos(s.course) * slip + (current?.[0] ?? 0)) * dt;
+    const dz = (dir[2] * s.speed + Math.sin(s.course) * slip + (current?.[2] ?? 0)) * dt;
     // Spend the stroke on distance along the shelf. A rising bed takes some
     // of the forward travel, and pitching up lets the player climb steeper ribs.
-    const dy = dir[1] * s.speed * dt;
+    const dy = (dir[1] * s.speed + (current?.[1] ?? 0)) * dt;
     const flatStep2 = dx * dx + dz * dz, stride2 = flatStep2 + dy * dy;
     const stepCeiling = y + Math.max(.68 * s.speed * dt, dy);
     const floorAt = (f) => land.heightAt(x + dx * f, z + dz * f);
@@ -156,7 +171,8 @@ export function createSwimmer(land) {
     // Slide along a rib of limestone; the hollow between its legs stays open.
     const bodyAxis = forwardOf(s.yaw, s.pitch + s.contourPitch);
     for (let contact = 0; contact < 3; contact++) {
-      const hit = seaObstacleAt(land.seed, ...s.pos, land, bodyAxis);
+      const hit = seaObstacleAt(land.seed, ...s.pos, land, bodyAxis) || swimmerMantleContact(mantle, s.pos, bodyAxis)
+        || gardenContact?.(s.pos, bodyAxis) || reef?.probe(s.pos, bodyAxis);
       if (!hit || hit.depth < .0001) break;
       s.pos[0] += hit.nx * hit.depth;
       s.pos[1] += hit.ny * hit.depth;

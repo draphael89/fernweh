@@ -10,6 +10,10 @@ import { FEEDING_VS, MINERAL_VS, MINERAL_FS } from '../shaders/vent-current.js';
 import { distantSchools, pelagicKinds, plantShoal, updateSchools } from './shoals.js';
 import { updateMantas } from './manta.js';
 import { Lanternfish } from './lanternfish.js';
+import { AbyssalEye } from './abyssal-eye.js';
+import { GlassGarden } from './glass-garden.js';
+import { ChoirSilt } from './choir-silt.js';
+import { GardenSilt } from './garden-silt.js';
 import { GiantKelp, stageKelpPasses } from './giant-kelp.js';
 import { FossilVault } from './fossil-vault.js';
 import { SilverDescent } from './silver-descent.js';
@@ -180,6 +184,10 @@ export class Undersea {
     this.silverDescent = new SilverDescent(gl, seed, land);
     this.salps = new SalpChains(gl, seed, land);
     this.lanternfish = new Lanternfish(gl);
+    this.oculus = new AbyssalEye(gl);
+    this.garden = new GlassGarden(gl);
+    this.gardenSilt = new GardenSilt(gl);
+    this.choirSilt = new ChoirSilt(gl);
     this.schoolGroups = [];
     for (const [batch, kind] of BATCHES) {
       const geometry = pending?.geometry.get(batch) ?? reefBuffers(kind, batch !== kind),
@@ -478,6 +486,10 @@ export class Undersea {
       this.plant('oarfish', -29, -103, -139, 1.43, -1, 1.6, 1);
     }
   }
+  get oculusReady() {
+    return this.oculus.loaded;
+  }
+
   updateSurfaceSky(frame, skyTables) {
     const [x, y, z] = frame.uCamPos;
     const topRay = frame.uCamFwd[1] + Math.abs(frame.uCamUp[1] * frame.uTan[1]) +
@@ -504,6 +516,7 @@ export class Undersea {
     gl.generateMipmap(gl.TEXTURE_2D);
   }
   draw(frame, view) {
+    this.view = view;
     const { gl } = this,
       [x, y, z] = frame.uCamPos;
     this.shoalUniforms.uSwimmer = view.pose.pos;
@@ -550,6 +563,8 @@ export class Undersea {
     );
     updateSchools(this, frame, patchChanged, view.pose);
     this.lanternfish.update(frame, this);
+    this.oculus.update(frame, view, this.viewPlanes);
+    this.garden.update(frame, view, this.viewPlanes);
     gl.disable(gl.CULL_FACE);
     // Reflect vent light onto the rock around the nearest active field. A distant
     // plume is still drawn from its own chimney, even while its light is out of reach.
@@ -560,6 +575,15 @@ export class Undersea {
       (1-smoothstep(0.60,0.67,coastTemperature)) * (1-smoothstep(0.38,0.52,moist));
     this.ventUniforms.uOchre = smoothstep(0.62,0.69,coastTemperature) * (1-smoothstep(0.38,0.52,moist));
     this.ventUniforms.uDeepSuspension = smoothstep(115, 175, -frame.uCamPos[1]);
+    const basin = view.abyssalEye?.choirBasin;
+    const pocket = this.ventUniforms.uChoirWater ??= new Float32Array(4);
+    pocket[3] = 0;
+    if (basin) {
+      pocket[0] = basin[0] - x;
+      pocket[1] = basin[1] - y;
+      pocket[2] = basin[2] - z;
+      pocket[3] = 1 - smoothstep(145, 211, Math.hypot(pocket[0], pocket[1], pocket[2]));
+    }
     this.ventUniforms.uVent[3] = 0;
     let nearest = Infinity;
     for (const vent of this.vents) {
@@ -569,8 +593,10 @@ export class Undersea {
       this.ventUniforms.uVent.set([vent.x, vent.floor, vent.z, vent.scale]);
       this.ventUniforms.uVentYaw = vent.yaw;
     }
-    this.floorPaint.use(frame, this.ventUniforms);
+    this.floorPaint.use(frame, this.ventUniforms, this.garden.lights);
     this.floor.draw();
+    this.oculus.draw(frame, this.ventUniforms);
+    this.garden.draw(frame, this.ventUniforms);
     this.kelp.draw(frame, this.ventUniforms);
     this.silverDescent.draw(frame, this.ventUniforms);
     for (const [kind, g] of Object.entries(this.groups)) {
@@ -601,6 +627,7 @@ export class Undersea {
     const lightFrame = { ...frame, uOrtho: 1, uViewProj: this.shadowMatrix };
     this.depthFloor.use(lightFrame);
     this.floor.draw();
+    this.oculus.reef.drawShadow(lightFrame);
     for (const [kind, g] of Object.entries(this.groups))
       if (g.scenery?.count) {
         if (kind === 'fossilReef' && this.vault.draw(lightFrame, this.ventUniforms, true)) continue;
@@ -622,9 +649,13 @@ export class Undersea {
       ...this.ventUniforms,
     });
     fullscreen(gl);
-    post.pass(post.scene, this.copy, { uSource: post.world.tex });
+    if (!this.oculus.refract(frame, post)) post.pass(post.scene, this.copy, { uSource: post.world.tex });
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.oculus.drawWebs(frame, this.ventUniforms, post.world);
+    if (this.garden.ribs) this.gardenSilt.draw(frame, this.view, post.world, this.viewPlanes);
+    this.choirSilt.draw(frame, this.view, this.oculus.reef, post.world);
+    this.oculus.reef.gill.drawCurrent(frame,post.world);
     this.ventClouds.draw(frame, this.viewPlanes, post.world);
     this.silverDescent.drawFins(frame, post.world, this.ventUniforms);
     this.lanternfish.drawFins(frame, this, post.world);
@@ -654,9 +685,11 @@ export class Undersea {
       gl.drawArrays(gl.TRIANGLES, 0, 6 * 64);
     }
     gl.blendFunc(gl.ONE, gl.ONE);
-    this.plankton.use(frame, this.echoUniforms, { uDist: post.world.dist });
+    const reef = this.oculus.reef;
+    this.plankton.use(frame, this.echoUniforms, { uDist: post.world.dist,
+      uReefIntake: reef?.shown ? [...reef.uniforms.uReefCenter,reef.uniforms.uBreath[0]] : [0,0,0,0] });
     gl.bindVertexArray(gl.emptyVao);
-    gl.drawArrays(gl.POINTS, 0, 11 * 11 * 11);
+    gl.drawArrays(gl.POINTS, 0, 11 * 11 * 11 + (reef?.shown ? 192 : 0));
     gl.disable(gl.BLEND);
   }
 }
