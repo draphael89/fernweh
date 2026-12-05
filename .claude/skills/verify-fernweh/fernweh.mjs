@@ -4,12 +4,15 @@
 //   fernweh.mjs launch <run> [--stepped] [--query "seed=7&time=12"] [--size 1280x720]
 //   fernweh.mjs doctor <run>
 //   fernweh.mjs drive  <run> <step> [, <step>]...
-//   fernweh.mjs stop   <run>
+//   fernweh.mjs judge  <run> <name> -- <command...>      one of the repo's judges, its output kept with the run
+//   fernweh.mjs stop   <run or pass>
 //   fernweh.mjs list
+//   fernweh.mjs prove-all [feature...] [--check] [--verbose]   every recipe in features/, in one report
 // Steps: click <selector> [left|middle|right] · press <Code>... · down <Code>... · up <Code>...
 //        mouse down|up <left|middle|right|side> · mouse wheel · fly <x> <z> [within-m] [height]
-//        ticks <n> (game time) · wait <ms> (wall clock)
-//        until <js> [ms] · text <selector> · info · eval <js> · shot <name> · downloaded [ms] · reload [query]
+//        ticks <n> (game time) · wait <ms> (wall clock) · until "<js>" [ms] · reload [query]
+//        text <selector> · info · eval <js> · shot <name> ["what an eye must find"] · downloaded [ms] ["..."]
+//        keep <name> (what the step before saw) · expect "<js>" (fails unless true; sees last, kept, num)
 // Evidence goes to out/verify/<run>/ and outlives `stop`. Scratch (profile, server log) goes to the temp folder.
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync, appendFileSync, existsSync, readdirSync, statSync, openSync, closeSync } from 'node:fs';
@@ -20,6 +23,9 @@ import { createHash } from 'node:crypto';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const OUT = process.env.FERNWEH_VERIFY_OUT ? resolve(process.env.FERNWEH_VERIFY_OUT) : join(ROOT, 'out', 'verify');
+// prove-all keeps the runs of one pass in a folder of their own, and sets this for the commands it runs.
+const PASS = process.env.FERNWEH_VERIFY_PASS || '';
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fail = (message) => { console.error(message); process.exit(1); };
 const sha = (bytes) => createHash('sha1').update(bytes).digest('hex').slice(0, 12);
@@ -29,8 +35,14 @@ const dirOf = (run) => join(OUT, run);
 const fileOf = (run) => join(dirOf(run), 'instance.json');
 const save = (inst) => writeFileSync(fileOf(inst.run), JSON.stringify(inst, null, 2) + '\n');
 const note = (inst, entry) => appendFileSync(join(dirOf(inst.run), 'steps.jsonl'), JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n');
+// A run is `name`, or `pass/name` when prove-all started it. Inside a pass the short name is enough.
+function named(run) {
+  const parts = String(run || '').split('/');
+  if (parts.length > 2 || !parts.every((p) => NAME.test(p))) fail('Name the run: letters, digits, dot, dash, underscore. Example: fernweh.mjs launch flight-1');
+  return parts.length === 1 && PASS ? `${PASS}/${run}` : parts.join('/');
+}
 function load(run, { running = true } = {}) {
-  if (!run || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(run)) fail('Name the run: letters, digits, dot, dash, underscore. Example: fernweh.mjs launch flight-1');
+  run = named(run);
   if (!existsSync(fileOf(run))) fail(`No run called "${run}" under ${relative(ROOT, OUT)}. Start one with: fernweh.mjs launch ${run}`);
   const inst = JSON.parse(readFileSync(fileOf(run), 'utf8'));
   if (running && inst.stopped) fail(`Run "${run}" was stopped at ${inst.stopped}. Its evidence is in ${relative(ROOT, dirOf(run))}. Launch a new run under another name.`);
@@ -90,7 +102,8 @@ async function connect(inst) {
   const evaluate = async (expression) => {
     const res = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     if (res.exceptionDetails) throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text);
-    return res.result.value;
+    // -0, NaN and the infinities come back beside the value, not in it.
+    return 'unserializableValue' in res.result ? Number(res.result.unserializableValue) : res.result.value;
   };
   await send('Page.enable');
   await send('Runtime.enable');
@@ -119,7 +132,8 @@ async function open(page, inst, url) {
 
 // ---- launch
 async function launch(run, flags) {
-  if (!run || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(run)) fail('Name the run: fernweh.mjs launch <run> [--stepped] [--query "seed=7"] [--size 1280x720]');
+  if (!run) fail('Name the run: fernweh.mjs launch <run> [--stepped] [--query "seed=7"] [--size 1280x720]');
+  run = named(run);
   if (existsSync(fileOf(run))) {
     const old = JSON.parse(readFileSync(fileOf(run), 'utf8'));
     fail(old.stopped ? `"${run}" is a finished run with evidence in ${relative(ROOT, dirOf(run))}. Pick another name.` : `"${run}" is already running. Drive it, or stop it first: fernweh.mjs stop ${run}`);
@@ -132,7 +146,7 @@ async function launch(run, flags) {
   const query = [stepped ? 'paused=1&mode=title' : '', flags.query || ''].filter(Boolean).join('&');
   mkdirSync(dirOf(run), { recursive: true });
   const scratch = mkdtempSync(join(tmpdir(), 'fernweh-verify-'));
-  const inst = { run, root: ROOT, ...checkout(), launched: new Date().toISOString(), stepped, query, size: [width, height], scratch, browserPath, held: [], shots: 0 };
+  const inst = { run, root: ROOT, ...checkout(), launched: new Date().toISOString(), stepped, query, size: [width, height], scratch, browserPath, held: [], kept: {}, shots: 0 };
   save(inst);
   let page;
   try {
@@ -262,6 +276,7 @@ async function drive(inst, steps) {
   const codes = (list) => { for (const c of list) if (!CODES.test(c)) throw new Error(`"${c}" is not a key code. Use KeyboardEvent.code names: KeyF, Space, ShiftLeft, ArrowUp, Enter, Escape, BracketLeft, Minus`); if (!list.length) throw new Error('name at least one key code'); return list; };
   const centre = async () => page.evaluate('[innerWidth / 2, innerHeight / 2]');
   const hold = (name, on) => { inst.held = inst.held.filter((k) => k !== name).concat(on ? [name] : []); save(inst); };
+  let last;   // what the step before this one saw, for `keep` and `expect`
 
   const run = {
     async click([selector, button = 'left']) {
@@ -348,8 +363,27 @@ async function drive(inst, steps) {
       const value = await page.evaluate(expression);
       return SETTERS.test(expression) ? { value, arranged: true, note: 'this used a setter of the debug handle: it can arrange a scene, and is not proof of anything a player did' } : { value };
     },
-    async shot([name]) {
-      if (!name || !/^[A-Za-z0-9._-]+$/.test(name)) throw new Error('shot <name>');
+    // What the step before saw, under a name, for a later `expect` to compare with. It outlives the call.
+    async keep([name]) {
+      if (!name || !/^[A-Za-z_]\w*$/.test(name)) throw new Error('keep <name>: a plain name, read later as kept.<name>');
+      if (last === undefined) throw new Error('keep saves what the step before it saw: put it straight after text, info, eval, until or downloaded');
+      (inst.kept ??= {})[name] = last;
+      save(inst);
+      return { kept: name };
+    },
+    // The claim itself, as something that can fail. It only looks: `last` is what the step before saw,
+    // `kept.<name>` what `keep` saved, and num(s) reads the first number in a string like "149 km/h".
+    async expect(words) {
+      const expression = words.join(' ');
+      if (!expression) throw new Error('expect "<js>": true when the claim holds. It sees last, kept.<name> and num(s)');
+      if (SETTERS.test(expression) || PAUSERS.test(expression)) throw new Error('an expectation only looks: it may not call a setter of the debug handle, or anything that pauses the game');
+      const used = Object.fromEntries([...expression.matchAll(/\bkept\.([A-Za-z_]\w*)/g)].map((m) => [m[1], (inst.kept || {})[m[1]]]));
+      const holds = await page.evaluate(`((last, kept, num) => (${expression}))(${JSON.stringify(last ?? null)}, ${JSON.stringify(inst.kept || {})}, (s) => Number((String(s).match(/-?\\d+(?:\\.\\d+)?/) || [NaN])[0]))`);
+      if (!holds) throw new Error(`it is not so${last === undefined ? '' : `\n      last: ${JSON.stringify(last)}`}${Object.keys(used).length ? `\n      kept: ${JSON.stringify(used)}` : ''}`);
+      return { holds: true };
+    },
+    async shot([name, ...eye]) {
+      if (!name || !/^[A-Za-z0-9._-]+$/.test(name)) throw new Error('shot <name> ["what an eye must find in the picture"]');
       // A stepped page is drawn afresh first, with its gauge; a live one is shot as it runs.
       if (inst.stepped) await page.evaluate('__fernweh.capture(24), true');
       const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
@@ -357,9 +391,10 @@ async function drive(inst, steps) {
       save(inst);
       const file = join(dirOf(inst.run), `${String(inst.shots).padStart(2, '0')}-${name}.png`);
       writeFileSync(file, Buffer.from(data, 'base64'));
-      return { file: relative(ROOT, file) };
+      return { file: relative(ROOT, file), ...(eye.length ? { eye: eye.join(' ') } : {}) };
     },
-    async downloaded([ms = 10000]) {
+    async downloaded(words) {
+      const ms = /^\d+$/.test(words[0] ?? '') ? Number(words.shift()) : 10000, eye = words.join(' ');
       const t0 = Date.now();
       while (Date.now() - t0 < Number(ms)) {
         const fresh = readdirSync(page.downloads).find((f) => !have.has(f) && !f.endsWith('.crdownload'));
@@ -367,7 +402,7 @@ async function drive(inst, steps) {
           have.add(fresh);
           const bytes = readFileSync(join(page.downloads, fresh));
           const png = bytes.subarray(1, 4).toString() === 'PNG';
-          return { file: relative(ROOT, join(page.downloads, fresh)), bytes: bytes.length, ...(png ? { png: [bytes.readUInt32BE(16), bytes.readUInt32BE(20)] } : {}) };
+          return { file: relative(ROOT, join(page.downloads, fresh)), bytes: bytes.length, ...(png ? { png: [bytes.readUInt32BE(16), bytes.readUInt32BE(20)] } : {}), ...(eye ? { eye } : {}) };
         }
         await sleep(100);
       }
@@ -381,7 +416,7 @@ async function drive(inst, steps) {
       return { page: inst.page, took: await open(page, inst, inst.page) };
     },
   };
-  const watching = new Set(['text', 'info', 'eval', 'shot', 'downloaded']);   // these look; the rest act, and are logged with the state they left
+  const watching = new Set(['text', 'info', 'eval', 'shot', 'downloaded', 'keep', 'expect']);   // these look; the rest act, and are logged with the state they left
   let failed = false;
   for (let i = 0; i < steps.length; i++) {
     const [verb, ...rest] = steps[i];
@@ -389,6 +424,7 @@ async function drive(inst, steps) {
     try {
       if (!run[verb]) throw new Error(`no such step: ${verb}. Steps: ${Object.keys(run).join(', ')}`);
       const result = await run[verb](rest);
+      if (!['keep', 'expect', 'shot'].includes(verb)) last = result;
       const state = watching.has(verb) ? undefined : await page.evaluate(STATE);
       note(inst, { step: label, ok: true, ...(result === undefined ? {} : { result }), ...(state ? { state } : {}) });
       console.log(`ok    ${label}${result === undefined ? '' : `\n      ${JSON.stringify(result)}`}${state ? `\n      -> ${JSON.stringify(state)}` : ''}`);
@@ -437,13 +473,36 @@ async function stop(inst, { quiet = false } = {}) {
   console.log(`evidence kept in ${dir}:\n${files.map((f) => `  ${f}  (${statSync(join(dir, f)).size} bytes)`).join('\n')}`);
 }
 
+// ---- judge: one of the repository's own judges, its output kept with the run and its verdict passed on
+async function judge(inst, [name, dashes, ...command]) {
+  if (!name || !NAME.test(name) || dashes !== '--' || !command.length) fail('fernweh.mjs judge <run> <name> -- <command...>   Example: fernweh.mjs judge hunt-1 hunt-loop -- node tools/hunt-loop.mjs --via title');
+  const file = join(dirOf(inst.run), `${name}.txt`), t0 = Date.now(), heard = [];
+  const child = spawn(command[0], command.slice(1), { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', (d) => { heard.push(d); process.stdout.write(d); });
+  const code = await new Promise((r) => { child.on('error', (e) => { heard.push(Buffer.from(`${e.message}\n`)); r(127); }); child.on('close', (c) => r(c ?? 1)); });
+  writeFileSync(file, Buffer.concat(heard));
+  const seconds = Math.round((Date.now() - t0) / 1000), end = Buffer.concat(heard).toString().trimEnd().split('\n').slice(-2).join(' | ').slice(-400);
+  note(inst, { step: `judge ${name}`, ok: code === 0, command: command.join(' '), ...(code === 0 ? { result: { exit: 0, seconds, file: relative(ROOT, file), end } } : { error: `exit ${code} after ${seconds} s: ${end}` }) });
+  console.log(`${code === 0 ? 'ok   ' : 'FAIL '} judge ${name}: exit ${code} in ${seconds} s, output kept in ${relative(ROOT, file)}`);
+  process.exitCode = code;
+}
+
+// Every run under the evidence folder: those launched by hand, and those inside a pass of prove-all.
+function everyRun() {
+  const found = [];
+  for (const a of existsSync(OUT) ? readdirSync(OUT) : []) {
+    if (existsSync(fileOf(a))) found.push(a);
+    else if (statSync(join(OUT, a)).isDirectory()) for (const b of readdirSync(join(OUT, a))) if (existsSync(fileOf(`${a}/${b}`))) found.push(`${a}/${b}`);
+  }
+  return found;
+}
 function list() {
-  const runs = existsSync(OUT) ? readdirSync(OUT).filter((r) => existsSync(fileOf(r))) : [];
+  const runs = everyRun();
   if (!runs.length) return console.log(`no runs under ${OUT}`);
   for (const r of runs) {
     const inst = JSON.parse(readFileSync(fileOf(r), 'utf8'));
     const up = [ours(inst.browserPid, inst) && 'browser', ours(inst.serverPid, inst) && 'server'].filter(Boolean);
-    console.log(`${r.padEnd(24)} ${inst.stopped ? `stopped ${inst.stopped}` : up.length ? `RUNNING (${up.join(', ')}) since ${inst.launched}` : `DEAD since launch at ${inst.launched}: stop it to tidy up`}`);
+    console.log(`${r.padEnd(34)} ${inst.stopped ? `stopped ${inst.stopped}` : up.length ? `RUNNING (${up.join(', ')}) since ${inst.launched}` : `DEAD since launch at ${inst.launched}: stop it to tidy up`}`);
   }
 }
 
@@ -462,6 +521,12 @@ else if (command === 'drive') {
   const steps = [[]];
   for (const w of rest) w === ',' ? steps.push([]) : steps.at(-1).push(w);
   await drive(load(run), steps.filter((s) => s.length));
-} else if (command === 'stop') await stop(load(run, { running: false }));
-else if (command === 'list') list();
-else fail(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 13).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+} else if (command === 'judge') await judge(load(run, { running: false }), rest);
+else if (command === 'stop') {
+  // A pass of prove-all is stopped whole: every run in it that is still up.
+  const inside = run && !run.includes('/') && !existsSync(fileOf(run)) ? everyRun().filter((r) => r.startsWith(`${run}/`)) : [];
+  if (inside.length) for (const r of inside) await stop(JSON.parse(readFileSync(fileOf(r), 'utf8')));
+  else await stop(load(run, { running: false }));
+} else if (command === 'list') list();
+else if (command === 'prove-all') await (await import('./prove.mjs')).proveAll({ ROOT, OUT, helper: fileURLToPath(import.meta.url), argv });
+else fail(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 16).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));

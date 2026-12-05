@@ -1,13 +1,15 @@
 ---
 name: verify-fernweh
-description: Launch the real Fernweh game (a no-build WebGL2 browser game) in its own headless browser, drive it with real clicks and keys, and capture proof of what happened (pictures, the words on screen, game state, saved files). Use when a change to Fernweh must be shown working in the running game (flight, the horse, the journal, photo mode, the hunt, the duel), or when asked to verify, prove, demo or screenshot Fernweh, rather than only run its checks.
+description: Launch the real Fernweh game (a no-build WebGL2 browser game) in its own headless browser, drive it with real clicks and keys, and capture proof of what happened (pictures, the words on screen, game state, saved files). Use when a change to Fernweh must be shown working in the running game (flight, the horse, the journal, photo mode, the hunt, the duel), or when asked to verify, prove, demo or screenshot Fernweh, rather than only run its checks. Its `prove-all` command runs every mapped feature and writes one report with pictures.
 ---
 
 # Verify Fernweh
 
-Fernweh is a static web page: `index.html` loads ES modules from `src/` and draws one WebGL2 canvas with a thin layer of HTML words over it. There is no build, no install and no backend. What a player touches is the page: a title with two buttons, then keys and the mouse.
+Fernweh is a static web page: `index.html` loads ES modules from `src/` and draws one WebGL2 canvas with a thin layer of HTML words over it. There is no build, no install and no backend. What a player touches is the page: a title with three buttons, then keys and the mouse.
 
 This skill runs that page in a browser of its own and drives it as a player would. One helper does everything: `.claude/skills/verify-fernweh/fernweh.mjs`. The recipes for each feature are in [`features/`](features/README.md). Read that index before driving anything.
+
+To prove one thing, follow Launch, Doctor, Drive and Cleanup below with the recipe for that feature. To prove everything the map covers in one go, skip to [Prove everything](#prove-everything).
 
 Other surfaces exist and are not covered here: the Node judges in `tools/` (see Helpers), the lab pages `tools/lab.html` and `tools/hunt-model.html`, and the sound, which a headless browser cannot let you hear.
 
@@ -73,15 +75,17 @@ Steps that act, each a real input through the browser, never a call into the gam
 | `until "<js>" [ms]` | Waits until the expression is true in the page (30 s unless told otherwise). |
 | `reload ["query"]` | Loads the page again, with a new query if given. Releases every key. |
 
-Steps that look:
+Steps that look, and the two that turn a look into a claim:
 
 | Step | Gives |
 |---|---|
 | `text '<selector>'` | The element's words, whether it is hidden, whether it has the `show` class, and its opacity. |
 | `info` | `__fernweh.info()`, plus the hunt's and the duel's state when they are on. |
 | `eval "<js>"` | Any value from the page. |
-| `shot <name>` | A PNG of the whole page, picture and words, as `NN-<name>.png`. |
-| `downloaded [ms]` | Waits for a file the page saved, and gives its name, size and, for a PNG, its width and height. |
+| `shot <name> ["what an eye must find"]` | A PNG of the whole page, picture and words, as `NN-<name>.png`. With words after the name, the picture carries a claim only an eye can judge. |
+| `downloaded [ms] ["what an eye must find"]` | Waits for a file the page saved, and gives its name, size and, for a PNG, its width and height as `png`. |
+| `keep <name>` | Saves what the step before it saw, to compare with later as `kept.<name>`. It lasts for the life of the run. |
+| `expect "<js>"` | Fails unless the expression is true in the page. It sees `last` (what the step before saw), `kept.<name>`, and `num(s)`, which reads the first number in a string such as `149 km/h`. It may only look: setters and anything that pauses the game are refused. |
 
 Keys are `KeyboardEvent.code` names. The ones the game listens to:
 
@@ -97,14 +101,23 @@ Keys are `KeyboardEvent.code` names. The ones the game listens to:
 | `KeyV`, `KeyN`, `KeyM`, `KeyI`, `Minus`, `Equal`, `KeyT`, `KeyC`, `KeyR` | View, compass, silence, invert pitch, picture scale, hurry the sun, creep, call. |
 | `KeyG`, `KeyZ`, `KeyX`, `KeyY` | The hunt: strike or eat, wear the next skin, go plain, look back. |
 
-Handles that do not move: the title is `#title` with buttons `#begin` (Take wing) and `#hunt` (Hunt). The gauge is `#height` and `#pace`. Words that come and go are `#toast`, `#prompt`, `#found`, `#star`, `#region`, `#warn`, `#wake` and `#witness`. The sheets are `#journal` and `#keys` (help). Photo mode shows `#photo`. The duel shows `#duel` and `#rival`.
+A claim is made in three moves: read, act, compare.
 
-The state line printed after each acting step reads: `tick`, `mode` (`title`, `fly`, `photo`), `form` (`bird`, `landing`, or `human`, which is the horse), `pos`, `speed` in metres a second, `agl` (height over the ground), `screen` (`title`, `world`, `journal`, `help`, `photo`) and `hunt`.
+```bash
+node .claude/skills/verify-fernweh/fernweh.mjs drive <run> text '#pace' , keep pace , down Space , ticks 360 , up Space , text '#pace' , expect "num(last.text) >= num(kept.pace.text) * 1.5"
+```
+
+`text` gives `{ text, hidden, show, opacity }`, `eval` gives `{ value }`, `info` gives the game's own account, and those are what `last` and `kept.<name>` hold. A failed `expect` prints the expression with the values it saw.
+
+Handles that do not move: the title is `#title` with buttons `#begin` (Take wing), `#sea` (Enter the sea) and `#hunt` (Hunt). The gauge is `#height` and `#pace`. Words that come and go are `#toast`, `#prompt`, `#found`, `#star`, `#region`, `#warn`, `#wake` and `#witness`. The sheets are `#journal` and `#keys` (help). Photo mode shows `#photo`. The duel shows `#duel` and `#rival`.
+
+The state line printed after each acting step reads: `tick`, `mode` (`title`, `fly`, `photo`), `form` (`bird`, `landing`, `human`, which is the horse, or `dolphin`), `pos`, `speed` in metres a second, `agl` (height over the ground), `screen` (`title`, `world`, `journal`, `help`, `photo`) and `hunt`.
 
 ### What may prove something, and what may not
 
 - **Acting.** Only the acting steps above count as what a player did.
-- **Looking.** `text`, `info`, `eval` of a read, `shot` and `downloaded` are observation. Use them freely.
+- **Looking.** `text`, `info`, `eval` of a read, `shot`, `downloaded`, `keep` and `expect` are observation. Use them freely.
+- **Claiming.** A step proves something only when an `expect` or an `until` could have failed. A picture proves something only to whoever looks at it: give it words (`shot held "no gauge and no compass"`) and report it as judged by eye, or not yet judged.
 - **Arranging.** Set a scene through the address, at `launch` or `reload`: `seed`, `time`, `at=x,y,z,yaw`. That is where a player with that link would start.
 - **Never the action under proof.** The debug handle's setters skip the path a player takes: `__fernweh.teleport`, `setMode`, `setTime`, `begin`, `openSheet`, `walk`, `visit`, `input.hold` / `tap` / `release`, and the duel's `drive` / `place` / `reset`. `eval` allows them, marks the step `"arranged": true` in the log and says so. A journey whose decisive step is one of these proves nothing about the player's path.
 - **Never in a live run.** `__fernweh.capture`, `step`, `tick`, `frame`, `bench` and `pause` stop the game's clock. `eval` refuses them in a live run. Use `ticks` and `shot`.
@@ -116,6 +129,7 @@ Everything goes to `out/verify/<run>/` in this checkout (`out/` is git-ignored),
 - `steps.jsonl`: one line per step with the time, the step as typed, its result, and for acting steps the state it left. Launch, doctor and stop are in it too. This is the record of action and result.
 - `NN-<name>.png`: the pictures, numbered in the order taken.
 - `downloads/`: files the game itself saved (photo mode's PNG).
+- `<name>.txt`: what a judge run with `judge` printed.
 - `instance.json`: what ran, from which checkout and commit, and when it stopped.
 
 Set `FERNWEH_VERIFY_OUT` to put runs somewhere else.
@@ -131,6 +145,44 @@ What a proof needs here:
 
 A stepped run is the nearest thing here to a dry run, so know what it leaves out. Observed while this skill was built: a stepped run writes nothing to localStorage where a live run writes the found wonder under `fernweh:42`, and its gauge is redrawn only when the helper asks (it does, after `ticks`, `until` and `fly`). Read from `src/main.js`, not separately observed: no sound updates, no drifting on the wind after 45 idle seconds, no change of picture scale, and no curtain at the start. Anything about remembering, sound, idling or the first seconds needs a live run.
 
+## Prove everything
+
+```bash
+node .claude/skills/verify-fernweh/fernweh.mjs prove-all
+```
+
+Runs every recipe in `features/` exactly as written, each in runs of its own, and writes one report. Name features to run only those (`prove-all photo horse`). It takes three and a half to four and a half minutes on a quiet machine and has taken twenty-three on a busy one, which is longer than most tool timeouts: run it in the background.
+
+What it does, in order:
+
+1. **Reads the map and refuses a broken one.** Every sub-feature must be proved by a step or declared not driven, every step that claims one must hold a check that can fail, and the index must list every file. `prove-all --check` does only this and runs nothing.
+2. **Runs each recipe's commands**, launch first. Every run a recipe launches is checked with `doctor` before it is driven; a run that is not worth driving ends that feature.
+3. **Judges each step by its checks**, not by whether its commands ran. The first failed step ends its feature, and the steps after it are reported as not reached, never as passed or failed. The other features still run.
+4. **Stops every run it started**, whether the recipe got as far as its own `stop` or not.
+5. **Writes the report** at the start and again after every step, so a pass that is cut off or killed still leaves one.
+
+It prints one line per step as it goes, then the totals, then every picture that needs an eye. It exits 1 if anything failed or was not reached. `--verbose` also prints what each command printed.
+
+Each sub-feature ends as one of five:
+
+| Result | Means |
+|---|---|
+| `pass` | A real click or key was followed by a check that could have failed, and did not. |
+| `FAIL` | A check failed, or a command did. The report shows the expression and the values it saw. |
+| `not reached` | An earlier step of the same feature failed, or the pass was cut off. Nothing is known. |
+| `by eye` | Its steps ran and its only claims are on pictures. Nobody has judged it until someone looks. |
+| `not driven` | The helper cannot do what a player would. The reason is beside it. |
+
+A pass is good when nothing is `FAIL` or `not reached` and you have looked at every picture listed under `by eye`. Report `not driven` rows as not verified, and what the report lists as not in the map as not covered at all.
+
+Everything from one pass is in one folder, `out/verify/prove-<month><day>-<hour><minute>/`:
+
+- `report.html`: the page for a person. Totals, the pictures that need an eye, then each feature with its rows, its steps, what each step saw, and its pictures.
+- `report.json`: the same for a program.
+- One folder per run, as in Evidence below.
+
+If the pass is cut off by a signal it can hear (Ctrl-C, a polite timeout), it stops its runs, marks the report as cut off, reports the step in hand and everything after it as not reached, and exits 130. If it is killed outright, nothing is stopped: the report still reads `Still running.` with what had been judged so far, `list` shows the pass's runs as `prove-…/<run>`, and `stop prove-…` stops them all.
+
 ## Cleanup
 
 ```bash
@@ -143,13 +195,19 @@ Stops the browser and the server this run started, and only those: each is match
 node .claude/skills/verify-fernweh/fernweh.mjs list
 ```
 
-Shows every run in this checkout and whether it is still up. Use it after a command was cut off (a tool timeout kills the helper, not the game) to find what to stop.
+Shows every run in this checkout and whether it is still up, those inside a pass of `prove-all` as `<pass>/<run>`. Use it after a command was cut off (a tool timeout kills the helper, not the game) to find what to stop. `stop <pass>` stops every run of that pass.
 
 Never stop browsers by name. Other sessions on this machine run their own `chrome-headless-shell` processes, often dozens.
 
 ## Helpers
 
-`fernweh.mjs` is the only script this skill ships. With no arguments it prints its usage. Every command is shown above.
+`fernweh.mjs` is the only script to run. With no arguments it prints its usage. `prove.mjs` beside it holds `prove-all` and is reached through `fernweh.mjs prove-all`, never by itself.
+
+```bash
+node .claude/skills/verify-fernweh/fernweh.mjs judge <run> <name> -- <command...>
+```
+
+Runs one of the repository's own judges from the checkout's root, prints what it prints, keeps that as `<name>.txt` beside the run's other evidence, writes a line in `steps.jsonl`, and exits with the judge's own status. The run only lends its folder: it may be up or stopped. Use it in a recipe in place of a pipe into `tee`, which hides a failure.
 
 The repository's own judges run the same game through `tools/browser.mjs`, each in a browser it starts and stops itself. They are regression checks to run beside a proof, not in place of one: most act through the debug handle (`input.script`, `teleport`), not through keys.
 
@@ -166,6 +224,8 @@ The repository's own judges run the same game through `tools/browser.mjs`, each 
 - **Leave a live bird alone for 45 seconds of game and the wind takes it** (it flies itself). Any key press takes it back.
 - **On hooves you are prey.** For 60 seconds after beginning nothing hunts you. After that wolves and bears can take you, and being taken moves you kilometres away and writes `Taken` in the journal.
 - **Words fade on the wall clock.** `#toast` lasts 2.4 s, `#warn` 3.4 s, `#region` 5.2 s, `#wake` 6.5 s, `#found` 8 s, `#witness` 9 s. Read or shoot them in the same call as the step that caused them. `text` gives the words even after they fade; `show` says whether they are up.
+- **The title takes 1.6 seconds of wall clock to leave** (it fades for 1.4, then is hidden). A picture taken sooner after beginning shows its words over the game. Put `wait 1700` before the `shot`.
+- **A change of shape hides the traveller for a moment** in a burst of dust, leaves and feathers. A picture meant to show the horse comes two seconds of game after `form` reads `human`.
 - **The horse is called `human`** in `form`, and `landing` is the glide down between bird and horse.
 - **`at=` moves the landmarks.** The four home wonders are laid out from where you wake. With `at=` they are other wonders in other places. Fly to a landmark from the default start.
 - **A held key outlives the call.** If a `drive` call is cut off mid-journey, `doctor` lists what is still down. Release it with `up`.
