@@ -13,6 +13,8 @@ const FAR = 2100;          // metres: beyond this nothing is drawn
 const NEAR_PX = 70;        // on-screen length above which the detailed body is used
 const SHADOW_FAR = 1200;
 const CAST_REACH = [28, 80, 170];   // how far out creatures are drawn into each sun map
+// Says only which is nearer: a whole number, where the difference would be a new one each time.
+const nearer = (a, b) => (a.flat < b.flat ? -1 : a.flat > b.flat ? 1 : 0);
 
 // Coats: temperate, frost, desert, autumn; each base, belly, dark, accent (linear albedo).
 const PALETTES = {
@@ -181,12 +183,24 @@ export class CreatureView {
     const pix = frame.uPixelAngle || 0.001;
     for (const sp in this.species) {
       for (const b of this.species[sp].lods) b.n = 0;
-      for (const b of this.species[sp].cast) { b.n = 0; b.upTo = [0, 0, 0]; }
+      for (const b of this.species[sp].cast) {
+        b.n = 0;
+        b.upTo ||= [0, 0, 0];
+        b.upTo[0] = b.upTo[1] = b.upTo[2] = 0;
+      }
     }
     let ns = 0;
     const sd = this.shadowData;
     let near = 0;
-    const casters = [];
+    // The list of casters and its records are kept from frame to frame. A caster already posed for
+    // the eye is copied `from` there, starting at `o`.
+    const casters = this.casters ||= [], pool = this.casterPool ||= [];
+    let cast = 0;
+    const caster = (c, st, flat, entry, from, o) => {
+      const k = pool[cast] ||= {};
+      k.c = c; k.st = st; k.flat = flat; k.entry = entry; k.from = from; k.o = o;
+      casters[cast++] = k;
+    };
     for (const c of list) {
       const S = SPECIES[c.sp];
       const entry = this.species[c.sp];
@@ -203,7 +217,7 @@ export class CreatureView {
       const seen = boxVisible(planes, dx - r, grounded ? -4000 : y - r, dz - r, dx + r, grounded ? y + 400 + r : y + r + (c.sp === 'serpent' ? 14 : 0), dz + r);
       if (!seen && !casts) continue;
       const st = this.state.get(c, time);
-      if (!seen) { casters.push({ c, st, flat, entry, at: null }); continue; }
+      if (!seen) { caster(c, st, flat, entry, null, 0); continue; }
       const dist = Math.sqrt(d2 + y * y);
       const px = (S.length * size) / (Math.max(dist, 0.5) * pix);
       const lod = px > NEAR_PX ? 0 : 1;
@@ -213,7 +227,7 @@ export class CreatureView {
       poseCreature(c, st, dt, time, body.data, body.n * STRIDE);
       const o = body.n * STRIDE;
       body.n++;
-      if (casts) casters.push({ c, st, flat, entry, at: body.data.subarray(o, o + STRIDE) });
+      if (casts) caster(c, st, flat, entry, body.data, o);
       // Contact patches for those on the ground, and shadows draped beneath low fliers.
       if (ns < this.shadowCap && dist < SHADOW_FAR && S.realm !== 'water') {
         const onGround = body.data[o + 28] > 0.5;
@@ -223,7 +237,9 @@ export class CreatureView {
         const tall = (sk ? sk.cy + sk.halfH * 0.6 : S.height) * size;
         let strength = 1;
         if (c.anim === 'dead') strength = 0.8;
-        sd.set([c.x, c.z, c.heading, len, wid, onGround ? tall : S.height * size * 0.6, strength, onGround ? 1e5 : c.y ?? 0], ns * 8);
+        const at = ns * 8;
+        sd[at] = c.x; sd[at + 1] = c.z; sd[at + 2] = c.heading; sd[at + 3] = len;
+        sd[at + 4] = wid; sd[at + 5] = onGround ? tall : S.height * size * 0.6; sd[at + 6] = strength; sd[at + 7] = onGround ? 1e5 : c.y ?? 0;
         ns++;
       }
     }
@@ -233,21 +249,24 @@ export class CreatureView {
       ns++;
     }
     // Casters in order of distance, so each shadow map draws only the first so many.
-    casters.sort((a, b) => a.flat - b.flat);
+    casters.length = cast;
+    casters.sort(nearer);
     for (const k of casters) {
       const body = k.entry.cast[k.flat < 26 ? 0 : 1];
       if (body.n >= body.capacity) continue;
-      if (k.at) body.data.set(k.at, body.n * STRIDE);
+      if (k.from) for (let i = 0, to = body.n * STRIDE; i < STRIDE; i++) body.data[to + i] = k.from[k.o + i];
       else poseCreature(k.c, k.st, dt, time, body.data, body.n * STRIDE);
       body.n++;
       for (let m = 0; m < 3; m++) if (k.flat < CAST_REACH[m]) body.upTo[m] = body.n;
     }
+    const send = (body) => {
+      if (!body.n) return;
+      gl.bindBuffer(gl.ARRAY_BUFFER, body.inst);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, body.data, 0, body.n * STRIDE);
+    };
     for (const sp in this.species) {
-      for (const body of [...this.species[sp].lods, ...this.species[sp].cast]) {
-        if (!body.n) continue;
-        gl.bindBuffer(gl.ARRAY_BUFFER, body.inst);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, body.data, 0, body.n * STRIDE);
-      }
+      this.species[sp].lods.forEach(send);
+      this.species[sp].cast.forEach(send);
     }
     this.state.sweep();
     this.stats.near = near;

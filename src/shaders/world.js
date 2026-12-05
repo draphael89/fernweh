@@ -17,6 +17,24 @@ uniform vec4 uClip[7];            // origin x, origin z, 1 / extent, texel
 
 float clipEdge(vec2 uv) { vec2 e = abs(uv - 0.5); return max(e.x, e.y); }
 
+// One reading of the land's textures, blended between its four texels: by the GPU where it will
+// blend whole floats, and here by hand where it will not (src/gl/gl.js).
+#ifdef LAND_BLEND
+vec4 landTexel(sampler2DArray map, vec2 uv, int level) {
+  ivec2 last = textureSize(map, 0).xy - 1;
+  vec2 at = uv * vec2(last + 1) - 0.5;
+  ivec2 i = ivec2(floor(at));
+  vec2 f = at - vec2(i);
+  vec4 a = texelFetch(map, ivec3(clamp(i, ivec2(0), last), level), 0);
+  vec4 b = texelFetch(map, ivec3(clamp(i + ivec2(1, 0), ivec2(0), last), level), 0);
+  vec4 c = texelFetch(map, ivec3(clamp(i + ivec2(0, 1), ivec2(0), last), level), 0);
+  vec4 d = texelFetch(map, ivec3(clamp(i + 1, ivec2(0), last), level), 0);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+#else
+vec4 landTexel(sampler2DArray map, vec2 uv, int level) { return textureLod(map, vec3(uv, float(level)), 0.0); }
+#endif
+
 float finestLod(vec2 p) {
   for (int l = 0; l < 6; l++) {
     if (clipEdge((p - uClip[l].xy) * uClip[l].z) < 0.46) return float(l);
@@ -32,11 +50,11 @@ vec4 terrainAt(vec2 p, float lod) {
     vec2 uv = (p - uClip[l].xy) * uClip[l].z;
     float m = clipEdge(uv);
     if (m < 0.492 || l == 6) {
-      vec4 a = textureLod(uHeight, vec3(uv, float(l)), 0.0);
+      vec4 a = landTexel(uHeight, uv, l);
       float k = max(l == first ? fract(lod) : 0.0, smoothstep(0.455, 0.49, m));
       if (k > 0.001 && l < 6) {
         vec2 uv2 = (p - uClip[l + 1].xy) * uClip[l + 1].z;
-        a = mix(a, textureLod(uHeight, vec3(uv2, float(l + 1)), 0.0), k);
+        a = mix(a, landTexel(uHeight, uv2, l + 1), k);
       }
       return a;
     }
@@ -49,11 +67,11 @@ vec2 shadeAt(vec2 p) {
     vec2 uv = (p - uClip[l].xy) * uClip[l].z;
     float m = clipEdge(uv);
     if (m < 0.48 || l == 6) {
-      vec2 a = textureLod(uShade, vec3(uv, float(l)), 0.0).rg;
+      vec2 a = landTexel(uShade, uv, l).rg;
       float k = smoothstep(0.42, 0.478, m);
       if (k > 0.001 && l < 6) {
         vec2 uv2 = (p - uClip[l + 1].xy) * uClip[l + 1].z;
-        a = mix(a, textureLod(uShade, vec3(uv2, float(l + 1)), 0.0).rg, k);
+        a = mix(a, landTexel(uShade, uv2, l + 1).rg, k);
       }
       return a;
     }

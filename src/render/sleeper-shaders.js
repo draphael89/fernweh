@@ -109,7 +109,7 @@ void main() {
   vAy = mat3(m)[1];
   vInfo = aInfo;
   vec3 wp = uCamPos + p;
-  float ground = max(textureLod(uHeight, vec3((wp.xz - uClip[3].xy) * uClip[3].z, 3.0), 0.0).x, 0.0);
+  float ground = max(landTexel(uHeight, (wp.xz - uClip[3].xy) * uClip[3].z, 3).x, 0.0);
   if (clipEdge((wp.xz - uClip[3].xy) * uClip[3].z) > 0.48) ground = max(terrainAt(wp.xz, 5.0).x, 0.0);
   float far = horizonLight(wp.y, ground, shadeAt(wp.xz).r) * cloudShadow(wp);
   vec3 key = uSunDir.y > -0.04 ? uSunDir : uMoonDir;
@@ -701,7 +701,7 @@ void main() {
   if (s <= 0.002) discard;
   // Its own skin, and what grows on it, shade themselves where they are drawn.
   vec3 wp = uCamPos + p;
-  float ground = max(textureLod(uHeight, vec3((wp.xz - uClip[3].xy) * uClip[3].z, 3.0), 0.0).x, 0.0);
+  float ground = max(landTexel(uHeight, (wp.xz - uClip[3].xy) * uClip[3].z, 3).x, 0.0);
   float onGround = 1.0 - smoothstep(14.0, 30.0, wp.y - ground);
   float gap = 1e9;
   for (int i = 0; i < ${CAPS}; i++) {

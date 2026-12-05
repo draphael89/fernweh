@@ -14,13 +14,14 @@ const MARKUP = `
     <p class="def"><i>noun.</i> An ache for places you have never been.</p>
     <button type="button" id="begin">Take wing</button>
     <button type="button" id="hunt">Hunt</button>
-    <p class="small">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and run</p>
+    <p class="small keys">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and run</p>
+    <p class="small fingers">Left thumb steers &middot; hold Beat to beat your wings &middot; Dive to fold and fall &middot; Land to set down and run</p>
   </div>
 </section>
 <div id="hud" hidden>
   <canvas id="compass" width="560" height="54"></canvas>
   <div id="gauge"><span id="height"></span><span id="pace"></span></div>
-  <div id="clue">F to set down and run &middot; H for all the ways &middot; J for your journal</div>
+  <div id="clue"><span class="keys">F to set down and run &middot; H for all the ways &middot; J for your journal</span><span class="fingers">Land to set down and run &middot; the three bars for your journal and all the ways</span></div>
 </div>
 <div id="region"><span></span></div>
 <div id="found"><small></small><strong></strong><em></em></div>
@@ -35,8 +36,19 @@ const MARKUP = `
 <div id="duel"><span><small>You</small><i><b></b></i></span><span><small>The other wizard</small><i><b></b></i></span></div>
 <div id="rival"><i></i></div>
 <div id="keys" class="sheet" hidden>
+  <button type="button" class="close fingers" data-key="Escape" aria-label="Close"></button>
   <h2>Ways to fly, ways to run</h2>
-  <dl>
+  <dl class="fingers">
+    <dt>Left thumb</dt><dd>Steer. It lands anywhere on its side of the picture. Push up to climb, down to sink.</dd>
+    <dt>Beat (hold)</dt><dd>Beat your wings. Keep beating to sprint, while your breath lasts.</dd>
+    <dt>Dive (hold)</dt><dd>Fold and dive. Pull up to turn speed back into height.</dd>
+    <dt>A quick stroke</dt><dd>With the right thumb, to one side: roll aside.</dd>
+    <dt>Land</dt><dd>Set down as a horse. Keep the stick forward to run on with your speed, back to halt. Fly takes wing again.</dd>
+    <dt>On hooves</dt><dd>Push the stick up to run and to the side to turn, and the run never stops gathering: the faster you go, the faster you gain. Drag the right thumb anywhere to look about, even while it holds something. Spur drives it on, and held alone keeps the pace you have. Stick back pulls up. Leap leaps, Creep creeps. At a run you go through what gives and are stopped by what does not.</dd>
+    <dt>Read &middot; Call (hold)</dt><dd>On hooves: read what is written &middot; call.</dd>
+    <dt>The three bars</dt><dd>Journal and chart, the view, a photograph, sound, the compass, pitch the other way up.</dd>
+  </dl>
+  <dl class="keys">
     <dt>Mouse, W A S D, arrows</dt><dd>Steer. Push toward S to sink, W to climb.</dd>
     <dt>Space or left button</dt><dd>Beat your wings. Keep beating to sprint, while your breath lasts.</dd>
     <dt>Shift or right button</dt><dd>Fold and dive. Pull up to turn speed back into height.</dd>
@@ -52,9 +64,10 @@ const MARKUP = `
     <dt>&minus; &middot; =</dt><dd>Lighter or sharper picture.</dd>
     <dt>Gamepad</dt><dd>Left stick steers, right trigger beats, left trigger dives. B changes shape; on hooves the right stick looks, A leaps, X reads, the right trigger spurs it on.</dd>
   </dl>
-  <p>The land is alive and does not wait for you. Animals see, hear and smell: creep, and come from downwind. What hunts you on foot cannot follow you into the air. Fly through the golden rings for a gust. Leave the controls alone on the wing and the wind will carry you. H to close.</p>
+  <p>The land is alive and does not wait for you. Animals see, hear and smell: creep, and come from downwind. What hunts you on foot cannot follow you into the air. Fly through the golden rings for a gust. Leave the controls alone on the wing and the wind will carry you.<span class="keys"> H to close.</span></p>
 </div>
 <div id="journal" class="sheet" hidden>
+  <button type="button" class="close fingers" data-key="Escape" aria-label="Close"></button>
   <h2>Journal</h2>
   <p class="tally"></p>
   <div class="spread">
@@ -73,9 +86,22 @@ const MARKUP = `
     <section class="signs" hidden><h3>Signs</h3><ol></ol></section>
   </div>
   <p class="lands"></p>
-  <p class="small">J to close</p>
+  <p class="small keys">J to close</p>
 </div>
-<div id="photo" hidden>Drag to look around &middot; scroll to move &middot; [ ] to turn the sun &middot; Enter to save &middot; P to fly on</div>
+<div id="menu" class="sheet" hidden>
+  <button type="button" class="close" data-key="Escape" aria-label="Close"></button>
+  <nav>
+    <button type="button" data-key="KeyJ">Journal</button>
+    <button type="button" data-key="KeyH">All the ways</button>
+    <button type="button" data-key="KeyV">Change the view</button>
+    <button type="button" data-key="KeyP">Photograph</button>
+    <button type="button" data-key="KeyM">Sound</button>
+    <button type="button" data-key="KeyN">Compass</button>
+    <button type="button" data-key="KeyI">Pitch the other way up</button>
+    <button type="button" data-key="Screen" id="screen">Fill the screen</button>
+  </nav>
+</div>
+<div id="photo" hidden><span class="keys">Drag to look around &middot; scroll to move &middot; [ ] to turn the sun &middot; Enter to save &middot; P to fly on</span><span class="fingers">Drag to look around &middot; pinch to move <button type="button" data-key="BracketLeft">Earlier</button><button type="button" data-key="BracketRight">Later</button><button type="button" data-key="Enter">Save</button><button type="button" data-key="KeyP">Fly on</button></span></div>
 `;
 
 export function createUi() {
@@ -300,6 +326,12 @@ export function createUi() {
     loading(text) { loading.querySelector('p').textContent = text; },
     ready() { loading.classList.add('gone'); setTimeout(() => loading.remove(), 1400); },
     failed(message) { loading.querySelector('p').textContent = message; },
+    // The picture was taken away (main.js). again: asked for it back. soon: it comes back by itself.
+    lost(again, soon) {
+      root.className = '';
+      root.innerHTML = `<div id="lost"><p>The picture was lost.</p>${soon ? '<p class="small">Finding the way back</p>' : ''}<button>Pick up where you were</button></div>`;
+      root.querySelector('button').addEventListener('click', again);
+    },
     title(show) {
       if (show) {
         title.hidden = false;
@@ -310,6 +342,13 @@ export function createUi() {
       }
     },
     onBegin(fn) { $('#begin').addEventListener('click', fn); },
+    // The words that stand in for keys (the menu, a sheet's close, the photograph's bar) say which key.
+    onWord(fn) { root.addEventListener('click', (e) => { const key = e.target.closest('[data-key]')?.dataset.key; if (key) fn(key); }); },
+    menu(show) {
+      $('#menu').hidden = !show;
+      $('#screen').hidden = !document.fullscreenEnabled;
+      $('#screen').textContent = document.fullscreenElement ? 'Leave the full screen' : 'Fill the screen';
+    },
     onHunt(fn) { $('#hunt').addEventListener('click', fn); },
     hud(show) { hud.hidden = !show; },
     compass(show) { compass.style.visibility = show ? '' : 'hidden'; },

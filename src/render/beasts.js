@@ -1,7 +1,7 @@
 // Draws the creature that has come down from a whole figure (src/world/constellations.js): its
 // seven stars leave the sky, the animal is drawn out between them, it goes by trailing its wake,
 // and comes apart into stars again. It is posed here from its own clock; nothing is kept.
-import { program, mesh, texture } from '../gl/gl.js';
+import { program, mesh, texture, destroyTexture } from '../gl/gl.js';
 import { PROJECT_GLSL } from '../shaders/world.js';
 import { COMMON } from '../shaders/common.js';
 import { clamp, smoothstep } from '../core/math.js';
@@ -362,7 +362,7 @@ export class BeastView {
       gl.deleteRenderbuffer(old.depth);
       for (const c of old.copies) {
         gl.deleteFramebuffer(c.fb);
-        gl.deleteTexture(c.tex.tex);
+        destroyTexture(gl, c.tex);
       }
     }
     const samples = Math.min(2, gl.getParameter(gl.MAX_SAMPLES));

@@ -557,10 +557,15 @@ function bush() {
 
 // A clump of grass blades, finer close to the eye. Some carry seed heads; one may flower
 // (its petals only show where the planting pass says flowers grow).
+// A clump's blades come first in its mesh, each of this many vertices, so that some of them can be
+// drawn without the rest (Vegetation.sparse).
+export const BLADE_VERTICES = 18;
+export const bladesIn = (fine) => (fine ? 20 : 10);
+
 export function grassClump(fine = false) {
   const b = builder();
   const rng = createRng(fine ? 57 : 53);
-  const blades = fine ? 20 : 10;
+  const blades = bladesIn(fine);
   const spread = fine ? 0.24 : 0.55;
   for (let i = 0; i < blades; i++) {
     const a = rng() * TAU, r = Math.sqrt(rng()) * spread;

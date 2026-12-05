@@ -56,6 +56,22 @@ function between(a, b) {
     k[2] * k[0] * f - k[1], k[2] * k[1] * f + k[0], c + k[2] * k[2] * f,
   ];
 }
+// The same turn, from the numbers of a and b into the nine of `out`.
+const TURN = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+function turn(out, a0, a1, a2, b0, b1, b2) {
+  const ka = 1 / (Math.hypot(a0, a1, a2) || 1), kb = 1 / (Math.hypot(b0, b1, b2) || 1);
+  const u0 = a0 * ka, u1 = a1 * ka, u2 = a2 * ka, v0 = b0 * kb, v1 = b1 * kb, v2 = b2 * kb;
+  const k0 = u1 * v2 - u2 * v1, k1 = u2 * v0 - u0 * v2, k2 = u0 * v1 - u1 * v0;
+  const c = u0 * v0 + u1 * v1 + u2 * v2;
+  if (c < -0.9999) {
+    out[0] = -1; out[1] = 0; out[2] = 0; out[3] = 0; out[4] = -1; out[5] = 0; out[6] = 0; out[7] = 0; out[8] = 1;
+    return;
+  }
+  const f = 1 / (1 + c);
+  out[0] = c + k0 * k0 * f; out[1] = k0 * k1 * f - k2; out[2] = k0 * k2 * f + k1;
+  out[3] = k1 * k0 * f + k2; out[4] = c + k1 * k1 * f; out[5] = k1 * k2 * f - k0;
+  out[6] = k2 * k0 * f - k1; out[7] = k2 * k1 * f + k0; out[8] = c + k2 * k2 * f;
+}
 const rot2 = (v, a) => { const c = Math.cos(a), s = Math.sin(a); return [v[0] * c - v[1] * s, v[0] * s + v[1] * c]; };
 const sub2 = (a, b) => [a[0] - b[0], a[1] - b[1]];
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -556,41 +572,68 @@ function strands(sk, M, ctx, memory) {
     const state = memory.hair[k], A = M[c.anchor], kind = HAIR[c.kind];
     const n = c.rest.length;
     const root = apply(A, c.rest[0]);
-    const wants = c.rest.map((q, i) => (i ? mv(A, sub(q, c.rest[i - 1])) : null));
+    // Where each link would point if the hair stood as stiff as at rest; kept and written over.
+    const wants = state.wants ||= c.rest.map(() => [0, 0, 0]);
+    for (let i = 1; i < n; i++) {
+      const q = c.rest[i], b = c.rest[i - 1], w = wants[i];
+      const d0 = q[0] - b[0], d1 = q[1] - b[1], d2 = q[2] - b[2];
+      w[0] = A[0] * d0 + A[1] * d1 + A[2] * d2;
+      w[1] = A[3] * d0 + A[4] * d1 + A[5] * d2;
+      w[2] = A[6] * d0 + A[7] * d1 + A[8] * d2;
+    }
+    // Worked a number at a time, each sum in the order it was written out as vectors; a step's
+    // new points are written over those of two steps back, which nothing reads any more.
     for (let step = 0; step < steps; step++) {
       const time = memory.clock + step * H;
-      const next = [root];
+      const old = state.p, next = state.q;
       for (let i = 1; i < n; i++) {
         const along = i / (n - 1);
-        const p = state.p[i], q = state.q[i];
-        const v = scale(sub(p, q), 1 / H);
+        const p = old[i], q = next[i], up = old[i - 1], w = wants[i];
+        const v0 = (p[0] - q[0]) * (1 / H), v1 = (p[1] - q[1]) * (1 / H), v2 = (p[2] - q[2]) * (1 / H);
         // eddies travel down the hair, so it never streams ruler straight
         const wave = Math.sin(time * (6 + 0.35 * speed) - along * 2.8 + c.phase) * Math.min(speed, 14) * 0.085 * along;
-        const flow = [air[0] + wave * fwd[2], air[1] + wave * 0.5, air[2] - wave * fwd[0]];
-        const acc = [0, -9.8, 0];
-        const want = add(state.p[i - 1], wants[i]);
+        const f0 = air[0] + wave * fwd[2], f1 = air[1] + wave * 0.5, f2 = air[2] - wave * fwd[0];
         const stiff = kind.stiff * (1 - (0.55 * (i - 1)) / Math.max(n - 2, 1));
-        for (let a = 0; a < 3; a++) acc[a] += (flow[a] - v[a]) * kind.drag * (0.4 + along) + (want[a] - p[a]) * stiff - push[a] * 0.6;
-        next.push([p[0] + (p[0] - q[0]) * 0.9 + acc[0] * H * H, p[1] + (p[1] - q[1]) * 0.9 + acc[1] * H * H, p[2] + (p[2] - q[2]) * 0.9 + acc[2] * H * H]);
+        let a0 = 0, a1 = -9.8, a2 = 0;
+        a0 += (f0 - v0) * kind.drag * (0.4 + along) + ((up[0] + w[0]) - p[0]) * stiff - push[0] * 0.6;
+        a1 += (f1 - v1) * kind.drag * (0.4 + along) + ((up[1] + w[1]) - p[1]) * stiff - push[1] * 0.6;
+        a2 += (f2 - v2) * kind.drag * (0.4 + along) + ((up[2] + w[2]) - p[2]) * stiff - push[2] * 0.6;
+        const x = p[0] + (p[0] - q[0]) * 0.9 + a0 * H * H, y = p[1] + (p[1] - q[1]) * 0.9 + a1 * H * H, z = p[2] + (p[2] - q[2]) * 0.9 + a2 * H * H;
+        q[0] = x;
+        q[1] = y;
+        q[2] = z;
       }
-      state.q = state.p;
+      next[0] = root;
+      state.q = old;
       state.p = next;
       for (let it = 0; it < 2; it++) {
         for (let i = 1; i < n; i++) {
-          const d = sub(state.p[i], state.p[i - 1]);
-          state.p[i] = add(state.p[i - 1], scale(d, c.length[i - 1] / (len(d) || 1e-9)));
+          const p = next[i], up = next[i - 1];
+          const d0 = p[0] - up[0], d1 = p[1] - up[1], d2 = p[2] - up[2];
+          const k = c.length[i - 1] / (Math.hypot(d0, d1, d2) || 1e-9);
+          p[0] = up[0] + d0 * k;
+          p[1] = up[1] + d1 * k;
+          p[2] = up[2] + d2 * k;
         }
         for (let cap = 0; cap < caps.length; cap++) {
-          const [a, b] = caps[cap], keep = c.keep[cap];
-          const ab = sub(b, a), l2 = dot(ab, ab);
+          const a = caps[cap][0], b = caps[cap][1], keep = c.keep[cap];
+          const ab0 = b[0] - a[0], ab1 = b[1] - a[1], ab2 = b[2] - a[2], l2 = ab0 * ab0 + ab1 * ab1 + ab2 * ab2;
           for (let i = 1; i < n; i++) {
-            const t = clamp(dot(sub(state.p[i], a), ab) / l2);
-            const off = sub(state.p[i], add(a, scale(ab, t)));
-            const d = len(off);
-            if (d < keep[i] && d > 1e-5) state.p[i] = add(state.p[i], scale(off, (keep[i] - d) / d));
+            const p = next[i];
+            const t = clamp(((p[0] - a[0]) * ab0 + (p[1] - a[1]) * ab1 + (p[2] - a[2]) * ab2) / l2);
+            const o0 = p[0] - (a[0] + ab0 * t), o1 = p[1] - (a[1] + ab1 * t), o2 = p[2] - (a[2] + ab2 * t);
+            // Most hair is nowhere near most of the body: well clear by the squares, it is not measured.
+            if (o0 * o0 + o1 * o1 + o2 * o2 > keep[i] * keep[i] * 1.000001) continue;
+            const d = Math.hypot(o0, o1, o2);
+            if (d < keep[i] && d > 1e-5) {
+              const k = (keep[i] - d) / d;
+              p[0] += o0 * k;
+              p[1] += o1 * k;
+              p[2] += o2 * k;
+            }
           }
         }
-        for (let i = 1; i < n; i++) if (state.p[i][1] < low) state.p[i][1] = low;
+        for (let i = 1; i < n; i++) if (next[i][1] < low) next[i][1] = low;
       }
     }
     state.p[0] = root;
@@ -599,23 +642,45 @@ function strands(sk, M, ctx, memory) {
     if (c.spine !== undefined && steps > 0) {
       const mid = sk.chains[c.spine], held = memory.hair[c.spine];
       for (let i = 1; i < n; i++) {
-        const [j, t] = c.beside[i];
-        const on = add(held.p[j], scale(sub(held.p[j + 1], held.p[j]), t));
-        const rest = add(mid.rest[j], scale(sub(mid.rest[j + 1], mid.rest[j]), t));
-        const delta = scale(sub(add(on, mv(A, sub(c.rest[i], rest))), state.p[i]), 0.85);
-        state.p[i] = add(state.p[i], delta);
-        state.q[i] = add(state.q[i], delta);
-        const d = sub(state.p[i], state.p[i - 1]);
-        state.p[i] = add(state.p[i - 1], scale(d, c.length[i - 1] / (len(d) || 1e-9)));
+        const j = c.beside[i][0], t = c.beside[i][1];
+        const h0 = held.p[j], h1 = held.p[j + 1], m0 = mid.rest[j], m1 = mid.rest[j + 1], r = c.rest[i];
+        const p = state.p[i], q = state.q[i], up = state.p[i - 1];
+        // from where it lies beside the middle at rest
+        const e0 = r[0] - (m0[0] + (m1[0] - m0[0]) * t), e1 = r[1] - (m0[1] + (m1[1] - m0[1]) * t), e2 = r[2] - (m0[2] + (m1[2] - m0[2]) * t);
+        const g0 = ((h0[0] + (h1[0] - h0[0]) * t + (A[0] * e0 + A[1] * e1 + A[2] * e2)) - p[0]) * 0.85;
+        const g1 = ((h0[1] + (h1[1] - h0[1]) * t + (A[3] * e0 + A[4] * e1 + A[5] * e2)) - p[1]) * 0.85;
+        const g2 = ((h0[2] + (h1[2] - h0[2]) * t + (A[6] * e0 + A[7] * e1 + A[8] * e2)) - p[2]) * 0.85;
+        q[0] += g0;
+        q[1] += g1;
+        q[2] += g2;
+        const d0 = p[0] + g0 - up[0], d1 = p[1] + g1 - up[1], d2 = p[2] + g2 - up[2];
+        const k = c.length[i - 1] / (Math.hypot(d0, d1, d2) || 1e-9);
+        p[0] = up[0] + d0 * k;
+        p[1] = up[1] + d1 * k;
+        p[2] = up[2] + d2 * k;
       }
     }
-    // Each link turns the shortest way from its parent's carriage to where its end now is.
-    let R = A.slice(0, 9);
-    c.ids.forEach((id, j) => {
-      R = mm(between(mv(R, sub(c.rest[j + 1], c.rest[j])), sub(state.p[j + 1], state.p[j])), R);
-      const t = sub(state.p[j], mv(R, c.rest[j]));
-      M[id] = [...R, t[0], t[1], t[2]];
-    });
+    // Each link turns the shortest way from its parent's carriage to where its end now is. The
+    // links' transforms are kept and written over: nothing holds them past this pose.
+    const links = state.links ||= c.ids.map(() => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let R = A;
+    for (let j = 0; j < c.ids.length; j++) {
+      const r0 = c.rest[j], r1 = c.rest[j + 1], p0 = state.p[j], p1 = state.p[j + 1], L = links[j];
+      const e0 = r1[0] - r0[0], e1 = r1[1] - r0[1], e2 = r1[2] - r0[2];
+      const a0 = R[0] * e0 + R[1] * e1 + R[2] * e2, a1 = R[3] * e0 + R[4] * e1 + R[5] * e2, a2 = R[6] * e0 + R[7] * e1 + R[8] * e2;
+      const b0 = p1[0] - p0[0], b1 = p1[1] - p0[1], b2 = p1[2] - p0[2];
+      turn(TURN, a0, a1, a2, b0, b1, b2);
+      for (let row = 0; row < 9; row += 3) {
+        const x = TURN[row], y = TURN[row + 1], z = TURN[row + 2];
+        L[row] = x * R[0] + y * R[3] + z * R[6];
+        L[row + 1] = x * R[1] + y * R[4] + z * R[7];
+        L[row + 2] = x * R[2] + y * R[5] + z * R[8];
+      }
+      L[9] = p0[0] - (L[0] * r0[0] + L[1] * r0[1] + L[2] * r0[2]);
+      L[10] = p0[1] - (L[3] * r0[0] + L[4] * r0[1] + L[5] * r0[2]);
+      L[11] = p0[2] - (L[6] * r0[0] + L[7] * r0[1] + L[8] * r0[2]);
+      M[c.ids[j]] = R = L;
+    }
   });
   memory.clock += steps * H;
 }

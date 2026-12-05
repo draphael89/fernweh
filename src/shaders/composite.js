@@ -35,7 +35,7 @@ vec3 aerial(vec3 surface, vec3 rd, float dist, float jitter) {
     // Mountains shade the air behind them, which draws shafts through the haze.
     float vis = 1.0;
     if (wp.y < 2600.0) {
-      float ground = textureLod(uHeight, vec3((wp.xz - uClip[4].xy) * uClip[4].z, 4.0), 0.0).x;
+      float ground = landTexel(uHeight, (wp.xz - uClip[4].xy) * uClip[4].z, 4).x;
       vis = horizonLight(wp.y, ground, shadeAt(wp.xz).r + 25.0);
       if (clipEdge((wp.xz - uClip[4].xy) * uClip[4].z) > 0.48) vis = 1.0;
     }

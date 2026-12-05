@@ -1,5 +1,5 @@
 // Screen-sized targets, the temporal filter and the final image.
-import { program, texture, target, destroyTarget, bindTarget, fullscreen } from '../gl/gl.js';
+import { program, texture, target, destroyTarget, destroyTexture, bindTarget, fullscreen } from '../gl/gl.js';
 import { TAA_FS, BLOOM_DOWN_FS, BLOOM_UP_FS, SHAFT_MASK_FS, SHAFT_BLUR_FS, FINAL_FS } from '../shaders/post.js';
 
 const BLOOM_STEPS = 6;
@@ -26,7 +26,7 @@ export class Post {
     const { gl } = this;
     for (const { slot } of this.owned) {
       destroyTarget(gl, slot.target);
-      gl.deleteTexture(slot.tex.tex);
+      destroyTexture(gl, slot.tex);
     }
     this.owned = [];
     this.width = w;
