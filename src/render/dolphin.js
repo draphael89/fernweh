@@ -52,8 +52,17 @@ vec3 reflection(vec3 ray, vec3 p, float daylight, float rough) {
 void main() {
   vec3 n = normalize(vNormal), eye = -normalize(vRel);
   vec3 world = uCamPos + vRel;
-  float daylight = exp(min(0.0, world.y) * 0.012) * (1.0 - 0.85 * uNight);
-  vec3 key = normalize(vec3(uSunDir.x * .69, .88, uSunDir.z * .69));
+  float depth = max(-world.y, 0.);
+  float aboveWater = smoothstep(-0.20, 0.30, world.y);
+  float sunUp = smoothstep(-0.08, 0.18, uSunDir.y);
+  float dayFactor = (1.0 - 0.85 * uNight) * (0.25 + 0.75 * sunUp);
+  float daylight = exp(-depth * 0.012) * dayFactor;
+  float abyss = exp(-max(0.0, depth - 120.0) * 0.014);
+  float lowSun = smoothstep(0.45, 0.04, max(uSunDir.y, 0.0)) * smoothstep(-0.08, 0.06, uSunDir.y) * (1.0 - uNight);
+  vec3 sunTint = mix(vec3(1.48, 1.38, 1.12), vec3(1.72, 1.05, 0.56), lowSun);
+  vec3 refractedSun = normalize(vec3(uSunDir.x * 0.72, sqrt(max(0.18, 1.0 - dot(uSunDir.xz * 0.72, uSunDir.xz * 0.72))), uSunDir.z * 0.72));
+  vec3 airSun = normalize(vec3(uSunDir.x, max(0.08, uSunDir.y), uSunDir.z));
+  vec3 key = normalize(mix(refractedSun, airSun, aboveWater));
   float keyDot = dot(n, key), up = .5 + .5 * n.y;
   float facing = clamp(dot(n,eye), 0., 1.);
   float rough = clamp(vSurface.x, .1, .56);
@@ -66,19 +75,22 @@ void main() {
   float grain = gnoise(skin * vec2(92.,145.));
   float detail = 1. - smoothstep(.003,.020,max(fwidth(skin.x),fwidth(skin.y)));
   base *= 1. + .035 * broad + .065 * grain * detail;
-  vec3 diffuse = mix(vec3(.11,.15,.21), vec3(.27,.39,.47), up)
-    + mix(vec3(.32,.60,.90), vec3(1.48,1.35,1.04), daylight) * (.17 + .96 * max(keyDot,0.));
+  float ambFloor = mix(0.22, 1.0, abyss);
+  vec3 diffuse = mix(vec3(.11,.15,.21), vec3(.27,.39,.47), up) * ambFloor
+    + mix(vec3(.22,.45,.72) * ambFloor, sunTint, daylight) * (.17 * ambFloor + .96 * max(keyDot,0.));
+  // In sunlit open air during a breach, warm sky and direct sun brighten the wet cape.
+  diffuse += aboveWater * dayFactor * (vec3(0.28, 0.38, 0.50) * up + sunTint * 0.45 * max(keyDot, 0.0));
   vec3 col = base * diffuse * vSurface.y;
   vec3 ray = reflect(-eye,n);
-  // A submerged dielectric has a much weaker straight-on reflection than a
-  // coat of varnish in air. The brighter rim still reflects the silver surface.
-  float fresnel = .011 + .42 * pow(1. - facing, 4.4);
-  vec3 env = reflection(ray, world, daylight, rough);
+  // Wet skin in air has a much stronger Fresnel sheen than submerged skin.
+  float fresnel = mix(.011 + .42 * pow(1. - facing, 4.4), .045 + .72 * pow(1. - facing, 3.6), aboveWater);
+  vec3 env = reflection(ray, world, daylight, rough) * mix(ambFloor, 1.0, daylight);
+  vec3 airSky = mix(vec3(0.18, 0.30, 0.42), vec3(0.68, 0.84, 0.96), smoothstep(-0.1, 0.85, ray.y)) * dayFactor;
+  env = mix(env, airSky, aboveWater * 0.72);
   col = col * (1. - fresnel * .45) + env * fresnel;
   // Scattered blue skylight reaches the upper-facing wet skin after the
   // focused caustics fade. It grows dimmer again farther down the water column.
-  float depth = max(-world.y, 0.);
-  float skylight = smoothstep(32.,120.,depth) * exp(-depth*.0043) * (1.-.79*uNight);
+  float skylight = smoothstep(32.,120.,depth) * exp(-depth*.0052) * (1.-.79*uNight) * (1.0 - aboveWater);
   float window = smoothstep(-.4,.72,ray.y + .58*rough) * smoothstep(-.46,.65,n.y);
   float sheen = .035 + .36*pow(1.-facing,2.15);
   col += vec3(.14,.47,.68) * skylight * window * sheen;
@@ -94,11 +106,11 @@ void main() {
   float rough2 = rough*rough;
   float spec = .134*pow(highlight, 10.0 + (1.0-rough)*13.)
              + .295*pow(highlight, 2./(rough2*rough2+.005));
-  col += mix(vec3(.24,.63,.90),vec3(1.30,1.49,1.43),daylight) * spec;
+  col += mix(vec3(.18,.48,.76) * ambFloor, mix(vec3(1.30,1.49,1.43), vec3(1.75,1.25,0.75), lowSun), daylight) * spec * (1.0 + 0.55 * aboveWater);
   vec2 lightPos = (mod(uCamPos.xz,4096.) + vRel.xz) * 1.68 + world.y * key.xz * .49;
   vec2 waves = sin(lightPos + .62 * sin(lightPos.yx * 1.31) + uTime * vec2(.66,-.51));
-  float caustic = pow(max(0.,1.-abs(waves.x+.83*waves.y)*2.7), 2.3);
-  col += (base + .09) * vec3(.89,1.01,.70) * caustic * max(0.,keyDot) * daylight;
+  float caustic = pow(max(0.,1.-abs(waves.x+.83*waves.y)*2.7), 2.3) * (1.0 - aboveWater);
+  col += (base + .09) * mix(vec3(.89,1.01,.70), vec3(1.25,0.85,0.45), lowSun) * caustic * max(0.,keyDot) * daylight;
 
   // Thin lobes pass a little warm light at the edge of a backlit fin.
   float fin = max(smoothstep(.36,.86,abs(vRest.x)),smoothstep(.48,.75,vRest.y));
@@ -109,10 +121,10 @@ void main() {
     // The amber iris sits below the cornea. Its dark center remains visible
     // through a narrow reflection of the sky window and the tiny refracted sun.
     float skyWindow = smoothstep(.33,.78,ray.y);
-    float glint = pow(max(dot(ray,key),0.),96.);
+    float glint = pow(max(dot(ray,key),0.),96.) * (0.25 + 0.75 * daylight);
     float tear = .036 + .57*pow(1.-facing,4.);
-    col = base * (.45+.58*up) + env*tear;
-    col += vec3(.18,.28,.30)*pow(skyWindow,3.)*(.32+.68*daylight);
+    col = base * (.45+.58*up) * ambFloor + env*tear;
+    col += vec3(.18,.28,.30)*pow(skyWindow,3.)*(.32+.68*daylight)*ambFloor;
     col += vec3(1.7,2.,1.94)*glint;
   }
   oColor = vec4(col,1.);
@@ -139,8 +151,9 @@ export class Dolphin {
     if (!view.pose || (view.camera.mode === 'eyes' && !frame.uOrtho)) return;
     const { pose, camera } = view;
     const phase = pose.swimPhase ?? view.time * 4.8;
-    const speed = pose.speed ?? view.bird?.speed ?? 14;
-    const rush = smoothstep(17, 71, speed);
+    const speed = pose.speed ?? view.bird?.speed ?? 11;
+    const rush = smoothstep(12, 36, speed);
+    const airArch = pose.breaching ? 0.14 * Math.cos(clamp(pose.pitch || 0, -1.2, 1.2)) : 0;
     // The impulse that carried the body forward travels down the joined spine.
     // Releasing a sprint folds the hands and feathers the tail before slowing.
     const effort = pose.effort ?? .4;
@@ -156,9 +169,9 @@ export class Dolphin {
     const tuck = .5 * (1 - Math.cos(axialRoll)), exchange = Math.sin(axialRoll);
     const beat = (lag) => Math.sin(phase - lag) + .09 * Math.sin(2 * (phase - lag) - .5);
     const joints = {
-      body: Q.mul(Q.axis(ACROSS, -.042 * drive * beat(-.8)), Q.axis(BACK, .016 * Math.sin(phase*.48))),
-      loin: Q.mul(Q.axis(UP, .21 * turn), Q.axis(ACROSS, .205 * drive * beat(-.12))),
-      peduncle: Q.mul(Q.axis(UP, .16 * turn), Q.axis(ACROSS, .345 * drive * beat(.62))),
+      body: Q.mul(Q.axis(ACROSS, -.042 * drive * beat(-.8) - airArch * 0.45), Q.axis(BACK, .016 * Math.sin(phase*.48))),
+      loin: Q.mul(Q.axis(UP, .21 * turn), Q.axis(ACROSS, .205 * drive * beat(-.12) - airArch)),
+      peduncle: Q.mul(Q.axis(UP, .16 * turn), Q.axis(ACROSS, .345 * drive * beat(.62) - airArch * 0.9)),
       flukes: Q.axis(ACROSS, -.39 * drive * Math.cos(phase - .43) - .055 * pitch),
     };
     for (const [side, hand] of [[1, 'R'], [-1, 'L']]) {

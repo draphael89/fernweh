@@ -5,6 +5,7 @@ import { SALP_VS, SALP_FS } from '../shaders/salps.js';
 
 const SECTOR = 220;
 const RANGE = 83;
+const QUIET_ECHO = { uEcho: new Float32Array([0, 0, 0, -1]), uEchoStrength: 1 };
 
 // A sector has at most one colony, at one depth. Swimming higher or lower in
 // the same sector does not populate the entire water column with copies.
@@ -64,7 +65,7 @@ export class SalpChains {
     }
   }
 
-  draw(frame, water) {
+  draw(frame, water, echo = QUIET_ECHO) {
     if (!this.visible.length) return;
     if (!this.model) {
       const corners = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
@@ -72,7 +73,12 @@ export class SalpChains {
       this.paint = program(this.gl, 'salp-colonies', SALP_VS, SALP_FS);
     }
     for (const chain of this.visible) {
-      this.paint.use(frame, { uColony: chain.origin, uChain: chain.shape, uDist: water.dist, uWaterImage: water.tex });
+      this.paint.use(frame, echo || QUIET_ECHO, {
+        uColony: chain.origin,
+        uChain: chain.shape,
+        uDist: water.dist,
+        uWaterImage: water.tex,
+      });
       this.model.draw(2 * chain.shape[3]);
     }
   }

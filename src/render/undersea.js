@@ -6,7 +6,7 @@ import { JELLY_FS } from '../shaders/jelly.js';
 import { SURFACE_SKY_FS } from '../shaders/clouds.js';
 import { SHOAL_VS, SHOAL_FS } from '../shaders/shoals.js';
 import { FEEDING_VS, MINERAL_VS, MINERAL_FS } from '../shaders/vent-current.js';
-import { distantSchools, pelagicKinds, plantShoal, updateSchools } from './shoals.js';
+import { distantSchools, pelagicKinds, plantShoal, resetShoalPool, updateSchools } from './shoals.js';
 import { updateMantas } from './manta.js';
 import { SalpChains } from './salps.js';
 import { reefSculpture } from './reef-meshes.js';
@@ -113,20 +113,17 @@ export class Undersea {
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
       throw new Error('Reef shadow framebuffer incomplete');
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    const light = V.norm([-0.61, 0.86, -0.35]);
-    const right = V.norm(V.cross([0, 1, 0], light)),
-      up = V.cross(light, right);
     this.shadowMatrix = new Float32Array(16);
-    for (let i = 0; i < 3; i++) {
-      this.shadowMatrix[i * 4] = right[i] / 83;
-      this.shadowMatrix[i * 4 + 1] = up[i] / 83;
-      this.shadowMatrix[i * 4 + 2] = -light[i] / 192;
-    }
-    this.shadowMatrix[15] = 1;
+    this.shadowLight = [0, 1, 0];
+    this.updateShadowMatrix([-0.61, 0.86, -0.35]);
     this.plankton = program(gl, 'marine-snow', PLANKTON_VS, PLANKTON_FS);
     this.plume = program(gl, 'vent-plume', VENT_PLUME_VS, VENT_PLUME_FS);
     this.ventUniforms = { uVent: new Float32Array([0, 0, 0, 0]), uVentYaw: 0 };
     this.echoUniforms = { uEcho: new Float32Array([0, 0, 0, -1]), uEchoStrength: 1 };
+    this.deepEyeUniforms = { uDeepEye: new Float32Array([0, 0, 0, 0]), uDeepEyeY: -300 };
+    this.directTarget = null;
+    this.directSceneTex = null;
+    this.directDistTex = null;
     this.groups = {};
     this.schools = [];
     this.rays = [];
@@ -146,7 +143,9 @@ export class Undersea {
                 ? 430
                 : kind === 'ray'
                   ? 100
-                  : 200;
+                  : kind === 'eelgrass' || kind === 'warmReef'
+                    ? 512
+                    : 200;
       const place = new Float32Array(max * 4),
         shape = new Float32Array(max * 4);
       const strokes = Object.hasOwn(distantSchools, kind) ? new Float32Array(max * 4) : null;
@@ -187,6 +186,24 @@ export class Undersea {
     }
     this.lastPatch = '';
   }
+  // Track live Snell-refracted sun direction so reef shadows move through dawn, noon, and dusk.
+  updateShadowMatrix(sunDir) {
+    const sx = (sunDir?.[0] ?? -0.61) * 0.72,
+      sz = (sunDir?.[2] ?? -0.35) * 0.72;
+    const sy = Math.sqrt(Math.max(0.18, 1 - sx * sx - sz * sz));
+    const light = V.norm([sx, sy, sz]);
+    this.shadowLight = light;
+    const upRef = Math.abs(light[1]) > 0.99 ? [0, 0, 1] : [0, 1, 0];
+    const right = V.norm(V.cross(upRef, light)),
+      up = V.cross(light, right);
+    this.shadowMatrix.fill(0);
+    for (let i = 0; i < 3; i++) {
+      this.shadowMatrix[i * 4] = right[i] / 83;
+      this.shadowMatrix[i * 4 + 1] = up[i] / 83;
+      this.shadowMatrix[i * 4 + 2] = -light[i] / 192;
+    }
+    this.shadowMatrix[15] = 1;
+  }
   plant(kind, x, y, z, scale, turn, phase = 0, course = 0, tint = 0) {
     if (kind === 'ray') {
       if (this.rays.length < this.groups.ray.max) this.rays.push({
@@ -220,17 +237,18 @@ export class Undersea {
           width = out.bounds[0] * scale,
           height = out.bounds[1] * scale;
         const foundation = g.kindId === 0 && g.place[k + 1] < 0 ? g.shape[k + 2] * scale : 0;
-        // Sunlight enters from above-left. Include the whole shadow the caster
-        // could throw into the picture, even if the caster itself is offscreen.
+        // Include the full shadow a caster could throw into the picture along the live sun vector.
+        const sx = -(this.shadowLight[0] / Math.max(0.25, this.shadowLight[1])) * height;
+        const sz = -(this.shadowLight[2] / Math.max(0.25, this.shadowLight[1])) * height;
         if (
           !boxVisible(
             planes,
-            x - width - 3,
+            x - width - 3 + Math.min(0, sx),
             y - 6 - foundation,
-            z - width - 3,
-            x + width + height * 0.8 + 3,
+            z - width - 3 + Math.min(0, sz),
+            x + width + 3 + Math.max(0, sx),
             y + height + 3 + foundation,
-            z + width + height * 0.48 + 3
+            z + width + 3 + Math.max(0, sz)
           )
         )
           continue;
@@ -467,6 +485,19 @@ export class Undersea {
   draw(frame, view) {
     const { gl } = this,
       [x, y, z] = frame.uCamPos;
+    this.updateShadowMatrix(frame.uSunDir);
+    const de = view.deepEye || view.omen?.deepEye;
+    if (de && de.active !== false && (de.open ?? de[2] ?? 0) > 0.001) {
+      const ex = de.x ?? de[0] ?? 0,
+        ez = de.z ?? de[1] ?? 0;
+      const open = de.open ?? de[2] ?? 0,
+        attn = de.attention ?? de[3] ?? 0;
+      this.deepEyeUniforms.uDeepEye.set([ex, ez, open, attn]);
+      this.deepEyeUniforms.uDeepEyeY = de.y ?? this.land.heightAt(ex, ez);
+    } else {
+      this.deepEyeUniforms.uDeepEye[2] = 0;
+      this.deepEyeUniforms.uDeepEye[3] = 0;
+    }
     this.shoalUniforms.uSwimmer = view.pose.pos;
     const ribbon = view.silverOar;
     if (ribbon) {
@@ -490,6 +521,7 @@ export class Undersea {
       for (const g of Object.values(this.groups)) g.n = 0;
       this.previousSchoolLod = new Map(this.schools.map(s => [s.key, s.far]));
       this.schools.length = 0;
+      resetShoalPool(this);
       this.rays.length = 0;
       this.growFloor(x, y, z);
       this.populateWater(x, y, z);
@@ -558,8 +590,22 @@ export class Undersea {
     castHero?.(lightFrame);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
-    bindTarget(gl, post.world.target);
-    this.water.use(frame, this.echoUniforms, {
+    const jellies = this.groups.jelly;
+    const needsRefraction = jellies.n > 0 || this.salps.visible.length > 0;
+    if (needsRefraction) {
+      bindTarget(gl, post.world.target);
+    } else {
+      // Skip the unconditional full-screen copy pass when no refracting jellies/salps are drawn:
+      // render water directly into post.scene.tex + post.world.dist in one MRT pass.
+      if (!this.directTarget || this.directSceneTex !== post.scene.tex || this.directDistTex !== post.world.dist) {
+        if (this.directTarget) gl.deleteFramebuffer(this.directTarget.fb);
+        this.directTarget = target(gl, [post.scene.tex, post.world.dist]);
+        this.directSceneTex = post.scene.tex;
+        this.directDistTex = post.world.dist;
+      }
+      bindTarget(gl, this.directTarget);
+    }
+    this.water.use(frame, this.echoUniforms, this.deepEyeUniforms, {
       uSurfaceSky: this.surfaceSky,
       uColor: post.opaque.tex,
       uDist: post.opaque.dist,
@@ -568,10 +614,13 @@ export class Undersea {
       ...this.ventUniforms,
     });
     fullscreen(gl);
-    post.pass(post.scene, this.copy, { uSource: post.world.tex });
+    if (needsRefraction) {
+      post.pass(post.scene, this.copy, { uSource: post.world.tex });
+    } else {
+      bindTarget(gl, post.scene.target);
+    }
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    const jellies = this.groups.jelly;
     if (jellies.n) {
       this.jellyPaint.use(frame, this.echoUniforms, {
         uKind: KINDS.jelly,
@@ -580,12 +629,13 @@ export class Undersea {
       });
       jellies.model.draw(jellies.n);
     }
-    this.salps.draw(frame, post.world);
+    this.salps.draw(frame, post.world, this.echoUniforms);
     for (const vent of this.vents) {
       this.plume.use(frame, {
         uDist: post.world.dist,
         uVent: [vent.x, vent.floor, vent.z, vent.scale],
         uVentYaw: vent.yaw,
+        uVentSeat: vent.footing ? vent.seatHeight || 0 : 0,
       });
       gl.bindVertexArray(gl.emptyVao);
       gl.drawArrays(gl.TRIANGLES, 0, 6 * 32 * 4);

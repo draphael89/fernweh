@@ -81,11 +81,47 @@ function sculpture() {
         if (j) {
           const a = start + (j - 1) * sides + i,
             b = start + (j - 1) * sides + ((i + 1) % sides);
-          quad(a, b, b + sides, a + sides);
+          // Outward-facing winding so smooth vertex normals face away from the center.
+          quad(a, a + sides, b + sides, b);
         }
       }
   }
   return { point, tri, quad, tube, ellipsoid, pos, paint, idx };
+}
+function computeSmoothNormals(m) {
+  const normals = new Float32Array(m.pos.length);
+  for (let i = 0; i < m.idx.length; i += 3) {
+    const ia = m.idx[i] * 3,
+      ib = m.idx[i + 1] * 3,
+      ic = m.idx[i + 2] * 3;
+    const bx = m.pos[ib] - m.pos[ia],
+      by = m.pos[ib + 1] - m.pos[ia + 1],
+      bz = m.pos[ib + 2] - m.pos[ia + 2];
+    const cx = m.pos[ic] - m.pos[ia],
+      cy = m.pos[ic + 1] - m.pos[ia + 1],
+      cz = m.pos[ic + 2] - m.pos[ia + 2];
+    const nx = by * cz - bz * cy,
+      ny = bz * cx - bx * cz,
+      nz = bx * cy - by * cx;
+    normals[ia] += nx;
+    normals[ia + 1] += ny;
+    normals[ia + 2] += nz;
+    normals[ib] += nx;
+    normals[ib + 1] += ny;
+    normals[ib + 2] += nz;
+    normals[ic] += nx;
+    normals[ic + 1] += ny;
+    normals[ic + 2] += nz;
+  }
+  for (let i = 0; i < normals.length; i += 3) {
+    const length = Math.hypot(normals[i], normals[i + 1], normals[i + 2]);
+    if (length > 1e-7) {
+      normals[i] /= length;
+      normals[i + 1] /= length;
+      normals[i + 2] /= length;
+    } else normals[i + 1] = 1;
+  }
+  return normals;
 }
 const bark = [0.12, 0.042, 0.052, 0],
   rose = [0.9, 0.19, 0.17, 0.06],
@@ -152,7 +188,7 @@ function plate(m, center, radius, base, edge, rng) {
         )
       );
     }
-    if (prev) for (let i = 0; i < n; i++) m.quad(prev[i], prev[(i + 1) % n], ring[(i + 1) % n], ring[i]);
+    if (prev) for (let i = 0; i < n; i++) m.quad(prev[i], ring[i], ring[(i + 1) % n], prev[(i + 1) % n]);
     prev = ring;
   }
 }
@@ -333,16 +369,39 @@ export function reefSculpture(kind, reduced = false) {
   const m = sculpture(),
     rng = createRng(583);
   if (['fan', 'lantern', 'kelp', 'plate', 'sponge'].includes(kind)) {
-    // The root mass disappears into the sand; living things grow from the exposed stone.
-    const w = kind === 'plate' ? 2.65 : kind === 'kelp' ? 1.25 : 1.05;
-    m.ellipsoid(
-      [0, -0.13, 0],
-      [w, 0.57, w * 0.79],
-      (v, u) =>
-        mix([0.07, 0.095, 0.087, 0], [0.28, 0.27, 0.18, 0], 0.42 + 0.22 * Math.cos(u * 29 + v * 9) + 0.28 * v),
-      6,
-      13
-    );
+    // Deeply tapered bedrock holdfast that embeds into steep canyon slopes instead of
+    // sitting like a flat protruding oval plinth.
+    const w = kind === 'plate' ? 2.15 : kind === 'kelp' ? 0.96 : 0.88;
+    const rings = [
+      [-1.55, 0.36],
+      [-0.95, 0.78],
+      [-0.42, 0.96],
+      [-0.06, 0.84],
+      [0.18, 0.48],
+      [0.26, 0.0],
+    ];
+    const sides = 13;
+    let prev;
+    for (let j = 0; j < rings.length; j++) {
+      const [ry, rf] = rings[j],
+        v = j / (rings.length - 1),
+        row = [];
+      for (let i = 0; i < sides; i++) {
+        const u = i / sides,
+          a = TAU * u;
+        const crag = 1 + 0.14 * Math.sin(a * 3 + j * 1.1) + 0.08 * Math.cos(a * 5 - j * 0.7);
+        const rx = w * rf * crag,
+          rz = w * 0.82 * rf * crag;
+        row.push(
+          m.point(
+            [Math.cos(a) * rx, ry + (j > 0 && j < rings.length - 1 ? 0.08 * Math.sin(a * 4 + j) : 0), Math.sin(a) * rz],
+            mix([0.06, 0.085, 0.082, 0], [0.27, 0.26, 0.18, 0], 0.36 + 0.22 * Math.cos(u * 29 + v * 9) + 0.32 * v)
+          )
+        );
+      }
+      if (prev) for (let i = 0; i < sides; i++) m.quad(prev[i], row[i], row[(i + 1) % sides], prev[(i + 1) % sides]);
+      prev = row;
+    }
   }
   if (kind === 'dropstone') dropstones(m, rng);
   else if (kind === 'polarKelp') polarKelp(m, rng);
@@ -433,7 +492,7 @@ export function reefSculpture(kind, reduced = false) {
             )
           );
         }
-        if (prev) for (let k = 0; k < 12; k++) m.quad(prev[k], prev[(k + 1) % 12], row[(k + 1) % 12], row[k]);
+        if (prev) for (let k = 0; k < 12; k++) m.quad(prev[k], row[k], row[(k + 1) % 12], prev[(k + 1) % 12]);
         prev = row;
       });
     }
@@ -490,7 +549,7 @@ export function reefSculpture(kind, reduced = false) {
             );
           }
           if (prior)
-            for (let i = 0; i < 16; i++) m.quad(prior[i], prior[(i + 1) % 16], ring[(i + 1) % 16], ring[i]);
+            for (let i = 0; i < 16; i++) m.quad(prior[i], ring[i], ring[(i + 1) % 16], prior[(i + 1) % 16]);
           prior = ring;
         }
         const dark = m.point([x, y + 0.025, z], [0.023, 0.029, 0.038, 0]);
@@ -545,5 +604,13 @@ export function reefSculpture(kind, reduced = false) {
   } else if (kind === 'warmReef') warmReef(m);
   else if (Object.hasOwn(pelagicKinds, kind)) buildFish(m, kind, reduced);
   else animal(m, kind, reduced);
+  // Provide smooth area-weighted vertex normals for curved arches, chimneys, fossil ribs,
+  // coral tubes, and sculpted reef organisms (replacing hard flat dFdx/dFdy facets).
+  if (
+    !m.normal &&
+    (seaStoneSpines[kind] || ['sponge', 'lantern', 'fan', 'plate', 'whip'].includes(kind))
+  ) {
+    m.normal = computeSmoothNormals(m);
+  }
   return m;
 }

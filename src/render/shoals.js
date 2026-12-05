@@ -12,6 +12,63 @@ export const distantSchools = {
 const TAU = Math.PI * 2;
 const fract = n => n - Math.floor(n);
 
+// Reusable contiguous Float32Array slabs eliminate per-patch GC churn while sprinting.
+const INITIAL_POOL_FLOATS = 32768;
+
+function ensureShoalPool(sea) {
+  let pool = sea.shoalPool;
+  if (!pool) {
+    pool = sea.shoalPool = {
+      place: new Float32Array(INITIAL_POOL_FLOATS),
+      shape: new Float32Array(INITIAL_POOL_FLOATS),
+      offset: 0,
+      freeStrokes: [],
+    };
+  }
+  return pool;
+}
+
+export function resetShoalPool(sea) {
+  if (sea.shoalPool) sea.shoalPool.offset = 0;
+}
+
+function allocSchoolBuffers(sea, count) {
+  const pool = ensureShoalPool(sea);
+  if (sea.schools.length === 0) pool.offset = 0;
+  const need = count * 4;
+  if (pool.offset + need > pool.place.length) {
+    // Grow backing slab cleanly without aliasing previously handed-out views in this patch.
+    const nextCap = Math.max(pool.place.length * 2, need * 4);
+    pool.place = new Float32Array(nextCap);
+    pool.shape = new Float32Array(nextCap);
+    pool.offset = 0;
+  }
+  const start = pool.offset;
+  pool.offset += need;
+  return {
+    place: pool.place.subarray(start, start + need),
+    shape: pool.shape.subarray(start, start + need),
+  };
+}
+
+function takeStrokeBuffer(sea, floats) {
+  const free = ensureShoalPool(sea).freeStrokes;
+  for (let i = free.length - 1; i >= 0; i--) {
+    if (free[i].length >= floats) {
+      const buf = free.splice(i, 1)[0];
+      buf.fill(0, 0, floats);
+      return buf;
+    }
+  }
+  return new Float32Array(floats);
+}
+
+function releaseStrokeBuffer(sea, buf) {
+  if (!buf) return;
+  const free = ensureShoalPool(sea).freeStrokes;
+  if (free.length < 32) free.push(buf);
+}
+
 function path(school, time, night) {
   const banner = school.kind === 'bannerfish', width = banner ? 4.8 : 8.4;
   const variant = Math.abs(school.tint), breadth = width * (1.25 + variant);
@@ -74,13 +131,11 @@ function encounter(sea, school, center, frame, swimmer, forward, side, up) {
     const lift = above * 0.65 + Math.sin(phase + 0.9) * 0.45;
     const magnitude = strength / Math.hypot(lateral, lift);
     const onset = now + Math.max(0, lead - 0.70 + 0.07 * Math.sin(phase));
-    strokes ??= new Float32Array(school.count * 4);
-    strokes.set([
-      (side[0] * lateral + up[0] * lift) * magnitude,
-      up[1] * lift * magnitude,
-      (side[2] * lateral + up[2] * lift) * magnitude,
-      onset,
-    ], i * 4);
+    strokes ??= takeStrokeBuffer(sea, school.count * 4);
+    strokes[i * 4] = (side[0] * lateral + up[0] * lift) * magnitude;
+    strokes[i * 4 + 1] = up[1] * lift * magnitude;
+    strokes[i * 4 + 2] = (side[2] * lateral + up[2] * lift) * magnitude;
+    strokes[i * 4 + 3] = onset;
     until = Math.max(until, onset + 2.5);
   }
   return { strokes, until };
@@ -99,11 +154,17 @@ export function plantShoal(
   { milling = false, migrates = false } = {},
 ) {
   const tint = (milling ? -1 : 1) * rng.range(0.12, 0.94);
-  const place = new Float32Array(count * 4),
-    shape = new Float32Array(count * 4);
+  const { place, shape } = allocSchoolBuffers(sea, count);
   for (let i = 0; i < count; i++) {
-    place.set([x, y, z, scale * rng.range(0.79, 1.16)], i * 4);
-    shape.set([migrates ? -i - 1 : i, rng() * TAU, course, tint], i * 4);
+    const o = i * 4;
+    place[o] = x;
+    place[o + 1] = y;
+    place[o + 2] = z;
+    place[o + 3] = scale * rng.range(0.79, 1.16);
+    shape[o] = migrates ? -i - 1 : i;
+    shape[o + 1] = rng() * TAU;
+    shape[o + 2] = course;
+    shape[o + 3] = tint;
   }
   const key = [x, y, z].join(',');
   sea.schools.push({
@@ -130,7 +191,12 @@ export function updateSchools(sea, frame, patchChanged, swimmer) {
   const sy = Math.sin(yaw), cyaw = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
   const forward = [sy * cp, sp, -cyaw * cp], side = [cyaw, 0, sy], up = [-sy * sp, cp, cyaw * sp];
   const reactions = sea.schoolEncounters ??= new Map();
-  for (const [key, entry] of reactions) if (entry.until < frame.uTime) reactions.delete(key);
+  for (const [key, entry] of reactions) {
+    if (entry.until < frame.uTime) {
+      releaseStrokeBuffer(sea, entry.strokes);
+      reactions.delete(key);
+    }
+  }
   let changed = patchChanged;
   for (const school of sea.schools) {
     const { kind } = school, banner = kind === 'bannerfish';

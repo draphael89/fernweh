@@ -161,12 +161,15 @@ float oarPigment(vec2 yz){
 void main(){
   vec3 eye=normalize(uCamPos-vWorld), n=normalize(vNormal);
   if(dot(n,eye)<0.0)n=-n;
-  vec3 sun=normalize(vec3(-0.61,0.86,-0.35));
-  float day=exp(min(0.0,vWorld.y)*0.013)*(1.0-uNight*0.83);
+  vec3 sun=underwaterSun();
+  float depth=max(0.0,-vWorld.y);
+  float abyss=exp(-max(0.0,depth-120.0)*0.015);
+  float sunUp=smoothstep(-0.08,0.18,uSunDir.y);
+  float day=exp(-depth*0.013)*(1.0-uNight*0.83)*(0.25+0.75*sunUp);
   float side=1.0-abs(n.y), skim=1.0-max(0.0,dot(n,eye));
   vec3 albedo=vPaint.rgb;
   if(uKind==22){
-    float tissue=floor(vPaint.a+0.001), rough=fract(vPaint.a), strength=0.38+0.62*day;
+    float tissue=floor(vPaint.a+0.001), rough=fract(vPaint.a), strength=(0.35*abyss+0.65*day);
     float h=max(0.0,dot(n,normalize(eye+sun)));
     vec3 reflected=reflect(-eye,n);
     if(tissue<0.5){
@@ -192,7 +195,7 @@ void main(){
     }else{
       // Thin garnet membranes transmit the overhead light between the denser rays.
       vec3 col=waterLight(albedo,n,vWorld,0.0);
-      col+=albedo*(0.14+0.30*day+0.19*pow(skim,2.0))*vec3(1.20,0.83,0.65);
+      col+=albedo*(0.14*abyss+0.30*day+0.19*pow(skim,2.0)*abyss)*vec3(1.20,0.83,0.65);
       col+=strength*(0.19*pow(h,22.0)+0.075*skim)*vec3(0.91,0.57,0.42);
       oColor=vec4(col,1.0);
     }
@@ -208,8 +211,11 @@ void main(){
   albedo*=1.0+0.045*cells*detail;
   float pearl=pow(max(0.0,dot(n,normalize(eye+sun))),uKind==5?32.0:13.0);
   vec3 steel=mix(vec3(0.76,0.94,1.0),vec3(0.66,0.80,0.97),skim);
+  steel=mix(steel,vec3(1.15,0.86,0.58),goldenHour()*0.45);
   vec3 col=waterLight(albedo,n,vWorld,0.0);
-  col+=steel*(0.20+0.80*day)*(pearl*(uKind==5?0.15:0.79)+pow(skim,3.0)*side*0.095);
-  col+=vPaint.a*albedo*(0.86+0.14*sin(uTime*0.84+vWorld.z*0.17));
+  col+=steel*(0.20*abyss+0.80*day)*(pearl*(uKind==5?0.15:0.79)+pow(skim,3.0)*side*0.095);
+  // Deep lanternfish photophores blaze dramatically against the true dark of the abyss.
+  float bioGlow=mix(1.0,1.42,1.0-abyss);
+  col+=vPaint.a*albedo*bioGlow*(0.86+0.14*sin(uTime*0.84+vWorld.z*0.17));
   oColor=vec4(col,1.0);oDist=length(vWorld-uCamPos);
 }`;

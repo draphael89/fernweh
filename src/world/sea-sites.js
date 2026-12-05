@@ -1,7 +1,38 @@
 // Landmarks are laid down once per stretch of ocean. The spine of each rock is also
 // its swim collision shape, so the opening the dolphin sees is the one it swims through.
 import { createRng, hashInts } from '../core/rng.js';
-import { ventCurrent } from './vent-current.js';
+import { VENT_MOUTHS, registerVentSites, ventCurrent } from './vent-current.js';
+
+const pingedSites = new Map();
+export function markSeaSitePinged(id, until) {
+  if (!id) return;
+  const prev = pingedSites.get(id) ?? -1;
+  if (until > prev) pingedSites.set(id, until);
+}
+export function seaSitePingedUntil(id) {
+  return pingedSites.get(id) ?? -1;
+}
+export function clearSeaSitePings() {
+  pingedSites.clear();
+}
+
+function ventMouthHeights(site, bed) {
+  const c = Math.cos(site.yaw),
+    s = Math.sin(site.yaw),
+    k = site.scale,
+    seat = site.seatHeight || 0;
+  return VENT_MOUTHS.map(([mx, my, mz]) => {
+    const wx = site.x + (mx * c - mz * s) * k;
+    const wz = site.z + (mx * s + mz * c) * k;
+    let wy = site.floor + my * k;
+    if (site.footing && seat > 0 && my < seat) {
+      const t = Math.max(0, my / seat);
+      const weight = 1 - t * t * (3 - 2 * t);
+      wy += (bed(wx, wz) - site.floor) * weight;
+    }
+    return wy;
+  });
+}
 
 const CELL = 285;
 const KINDS = {
@@ -117,7 +148,13 @@ function homeFossil(land) {
     z = -105,
     floor = land.heightAt(x, z);
   if (floor > -72) return null;
-  return {
+  let cache = homeCaches.get(land);
+  if (!cache) homeCaches.set(land, (cache = {}));
+  if (cache.fossil && Math.abs(cache.fossil.floor - floor) < 1.5) {
+    cache.fossil.pingedUntil = Math.max(cache.fossil.pingedUntil ?? -1, seaSitePingedUntil('sea-home-fossil'));
+    return cache.fossil;
+  }
+  cache.fossil = {
     id: 'sea-home-fossil',
     kind: 'fossilReef',
     name: 'The Ribbed Vault',
@@ -128,9 +165,12 @@ function homeFossil(land) {
     floor,
     yaw: 0.32,
     scale: 1,
+    pingedUntil: seaSitePingedUntil('sea-home-fossil'),
   };
+  return cache.fossil;
 }
 const siteCaches = new WeakMap();
+const homeCaches = new WeakMap();
 
 function chooseFoundation(x, z, yaw, scale, kind, height, i, j, bed) {
   // Test the footprint of each column, both ends of a span, and the open passage.
@@ -257,10 +297,12 @@ function buildSite(seed, i, j, land) {
     yaw,
     scale,
     seatHeight,
+    pingedUntil: seaSitePingedUntil(`sea-${i}.${j}`),
   };
   if (!home) {
     site.footing = fitCollision(site, bed);
     site.current = ventCurrent(site, i * CELL, j * CELL, bed);
+    if (kind === 'ventField') site.mouthHeights = ventMouthHeights(site, bed);
   }
   return site;
 }
@@ -269,18 +311,33 @@ function homeVents(land) {
     z = -215,
     floor = land.heightAt(x, z);
   if (floor > -100) return null;
-  return {
+  let cache = homeCaches.get(land);
+  if (!cache) homeCaches.set(land, (cache = {}));
+  if (cache.vents && Math.abs(cache.vents.floor - floor) < 2) {
+    cache.vents.pingedUntil = Math.max(cache.vents.pingedUntil ?? -1, seaSitePingedUntil('sea-home-vents'));
+    return cache.vents;
+  }
+  const bed = land.readBedPatch ? land.readBedPatch(x, z) : (xx, zz) => land.heightAt(xx, zz);
+  const patchFloor = bed(x, z);
+  const useFloor = Number.isFinite(patchFloor) && patchFloor <= -100 ? patchFloor : floor;
+  const site = {
     id: 'sea-home-vents',
     kind: 'ventField',
     name: 'The Ember Vents',
     line: KINDS.ventField[1],
     x,
-    y: floor + 11,
+    y: useFloor + 11,
     z,
-    floor,
+    floor: useFloor,
     yaw: 0.37,
     scale: 1.63,
+    seatHeight: 0,
+    pingedUntil: seaSitePingedUntil('sea-home-vents'),
   };
+  site.current = ventCurrent(site, x, z, bed, { minDepth: 100, fallback: true });
+  site.mouthHeights = ventMouthHeights(site, bed);
+  cache.vents = site;
+  return site;
 }
 export function nearbySeaSites(seed, x, z, land) {
   const sites = [],
@@ -289,7 +346,10 @@ export function nearbySeaSites(seed, x, z, land) {
   for (let dz = -1; dz <= 1; dz++)
     for (let dx = -1; dx <= 1; dx++) {
       const site = siteForCell(seed, i + dx, j + dz, land);
-      if (site) sites.push(site);
+      if (site) {
+        site.pingedUntil = Math.max(site.pingedUntil ?? -1, seaSitePingedUntil(site.id));
+        sites.push(site);
+      }
     }
   if (Math.hypot(x + 34, z + 215) < 345) {
     const vents = homeVents(land);
@@ -299,17 +359,19 @@ export function nearbySeaSites(seed, x, z, land) {
     const fossil = homeFossil(land);
     if (fossil) sites.push(fossil);
   }
+  registerVentSites(sites);
   return sites;
 }
-export function seaObstacleAt(seed, x, y, z, land) {
-  let site;
-  if (Math.hypot(x + 52, z + 105) < 45) site = homeFossil(land);
-  else if (Math.hypot(x + 34, z + 215) < 42) site = homeVents(land);
-  else site = siteForCell(seed, Math.round(x / CELL), Math.round(z / CELL), land);
-  if (!site || Math.abs(x - site.x) > 65 || Math.abs(z - site.z) > 65 || y > site.floor + 67) return null;
+function testSiteObstacle(site, x, y, z) {
+  const k = site.scale;
+  const maxR = (site.kind === 'fossilReef' ? 46 : 32) * k + 8;
+  const maxH =
+    (site.kind === 'fossilReef' ? 52 : site.kind === 'choirPillars' ? 38 : 28) * k +
+    (site.seatHeight || 0) +
+    12;
+  if (Math.abs(x - site.x) > maxR || Math.abs(z - site.z) > maxR || y > site.floor + maxH) return null;
   const c = Math.cos(site.yaw),
-    s = Math.sin(site.yaw),
-    k = site.scale;
+    s = Math.sin(site.yaw);
   const dx = x - site.x,
     dz = z - site.z;
   const p = [(dx * c + dz * s) / k, (y - site.floor) / k, (-dx * s + dz * c) / k];
@@ -336,4 +398,28 @@ export function seaObstacleAt(seed, x, y, z, land) {
       }
     }
   return hit;
+}
+export function seaObstacleAt(seed, x, y, z, land) {
+  let best = null;
+  const check = (site) => {
+    if (!site) return;
+    const hit = testSiteObstacle(site, x, y, z);
+    if (hit && (!best || hit.depth > best.depth)) best = hit;
+  };
+  if (Math.hypot(x + 52, z + 105) < 70) check(homeFossil(land));
+  if (Math.hypot(x + 34, z + 215) < 55) check(homeVents(land));
+  const ci = Math.round(x / CELL),
+    cj = Math.round(z / CELL);
+  // Check the 3x3 cell neighborhood so formations rooted near a cell edge never
+  // lose collision when a swimmer approaches from across the boundary.
+  for (let dz = -1; dz <= 1; dz++) {
+    const nj = cj + dz;
+    if (Math.abs(z - nj * CELL) > 195) continue;
+    for (let dx = -1; dx <= 1; dx++) {
+      const ni = ci + dx;
+      if (Math.abs(x - ni * CELL) > 195) continue;
+      check(siteForCell(seed, ni, nj, land));
+    }
+  }
+  return best;
 }

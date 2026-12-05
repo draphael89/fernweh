@@ -40,12 +40,22 @@ float ventGlow(vec3 p) {
 }
 `;
 export const LIGHT = `
-uniform vec3 uCamPos;
+uniform vec3 uCamPos, uSunDir;
 uniform float uTime, uNight;
 ${VENT_LIGHT}
+// Snell's law (n=1.333) bends even a low dawn/sunset sun steeply downward underwater.
+vec3 underwaterSun() {
+  vec2 h = uSunDir.xz * 0.72;
+  float y = sqrt(max(0.18, 1.0 - dot(h, h)));
+  return normalize(vec3(h.x, y, h.y));
+}
+float goldenHour() {
+  return smoothstep(0.45, 0.04, max(uSunDir.y, 0.0)) * smoothstep(-0.08, 0.06, uSunDir.y) * (1.0 - uNight);
+}
 // Bent sun focuses into moving networks across everything on the shallow shelf.
 float caustic(vec3 p) {
-  vec2 q=p.xz*1.17+p.y*vec2(0.17,0.09);
+  vec3 sun = underwaterSun();
+  vec2 q=p.xz*1.17-p.y*sun.xz*0.36;
   q+=vec2(sin(q.y*0.90+uTime*0.68),sin(q.x*0.77-uTime*0.49))*0.79;
   float a=sin(q.x*1.51+q.y*0.23+uTime*0.73)+0.88*sin(q.y*1.58-q.x*0.27-uTime*0.49);
   float b=sin(q.y*1.32+q.x*0.76-uTime*0.56)+0.64*cos(q.x*1.47+uTime*0.38);
@@ -53,15 +63,25 @@ float caustic(vec3 p) {
   return exp(-thin*thin*87.0)*(0.53+0.28*sin(p.z*0.27+sin(p.x*0.19)))*exp(min(0.0,p.y)*0.027)*(1.0-uNight*0.86);
 }
 vec3 waterLight(vec3 albedo,vec3 n,vec3 p,float glow) {
-  float depth=max(-p.y,0.0), daylight=exp(-depth*0.011)*(1.0-uNight*0.80);
-  float key=max(0.0,dot(n,normalize(vec3(-0.61,0.86,-0.35))));
-  vec3 shadow=mix(vec3(0.14,0.23,0.50),vec3(0.24,0.41,0.54),daylight);
-  vec3 light=shadow+(0.16+1.05*daylight)*key*vec3(1.0,0.98,0.72);
-  light+=caustic(p)*max(0.0,n.y*0.55+0.45)*vec3(1.48,1.55,0.86);
+  float depth=max(-p.y,0.0);
+  float sunUp=smoothstep(-0.08,0.18,uSunDir.y);
+  float dayFactor=(1.0-uNight*0.82)*(0.25+0.75*sunUp);
+  float daylight=exp(-depth*0.011)*dayFactor;
+  // Exponentially decay ambient & directional floors below 120 m into true ink-black abyssal darkness.
+  float abyss=exp(-max(0.0,depth-120.0)*0.016);
+  vec3 sun=underwaterSun();
+  float key=max(0.0,dot(n,sun));
+  float lowSun=goldenHour();
+  vec3 sunTint=mix(vec3(1.0,0.98,0.78),vec3(1.32,0.76,0.36),lowSun);
+  vec3 shadow=mix(vec3(0.11,0.20,0.44)*abyss,vec3(0.24,0.41,0.54),daylight);
+  shadow=max(shadow,vec3(0.0025,0.0055,0.013));
+  vec3 light=shadow+(0.15*abyss+1.06*daylight)*key*sunTint;
+  light+=caustic(p)*max(0.0,n.y*0.55+0.45)*mix(vec3(1.48,1.55,0.86),vec3(1.68,1.06,0.44),lowSun)*dayFactor;
   float hot = ventGlow(p);
   float firelight = max(0.0,dot(n,normalize(hearth()-p+vec3(0.0,0.01,0.0))));
-  light += hot*(0.26+3.7*firelight)*vec3(1.55,0.47,0.14);
-  return albedo*light+albedo*glow*(0.6+0.45*sin(p.x*2.0+p.z+uTime*0.9));
+  light += hot*(0.32+4.2*firelight)*vec3(1.68,0.50,0.15);
+  float bioBoost=mix(1.0,1.45,1.0-abyss);
+  return albedo*light+albedo*glow*bioBoost*(0.65+0.42*sin(p.x*2.0+p.z+uTime*0.9));
 }`;
 export const OCEAN_FLOOR_FS = `
 ${COMMON}
@@ -207,6 +227,14 @@ void main(){
   if(uKind==0 && aPlace.y<0.0 && aPos.y<aShape.z) {
     vWorld.y+=(bed(vWorld.xz)-base.y)*(1.0-smoothstep(0.0,aShape.z,aPos.y));
   }
+  // Seat rooted flora and boulders into local terrain slopes so steep walls never show floating plinths.
+  if((uKind>=1 && uKind<=4) || (uKind>=8 && uKind<=13)) {
+    float localDrop=clamp(bed(vWorld.xz)-base.y,-4.5,2.5);
+    float seat=(uKind==2 || uKind==10 || uKind==11 || uKind==12)
+      ? 1.0
+      : (1.0-smoothstep(0.0,2.8,max(0.0,aPos.y)));
+    vWorld.y+=localDrop*seat;
+  }
   vSkinNormal=vec3(c*skinNormal.x-s*skinNormal.z,skinNormal.y,s*skinNormal.x+c*skinNormal.z);
   vPaint=aPaint;
   vJelly=vec4(aPos,aShape.y);
@@ -225,7 +253,11 @@ in vec3 vWorld;in vec4 vPaint;in vec3 vSkinNormal;in vec4 vJelly;
 layout(location=0) out vec4 oColor; layout(location=1) out float oDist;
 void main(){
   vec3 n=normalize(cross(dFdx(vWorld),dFdy(vWorld)));
-  if(uKind==6 || uKind==11){n=normalize(vSkinNormal);if(dot(n,uCamPos-vWorld)<0.0)n=-n;}
+  // Use smooth vertex normals on curved arches, chimneys, fossil ribs, corals, sponges, and mantas.
+  if(uKind==0 || uKind==1 || uKind==2 || uKind==4 || uKind==6 || uKind==8 || uKind==9 || uKind==11){
+    float nl=length(vSkinNormal);
+    if(nl>0.001){n=vSkinNormal/nl;if(dot(n,uCamPos-vWorld)<0.0)n=-n;}
+  }
   vec3 col=vPaint.rgb;
   if(uKind==0){
     float mottled=gnoise(vWorld.xz*0.68+vWorld.y*0.49), grain=gnoise(vWorld.xz*3.3+vWorld.y*2.3);
@@ -286,12 +318,13 @@ void main(){
   }
   vec3 light=waterLight(col,n,vWorld,uKind==6 ? 0.0 : max(0.0,vPaint.a));
   if(uKind==6){
-    vec3 eye=normalize(uCamPos-vWorld),halfVec=normalize(eye+normalize(vec3(-.61,.86,-.35)));
-    float sun=(1.-.85*uNight)*exp(min(vWorld.y,0.)*.023);
+    vec3 eye=normalize(uCamPos-vWorld),halfVec=normalize(eye+underwaterSun());
+    float sun=(1.-.85*uNight)*exp(min(vWorld.y,0.)*.023)*smoothstep(-0.08,0.18,uSunDir.y);
     float facing=max(dot(eye,n),0.), sky=smoothstep(-.2,.82,reflect(-eye,n).y);
     float rough=clamp(vPaint.a,.1,.62), highlights=max(dot(n,halfVec),0.);
     float wet=.021+.30*pow(1.-facing,3.8);
-    light+=sun*(vec3(.29,.54,.66)*wet*sky+vec3(1.09,1.20,1.12)*.18*pow(highlights,2./(rough*rough+.008)));
+    vec3 specTint=mix(vec3(1.09,1.20,1.12),vec3(1.42,0.96,0.55),goldenHour());
+    light+=sun*(vec3(.29,.54,.66)*wet*sky+specTint*.18*pow(highlights,2./(rough*rough+.008)));
   }
   oColor=vec4(light,1.0);oDist=length(vWorld-uCamPos);
 }`;
@@ -324,6 +357,8 @@ uniform vec3 uCamRight,uCamUp,uCamFwd,uCamPos,uSunDir;
 uniform float uPolar, uSilt, uOchre, uDeepSuspension;
 uniform vec2 uTan,uJitter;
 uniform float uTime,uNight;
+uniform vec4 uDeepEye; // world x, world z, open (0..1), attention (0..1)
+uniform float uDeepEyeY;
 ${VENT_LIGHT}
 uniform sampler2D uColor,uDist,uSurfaceSky;
 uniform sampler2DArrayShadow uReefShadow;
@@ -497,28 +532,107 @@ vec3 deepWaterLight(vec3 rd,float dist,vec3 behind) {
   source*=1.0-0.18*uNight;
   return mix(behind,source,1.0-exp(-total));
 }
+// Act II's colossal abyssal Deep Eye opening in the dark trench floor below,
+// faintly bioluminescent on its own and blazing vividly when struck by uEcho.
+vec3 deepEyeGlow(vec3 rd, float dist, bool opaqueHit) {
+  float open = clamp(uDeepEye.z, 0.0, 1.0);
+  if (open <= 0.001) return vec3(0.0);
+  float attn = clamp(uDeepEye.w, 0.0, 1.0);
+  vec3 eyePos = vec3(uDeepEye.x, uDeepEyeY, uDeepEye.y);
+  vec3 glow = vec3(0.0);
+
+  // Subtle upward bioluminescent gaze column rising through the ink-black trench.
+  vec3 toEye = eyePos + vec3(0.0, 18.0, 0.0) - uCamPos;
+  float along = dot(toEye, rd);
+  float nearest = clamp(along, 0.0, dist);
+  float across = length(toEye - rd * nearest);
+  float haze = exp(-across / (28.0 + 16.0 * open)) * smoothstep(-24.0, 18.0, along) * exp(-nearest / 220.0);
+  vec3 auraCol = mix(vec3(0.022, 0.14, 0.15), vec3(0.07, 0.26, 0.21), attn);
+  glow += auraCol * haze * open * 0.44;
+
+  // Colossal almond eye opening directly in the dark trench floor.
+  vec3 surfaceP = uCamPos + rd * dist;
+  bool hitFloor = opaqueHit && abs(surfaceP.y - uDeepEyeY) < 42.0;
+  float hitDist = dist;
+  if (!hitFloor && rd.y < -0.02 && uCamPos.y > uDeepEyeY) {
+    float tPlane = (uDeepEyeY - uCamPos.y) / rd.y;
+    if (tPlane > 0.0 && tPlane < dist && tPlane < 360.0) {
+      surfaceP = uCamPos + rd * tPlane;
+      hitDist = tPlane;
+      hitFloor = true;
+    }
+  }
+  if (hitFloor) {
+    vec2 d = surfaceP.xz - uDeepEye.xy;
+    float R = 46.0;
+    if (dot(d, d) < R * R * 1.44) {
+      vec2 q = d / R;
+      float lidY = max(0.0, 1.0 - q.x * q.x) * (0.46 * open);
+      float inEye = 1.0 - smoothstep(lidY - 0.055, lidY + 0.025, abs(q.y));
+      float rim = exp(-pow((abs(q.y) - lidY) / 0.055, 2.0)) * smoothstep(1.04, 0.82, abs(q.x));
+
+      vec2 track = uCamPos.xz - uDeepEye.xy;
+      float tLen = length(track);
+      vec2 gazeShift = (tLen > 0.1 ? track / tLen : vec2(0.0)) * min(tLen / 180.0, 1.0) * 0.18 * (0.35 + 0.65 * attn);
+      vec2 iq = (q - gazeShift) * vec2(1.0, 1.08);
+      float r = length(iq);
+      float ang = atan(iq.y, iq.x);
+      float fibres = 0.5 + 0.5 * cos(ang * 34.0 + 2.4 * gnoise(iq * 7.0 + uTime * 0.12) + sin(r * 18.0 - uTime * 0.6));
+      float pulse = 0.78 + 0.22 * sin(uTime * 0.85 - r * 5.0);
+
+      float irisRing = smoothstep(0.14, 0.22, r) * (1.0 - smoothstep(0.42, 0.50, r));
+      float outerIris = exp(-pow((r - 0.44) / 0.05, 2.0));
+      float slitW = mix(0.11, 0.055, attn);
+      float slitR = length(vec2(iq.x / slitW, iq.y / 0.26));
+      float slit = 1.0 - smoothstep(0.0, 0.035, slitR - 1.0);
+      float pupilRim = exp(-pow((slitR - 1.0) / 0.14, 2.0));
+
+      vec3 sclera = vec3(0.014, 0.052, 0.064) * (0.65 + 0.35 * gnoise(q * 6.0 + uTime * 0.06));
+      vec3 irisCol = mix(vec3(0.04, 0.46, 0.44), vec3(0.42, 0.94, 0.70), fibres * (0.45 + 0.55 * attn));
+      irisCol = mix(irisCol, vec3(0.92, 0.74, 0.32), outerIris * 0.48 * attn);
+      vec3 eyeCol = sclera * (1.0 - irisRing) + irisCol * irisRing * (0.62 + 0.78 * pulse);
+      eyeCol += vec3(0.32, 0.96, 0.82) * pupilRim * (0.55 + 0.65 * attn);
+      eyeCol *= (1.0 - 0.94 * slit);
+
+      float distFade = exp(-hitDist * 0.0042);
+      glow += (eyeCol * inEye + vec3(0.09, 0.38, 0.40) * rim * (0.45 + 0.55 * attn)) * open * distFade;
+
+      if (uEcho.w >= 0.0) {
+        vec3 echoHit = echoLight(surfaceP - uCamPos, 2.4);
+        float echoMask = inEye * (0.95 + 2.6 * irisRing + 2.0 * pupilRim) + rim * 2.2;
+        glow += echoHit * echoMask * open * (0.45 + 0.55 * distFade);
+      }
+    }
+  }
+  return glow;
+}
 void main(){
   vec2 ndc=vUv*2.0-1.0-uJitter;
   vec3 rd=normalize(uCamFwd+uCamRight*ndc.x*uTan.x+uCamUp*ndc.y*uTan.y);
   float depth=max(0.05,-uCamPos.y), deep=smoothstep(38.0,210.0,depth);
+  float abyssCol=exp(-max(0.0,depth-130.0)*0.012);
   float signedDist=texture(uDist,vUv).r, dist=abs(signedDist);
   float ceiling=rd.y>0.003?depth/rd.y:1e7;
+  bool heroAir = signedDist < 0.0 && dist >= ceiling && dist < 1000.0;
   bool opaqueHit=dist<ceiling;
   bool reefReturn = signedDist > 0.0 && dist < ceiling && dist < 1000.0;
   float up=smoothstep(-0.7,0.8,rd.y);
   // The ceiling of the ocean is brightest toward the refracted sun. The light
   // narrows into an aquamarine window as the last warm wavelengths fall away.
-  vec3 waterSun=normalize(vec3(uSunDir.x*0.50,0.75,uSunDir.z*0.50));
+  vec2 sunH=uSunDir.xz*0.72;
+  vec3 waterSun=normalize(vec3(sunH.x,sqrt(max(0.18,1.0-dot(sunH,sunH))),sunH.y));
+  float lowSun=smoothstep(0.45,0.04,max(uSunDir.y,0.0))*smoothstep(-0.08,0.06,uSunDir.y)*(1.0-uNight);
   float toward=max(dot(rd,waterSun),0.0);
-  float twilight=smoothstep(40.0,140.0,depth)*(1.0-smoothstep(165.0,340.0,depth));
+  float twilight=smoothstep(40.0,140.0,depth)*(1.0-smoothstep(165.0,320.0,depth));
   vec3 shallow=mix(vec3(0.002,0.036,0.077),vec3(0.033,0.40,0.53),up);
-  shallow+=vec3(0.095,0.22,0.16)*pow(toward,5.0);
+  shallow+=mix(vec3(0.095,0.22,0.16),vec3(0.28,0.16,0.07),lowSun)*pow(toward,5.0);
   shallow=mix(shallow,shallow*vec3(0.76,1.15,0.90)+vec3(0.006,0.022,0.004)*up,
     uWarmCoast*(1.0-smoothstep(35.0,95.0,depth)));
-  vec3 dark=mix(vec3(0.0018,0.003,0.012),vec3(0.0075,0.043,0.072),up);
+  vec3 dark=mix(vec3(0.0014,0.0025,0.010),vec3(0.0065,0.038,0.065),up)*abyssCol;
+  dark=max(dark,vec3(0.0004,0.0010,0.0030));
   // Fine suspended silt scatters blue-green light into the distant water.
   // The far bend separates from the darker walls as the path ahead opens up.
-  dark+=vec3(0.002,0.024,0.025)*uSilt*(0.30+0.70*up);
+  dark+=vec3(0.002,0.024,0.025)*uSilt*(0.30+0.70*up)*(0.22+0.78*abyssCol);
   vec3 water=mix(shallow*(1.0-uNight*0.77),dark,deep);
   water=mix(water,mix(vec3(0.006,0.042,0.086),vec3(0.09,0.32,0.42),up)*(1.0-uNight*0.85),
             uPolar*(1.0-deep)*0.84);
@@ -526,7 +640,7 @@ void main(){
   // Once light has scattered many times, only its broad blue bearing remains.
   // This fills the column in front of distant terrain as well as the open sea.
   float daylight=smoothstep(-0.10,0.20,uSunDir.y)*(1.0-uNight);
-  float downwelling=smoothstep(24.0,112.0,depth)*exp(-0.0047*depth)*daylight;
+  float downwelling=smoothstep(24.0,112.0,depth)*exp(-0.0052*depth)*abyssCol*daylight;
   water+=vec3(0.005,0.079,0.152)*downwelling*up*pow(toward,4.0);
   vec4 opaque=texture(uColor,vUv);
   vec3 lit=opaque.rgb;
@@ -550,6 +664,7 @@ void main(){
   // scattering first softens distinct cloud banks, then erases the wave facets,
   // Snell rim and the surface image altogether. Oblique paths lose detail first.
   float scatteredPath=0.0, surfaceDetail=0.0;
+  float heroSignedDist = signedDist;
   if (!opaqueHit) {
     scatteredPath=max(0.0,ceiling-18.0)*(1.0+0.32*uSilt);
     surfaceDetail=exp(-0.022*scatteredPath)*(1.0-smoothstep(137.0,207.0,scatteredPath));
@@ -620,6 +735,12 @@ void main(){
   vec3 attenuation=mix(vec3(0.011,0.0068,0.0077),vec3(0.0065,0.0048,0.0038),deep);
   vec3 trans=exp(-attenuation*dist);
   vec3 result=mix(water,lit,trans);
+  if (heroAir) {
+    // A breaching dolphin arcing above the waves shines clearly over the surface window.
+    vec3 airTrans = exp(-vec3(0.011, 0.0068, 0.0077) * min(ceiling, 4.5));
+    result = mix(water, opaque.rgb, airTrans);
+    signedDist = heroSignedDist;
+  }
   if(uDeepSuspension>0.0 && dist>16.0) {
     result=mix(result,deepWaterLight(rd,dist,result),
                uDeepSuspension*smoothstep(16.0,28.0,dist));
@@ -632,7 +753,8 @@ void main(){
     vec3 ray = point - uEcho.xyz;
     float incidence = abs(dot(facet,ray)) / max(0.00001,length(facet)*length(ray));
     float grazing = 1.0 - smoothstep(0.36,0.98,incidence);
-    vec3 pigment = min(vec3(0.8),sqrt(max(lit,vec3(0.0)))*1.7);
+    // Sound returns even in pitch-black abyssal trenches where sunlight is gone.
+    vec3 pigment = max(min(vec3(0.8),sqrt(max(lit,vec3(0.0)))*1.7), vec3(0.14)*(1.0-abyssCol));
     if (reefReturn) result += echoLight(point,0.26) * (0.04 + 0.72 * sqrt(trans))
       * (vec3(0.018 + 0.19 * grazing) + pigment) * opaque.a;
   }
@@ -648,8 +770,9 @@ void main(){
       float banks=sin(q.x*0.083+q.y*0.042+sin(q.y*0.03+uTime*0.08)*1.6)+0.53*sin(q.y*0.065-q.x*0.026);
       shafts+=smoothstep(0.23,1.28,banks)*(0.53+0.47*filament)*exp(min(sampleP.y,0.0)*0.017);
     }
-    result+=vec3(0.30,0.36,0.22)*shafts/9.0*(1.0-exp(-reach*0.033))*
-      (1.0-uNight*0.92)*penetration*(0.52+1.22*pow(toward,2.0))*transmitted;
+    vec3 rayColor=mix(vec3(0.30,0.36,0.22),vec3(0.64,0.34,0.13),lowSun);
+    result+=rayColor*shafts/9.0*(1.0-exp(-reach*0.033))*
+      (1.0-uNight*0.92)*smoothstep(-0.08,0.12,uSunDir.y)*penetration*(0.52+1.22*pow(toward,2.0))*transmitted;
   }
   // Warm suspended minerals light a volume, with the silhouette of a chimney in front.
   if(uVent.w>0.0) {
@@ -657,7 +780,10 @@ void main(){
     float along=dot(toVent,rd), nearest=clamp(along,0.0,dist);
     float across=length(toVent-rd*nearest);
     float halo=exp(-across/(8.4*uVent.w))*smoothstep(-8.0,9.0,along)*exp(-nearest/124.0);
-    result+=vec3(0.15,0.051,0.013)*halo;
+    result+=vec3(0.18,0.060,0.015)*halo;
+  }
+  if (uDeepEye.z > 0.001) {
+    result += deepEyeGlow(rd, dist, opaqueHit);
   }
   oColor=vec4(result,1);oDist=signedDist;
 }`;
@@ -696,11 +822,12 @@ void main(){
 }`;
 
 // Four rising effluent columns, attached to the mouths in the vent mesh.
-// Soft billows overlap as the current pulls them off the chimney.
+// Soft billows overlap as the current pulls them off the chimney, seated on slopes
+// with the exact same seatHeight warp used by REEF_VS.
 export const VENT_PLUME_VS = `
-${PROJECT_GLSL}
-uniform vec3 uCamPos, uCamRight, uCamUp;
-uniform float uTime,uVentYaw;
+${BED}
+uniform vec3 uCamRight, uCamUp;
+uniform float uTime, uVentYaw, uVentSeat;
 uniform vec4 uVent;
 out vec2 vPool;
 out float vHeight,vDistance,vPhase;
@@ -710,9 +837,13 @@ void main() {
   int puff=gl_VertexID/6, column=puff/32;
   float phase=float(column)*1.37;
   float t=fract(float(puff%32)/32.0+uTime*0.048);
-  vec3 root=mouth[column]*uVent.w;
+  vec3 localMouth=mouth[column];
+  vec3 root=localMouth*uVent.w;
   float c=cos(uVentYaw),s=sin(uVentYaw);
   vec3 pos=uVent.xyz+vec3(root.x*c-root.z*s,root.y,root.x*s+root.z*c);
+  if (uVentSeat > 0.001 && localMouth.y < uVentSeat) {
+    pos.y += (bed(pos.xz) - uVent.y) * (1.0 - smoothstep(0.0, uVentSeat, localMouth.y));
+  }
   float rise=t*(column==1?33.0:20.0)*uVent.w;
   pos+=vec3(0.21*rise+0.067*rise*sin(phase+t*7.2+uTime*0.31), rise, 0.055*rise*cos(phase+t*8.5));
   float radius=(0.58+t*(column==1?5.7:3.7))*uVent.w;

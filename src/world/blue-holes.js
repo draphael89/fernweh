@@ -1,6 +1,7 @@
 // Warm limestone shelves dissolve into steep shafts. The chart and the height
 // generator share the cell seed, centre and radius, so a sounding leads to the hole.
 import { pcg } from '../core/rng.js';
+import { seaSitePingedUntil } from './sea-sites.js';
 
 const SPACING = 510,
   SALT = 0x31ac,
@@ -41,7 +42,7 @@ float limestoneWell(vec2 p, float bed, float temp) {
 
 export function nearbyBlueHole(seed, x, z, land) {
   let nearest = null,
-    range = 160;
+    range = 240;
   const i = Math.floor(x / SPACING),
     j = Math.floor(z / SPACING);
   for (let b = j - 1; b <= j + 1; b++)
@@ -59,14 +60,16 @@ export function nearbyBlueHole(seed, x, z, land) {
       ].sort((a, b) => a - b);
       if (rim[1] - bottom < 66 || rim[2] > -2) continue;
       const names = ['Glass', 'Indigo', 'Moon', 'Still', 'Azure', 'Evening', 'Mirror', 'Blue'];
+      const id = `sea-well-${a}.${b}`;
       nearest = {
         ...hole,
-        id: `sea-well-${a}.${b}`,
+        id,
         kind: 'blueHole',
         name: `The ${names[pcg(seed ^ a ^ Math.imul(b, 83)) % names.length]} Well`,
         line: 'Sunlight stopped at the limestone collar. Below the second ledge, a blue shaft opened beneath the reef.',
         floor: bottom,
         y: 0.5 * (rim[1] + bottom),
+        pingedUntil: seaSitePingedUntil(id),
       };
       range = distance;
     }

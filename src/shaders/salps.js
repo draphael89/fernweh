@@ -1,4 +1,5 @@
 import { PROJECT_GLSL } from './world.js';
+import { ECHO_GLSL } from './undersea.js';
 
 // Paired zooids join on opposing diagonals. The axis below follows one smooth
 // ribbon, so the roll and contraction waves remain attached across every pair.
@@ -50,8 +51,9 @@ void main(){
 }`;
 
 export const SALP_FS = `
+${ECHO_GLSL}
 uniform sampler2D uDist,uWaterImage;
-uniform vec3 uCamPos,uCamRight,uCamUp;
+uniform vec3 uCamPos,uCamRight,uCamUp,uSunDir;
 uniform float uNight;
 in vec3 vPlane,vLocal;
 flat in mat3 vBasis;
@@ -86,8 +88,12 @@ void main(){
   float footprint=max(fwidth(track),0.001);
   float band=(1.0-smoothstep(0.018,0.062+min(0.12,footprint),gap)) * (1.0-smoothstep(0.22,0.55,footprint));
   band*=smoothstep(-0.94,-0.50,p.y+0.14*sin(p.x*9.0))*(0.74+0.24*cos(p.z*3.0+p.x*8.0));
-  float key=max(0.0,dot(n,normalize(vec3(-0.45,0.84,-0.31))));
-  float light=(0.50+0.50*exp(min(0.0,uCamPos.y+vPlane.y)*0.008))*(1.0-0.48*uNight);
+  vec2 sunH=uSunDir.xz*0.72;
+  vec3 sunDir=normalize(vec3(sunH.x,sqrt(max(0.18,1.0-dot(sunH,sunH))),sunH.y));
+  float key=max(0.0,dot(n,sunDir));
+  float depth=max(0.0,-(uCamPos.y+vPlane.y));
+  float abyss=exp(-max(0.0,depth-120.0)*0.011);
+  float light=(0.24+0.26*abyss+0.50*exp(-depth*0.008))*(1.0-0.48*uNight);
   vec2 offset=vec2(dot(n,uCamRight),dot(n,uCamUp))*min(0.006,0.025/max(distance,1.0));
   vec2 refracted=clamp(uv+offset,vec2(0.0),vec2(1.0));
   if (abs(texture(uDist,refracted).r)<distance) refracted=uv;
@@ -123,5 +129,10 @@ void main(){
   float alpha=(0.28+0.72*max(film,max(fibre,gut)))*vis*max(max(frontTissue,backTissue),max(gut,fibre));
   if(alpha<0.002)discard;
   vec3 col=mix(mix(mix(through,vec3(0.51,0.42,0.28)*light,fibre),amber,gut),pearl,film);
+  if(uEcho.w>=0.0){
+    vec3 echoShimmer=echoLight(direction*distance,0.85);
+    col+=echoShimmer*(0.38+0.88*max(film,max(gut,rim)))*vis;
+    alpha=clamp(alpha+length(echoShimmer)*0.20*vis*max(frontTissue,backTissue),0.0,1.0);
+  }
   oColor=vec4(col*alpha,alpha);
 }`;
