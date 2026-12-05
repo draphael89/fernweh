@@ -628,10 +628,17 @@ async function boot() {
     }
   }
 
+  // What the world last sounded like. Under the journal the world holds still, so its sound is
+  // held at this, but the music must still be fed: a piece is only queued a few seconds ahead.
+  let heard = null;
+  function listen(dt) {
+    if (heard && !loop.paused && !stepped) audio.update(heard, dt);
+  }
+
   function draw(alpha, dt, immediate = loop.paused) {
     if (sheet === 'journal') {
       // Let temporal antialiasing settle, then keep the last presented canvas behind the page.
-      if (!immediate && journalFrames >= 8) return;
+      if (!immediate && journalFrames >= 8) return listen(dt);
       journalFrames++;
       alpha = 1;
     }
@@ -691,22 +698,24 @@ async function boot() {
     };
     if (!submerged) hunt?.view(picture, alpha);
     renderer.render(picture);
-    if (immediate || loop.paused || stepped || sheet === 'journal') return;
-    const heard = submerged ? { rain: 0, storm: 0, fire: 0 } : living.sounds(me);
+    if (immediate || loop.paused || stepped) return;
+    if (sheet === 'journal') return listen(dt);
+    const weather = submerged ? { rain: 0, storm: 0, fire: 0 } : living.sounds(me);
     let ventDistance = 1000, ventPan = 0;
     if (submerged && nearestVent) {
       const dx = nearestVent.x - me.x, dy = nearestVent.y - me.y, dz = nearestVent.z - me.z;
       ventDistance = Math.hypot(dx, dy, dz);
       ventPan = (dx * eye.right[0] + dy * eye.right[1] + dz * eye.right[2]) / Math.max(ventDistance, 1);
     }
-    audio.update({
+    heard = {
       speed: me.speed, dive: me.tuck, flapping: me.flapEffort, agl: me.agl, height: me.pos[1],
       overWater: land.heightAt(me.pos[0], me.pos[2]) < 0, skim: me.skim, cloud: clamp((renderer.insideCloud || 0) * 1.6),
       bank: me.roll, timeOfDay: clock.hours, sunElevation: Math.asin(clamp(sky.sun[1], -1, 1)),
       biome: submerged ? 'lagoon' : region.biome || 'verdant', title: mode === 'title',
       form: me.form, surface: me.surface, flow: flow.value, ventDistance, ventPan,
-      gust: submerged ? 0 : Math.min(1, windAt(me.pos[0], me.pos[1], me.pos[2], simTime, (x, z) => land.surfaceAt(x, z)).strength / 1.3), rain: heard.rain, storm: heard.storm, fire: heard.fire, dread: submerged ? 0 : strange.dread, hush: submerged ? 0 : mystery.hush,
-    }, dt);
+      gust: submerged ? 0 : Math.min(1, windAt(me.pos[0], me.pos[1], me.pos[2], simTime, (x, z) => land.surfaceAt(x, z)).strength / 1.3), rain: weather.rain, storm: weather.storm, fire: weather.fire, dread: submerged ? 0 : strange.dread, hush: submerged ? 0 : mystery.hush,
+    };
+    audio.update(heard, dt);
     if (mode === 'fly') hud();
     adapt(dt);
   }
