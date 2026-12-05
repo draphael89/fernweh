@@ -163,6 +163,29 @@ async function heard({ options, event, at, seconds, hush = 0 }) {
   return { before: rms(at - 6, at - 0.5), during: rms(at + 6, at + 12.5), began };
 }
 
+// Runs in the page. The same frame three ways: as the page draws it, with the final pass as it
+// was when it declared a droplets value it never read, and with a final pass that does read
+// one (the control). Also whether the page's own post sources still name it.
+async function droplets() {
+  const F = __fernweh, r = F.debug.renderer, post = r.post;
+  const { program } = await import('/src/gl/gl.js');
+  const { FINAL_FS } = await import('/src/shaders/post.js');
+  const text = async (path) => (await fetch(path)).text();
+  const named = [(await text('/src/shaders/post.js')), (await text('/src/render/post.js'))].filter((s) => s.includes('uDroplets')).length;
+  // The same seed, hour and place, from the same first frame of the same history.
+  const frame = () => { r.frameCount = 0; r.resetHistory(); return F.capture(12); };
+  const served = frame(), again = frame();
+  const declared = FINAL_FS.includes('uDroplets') ? FINAL_FS : FINAL_FS.replace('uniform float uFrame;', 'uniform float uFrame;\nuniform float uDroplets;');
+  post.programs.final = program(r.gl, 'final-as-it-was', null, declared);
+  const before = frame();
+  const reads = program(r.gl, 'final-reading-it', null, declared.replace('out_ *= uFade;', 'out_ *= uFade * (1.0 - uDroplets);'));
+  const pass = post.pass.bind(post);
+  post.pass = (slot, prog, uniforms) => pass(slot, prog, prog === reads ? { ...uniforms, uDroplets: 0.25 } : uniforms);
+  post.programs.final = reads;
+  const wet = frame();
+  return { named, steady: served === again, same: served === before, control: served === wet, bytes: served.length };
+}
+
 try {
   // ---- 1. The eye, and a bird that is doing what it asks.
   // At 0.17 a second a flying bird at 0.5 is taken in under three seconds; the way down from
@@ -252,6 +275,13 @@ try {
     `in the Sleeper's waking call the world is at ${duck.world.during.toFixed(3)} of itself and the music at ${duck.music.during.toFixed(3)} (bar ${DUCK} ± ${BAR} each; before the call ${duck.world.before.toFixed(3)} and ${duck.music.before.toFixed(3)}); `
       + `a piece due at ${duck.free === null ? 'no time' : `${duck.free.toFixed(1)} s`} is taken up at ${duck.waits === null ? 'no time' : `${duck.waits.toFixed(1)} s`} under the call (bar: not before it ends at 13.1 s); `
       + `control: with a hush as deep on top, which the music turns itself down for, the music is at ${duck.hushed.during.toFixed(3)}`);
+
+  // ---- 5. A value the final pass was handed and never read.
+  const drops = await session(({ evaluate }) => evaluate(inPage(droplets)));
+  row('the final pass names no droplets it never reads, and the picture is the same without',
+    drops.named === 0 && drops.steady && drops.same,
+    drops.control,
+    `uDroplets is named in ${drops.named} of the 2 post sources (bar 0); the frame with it declared again, as it was, is ${drops.same ? 'the same' : 'different'} pixel for pixel (drawn twice as served: ${drops.steady ? 'the same' : 'different'}); control: a final pass that reads it gives ${drops.control ? 'the same' : 'a different'} frame`);
 } finally {
   await server.close();
 }
