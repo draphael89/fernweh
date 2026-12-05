@@ -27,7 +27,7 @@ void main() {
 
 const FS = `
 ${COMMON}
-uniform vec3 uSunDir, uCamPos;
+uniform vec3 uSunDir, uMoonDir, uCamPos;
 uniform float uTime, uNight, uSeaSparkle;
 in vec3 vRel, vNormal, vColor, vRest;
 in vec2 vSurface;
@@ -82,6 +82,19 @@ void main() {
   float window = smoothstep(-.4,.72,ray.y + .58*rough) * smoothstep(-.46,.65,n.y);
   float sheen = .035 + .36*pow(1.-facing,2.15);
   col += vec3(.14,.47,.68) * skylight * window * sheen;
+  // The wet back catches the broad sky around the moon. This reflection
+  // slides from shoulder to dorsal fin as the animal banks in open water.
+  float moonlight=uNight*smoothstep(-.018,.21,uMoonDir.y)*exp(-depth*.033);
+  if (moonlight>.001) {
+    vec3 moon=-refract(-uMoonDir,vec3(0,1,0),1./1.333);
+    float bearing=max(0.,dot(ray,moon));
+    float openSky=smoothstep(-.12,.64,ray.y+.20*rough);
+    float film=(.09+.65*pow(1.-facing,1.8))*openSky;
+    float crest=smoothstep(.12,.60,vRest.y)*(.09+.49*pow(1.-facing,1.35))
+      *(.30+.70*smoothstep(-.32,.55,dot(n,moon)));
+    float reflected=film*(.23+.77*bearing*bearing)+.38*pow(bearing,22.)+crest;
+    col+=vec3(.47,.72,.86)*moonlight*reflected;
+  }
   // Let light turn into the tissue across the shadow terminator, especially on
   // the pale, thinner chin and chest. The cape scatters much less through pigment.
   float pale = smoothstep(.15,.61,dot(base,vec3(.25,.56,.19)));
