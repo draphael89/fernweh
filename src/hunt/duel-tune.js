@@ -11,12 +11,21 @@ export const TUNE = {
   rollWindow: 0.45,    // a roll begun this long before contact turns a hit into a glance
   glance: 0.25,        // what a glance leaves of the damage
   grace: 1.0,          // after any hit, how long the one hit cannot be hit again
+  minClosing: -0.5,    // m/s: reject diverging passes while allowing side-by-side wing-slashes
+  energyTie: 0.015,    // >1.5% energy+altitude diff lets dominant striker win simultaneous swings cleanly
+  stagger: 0.45,       // seconds a clean blow staggers the loser with knockback & scrub
+  deflectSurge: 35,    // +m/s golden counter-surge granted on Perfect Deflect
+  deflectStagger: 0.55,// seconds attacker is staggered after being deflected
+  deflectStop: 0.065,  // seconds crisp parry hitstop on Perfect Deflect
+  deflectFlash: 0.055, // golden flash lift on Perfect Deflect
   tell: 0.7,           // how long a bot shows its stoop before it may strike
   spawn: { ahead: 400, above: 60, bearing: 0.6 },
   leash: 1200,         // beyond this the rival is put back,
   replace: 400,        // this far off
   floorFar: 25,        // the least height over ground the rival only knows coarsely
   orbit: { radius: 150, above: 140 },
+  // Grounded-player harassment passes: swoop overhead with tells while staying safely above 60 m AGL.
+  harass: { radius: 112, high: 102, low: 68, floor: 66, circleFor: 3.2, passFor: 2.8 },
   // What the rival's feathers are multiplied by, and what the long ones turn to at their tips.
   coat: { body: [0.06, 0.058, 0.075], tip: [0.95, 0.20, 0.12] },
 

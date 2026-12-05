@@ -8,11 +8,13 @@ export const CLASS = { hare: 1, fish: 1, flamingo: 1, raven: 1, deer: 2, wolf: 2
 // The speed a folded bird must bring (a flat sprint tops out at 107).
 export const SPEED = { fish: 45, hare: 45, flamingo: 45, raven: 45, eagle: 55, deer: 74, wolf: 74, bear: 110, aurochs: 122, follower: 80 };
 export const EATING = { hare: 3, raven: 2, flamingo: 3, deer: 5, eagle: 3, wolf: 5, bear: 8, aurochs: 9, dolphin: 8 };
-const EATERS = { hare: ['wolf', 'bear', 'eagle'], deer: ['wolf', 'bear'], aurochs: ['wolf'], flamingo: ['eagle'], fish: ['eagle', 'bear'], bird: ['eagle'] };
+export const EATERS = { hare: ['wolf', 'bear', 'eagle'], deer: ['wolf', 'bear'], aurochs: ['wolf'], fish: ['eagle', 'bear'], bird: ['eagle'] };
 const REACH = 800;
-const APEX = new Set(['wolf', 'bear', 'eagle', 'raven', 'follower']);
+const BEAR_REAR_DIST = 120;
+const APEX = new Set(['wolf', 'bear', 'eagle']);
 const GROUND = new Set(['hare', 'deer', 'wolf', 'bear', 'aurochs']);
-const AIR = new Set(['eagle', 'raven', 'flamingo']);
+const AIR = new Set(['eagle']);
+export const WEARABLE = new Set([...GROUND, ...AIR]);
 const FLYING = { ...SPECIES.eagle, length: 0.6, mass: 70, run: 60 };
 
 export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
@@ -20,14 +22,14 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
   const { life, traveller, flight } = w;
   const r = {
     name: person ? 'R1h' : 'R1', skins: new Map(), eaten: {}, wearing: null, plain: 'bird', meal: null, shift: null, torn: 0, top: 0, fell: 0,
-    window: 0, lostFor: 0, heat: 0, follow: null, trail: [], bringAt: 1e9, worn: 0, warned: {}, first: {}, takers: new Map(), calls: [], raw: null, jink: 0, grace: 0, dropped: 0, striking: 0,
+    window: 0, lostFor: 0, heat: 0, follow: null, trail: [], bringAt: 1e9, worn: 0, warned: {}, first: {}, takers: new Map(), calls: [], raw: null, jink: 0, grace: 0, dropped: 0, striking: 0, roarCool: 0,
   };
   w.rules = r;
   const note = (type, d) => w.note(type, d);
   const body = () => w.body();
   const person0 = () => (person ? 'person' : 'horse');
 
-  r.holding = () => [...r.skins.keys()].filter((k) => r.skins.get(k) === 'set');
+  r.holding = () => [...r.skins.keys()].filter((k) => WEARABLE.has(k) && r.skins.get(k) === 'set');
   r.standing = () => r.holding().reduce((s, k) => s + (CLASS[k] || 1), 0);
 
   function goPlain(kind) {
@@ -38,6 +40,7 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
     r.plain = kind;
   }
   function wear(kind) {
+    if (!WEARABLE.has(kind)) return;
     r.wearing = kind;
     r.worn = 0;
     if (GROUND.has(kind)) w.become(kind);
@@ -71,8 +74,11 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
   const rawEagle = life.eagle.bind(life);
   life.eagle = (c, dt) => {
     const p = life.player;
-    const prey = p && on && w.time > 60 && life.time > life.mercy && (p.sp === 'bird' || p.sp === 'flamingo');
-    if (c.state === 'stoop' && c.target === 0 && p && p.sp !== 'dolphin') { const sp = p.sp; p.sp = 'bird'; rawEagle(c, dt); if (life.player) p.sp = sp; return; }
+    const prey = p && on && w.time > 60 && life.time > life.mercy && !(p.hidden > life.time) && p.sp === 'bird';
+    if (c.state === 'stoop' && c.target === 0 && p && p.sp !== 'dolphin') {
+      if (p.hidden > life.time) { life.setState(c, 'calm'); c.target = 0; return; }
+      const sp = p.sp; p.sp = 'bird'; rawEagle(c, dt); if (life.player) p.sp = sp; return;
+    }
     if (prey && c.state === 'calm' && c.cool <= 0 && c.hunger > 0.2 && (w.eagleAt ?? -99) < w.time - 85) {
       const d = Math.hypot(p.x - c.x, p.z - c.z);
       if (d < 320 && p.y < c.y + 80 && flight.state.speed < 62 && rng() < 0.05) {
@@ -138,7 +144,7 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
 
   // ---------------------------------------------------------------- striking
   function close(me, d) { let yes = false; life.near(me.x, me.z, d, (c) => { if (c.alive && c.id !== 0 && (c.sp === 'wolf' || c.sp === 'bear')) yes = true; }); return yes; }
-  function reachOf() { return w.beast ? (r.wearing === 'bear' ? 3.2 : r.wearing === 'aurochs' ? 2.6 : 2.8) : 2.6; }
+  function reachOf() { return w.beast ? (r.wearing === 'bear' ? 3.4 : r.wearing === 'wolf' ? 3.0 : r.wearing === 'aurochs' ? 2.8 : 2.6) : (r.wearing === 'eagle' ? 3.0 : 2.6); }
   function canTake(c) {
     if (w.beast) {
       if (r.wearing === 'wolf') return ['hare', 'deer', 'flamingo', 'raven'].includes(c.sp);
@@ -146,7 +152,7 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
       if (r.wearing === 'aurochs') return w.beast.speed > 6 && ['hare', 'deer', 'wolf', 'bear'].includes(c.sp);
       return false;
     }
-    const need = (SPEED[c.sp] ?? 1e9) * (r.wearing === 'eagle' ? 0.85 : 1) * (c.health < 0.75 || c.size < 0.8 ? 0.82 : c.stamina < 0.2 ? 0.9 : 1);
+    const need = (SPEED[c.sp] ?? 1e9) * (r.wearing === 'eagle' ? 0.8 : 1) * (c.health < 0.75 || c.size < 0.8 ? 0.82 : c.stamina < 0.2 ? 0.9 : 1);
     return flight.state.speed >= need;
   }
   function land(c) {
@@ -159,7 +165,11 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
     if (c.S.realm !== 'water') r.calls.push({ kind: c.sp, x: c.x, z: c.z, at: w.time + 5 });
     if (r.calls.length > 12) r.calls.shift();
     if (back) { c.gives = back; r.takers.delete(c.id); }
-    if (!w.beast) { flight.state.scrub += Math.max(0, flight.state.speed - 30); r.lostFor = 1.2; }
+    // Keep duel swing cooldown synced so mid-duel wildlife kills never silence player swings.
+    if (!w.beast) {
+      flight.state.scrub += Math.max(0, flight.state.speed - 30);
+      r.lostFor = w.inDuel ? Math.min(r.lostFor, 0.75) : 1.1;
+    }
     if (!r.first.kill) r.first.kill = w.time;
     if (c.sp === 'fish') { flight.state.breath = 1; eat('fish'); }
     // A pack whose own is taken breaks off, and comes back.
@@ -177,13 +187,19 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
     r.eaten[kind] = (r.eaten[kind] || 0) + 1;
     note('eat', { kind });
     if (!r.first.eat) r.first.eat = w.time;
-    if (kind === 'fish') { r.skins.set('fish', 'set'); return; }
+    // Food-only quarry (fish, flamingo, raven): restores breath/stamina without adding a dead skin.
+    if (!WEARABLE.has(kind)) {
+      flight.state.breath = 1;
+      w.beast?.recoverBreath?.(1);
+      return;
+    }
     if (r.skins.get(kind) === 'set') return;
     // It is not yours until what eats it has come and failed.
     r.skins.set(kind, 'raw');
     r.raw = { kind, t: 0, hunted: 0, quiet: 0, wet: 0 };
   }
   function settle(kind, why) {
+    if (!WEARABLE.has(kind)) return;
     r.skins.set(kind, 'set');
     if (r.raw?.kind === kind) r.raw = null;
     note('set', { kind, why });
@@ -206,15 +222,56 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
     if (R.wet > 3) { const k = R.kind; lose(k, 'washed'); r.raw = null; goPlain(person ? 'person' : 'horse'); }
   };
 
+  // Bear intimidation roar: rears up and scatters wolves and grazers within 120 m.
+  function bearIntimidate(me) {
+    r.roarCool = 4.5;
+    w.beast?.triggerRear?.(1.4);
+    let scared = 0;
+    life.near(me.x, me.z, BEAR_REAR_DIST, (c) => {
+      if (!c.alive || c.id === 0 || c.S.realm !== 'land') return;
+      if (c.sp === 'wolf') {
+        if (c.group) { c.group.hunt = null; c.group.rest = Math.max(c.group.rest || 0, life.time + 14); }
+        c.tx = me.x; c.tz = me.z; c.fear = 1; c.target = 0;
+        life.setState(c, 'driven');
+        scared++;
+      } else if (c.sp === 'deer' || c.sp === 'hare') {
+        c.tx = me.x; c.tz = me.z; c.fear = 1;
+        life.setState(c, 'flee');
+        scared++;
+      }
+    });
+    note('roar', { sp: 'bear', range: BEAR_REAR_DIST, scared });
+  }
+
   // ---------------------------------------------------------------- each tick
   let p0 = null;
   r.before = (dt, cmd, me) => {
     r.jink = Math.max(0, r.jink - dt);
+    r.roarCool = Math.max(0, r.roarCool - dt);
+    // Hare / Deer dash-jink: physical lateral dash with blocker & slope checks (no raw teleport).
     if ((cmd.rollLeft || cmd.rollRight) && r.jink <= 0 && (r.wearing === 'hare' || r.wearing === 'deer') && w.beast) {
       r.jink = 1.3;
-      const a = w.beast.heading + (cmd.rollLeft ? -Math.PI / 2 : Math.PI / 2);
-      w.beast.x += Math.sin(a) * 2.5; w.beast.z -= Math.cos(a) * 2.5;
-      note('jink', {});
+      const side = cmd.rollLeft ? -1 : 1;
+      if (typeof w.beast.jink === 'function') {
+        w.beast.jink(side);
+      } else {
+        const a = w.beast.heading + side * (Math.PI / 2);
+        const nx = w.beast.x + Math.sin(a) * 2.5, nz = w.beast.z - Math.cos(a) * 2.5;
+        if (w.land.heightAt(nx, nz) - w.land.heightAt(w.beast.x, w.beast.z) < 2.2) { w.beast.x = nx; w.beast.z = nz; }
+      }
+      note('jink', { side });
+    }
+    // Bear rear intimidate (R key while wearing bear).
+    if (cmd.sing && r.roarCool <= 0 && r.wearing === 'bear' && w.beast && !r.shift) {
+      bearIntimidate(me);
+    }
+    // Eagle stoop boost: steeper dives accelerate crisply and conserve soaring breath.
+    if (!w.beast && traveller.form === 'bird' && r.wearing === 'eagle') {
+      const fs = flight.state;
+      if (fs.tuck > 0.35 && fs.pitch < -0.15 && fs.speed < 178) {
+        fs.speed = Math.min(178, fs.speed + 16 * dt);
+      }
+      if (!cmd.flap) fs.breath = clamp(fs.breath + dt * 0.025);
     }
     if (life.player) {
       if (r.wearing === 'hare' && w.beast && cmd.crouch && me.speed < 0.4) { r.hid = (r.hid || 0) + dt; if (r.hid > 0.8 && !close(me, 14)) life.player.hidden = life.time + 1; } else r.hid = 0;
@@ -228,7 +285,10 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
         if (to === 'wing') { r.wearing = null; r.plain = 'bird'; w.wing(); }
         else if (to === 'horse') goPlain('horse');
         else if (to === 'person') goPlain(person ? 'person' : 'horse');
-        else if (r.skins.has(to)) { if (AIR.has(to)) { r.plain = 'bird'; w.wing(); r.wearing = to; r.worn = 0; note('wear', { kind: to }); } else wear(to); }
+        else if (r.skins.has(to) && WEARABLE.has(to)) {
+          if (AIR.has(to)) { r.plain = 'bird'; w.wing(); r.wearing = to; r.worn = 0; note('wear', { kind: to }); }
+          else wear(to);
+        }
       }
       return;
     }
@@ -246,7 +306,7 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
       else r.shift = { to: 'wing', t: 0.8 };
     } else if (cmd.change && !r.shift && !r.raw) {
       if (cmd.change === 'person' && r.wearing && !r.raw) r.shift = { to: 'person', t: 1.0 };
-      else if (cmd.change !== 'person' && r.skins.has(cmd.change) && (w.beast || traveller.form === 'human') && r.wearing !== cmd.change) r.shift = { to: cmd.change, t: w.beast?.kind === 'person' ? 0.6 : 1.0 };
+      else if (cmd.change !== 'person' && WEARABLE.has(cmd.change) && r.skins.has(cmd.change) && (w.beast || traveller.form === 'human') && r.wearing !== cmd.change) r.shift = { to: cmd.change, t: w.beast?.kind === 'person' ? 0.6 : 1.0 };
       else if (cmd.change === 'horse' && w.beast && !r.wearing && r.torn <= 0) r.shift = { to: 'horse', t: 0.5 };
     }
     if (!w.beast && traveller.form === 'bird' && AIR.has(r.wearing)) { /* worn on the wing */ }
@@ -262,12 +322,23 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
     const p1 = flying ? [...s.pos] : [me.x, me.y + 0.8, me.z];
     r.striking = Math.max(0, r.striking - dt);
     r.lostFor = Math.max(0, r.lostFor - dt);
-    if (cmd.strike && r.striking <= 0 && r.lostFor <= 0) { r.striking = 0.4; r.lostFor = 0.75; note('swing', {}); }
+    if (cmd.strike && r.striking <= 0 && r.lostFor <= 0) {
+      r.striking = 0.4;
+      r.lostFor = 0.75;
+      w.lastSwingTick = w.ticks;
+      if (w.beast && r.wearing) {
+        if (r.wearing === 'wolf') w.beast.lunge?.(9.5, 0.22);
+        else if (r.wearing === 'bear') w.beast.lunge?.(7.2, 0.24);
+        else if (r.wearing === 'aurochs') w.beast.triggerAttack?.(0.45);
+      }
+      note('swing', { as: r.wearing || r.plain });
+    }
     if (r.striking > 0 && p0 && (!w.beast || r.wearing)) {
       let best = null, bd = 1e9;
+      const sideReach = r.wearing === 'eagle' ? 3.0 : 2.6;
       life.near(p1[0], p1[2], 18, (c) => {
         if (!c.alive || c.id === 0 || c.sp === 'serpent' || c.sp === 'dolphin') return;
-        const d = flying ? talons(w, p0, p1, c) : swept(w, p0, p1, c) - c.S.length * c.size * 0.35;
+        const d = flying ? talons(w, p0, p1, c, sideReach) : swept(w, p0, p1, c) - c.S.length * c.size * 0.35;
         if (d < reachOf() && d < bd) { bd = d; best = c; }
       });
       if (best) {
@@ -278,10 +349,11 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
         const q = r.follow.at;
         const hit = q && Math.hypot(q[0] - p1[0], q[1] - p1[1], q[2] - p1[2]);
         if (q && ((flying && hit < 6 && s.speed >= SPEED.follower && p1[1] > q[1] - 1) || (!flying && hit < 3.5 && ['wolf', 'bear', 'aurochs'].includes(r.wearing)))) {
-          note('kill', { sp: 'follower', as: r.plain });
+          note('kill', { sp: 'follower', as: r.wearing || r.plain });
           r.eaten.follower = (r.eaten.follower || 0) + 1;
-          r.skins.set('follower', 'set');
-          note('eat', { kind: 'follower' });
+          flight.state.breath = 1;
+          w.beast?.recoverBreath?.(1);
+          note('banish', { kind: 'follower' });
           r.follow = null;
         }
       }
@@ -300,7 +372,7 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
           body.meat = Math.max(0, body.meat - 1);
           r.meal = null;
           swallow(kind);
-          if (body.gives) { eat(body.gives); note('back', { kind: body.gives }); body.gives = null; }
+          if (body.gives && WEARABLE.has(body.gives)) { eat(body.gives); note('back', { kind: body.gives }); body.gives = null; }
         }
       }
     } else if (r.meal && !cmd.eat) r.meal = null;
@@ -316,8 +388,8 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
     else if (AIR.has(kind)) { r.plain = 'bird'; w.wing(); r.wearing = kind; r.worn = 0; note('wear', { kind }); r.bringAt = w.time + 4; }
   }
   r.swallow = swallow;
-  r.putOn = (kind) => { r.skins.set(kind, 'set'); if (GROUND.has(kind) || AIR.has(kind)) swallowOn(kind); else { r.wearing = kind; } };
-  function swallowOn(kind) { if (GROUND.has(kind)) wear(kind); else { r.plain = 'bird'; w.wing(); r.wearing = kind; r.worn = 0; } }
+  r.putOn = (kind) => { if (!WEARABLE.has(kind)) return; r.skins.set(kind, 'set'); swallowOn(kind); };
+  function swallowOn(kind) { if (GROUND.has(kind)) wear(kind); else if (AIR.has(kind)) { r.plain = 'bird'; w.wing(); r.wearing = kind; r.worn = 0; } }
   function nearestBody(me, reach) {
     let best = null, bd = reach;
     life.near(me.x, me.z, reach + 2, (c) => {
@@ -361,11 +433,20 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
   }
   const rawWolf = life.wolf.bind(life);
   life.wolf = (c, dt) => {
-    rawWolf(c, dt);
     const g = c.group, p = life.player;
+    const wasHuntingPlayer = g.hunt?.id === 0;
+    rawWolf(c, dt);
+    // If a hiding hare broke the hunt inside rawWolf, pause the pack so it searches instead of spamming.
+    if (wasHuntingPlayer && !g.hunt && p && p.hidden > life.time) {
+      g.rest = Math.max(g.rest || 0, life.time + 8);
+      return;
+    }
     if (!on || !(g.called > life.time) || g.hunt || g.rest > life.time || !g.alive) return;
     if (c.state === 'calm') c.want = Math.max(c.want, c.S.trot * 1.9);
-    if (p && r.wearing && (EATERS[r.wearing] || []).includes('wolf') && life.time > life.mercy && Math.hypot(p.x - c.x, p.z - c.z) < 230 && p.S.realm === 'land' && w.time > r.grace) {
+    // Route through life.detect() and respect p.hidden so stillness, wind and cover genuinely work!
+    if (p && !(p.hidden > life.time) && r.wearing && (EATERS[r.wearing] || []).includes('wolf')
+        && life.time > life.mercy && p.S.realm === 'land' && w.time > r.grace
+        && Math.hypot(p.x - c.x, p.z - c.z) < 230 && life.detect(c, p) > 0) {
       g.hunt = { id: 0, front: c.id, running: false, ev: life.emit('hunt', [c, p], {}) };
       g.called = life.time + 5;
       g.rest = life.time + 12;
@@ -374,17 +455,22 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
   const rawBear = life.bear.bind(life);
   life.bear = (c, dt) => {
     const p = life.player;
-    if (on && p && r.wearing && (EATERS[r.wearing] || []).includes('bear') && life.time > life.mercy && p.S.realm === 'land') {
+    const visible = p && !(p.hidden > life.time) && w.time > r.grace && p.S.realm === 'land';
+    if (on && visible && r.wearing && (EATERS[r.wearing] || []).includes('bear') && life.time > life.mercy) {
       const d = Math.hypot(p.x - c.x, p.z - c.z);
-      if (c.state === 'charge' || (c.group.called > life.time && d < 90)) {
+      // G9: bear stands up and roars from 120 m once it senses the wearer through life.detect().
+      if (c.state === 'charge' || (c.group.called > life.time && d < BEAR_REAR_DIST && life.detect(c, p) > 0)) {
         if (c.state !== 'charge') { life.setState(c, 'charge'); life.mark(c, life.emit('charge', [c, p], {})); }
         c.target = 0;
         c.anim = c.stateT < 1.6 ? 'rear' : 'move';
         life.go(c, p.x, p.z, c.stateT < 1.6 ? 0 : c.S.run * (0.5 + 0.5 * c.stamina));
         if (d < 2.2) { life.emit('caught', [c, p], {}); life.setState(c, 'driven'); c.tx = p.x; c.tz = p.z; c.group.called = 0; }
-        else if (c.stamina < 0.08 || d > 140) { life.setState(c, 'rest'); c.group.called = 0; note('gaveup', { by: 'bear' }); }
+        else if (c.stamina < 0.08 || d > 155) { life.setState(c, 'rest'); c.group.called = 0; note('gaveup', { by: 'bear' }); }
         return;
       }
+    } else if (c.state === 'charge' && c.target === 0 && (!p || p.hidden > life.time)) {
+      life.setState(c, 'calm');
+      c.target = 0;
     }
     rawBear(c, dt);
     if (on && c.group.called > life.time && c.state === 'calm') c.want = Math.max(c.want, c.S.trot * 1.8);

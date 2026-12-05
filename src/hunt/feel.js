@@ -6,24 +6,27 @@ import { SPARK } from '../render/effects.js';
 
 const COAT = {
   deer: [0.42, 0.24, 0.1], hare: [0.5, 0.4, 0.26], wolf: [0.28, 0.28, 0.3], bear: [0.14, 0.09, 0.05], aurochs: [0.18, 0.12, 0.07],
-  eagle: [0.3, 0.2, 0.1], raven: [0.04, 0.04, 0.06], flamingo: [0.92, 0.45, 0.52], fish: [0.72, 0.84, 0.95], follower: [0.07, 0.02, 0.12], person: [0.3, 0.05, 0.04],
+  eagle: [0.3, 0.2, 0.1], raven: [0.04, 0.04, 0.06], flamingo: [0.92, 0.45, 0.52], fish: [0.72, 0.84, 0.95], follower: [0.04, 0.045, 0.06], person: [0.3, 0.05, 0.04],
   // The other wizard sheds the colour of its own health bar, so a blow on it is not taken for one on you.
   wizard: [1.0, 0.62, 0.53],
   // And you, struck by it, shed a cold pale blue: nothing of the other wizard's is cold.
   you: [0.4, 0.68, 1.0],
+  // A golden parry spark for Perfect Deflect, and silver-gold for the player's own swing arc.
+  gold: [1.0, 0.84, 0.34],
+  silverGold: [1.0, 0.9, 0.6],
 };
 const FLIGHT = 0.55;     // seconds a struck body is off its feet
 
 export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
   const rng = createRng(hashInts(seed, 0xfee1));
-  let stop = 0, flash = 0, dustIn = 0, chewIn = 0, shadeIn = 0;
+  let stop = 0, flash = 0, dustIn = 0, chewIn = 0, shadeIn = 0, scentIn = 0, sightIn = 0;
   const thrown = new Map();          // creature id -> { vx, vy, vz, t, lift }
-  const stats = { hits: 0, swings: 0, glances: 0, stopMs: 0, flash: 0, lastHit: null, lift: 0 };
+  const stats = { hits: 0, swings: 0, glances: 0, deflects: 0, stopMs: 0, flash: 0, lastHit: null, lift: 0 };
   // Between wizards (duel.js) a blow has a stop of its own, luck of its own, so that what it throws
   // moves nothing the hunt throws, and things to throw once the world moves again.
   const luck = createRng(hashInts(seed, 0xb10e));
   const mix = ([a, b], k) => a + (b - a) * k;
-  let hold = 0, loose = [], lit = 0, told = null;
+  let hold = 0, loose = [], lit = 0, told = null, shadePhase = 0;
 
   // `drift` is how the struck thing was moving: flecks from a bird on the wing go on with it for a
   // moment, or they are left behind before anyone has seen them.
@@ -33,9 +36,12 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
       effects.emit([at[0], at[1] + 0.3, at[2]], [Math.cos(a) * r * k + drift[0], Math.abs(u) * k * 0.8 + 1 + drift[1], Math.sin(a) * r * k + drift[2]], colour, size * (0.5 + rng()), 0.5 + rng() * 0.8, 1.1);
     }
   }
-  const heard = (name, me, x, z) => {
+  const spatial = (me, x, z) => {
     const dx = x - me.x, dz = z - me.z, d = Math.hypot(dx, dz);
-    audio.event(name, { distance: d, pan: d > 1 ? clamp((dx * Math.cos(me.yaw) + dz * Math.sin(me.yaw)) / d, -1, 1) : 0 });
+    return { distance: d, pan: d > 1 ? clamp((dx * Math.cos(me.yaw) + dz * Math.sin(me.yaw)) / d, -1, 1) : 0 };
+  };
+  const heard = (name, me, x, z, extra = {}) => {
+    audio.event(name, { ...spatial(me, x, z), ...extra });
   };
 
   return {
@@ -94,11 +100,12 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
     // ---- Between wizards (duel.js). `T` is duel-tune.js, handed in with every call: this file is
     // loaded for any hunt and that one only for a fight.
     //
-    // The blows that landed this tick, each { on: 0 you or 1 the rival, damage, glanced, at: where
+    // The blows that landed this tick, each { on: 0 you or 1 the rival, damage, glanced, clash, at: where
     // it landed, way: the way it was going, vel: how the one struck was moving }. A blow weighs what
     // it cost. Two in one tick are one knock, as hard as the harder, and each has its own light.
     blow(blows, T) {
       let weight = 0, still = 0;
+      const isClash = blows.length > 1 || blows.some((b) => b.clash);
       for (const b of blows) {
         const w = clamp(b.damage / T.max), S = T.spark, tint = b.on ? COAT.wizard : COAT.you;
         weight = Math.max(weight, w);
@@ -128,13 +135,16 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
         });
       }
       if (!blows.length) return;
-      // One knock for the tick: felt in the eye as hard as it was, and heard, the lightest too.
+      // One knock for the tick: felt in the eye as hard as it was, and heard with dedicated duel events.
       juice.event('thud', { strength: weight });
       audio.event('thud', { strength: mix(T.thump, weight) });
-      const clean = blows.filter((b) => !b.glanced);
-      // The cry of whoever took a clean one, from further off the lighter it was.
-      if (clean.some((b) => b.on)) audio.event('kill', { distance: (1 - weight) * T.cry, pan: 0, sp: 'raven' });
-      if (clean.some((b) => !b.on)) audio.event('growl', { distance: (1 - weight) * T.cry, pan: 0 });
+      if (isClash) {
+        audio.event('duelClash', { strength: weight, distance: 0, pan: 0 });
+      } else {
+        const clean = blows.filter((b) => !b.glanced);
+        const primary = clean[0] || blows[0];
+        audio.event('duelHit', { strength: weight, on: primary.on, glanced: !clean.length, distance: (1 - weight) * T.cry, pan: 0 });
+      }
       const lift = mix(T.flash, weight) * (calm ? T.calm : 1);
       flash = Math.max(flash, lift);
       hold = Math.max(hold, still);
@@ -144,6 +154,35 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
         for (const fly of loose) fly();
         loose = [];
       }
+    },
+    // Perfect Deflect: golden counter-parry burst, brief crisp hitstop, and crystalline chime.
+    deflect(at, way, vel, T, by = 0) {
+      const S = T.spark, drift = V.scale(vel, S.carry);
+      stats.deflects = (stats.deflects || 0) + 1;
+      effects.ring('deflect', at, way, drift, { from: 0.9, to: 5.4, life: 0.34, band: 0.25, colour: COAT.gold, power: 1.35, heat: 3.4, sudden: true, through: true });
+      effects.ring('blow', at, null, drift, { from: 1.2, to: 3.6, life: 0.24, colour: COAT.gold, power: 1.3, heat: 5.2, disc: true, rays: 1, sudden: true, through: true });
+      loose.push(() => {
+        const side = V.norm(V.cross(way, [0.3, 1, 0.2])), up = V.cross(side, way);
+        const M = S.mote;
+        for (let i = 0; i < 20; i++) {
+          const a = luck() * Math.PI * 2, along = (luck() - 0.2) * 0.6, k = mix(M.speed, 0.9) * (0.45 + luck());
+          const v = [0, 1, 2].map((c) => drift[c] + (side[c] * Math.cos(a) + up[c] * Math.sin(a) + way[c] * along) * k);
+          effects.bit(SPARK, at[0], at[1], at[2], v[0], v[1], v[2], mix(M.size, luck()) * 1.15, mix(M.life, luck()), COAT.gold, 1, M.drag, M.fall * 0.6, 0, M.glow * 1.2);
+        }
+      });
+      juice.event('thud', { strength: 0.55 });
+      audio.event('duelDeflect', { strength: 1, by, distance: 0, pan: 0 });
+      const lift = (T.deflectFlash ?? 0.055) * (calm ? T.calm : 1);
+      flash = Math.max(flash, lift);
+      hold = Math.max(hold, T.deflectStop ?? 0.065);
+      if (hold <= 0) {
+        for (const fly of loose) fly();
+        loose = [];
+      }
+    },
+    // Dedicated air-duel stoop tell whistle (replaces recycled crow 'caw').
+    tell(me, from) {
+      heard('duelTell', me, from.x, from.z, { strength: 1 });
     },
     // The other wizard's wingtips leave threads of its red in the air while a fight is on, brighter
     // while it stoops (`stooping`). Asked every tick, after it has moved: the ring of its tell, if
@@ -167,6 +206,11 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
       const R = T.ring.swing;
       effects.ring('swing', at, face, vel, { from: R.from, to: R.to, life: R.life, band: R.band, colour: T.coat.tip, power: R.power, heat: R.heat, sudden: true });
     },
+    // Player strike arc ring (silver-gold, distinct tag so rival swing ring counts stay clean).
+    playerSwing(at, vel, face, T) {
+      const R = T?.ring?.swing || { from: 1.0, to: 4.0, life: 0.26, band: 0.28, power: 1.05, heat: 2.2 };
+      effects.ring('playerSwing', at, face, vel, { from: R.from * 0.9, to: R.to * 0.95, life: R.life, band: R.band, colour: COAT.silverGold, power: R.power, heat: R.heat, sudden: true });
+    },
     // Something has been torn from you.
     torn(me, kind, drift) {
       stop = 0.1;
@@ -184,21 +228,85 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
       audio.event('thud', { strength: 0.14 });
       burst([c.x, c.y, c.z], COAT[c.sp] || COAT.deer, 7, 1.4, 0.06);
     },
-    // What walks your path has no body of its own yet: a dark column of motes where it stands.
-    // Ugly, but it can be seen coming.
+    // What walks your path: an eerie ground-hugging shadow-wisp cluster swirling low over your tracks.
     shade(dt, x, z) {
       shadeIn -= dt;
+      shadePhase += dt * 2.4;
       if (shadeIn > 0) return;
-      shadeIn = 0.05;
+      shadeIn = 0.065;
       const g = Math.max(land.heightAt(x, z), 0);
-      for (let i = 0; i < 4; i++) effects.emit([x + (rng() - 0.5) * 1.4, g + rng() * 5, z + (rng() - 0.5) * 1.4], [0, 0.4, 0], [0.09, 0.03, 0.16], 0.3, 0.45, 0);
+      // Swirling low dark tendrils hugging the ground, rather than a tall purple column.
+      for (let i = 0; i < 3; i++) {
+        const a = shadePhase + i * 2.094 + (rng() - 0.5) * 0.5;
+        const rad = 0.45 + rng() * 1.15;
+        const px = x + Math.cos(a) * rad, pz = z + Math.sin(a) * rad;
+        const py = g + 0.18 + rng() * 1.55;
+        effects.emit([px, py, pz], [-Math.sin(a) * 0.8, 0.35 + rng() * 0.35, Math.cos(a) * 0.8], [0.022, 0.024, 0.036], 0.32 + rng() * 0.22, 0.65 + rng() * 0.35, 1.5);
+      }
+      // A single cold spectral core wisp gliding through the dark smoke.
+      effects.bit(SPARK, x + (rng() - 0.5) * 0.6, g + 0.7 + rng() * 0.9, z + (rng() - 0.5) * 0.6,
+        (rng() - 0.5) * 0.6, 0.45 + rng() * 0.35, (rng() - 0.5) * 0.6,
+        0.11 + rng() * 0.07, 0.55 + rng() * 0.3, [0.16, 0.26, 0.34], 0.85, 0.8, -0.2, 0.2, 1.8);
+    },
+    // Wolf scent sense: wind-carried amber scent wisps rising from nearby prey and fresh carcasses.
+    scent(dt, me) {
+      scentIn -= dt;
+      if (scentIn > 0) return;
+      scentIn = 0.16;
+      const wx = life.wind[0] * 2.2, wz = life.wind[1] * 2.2;
+      let n = 0;
+      life.near(me.x, me.z, 165, (c) => {
+        if (n >= 10 || c.id === 0 || c.gone) return;
+        const prey = c.alive && (c.sp === 'hare' || c.sp === 'deer' || c.sp === 'aurochs');
+        const meat = !c.alive && c.meat > 0.05;
+        if (!prey && !meat) return;
+        n++;
+        const col = meat ? [0.95, 0.42, 0.22] : [0.96, 0.76, 0.34];
+        effects.emit([c.x + (rng() - 0.5) * 0.8, c.y + 0.5 + rng() * 0.6, c.z + (rng() - 0.5) * 0.8],
+          [wx + (rng() - 0.5) * 0.5, 0.65 + rng() * 0.4, wz + (rng() - 0.5) * 0.5],
+          col, 0.18 + rng() * 0.12, 1.3 + rng() * 0.5, 1.6);
+      });
+    },
+    // Eagle far prey sense: subtle sunlit golden sight-glints over quarry up to 360 m below.
+    eagleSense(dt, me) {
+      sightIn -= dt;
+      if (sightIn > 0) return;
+      sightIn = 0.22;
+      let n = 0;
+      life.near(me.x, me.z, 360, (c) => {
+        if (n >= 12 || !c.alive || c.id === 0 || c.gone || c.sp === 'serpent' || c.sp === 'dolphin') return;
+        if (c.S.realm === 'land' && c.speed < 0.2 && rng() > 0.35) return;
+        n++;
+        const col = c.sp === 'wolf' || c.sp === 'bear' ? [1.0, 0.52, 0.3] : [1.0, 0.86, 0.42];
+        effects.bit(SPARK, c.x, c.y + (c.S.height || 0.6) + 1.1, c.z,
+          (rng() - 0.5) * 0.4, 1.4 + rng() * 0.8, (rng() - 0.5) * 0.4,
+          0.26 + rng() * 0.12, 0.55 + rng() * 0.25, col, 0.9, 0.6, -0.3, 0.15, 2.2);
+      });
+    },
+    jink(me) {
+      audio.event('nearmiss', { side: 0, strength: 0.45 });
+      burst([me.x, me.y + 0.2, me.z], [0.68, 0.58, 0.4], 14, 3.2, 0.08);
+    },
+    lunge(me) {
+      audio.event('nearmiss', { side: 0, strength: 0.6 });
+      burst([me.x, me.y + 0.3, me.z], [0.64, 0.54, 0.36], 10, 2.6, 0.07);
+    },
+    roar(me) {
+      juice.event('thud', { strength: 0.55 });
+      audio.event('roar', { distance: 0, pan: 0 });
+      burst([me.x, me.y + 0.3, me.z], [0.52, 0.44, 0.3], 24, 4.2, 0.12);
     },
     change(me, kind) {
       burst(me.pos, COAT[kind] || [0.95, 0.9, 0.75], 70, 3.2);
-      audio.event('transform', { to: 'human' });
+      audio.event('transform', { to: kind === 'eagle' ? 'bird' : 'human' });
     },
     called(sp, me, from) {
-      heard({ wolf: 'howl', bear: 'roar', follower: 'caw' }[sp] || 'cry', me, from.x, from.z);
+      if (sp === 'follower') {
+        const s = spatial(me, from.x, from.z);
+        audio.event('omen', { stage: 0, ...s, dread: clamp(1 - s.distance / 160) });
+        return;
+      }
+      heard({ wolf: 'howl', bear: 'roar' }[sp] || 'cry', me, from.x, from.z);
     },
     update(dt, me) {
       flash = Math.max(0, flash - dt * 1.4);

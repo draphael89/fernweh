@@ -7,6 +7,42 @@ const turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 export const bearing = (x, z, tx, tz) => Math.atan2(tx - x, -(tz - z));
 export const idle = () => ({ x: 0, y: 0, flap: false, dive: false, rollLeft: false, rollRight: false, transform: false, jump: false, run: false, crouch: false, sing: false, lookX: 0, lookY: 0 });
 
+// Proactive weave around solid obstacles (Wonders, Arches, Floating Isles, Sleeper) ahead of a flier.
+export function avoidObstacles(s, cmd, obstacles) {
+  if (!obstacles?.length) return cmd;
+  const fx = Math.sin(s.yaw), fz = -Math.cos(s.yaw);
+  const rx = Math.cos(s.yaw), rz = Math.sin(s.yaw);
+  const horizon = Math.max(48, s.speed * 1.9);
+  let worst = 0, steerX = 0, steerY = 0;
+  for (const o of obstacles) {
+    if (!o?.c) continue;
+    const dx = o.c[0] - s.pos[0], dy = o.c[1] - s.pos[1], dz = o.c[2] - s.pos[2];
+    const along = dx * fx + dz * fz;
+    const rad = (o.r || 10) + 14;
+    const radY = (o.ry || o.r || 10) + 12;
+    if (along <= -rad * 0.3 || along > horizon + rad) continue;
+    const across = dx * rx + dz * rz;
+    if (Math.abs(across) >= rad || Math.abs(dy) >= radY) continue;
+    const near = clamp(1 - Math.max(0, along - o.r) / horizon);
+    const radial = clamp(1 - Math.abs(across) / rad);
+    const urgency = near * (0.45 + 0.55 * radial);
+    if (urgency > worst) {
+      worst = urgency;
+      // Steer away from whichever side the center sits on; if dead-center, bank toward current turn.
+      const away = Math.abs(across) > 1.5 ? (across > 0 ? -1 : 1) : (s.roll >= 0 ? 1 : -1);
+      steerX = away * urgency * 1.5;
+      // If slightly above obstacle midline, lift gently over its crest; otherwise keep banking round.
+      steerY = dy < radY * 0.25 ? urgency * 0.75 : -urgency * 0.2;
+    }
+  }
+  if (worst > 0.05) {
+    cmd.x = clamp(cmd.x + steerX, -1, 1);
+    cmd.y = clamp(cmd.y + steerY, -1, 1);
+    if (worst > 0.35) { cmd.dive = false; cmd.flap = true; }
+  }
+  return cmd;
+}
+
 // Fly toward a point at a height above the surface there.
 export function flyTo(w, tx, tz, opts) {
   const s = w.flight.state, f = [Math.sin(s.yaw), -Math.cos(s.yaw)];
