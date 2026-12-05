@@ -30,7 +30,7 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | Shift or right button | Fold and dive; pull up to turn speed back into height |
 | Q, E | Roll aside |
 | T (hold) | Hurry the sun |
-| F | Set down as a horse, from any height: from high up the bird swoops down (A and D steer, F again pulls out). Hold W to run on with your speed, Shift to gallop in, S to halt; F on hooves takes wing |
+| F | Set down as a horse, from any height: from high up the bird swoops down (A and D steer, F again pulls out). Hold Shift to keep your speed (the hooves take up 45% of it, never less than 13 m/s or more than 40), W to come in at a canter, S to halt; F on hooves takes wing |
 | On hooves | W runs where you look, and the run never stops gathering: the faster you go, the faster you gain, with no top speed. Shift spurs it on, and held alone keeps the pace you have; S pulls up; A and D steer. Space leaps, C creeps, E reads a stone, R (hold) calls. At a run you go through what gives (animals, and any tree once you are fast enough for its girth) and are stopped by what does not (rock and cliffs), harder the faster you were going. Well past a gallop the run takes fire, and the picture bends round where you are heading |
 | In the water | Dive as a bird, press F over open water, or wade in as a horse to become a dolphin. A/D turn, S dives, W or Space rises, and Shift accelerates. R echolocates nearby formations and the seafloor. Press F to swim back to the surface and take wing, or swim onto a beach to stand on hooves. |
 | N | Hide the compass (or open with `?compass=0`) |

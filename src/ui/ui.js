@@ -43,7 +43,7 @@ const MARKUP = `
     <dt>Space or left button</dt><dd>Beat your wings. Keep beating to sprint, while your breath lasts.</dd>
     <dt>Shift or right button</dt><dd>Fold and dive. Pull up to turn speed back into height.</dd>
     <dt>Q &middot; E</dt><dd>Roll aside.</dd>
-    <dt>F</dt><dd>Set down as a horse. Hold W to run on with your speed, Shift to gallop in, S to halt. Press F again to take wing.</dd>
+    <dt>F</dt><dd>Set down as a horse. Hold Shift to keep your speed (as much of it as hooves can take), W to come in at a canter, S to halt. Press F again to take wing.</dd>
     <dt>Into the sea</dt><dd>Dive into open water or press F above it to become a dolphin. Walking a horse into deep water also changes your shape.</dd>
     <dt>As a dolphin</dt><dd>Steer with A and D. S takes you deeper, W or Space brings you up. Hold Shift to swim fast. R sends a click through the water. Listen for a returning echo to locate a formation or the seafloor. Press F to rise and take wing, or follow a beach onto land.</dd>
     <dt>On hooves</dt><dd>W runs where you look (mouse; without it A and D turn), and the run never stops gathering: the faster you go, the faster you gain. Shift spurs it on, and held alone keeps the pace you have. S pulls up. Space leaps, C creeps. At a run you go through what gives and are stopped by what does not.</dd>
@@ -223,6 +223,18 @@ export function createUi() {
         g.fillText('NESW'[deg / 90], px, 22);
       } else g.fillRect(px - 0.5, 13, 1, deg % 45 === 0 ? 10 : 5);
     }
+    // Two places on nearly one bearing would have their distances written one over the other.
+    // The nearest keeps its distance, and one that would touch a distance already kept goes without.
+    const small = 'italic 12px "Iowan Old Style", Palatino, serif';
+    const kept = [], crowded = new Set();
+    g.font = small;
+    for (const m of [...marks].sort((a, b) => a.distance - b.distance)) {
+      const px = x(m.bearing);
+      if (px === null || m.found || Math.abs(px - w / 2) >= 34) continue;
+      const half = g.measureText(`${(m.distance / 1000).toFixed(1)} km`).width / 2 + 3;
+      if (kept.some((o) => Math.abs(o.px - px) < o.half + half)) crowded.add(m);
+      else kept.push({ px, half });
+    }
     for (const m of marks) {
       const px = x(m.bearing);
       if (px === null) continue;
@@ -234,8 +246,8 @@ export function createUi() {
       const s = m.found ? 3 : 5.2;
       g.fillRect(-s / 2, -s / 2, s, s);
       g.restore();
-      if (!m.found && Math.abs(px - w / 2) < 34) {
-        g.font = 'italic 12px "Iowan Old Style", Palatino, serif';
+      if (!m.found && Math.abs(px - w / 2) < 34 && !crowded.has(m)) {
+        g.font = small;
         g.fillText(`${(m.distance / 1000).toFixed(1)} km`, px, 51);
       }
     }

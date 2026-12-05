@@ -123,7 +123,7 @@ export class Post {
     this.pass(null, programs.final, {
       uColor: source, uBloom: acc, uGlance: this.bloom[BLOOM_STEPS - 1].tex, uShafts: this.shaftB.tex, uShaftAmount: shaftAmount,
       uExposure: opts.exposure, uRush: opts.rush, uFade: opts.fade, uFlash: opts.flash,
-      uNight: opts.night, uFrame: opts.frame, uDroplets: opts.droplets, uTime: opts.time,
+      uNight: opts.night, uFrame: opts.frame, uTime: opts.time,
       uResolution: [gl.drawingBufferWidth, gl.drawingBufferHeight],
       uDread: opts.dread || 0, uCaught: opts.caught || 0,
       uWarp: opts.warp || 0, uWarpAt: opts.warpAt || HALF, uRipple: opts.ripple || STILL, uHeat: opts.heat || 0,

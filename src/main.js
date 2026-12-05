@@ -444,23 +444,36 @@ async function boot() {
       if (me.surfacing) return ui.prompt('Rising to the surface');
       return ui.prompt(simTime - changedAt < 12 ? 'S dive  ·  W rise  ·  Shift sprint  ·  R echolocate  ·  F surface' : null);
     }
-    if (traveller.swoop) return ui.prompt('F — pull out');
+    // Under the eye, coming down is what it asks: it has the word, and never 'pull out'.
+    if (traveller.swoop) return ui.prompt(mystery.phase === 'watching' ? mystery.prompt(me) : 'F — pull out');
     const hunted = simTime - dangerAt < 10;
     const strange = mystery.prompt(me);
     if (strange) return ui.prompt(strange);
     if (traveller.form === 'human') {
       if (hunted) return ui.prompt('F — take wing');
+      // After any danger: the one thing the Sleeper, stirring, asks of hooves by its head.
+      const asked = sleeper.prompt(me);
+      if (asked) return ui.prompt(asked);
       return ui.prompt(simTime - changedAt < 10 && changes < 4 ? 'F take wing  ·  W run, ever faster  ·  Shift spur  ·  S pull up  ·  Space leap  ·  C creep  ·  R call' : null);
     }
     if (traveller.form === 'bird' && changes < 2 && !drifting && me.agl < 100 && land.heightAt(me.x, me.z) < -4) {
       return ui.prompt('F — plunge into the sea');
     }
     const low = traveller.form === 'bird' && changes < 2 && !drifting && me.agl < 40 && me.speed < 80 && land.heightAt(me.x, me.z) > 0.4;
-    ui.prompt(low ? 'F — set down and run  (hold W to keep your speed, S to halt)' : null);
+    ui.prompt(low ? 'F — set down and run  (hold Shift to keep your speed, S to halt)' : null);
   }
 
   function update(dt) {
-    if (mode === 'photo' || sheet === 'journal') return;
+    // An open sheet holds the world still. Under the help sheet the keys are still read and
+    // let go, as they were when the world went on beneath it, so none waits for it to close;
+    // and the sound is held down as the journal holds it, until a sheet is opened or closed.
+    if (mode === 'photo' || sheet) {
+      if (sheet === 'help') {
+        input.sample(dt);
+        audio.setPaused(true);
+      }
+      return;
+    }
     if (mode === 'title') {
       titleTime += dt;
       fade = Math.min(1, fade + dt / 2.6);
