@@ -88,6 +88,7 @@ uniform float uNight;
 uniform float uTreeFade;
 uniform float uTime;
 uniform float uFrame;
+uniform float uDetailEven;
 in vec3 vWorld;
 in float vLee;
 layout(location = 0) out vec4 oColor;
@@ -208,7 +209,7 @@ void main() {
     vec4 g3 = detailAt(mat2(0.8, 0.6, -0.6, 0.8) * p / 67.0, 2.0, mat2(0.8, 0.6, -0.6, 0.8) * wdx.xz / 67.0, mat2(0.8, 0.6, -0.6, 0.8) * wdy.xz / 67.0);
     float lush = 1.0 - b.desert * 0.7 - b.frost * 0.4;
     // Measured against the picture's own average, so the grain neither darkens nor brightens.
-    float even_ = textureLod(uDetail, vec3(0.5, 0.5, 2.0), 12.0).b - 0.02;
+    float even_ = uDetailEven;
     // The finest grain mostly lifts pale straw: its dark gaps, left strong, read as cracked mud.
     float straw = g1.z - even_;
     straw *= straw < 0.0 ? 0.42 : 0.9;

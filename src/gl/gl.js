@@ -13,6 +13,8 @@ export function createContext(canvas) {
   }
   gl.getExtension('EXT_float_blend');
   gl.emptyVao = gl.createVertexArray();
+  gl._activeProgram = null;
+  gl._target = null;
   return gl;
 }
 
@@ -52,15 +54,27 @@ export function program(gl, name, vs, fs) {
   const perf = gl.__perf;
   const t0 = perf ? performance.now() : 0;
   const p = gl.createProgram();
-  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, HEADER + (vs || FULLSCREEN_VS), name + '.vs'));
-  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, HEADER + fs, name + '.fs'));
+  const vsObj = compile(gl, gl.VERTEX_SHADER, HEADER + (vs || FULLSCREEN_VS), name + '.vs');
+  const fsObj = compile(gl, gl.FRAGMENT_SHADER, HEADER + fs, name + '.fs');
+  gl.attachShader(p, vsObj);
+  gl.attachShader(p, fsObj);
   gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`Program ${name}: ${gl.getProgramInfoLog(p)}`);
+  const ok = gl.getProgramParameter(p, gl.LINK_STATUS);
+  const infoLog = ok ? '' : gl.getProgramInfoLog(p);
+  gl.detachShader(p, vsObj);
+  gl.detachShader(p, fsObj);
+  gl.deleteShader(vsObj);
+  gl.deleteShader(fsObj);
+  if (!ok) {
+    gl.deleteProgram(p);
+    throw new Error(`Program ${name}: ${infoLog}`);
+  }
   if (perf) perf.recordProgram(name, performance.now() - t0);
 
   const uniforms = new Map();
   let unit = 0;
   gl.useProgram(p);
+  gl._activeProgram = p;
   const samplerTargets = {
     [gl.SAMPLER_2D]: gl.TEXTURE_2D,
     [gl.SAMPLER_3D]: gl.TEXTURE_3D,
@@ -101,7 +115,10 @@ export function program(gl, name, vs, fs) {
   return {
     name,
     use(...sets) {
-      gl.useProgram(p);
+      if (gl._activeProgram !== p) {
+        gl.useProgram(p);
+        gl._activeProgram = p;
+      }
       for (const set of sets) {
         for (const key in set) {
           const u = uniforms.get(key);
@@ -109,6 +126,10 @@ export function program(gl, name, vs, fs) {
         }
       }
       return this;
+    },
+    destroy() {
+      if (gl._activeProgram === p) gl._activeProgram = null;
+      gl.deleteProgram(p);
     },
   };
 }
@@ -185,15 +206,18 @@ export function target(gl, colors, { depth = false } = {}) {
   const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
   if (status !== gl.FRAMEBUFFER_COMPLETE) throw new Error(`Framebuffer incomplete: 0x${status.toString(16)}`);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl._target = null;
   return { fb, w, h, rb };
 }
 
 export function destroyTarget(gl, t) {
+  if (gl._target === t) gl._target = null;
   gl.deleteFramebuffer(t.fb);
   if (t.rb) gl.deleteRenderbuffer(t.rb);
 }
 
 export function bindTarget(gl, t) {
+  gl._target = t || null;
   gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.fb : null);
   if (t) gl.viewport(0, 0, t.w, t.h);
   else gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);

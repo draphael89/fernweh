@@ -92,6 +92,7 @@ uniform vec2 uJitter;
 uniform float uPixelAngle;
 uniform float uFrame;
 uniform vec4 uWake[24];     // x, z, age, strength of the bird's trail on the water
+uniform int uWakeCount;
 uniform float uCalm;        // water that has stopped moving
 uniform vec4 uDeep;         // something vast under the sea: x, z, heading, presence
 uniform float uRainbow;
@@ -292,14 +293,17 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
     foam = edge * (bands * 0.75 + (1.0 - smoothstep(0.0, 0.9, bedDepth + wob * 0.4))) * mix(0.65, lace, 1.0 - smoothstep(1500.0, 4000.0, tw));
   }
   float wake = 0.0;
-  for (int i = 0; i < 24; i++) {
-    vec4 w = uWake[i];
-    if (w.w <= 0.0) continue;
-    float spread = 1.6 + w.z * 7.5;
-    float d = length(p.xz - w.xy);
-    if (d > spread * 2.0) continue;
-    float ring = exp(-pow((d - spread * 0.65) / (spread * 0.28), 2.0)) + 0.55 * exp(-d * d / (spread * 0.7));
-    wake = max(wake, ring * w.w * exp(-w.z * 0.85));
+  if (uWakeCount > 0) {
+    for (int i = 0; i < 24; i++) {
+      if (i >= uWakeCount) break;
+      vec4 w = uWake[i];
+      if (w.w <= 0.0) continue;
+      float spread = 1.6 + w.z * 7.5;
+      float d = length(p.xz - w.xy);
+      if (d > spread * 2.0) continue;
+      float ring = exp(-pow((d - spread * 0.65) / (spread * 0.28), 2.0)) + 0.55 * exp(-d * d / (spread * 0.7));
+      wake = max(wake, ring * w.w * exp(-w.z * 0.85));
+    }
   }
   if (wake > 0.001) wake *= smoothstep(-0.45, 0.35, gnoise(p.xz / 1.15) + gnoise(p.xz / 3.7) * 0.7);
   // Over the sill the water breaks white round the stones and fusses in the shallowest runs.

@@ -559,6 +559,7 @@ function bush() {
 // (its petals only show where the planting pass says flowers grow).
 export function grassClump(fine = false) {
   const b = builder();
+  const cut = builder();
   const rng = createRng(fine ? 57 : 53);
   const blades = fine ? 20 : 10;
   const spread = fine ? 0.24 : 0.55;
@@ -600,7 +601,7 @@ export function grassClump(fine = false) {
     const hs = fine ? 0.08 : 0.11;
     for (const k of [0, 1]) {
       const f2 = face + k * 1.57, s2 = [Math.cos(f2) * 0.018, 0, Math.sin(f2) * 0.018];
-      b.card(V.sub(top, [0, hs * 0.15, 0]), [rng.range(-0.02, 0.02), hs, rng.range(-0.02, 0.02)], s2, V.norm([s2[2], 0.5, -s2[0]]), 0.8, MAT.SEED, rng.int(8), 1);
+      cut.card(V.sub(top, [0, hs * 0.15, 0]), [rng.range(-0.02, 0.02), hs, rng.range(-0.02, 0.02)], s2, V.norm([s2[2], 0.5, -s2[0]]), 0.8, MAT.SEED, rng.int(8), 1);
     }
   }
   // A flower head (shown only where the planting pass marks flowers).
@@ -614,10 +615,13 @@ export function grassClump(fine = false) {
       const p = (k / 5) * TAU;
       const dir = [Math.cos(p), 0.18, Math.sin(p)];
       const across = [-Math.sin(p) * s * 0.42, 0, Math.cos(p) * s * 0.42];
-      b.card(V.mad(top, dir, s * 0.1), V.scale(dir, s), across, [0, 1, 0], 1, MAT.PETAL + 100, k, 1);
+      cut.card(V.mad(top, dir, s * 0.1), V.scale(dir, s), across, [0, 1, 0], 1, MAT.PETAL + 100, k, 1);
     }
   }
-  return b.data;
+  const opaque = b.data.length / FLOATS;
+  const out = b.data.concat(cut.data);
+  out.opaque = opaque;
+  return out;
 }
 
 const levels = (f) => ({ near: () => f('near'), close: () => f('close'), mid: () => f('mid'), far: () => f('far') });

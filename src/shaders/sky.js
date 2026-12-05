@@ -228,10 +228,12 @@ vec3 skyColor(vec3 d, bool discs) {
     vec3 s = uStarRot * d;
     float clear = smoothstep(-0.01, 0.2, d.y);
     float swallowed = 1.0 - uVoid * smoothstep(0.55, 0.93, dot(d, normalize(uOmenSky.xyz + vec3(1e-4))));
-    col += (base + (starField(s) * 0.075 + milkyWay(s) * 0.019) * clear * swallowed) * uNight;
-    if (discs) col += meteors(d) * 0.09 * uNight;
-    col += auroraLight(d) * uNight;
-    if (discs) col += moonDisc(d) * uNight;
+    col += (base + (starField(s) * 0.075 + (discs ? milkyWay(s) * 0.019 : vec3(0.0))) * clear * swallowed) * uNight;
+    if (discs) {
+      col += meteors(d) * 0.09 * uNight;
+      col += auroraLight(d) * uNight;
+      col += moonDisc(d) * uNight;
+    }
   }
   col = theEye(d, col);
   col = theTall(d, col);

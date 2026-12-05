@@ -162,7 +162,6 @@ uniform mat4 uPrevViewProj;
 uniform float uReset;
 in vec2 vUv;
 layout(location = 0) out vec4 oColor;
-layout(location = 1) out vec2 oDist;
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   vec4 cur = texelFetch(uRaw, px, 0);
@@ -179,7 +178,6 @@ void main() {
   vec3 rel = rd * dist.x + uCamDelta;
   vec4 clip = uPrevViewProj * vec4(rel, 1.0);
   vec2 prev = vUv + (clip.xy / clip.w * 0.5 + 0.5) - (vUv - uJitter * 0.5);
-  oDist = dist;
   if (uReset > 0.5 || clip.w <= 0.0 || any(lessThan(prev, vec2(0.0))) || any(greaterThan(prev, vec2(1.0)))) {
     oColor = mix(cur, avg, 0.5);
     return;

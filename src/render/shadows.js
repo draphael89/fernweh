@@ -1,7 +1,7 @@
 // Sun shadows near the traveller: three nested square maps looking along the light, each
 // drawn by asking every solid that can cast to draw itself from the sun's side. Terrain is
 // left out; the mountains shade by their own, longer-reaching method.
-import { texture } from '../gl/gl.js';
+import { texture, bindTarget } from '../gl/gl.js';
 import { V, clamp, smoothstep, frustumPlanes } from '../core/math.js';
 
 export const SHADOW_SIZE = 2048;
@@ -25,6 +25,7 @@ export class Shadows {
       return fb;
     });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl._target = null;
     this.centres = [null, null, null];
     this.keys = [null, null, null];
     this.mats = [new Float32Array(16), new Float32Array(16), new Float32Array(16)];
@@ -75,7 +76,7 @@ export class Shadows {
   }
 
   // Draws the maps for this view and returns what lit shaders need to read them.
-  render(frame, view, solids, { enabled = true, immediate = false } = {}) {
+  render(frame, view, solids, { enabled = true, immediate = false, floor = null } = {}) {
     const { gl } = this;
     const sky = view.sky;
     const sunUp = sky.sun[1] > -0.04;
@@ -83,10 +84,10 @@ export class Shadows {
     // Under a lid of cloud the light comes from everywhere, and shadows go soft and faint.
     const overcast = smoothstep(0.62, 0.9, sky.coverage);
     const strength = enabled ? smoothstep(0.02, 0.12, light[1]) * (sunUp ? 1 : 0.8) * (1 - 0.75 * overcast) : 0;
-    if (strength <= 0 || view.camera.pos[1] - (view.floor ?? 0) > 900) return this.uniforms(view.camera.pos, 0);
+    const groundFloor = view.floor ?? floor ?? 0;
+    if (strength <= 0 || view.camera.pos[1] - groundFloor > 900) return this.uniforms(view.camera.pos, 0);
     this.frame++;
-    const was = gl.getParameter(gl.FRAMEBUFFER_BINDING);
-    const viewport = gl.getParameter(gl.VIEWPORT);
+    const prevTarget = gl._target;
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
     gl.depthMask(true);
@@ -112,8 +113,7 @@ export class Shadows {
       this.stats.drawn++;
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, was);
-    gl.viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+    bindTarget(gl, prevTarget);
     return this.uniforms(view.camera.pos, clamp(strength));
   }
 }

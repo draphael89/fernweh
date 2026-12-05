@@ -16,6 +16,7 @@ export class Clouds {
     gl.bufferData(gl.PIXEL_PACK_BUFFER, 16, gl.STREAM_READ);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     this.pending = null;
+    this.probeOut = new Float32Array(4);
     this.inside = 0;
     this.slots = [];
     this.flip = 0;
@@ -28,21 +29,32 @@ export class Clouds {
     for (const s of this.slots) {
       destroyTarget(gl, s.target);
       gl.deleteTexture(s.color.tex);
-      gl.deleteTexture(s.dist.tex);
+      if (s.dist) gl.deleteTexture(s.dist.tex);
     }
-    const make = () => {
+    const make = (withDist) => {
       const color = texture(gl, { w: hw, h: hh, format: 'rgba16f' });
+      if (!withDist) return { color, dist: null, target: target(gl, [color]) };
       const dist = texture(gl, { w: hw, h: hh, format: 'rg32f', filter: 'nearest' });
       return { color, dist, target: target(gl, [color, dist]) };
     };
-    this.slots = [make(), make(), make()];
+    this.slots = [make(false), make(false), make(true)];
     this.reset = true;
   }
 
   // Cloud density at a point, read back a few frames late (or at once when stepping).
   measure(frame, point, immediate) {
     const { gl } = this;
-    const out = new Float32Array(4);
+    const base = frame.uCloud ? frame.uCloud[1] : 1500;
+    const top = frame.uCloud ? frame.uCloud[2] : 3500;
+    if (point[1] < base - 50 || point[1] > top + 50) {
+      if (this.pending) {
+        gl.deleteSync(this.pending);
+        this.pending = null;
+      }
+      this.inside = 0;
+      return 0;
+    }
+    const out = this.probeOut;
     if (this.pending) {
       const s = gl.clientWaitSync(this.pending, 0, 0);
       if (!immediate && s !== gl.ALREADY_SIGNALED && s !== gl.CONDITION_SATISFIED) return this.inside;
@@ -80,7 +92,7 @@ export class Clouds {
     this.steady.use(frame, { uRaw: raw.color, uRawDist: raw.dist, uPast: past.color, uReset: this.reset ? 1 : 0 });
     fullscreen(gl);
     bindTarget(gl, post.scene.target);
-    this.join.use({ uColor: post.world.tex, uDist: post.world.dist, uCloudColor: next.color, uCloudDist: next.dist });
+    this.join.use({ uColor: post.world.tex, uDist: post.world.dist, uCloudColor: next.color, uCloudDist: raw.dist });
     fullscreen(gl);
     this.flip = 1 - this.flip;
     this.reset = false;

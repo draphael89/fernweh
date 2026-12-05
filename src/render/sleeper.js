@@ -933,7 +933,7 @@ export class SleeperView {
     return this.carried(p, { bones: [HEAD, 0, 0, 0], weights: [1, 0, 0, 0] }, cam);
   }
 
-  makeReady(frame, view) {
+  makeReady(frame, view, planes) {
     const s = view.sleeper;
     this.live = this.visible && s && s.enabled !== false && s.skeleton;
     if (!this.live) { this.last = null; return; }
@@ -959,7 +959,7 @@ export class SleeperView {
     if (dt > 0) {
       for (let left = dt; left > 1e-4; left -= 0.1) this.advance(Math.min(left, 0.1), time - left, cam);
     }
-    this.pack(cam, time);
+    if (!planes || this.visibleBox(planes, cam, 400)) this.pack(cam, time);
   }
 
   // A fresh sight of it: nothing in the air yet, and the birds where the hour would have them.
@@ -1142,9 +1142,13 @@ export class SleeperView {
       shape.set([seed, squash, glow, grain], i * 4);
     }
     this.puffCount = count;
-    this.birdMesh.update(1, birdPlace);
-    this.birdMesh.update(2, birdBeat);
-    this.puffData.forEach((d, i) => this.puffMesh.update(i, d));
+    if (n > 0) {
+      this.birdMesh.update(1, birdPlace.subarray(0, n * 4));
+      this.birdMesh.update(2, birdBeat.subarray(0, n * 2));
+    }
+    if (count > 0) {
+      this.puffData.forEach((d, i) => this.puffMesh.update(i, d.subarray(0, count * 4)));
+    }
   }
 
   uniforms() {

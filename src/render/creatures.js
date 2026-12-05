@@ -84,15 +84,23 @@ function skeletonUniform(sp) {
   return u;
 }
 
-// One body: static vertex data plus an instance buffer, in one vertex array.
-function makeBody(gl, data, capacity) {
-  const vao = gl.createVertexArray();
-  gl.bindVertexArray(vao);
-  const statics = [[0, data.pos, 3], [1, data.nor, 3], [2, data.mat, 4], [3, data.bone, 4]];
-  for (const [loc, arr, size] of statics) {
+// Shared static vertex buffers for one species LOD, bound by both visible and shadow VAOs.
+function makeStatic(gl, data) {
+  const statics = [[0, data.pos, 3], [1, data.nor, 3], [2, data.mat, 4], [3, data.bone, 4]].map(([loc, arr, size]) => {
     const b = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
+    return [loc, b, size];
+  });
+  return { statics, count: data.pos.length / 3 };
+}
+
+// One body: shared static vertex buffers plus an instance buffer, in one vertex array.
+function makeBody(gl, shared, capacity) {
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  for (const [loc, b, size] of shared.statics) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
   }
@@ -105,7 +113,7 @@ function makeBody(gl, data, capacity) {
     gl.vertexAttribDivisor(4 + i, 1);
   }
   gl.bindVertexArray(null);
-  return { vao, inst, count: data.pos.length / 3, capacity, data: new Float32Array(capacity * STRIDE), n: 0 };
+  return { vao, inst, count: shared.count, capacity, data: new Float32Array(capacity * STRIDE), n: 0 };
 }
 
 export class CreatureView {
@@ -119,10 +127,10 @@ export class CreatureView {
       const cap = sp === 'fish' ? 1024 : 512;
       const pal = new Float32Array(48);
       PALETTES[sp].forEach((coat, i) => coat.forEach((c, j) => pal.set(c, (i * 4 + j) * 3)));
-      const meshes = [buildSpecies(sp, 0), buildSpecies(sp, 1)];
+      const shared = [makeStatic(gl, buildSpecies(sp, 0)), makeStatic(gl, buildSpecies(sp, 1))];
       this.species[sp] = {
-        lods: meshes.map((m) => makeBody(gl, m, cap)),
-        cast: meshes.map((m) => makeBody(gl, m, 160)),
+        lods: shared.map((m) => makeBody(gl, m, cap)),
+        cast: shared.map((m) => makeBody(gl, m, 160)),
         uniforms: { uSk: skeletonUniform(sp), uPal: pal, uGlowCol: GLOW[sp] || [0.5, 0.5, 0.4], uSheen: SHEEN[sp] || 0 },
         grounded: SPECIES[sp].realm === 'land' || SPECIES[sp].realm === 'wade',
       };

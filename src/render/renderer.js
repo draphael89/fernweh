@@ -137,7 +137,8 @@ export class Renderer {
     const planes = frustumPlanes(this.steadyViewProj);
     // Whatever has to be planted or posed is made ready once, before anything is drawn.
     for (const s of this.solids) s.makeReady?.(frame, view, planes);
-    Object.assign(frame, this.shadows.render(frame, view, this.solids, { enabled: !this.skip.shadows, immediate: view.immediate }));
+    const floor = view.floor ?? land.surfaceAt(cam.pos[0], cam.pos[2]);
+    Object.assign(frame, this.shadows.render(frame, view, this.solids, { enabled: !this.skip.shadows, immediate: view.immediate, floor }));
     this.insideCloud = this.clouds.measure(frame, view.pose.pos, view.immediate);
 
     bindTarget(gl, post.opaque.target);
@@ -148,15 +149,25 @@ export class Renderer {
     gl.clearBufferfv(gl.COLOR, 1, [200000, 0, 0, 0]);
     gl.clearBufferfv(gl.DEPTH, 0, [1]);
     this.ground.select(cam.pos, planes);
+    gl.enable(gl.CULL_FACE);
     this.ground.draw(frame);
+    gl.disable(gl.CULL_FACE);
     this.stats.nodes = this.ground.count;
     this.solids.forEach((s, i) => { if (!this.skip[`solid${i}`]) s.draw(frame, view, planes); });
     // Small glows that add to what is there, once everything solid is down.
     for (const s of this.solids) s.drawGlow?.(frame, view);
     gl.disable(gl.DEPTH_TEST);
+    gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
 
+    let wakeCount = 0;
+    const wake = view.wake;
+    if (wake) {
+      for (let i = 23; i >= 0; i--) {
+        if (wake[i * 4 + 3] > 0) { wakeCount = i + 1; break; }
+      }
+    }
     bindTarget(gl, post.world.target);
-    this.composite.use(frame, { uColor: post.opaque.tex, uDist: post.opaque.dist, uWake: view.wake });
+    this.composite.use(frame, { uColor: post.opaque.tex, uDist: post.opaque.dist, uWake: wake, uWakeCount: wakeCount });
     if (!this.skip.composite) fullscreen(gl);
 
     if (!this.skip.clouds) this.clouds.render(frame, view, post);

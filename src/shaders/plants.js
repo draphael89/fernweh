@@ -857,3 +857,97 @@ void main() {
   oColor = vec4(col, 1.0);
   oDist = dist;
 }`;
+
+// Dedicated opaque grass fragment shader: no discard branches, preserving hardware Early-Z / HSR.
+export const GRASS_OPAQUE_FS = `
+${SHARED}
+uniform float uSoft;
+in vec3 vRel;
+in vec3 vNormal;
+in vec3 vColor;
+in vec3 vLight;
+in vec3 vEmit;
+layout(location = 0) out vec4 oColor;
+layout(location = 1) out float oDist;
+void main() {
+  float dist = length(vRel);
+  vec3 view = vRel / dist;
+  vec3 n = normalize(vNormal);
+  vec3 albedo = vColor;
+  float thin = 0.9;
+  float gloss = uWet * 0.4;
+  vec3 wp = uCamPos + vRel;
+  vec3 sun = sunLight(wp.y) * vLight.x;
+  float wrap = clamp((dot(n, uSunDir) + uSoft) / (1.0 + uSoft), 0.0, 1.0);
+  float inner = 0.3 + 0.7 * vLight.z;
+  float moon = clamp((dot(n, uMoonDir) + 0.4) / 1.4, 0.0, 1.0);
+  vec3 col = albedo * (sun * wrap * inner + uMoonLight * moon * inner + skyLight(n) * vLight.y * inner) / PI;
+  col += albedo * vec3(0.75, 1.0, 0.5) * skyLight(vec3(0.0, 1.0, 0.0)) * vLight.y * thin * 0.075;
+  col += (albedo + 0.012) * uMoonLight * pow(1.0 - abs(dot(n, view)), 3.0) * 0.22 * vLight.z;
+  float into = max(dot(view, uSunDir), 0.0);
+  float through = pow(into, 4.0) * 0.27 + max(-dot(n, uSunDir), 0.0) * 0.085 + 0.012;
+  col += albedo * vec3(1.75, 1.55, 0.42) * sun * through * thin * (0.35 + 0.65 * vLight.z);
+  col += sun * pow(max(dot(reflect(view, n), uSunDir), 0.0), 14.0) * 0.012 * thin;
+  col += albedo * vec3(0.62, 0.6, 0.3) * sunLight(wp.y) * max(0.55 - n.y * 0.55, 0.0) * max(uSunDir.y, 0.0) * 0.045 * vLight.y;
+  if (gloss > 0.01) col += sun * pow(max(dot(reflect(view, n), uSunDir), 0.0), 28.0) * gloss * 0.2 * inner;
+  col += vEmit;
+  oColor = vec4(col, 1.0);
+  oDist = dist;
+}`;
+
+// Cutout grass parts only (wildflower petals and seed heads).
+export const GRASS_CUT_FS = `
+${SHARED}
+uniform float uSoft;
+in vec3 vRel;
+in vec3 vNormal;
+in vec3 vColor;
+in vec3 vLight;
+in float vMat;
+in vec2 vUv;
+in vec3 vEmit;
+layout(location = 0) out vec4 oColor;
+layout(location = 1) out float oDist;
+float petalCut(vec2 uv) {
+  float x = abs(fract(uv.x) * 2.0 - 1.0), v = uv.y;
+  float w = pow(max(sin(PI * clamp(v * 0.92 + 0.04, 0.0, 1.0)), 0.0), 0.55) * (0.55 + 0.45 * v);
+  return step(x, w) * step(v, 0.98 - 0.1 * step(x, 0.12));
+}
+float seedCut(vec2 uv) {
+  float x = abs(fract(uv.x) * 2.0 - 1.0), v = uv.y;
+  float w = 0.9 * pow(sin(PI * v), 0.6);
+  return step(x, w) * step(fract(v * 9.0 + x * 1.6), 0.7);
+}
+void main() {
+  int mat = int(vMat + 0.5);
+  vec3 albedo = vColor;
+  float thin = 0.7;
+  if (mat == 2) {
+    if (petalCut(vUv) < 0.5) discard;
+    albedo *= 0.7 + 0.35 * vUv.y;
+    thin = 0.8;
+  } else {
+    if (seedCut(vUv) < 0.5) discard;
+  }
+  float dist = length(vRel);
+  vec3 view = vRel / dist;
+  vec3 n = normalize(vNormal);
+  float gloss = uWet * 0.4;
+  vec3 wp = uCamPos + vRel;
+  vec3 sun = sunLight(wp.y) * vLight.x;
+  float wrap = clamp((dot(n, uSunDir) + uSoft) / (1.0 + uSoft), 0.0, 1.0);
+  float inner = 0.3 + 0.7 * vLight.z;
+  float moon = clamp((dot(n, uMoonDir) + 0.4) / 1.4, 0.0, 1.0);
+  vec3 col = albedo * (sun * wrap * inner + uMoonLight * moon * inner + skyLight(n) * vLight.y * inner) / PI;
+  col += albedo * vec3(0.75, 1.0, 0.5) * skyLight(vec3(0.0, 1.0, 0.0)) * vLight.y * thin * 0.075;
+  col += (albedo + 0.012) * uMoonLight * pow(1.0 - abs(dot(n, view)), 3.0) * 0.22 * vLight.z;
+  float into = max(dot(view, uSunDir), 0.0);
+  float through = pow(into, 4.0) * 0.27 + max(-dot(n, uSunDir), 0.0) * 0.085 + 0.012;
+  col += albedo * vec3(1.75, 1.55, 0.42) * sun * through * thin * (0.35 + 0.65 * vLight.z);
+  col += sun * pow(max(dot(reflect(view, n), uSunDir), 0.0), 14.0) * 0.012 * thin;
+  col += albedo * vec3(0.62, 0.6, 0.3) * sunLight(wp.y) * max(0.55 - n.y * 0.55, 0.0) * max(uSunDir.y, 0.0) * 0.045 * vLight.y;
+  if (gloss > 0.01) col += sun * pow(max(dot(reflect(view, n), uSunDir), 0.0), 28.0) * gloss * 0.2 * inner;
+  col += vEmit;
+  oColor = vec4(col, 1.0);
+  oDist = dist;
+}`;

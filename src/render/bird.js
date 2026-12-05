@@ -294,8 +294,8 @@ export class Bird {
     this.render(this.program, frame, view, { uBirdShade: 0 });
   }
 
-  drawShadow(frame, view) {
-    if (!view.pose || view.hideBird) return;
+  drawShadow(frame, view, planes, cascade = 0) {
+    if (!view.pose || view.hideBird || cascade >= 2) return;
     this.prepare(view);
     this.render(this.depth, frame, view, {});
   }
@@ -327,8 +327,8 @@ export class OtherBird extends Bird {
     this.render(this.program, frame, view.rival, { uBirdShade: 0 });
   }
 
-  drawShadow(frame, view) {
-    if (!view.rival) return;
+  drawShadow(frame, view, planes, cascade = 0) {
+    if (!view.rival || cascade >= 2) return;
     this.prepare(view.rival);
     this.render(this.depth, frame, view.rival, {});
   }
