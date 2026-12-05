@@ -109,9 +109,13 @@ Past the last crowns of the Glass Garden, bear right and dive along the basalt t
 
 You can swim on. If you turn to face the Oculus and hold its gaze, it draws you back along the last few seconds of your own route. A dolphin click (**R**) closes the eye long enough to slip away. Reduced motion keeps the water steady through the turn.
 
-Farther along the slope, around 370 m down, **The Unblinking Choir** hangs in the water at three different heights. Sound one eye and another can take over. Other deep basins have their own solitary animals and choirs.
-
 [Watch the swim past the Oculus](docs/ocean/oculus-awakening.mp4) · [Study the sleeping and open forms](docs/ocean/oculus-awakening-study.jpg) · [Open the editable sculpt in Blender](art/blender/oculus.blend)
+
+### The Unblinking Choir
+
+Keep diving north below the Glass Garden until the canyon opens around 370–380 m. Level out and let the dolphin coast. A nacre seam parts in the dark and a low note carries across the basin. Watch where its light falls. You can swim between the three animals and leave. If a gaze starts to hold you, sound **R** and turn away while the eye closes.
+
+[Watch the seven-second descent with stereo sound](docs/ocean/unblinking-choir.mp4) · [Compare the eyes before and after the light](docs/ocean/unblinking-choir-study.jpg) · [Open the animated ensemble in Blender](art/blender/unblinking-choir.blend)
 
 ## A living world
 

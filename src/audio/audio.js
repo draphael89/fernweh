@@ -372,7 +372,8 @@ export function createAudio(options = {}) {
           break;
         }
         case 'abyssalEye':
-          if (!(d.ridge && d.action === 'sighting')) graph.sfx.abyssalEye(now,d.action,num(d.pan,0),!!d.choir);
+          if (d.action === 'choirNote') graph.sfx.choirNote(now, d.role, num(d.pan,0));
+          else if (d.action !== 'sighting' || !(d.ridge || d.choir)) graph.sfx.abyssalEye(now,d.action,num(d.pan,0),!!d.choir);
           if (d.action==='fold') duck(now,.47,1.8);
           break;
         case 'dolphinClick':

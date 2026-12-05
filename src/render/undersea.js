@@ -573,6 +573,15 @@ export class Undersea {
       (1-smoothstep(0.60,0.67,coastTemperature)) * (1-smoothstep(0.38,0.52,moist));
     this.ventUniforms.uOchre = smoothstep(0.62,0.69,coastTemperature) * (1-smoothstep(0.38,0.52,moist));
     this.ventUniforms.uDeepSuspension = smoothstep(115, 175, -frame.uCamPos[1]);
+    const basin = view.abyssalEye?.choirBasin;
+    const pocket = this.ventUniforms.uChoirWater ??= new Float32Array(4);
+    pocket[3] = 0;
+    if (basin) {
+      pocket[0] = basin[0] - x;
+      pocket[1] = basin[1] - y;
+      pocket[2] = basin[2] - z;
+      pocket[3] = 1 - smoothstep(145, 211, Math.hypot(pocket[0], pocket[1], pocket[2]));
+    }
     this.ventUniforms.uVent[3] = 0;
     let nearest = Infinity;
     for (const vent of this.vents) {

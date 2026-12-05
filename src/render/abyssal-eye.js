@@ -12,25 +12,41 @@ function upload(gl, form) {
     { loc: 5, size: 3, data: form.sleepNormal },
   );
   const model = mesh(gl, attributes, form.index);
-  // Keep the original transparent order, including the cornea's final draw.
-  // Other territories share the VAO and simply omit the living organ pipes.
-  function oldRanges(start, end) {
+  // The three territories share a mantle. Keep the ordered cornea, then
+  // submit only the garden's organ pipes or the choir's valves where native.
+  function ranges(start, end, ornament) {
     const ranges = [];
     let first = start;
     for (let i = start; i <= end; i += 3) {
-      if (i < end && form.motion[form.index[i] * 4] < 12.5) continue;
+      if (i < end) {
+        const branch = form.motion[form.index[i] * 4];
+        if (branch < 13 || (branch < 32 ? ornament === 'garden' : ornament === 'choir')) continue;
+      }
       if (first < i) ranges.push([first, i-first]);
       first = i + 3;
     }
     return ranges;
   }
-  return {
-    model,
-    opaque: [[0, form.opaqueCount]],
-    webs: [[form.opaqueCount, form.index.length-form.opaqueCount]],
-    regularOpaque: oldRanges(0, form.opaqueCount),
-    regularWebs: oldRanges(form.opaqueCount, form.index.length),
-  };
+  const groups = {};
+  for (const ornament of ['regular','garden','choir']) {
+    groups[ornament] = {
+      opaque: ranges(0, form.opaqueCount, ornament),
+      webs: ranges(form.opaqueCount, form.index.length, ornament),
+    };
+  }
+  return { model, groups };
+}
+
+function globeOf(animal) {
+  const [x, y, z] = animal.center, scale = animal.scale ?? 1;
+  const c = Math.cos(animal.yaw), s = Math.sin(animal.yaw);
+  const cp = Math.cos(animal.pitch ?? 0), sp = Math.sin(animal.pitch ?? 0);
+  const forward = cp*EYE_PIVOT[2] - sp*EYE_PIVOT[1];
+  return [
+    x + scale*(c*EYE_PIVOT[0] + s*forward),
+    y + scale*(cp*EYE_PIVOT[1] + sp*EYE_PIVOT[2]),
+    z + scale*(c*forward - s*EYE_PIVOT[0]),
+  ];
 }
 
 function drawRanges(gl, model, ranges) {
@@ -81,7 +97,10 @@ export class AbyssalEye {
     if (!state) return;
     this.prepare(frame.uTime);
     if (!this.loaded) return;
-    for (const animal of [state, ...(state.kin ?? []), ...(state.neighbours ?? [])]) {
+    const roster = [state, ...(state.kin ?? []), ...(state.neighbours ?? [])];
+    const singers = new Map(roster.filter(animal => animal.choirRole === 0)
+      .map(animal => [animal.choirId, animal]));
+    for (const animal of roster) {
       const [x, y, z] = animal.center;
       const dx = x - frame.uCamPos[0], dy = y - frame.uCamPos[1], dz = z - frame.uCamPos[2];
       const scale = animal.scale ?? 1, yaw = animal.yaw, r = 38 * scale;
@@ -93,10 +112,7 @@ export class AbyssalEye {
       const form = this.bodies[eyePixels > 28 ? 0 : 1];
       const c = Math.cos(yaw), s = Math.sin(yaw);
       const pitch = animal.pitch ?? 0, cp = Math.cos(pitch), sp = Math.sin(pitch);
-      const eyeY = cp*EYE_PIVOT[1] + sp*EYE_PIVOT[2], eyeZ = cp*EYE_PIVOT[2] - sp*EYE_PIVOT[1];
-      const gx = x + scale*(c*EYE_PIVOT[0] + s*eyeZ);
-      const gy = y + scale*eyeY;
-      const gz = z + scale*(c*eyeZ - s*EYE_PIVOT[0]);
+      const globeWorld = globeOf(animal), [gx, gy, gz] = globeWorld;
       const focus = animal.focus ?? view.pose.pos;
       const tx = focus[0] - gx, ty = focus[1] - gy, tz = focus[2] - gz;
       const span = Math.max(.01, Math.hypot(tx, ty, tz));
@@ -104,16 +120,20 @@ export class AbyssalEye {
       const shut = clamp(animal.shut ?? 0, 0, 1);
       const wake = animal.wake ?? -1, reveal = animal.turn ?? 0;
       const aim = animal.eyeAim;
+      const role = animal.choirRole ?? -1;
+      const singer = role >= 0 ? singers.get(animal.choirId) : null;
+      const bloom = clamp(singer?.choirBloom ?? 0, 0, 1)*(1-smoothstep(.12,.98,singer?.shut ?? 0));
       const uniforms = {
         uAnimal: [x, y, z, yaw],
         uPitch: pitch, uPresence: presence, uEyeWorld: [gx, gy, gz], uShut: shut,
         uAwaken: [wake, reveal, animal.turnBend ?? 0],
+        uChoir: [role, clamp(animal.choirReveal ?? 0,0,1), bloom, view.calm ? 1 : 0],
+        uSinger: singer && singer !== animal ? globeOf(singer) : globeWorld,
         uEyeAim: aim ? [aim[0], aim[1], 1] : [0, 0, 0],
         uLife: [scale, animal.phase ?? 0, clamp(animal.gaze ?? 0, 0, 1), clamp(animal.pupil ?? .5, 0, 1)],
         uLook: [(c*tx-s*tz)/span, (cp*ty-sp*forward)/span, (sp*ty+cp*forward)/span, animal.choir ? 1 : 0],
       };
-      const opaque = wake < 0 ? form.regularOpaque : form.opaque;
-      const webs = wake < 0 ? form.regularWebs : form.webs;
+      const {opaque,webs} = form.groups[role >= 0 ? 'choir' : wake < 0 ? 'regular' : 'garden'];
       this.visible.push({ form, opaque, webs, uniforms, distance });
       if (animal !== state || view.calm || !state.visible) continue;
       const stare = clamp(state.warp ?? 0, 0, 1) * (1 - smoothstep(.2, .98, shut));

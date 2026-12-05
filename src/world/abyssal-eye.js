@@ -8,6 +8,9 @@ const HOME = [
   { id: 'oculus-home', onRidge: true, x: -68, y: -285, z: -313, phase: 0.65, choir: false },
   { id: 'oculus-choir', x: -112, y: -373, z: -508, phase: 2.14, choir: true },
 ];
+// The cantor sits in front. Staggering the sisters in depth and height keeps
+// their long arms clear of the first iris on the descent from the garden.
+const CHOIR_STATIONS = [[0, 0, 0, 1.03], [-35, 16, -17, .78], [29, -7, -19, .87]];
 export function nearbyAbyssalTerritories(seed, body, land) {
   if (body.y > -115) return [];
   const sites = [];
@@ -57,16 +60,17 @@ export function nearbyAbyssalTerritories(seed, body, land) {
 export function abyssalPod(site, time) {
   const t = time * 0.12 + site.phase;
   function position(index) {
-    const phase = t + index * 2.47,
-      side = index === 1 ? -1 : 1;
+    const phase = t + index * 2.47;
+    const [x, y, z, scale] = CHOIR_STATIONS[index];
+    const sway = Math.sign(x) * 2 * Math.cos(t * .55);
     return {
       center: [
-        site.x + 4.2 * Math.sin(phase) + (index ? side * (20 + 3 * Math.cos(t * 0.55)) : 0),
-        site.y + 2.8 * Math.cos(phase * 0.74) + (index === 1 ? 7 : index === 2 ? -5 : 0),
-        site.z + 4.6 * Math.sin(phase * 0.71) + (index ? -10 + 4 * Math.sin(phase) : 0),
+        site.x + 4.2 * Math.sin(phase) + (x + sway),
+        site.y + 2.8 * Math.cos(phase * 0.74) + y,
+        site.z + 4.6 * Math.sin(phase * 0.71) + z,
       ],
       phase: site.phase + index * 2.47,
-      scale: site.choir ? [1.03, 0.7, 0.84][index] : 1,
+      scale: site.choir ? scale : 1,
     };
   }
   return site.choir ? [position(0), position(1), position(2)] : [position(0)];

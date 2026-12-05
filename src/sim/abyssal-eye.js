@@ -4,7 +4,10 @@ import { V, clamp, damp, smoothstep } from '../core/math.js';
 import { abyssalPod, nearbyAbyssalTerritories } from '../world/abyssal-eye.js';
 import { seaObstacleAt } from '../world/sea-sites.js';
 import { createOculusAwakening } from './oculus-awakening.js';
+import { approachChoir, choirPose, choirEyeAim, CHOIR_NOTES } from './unblinking-choir.js';
 import { forwardOf } from './flight.js';
+
+const sonarLid = remaining => smoothstep(4.6, 4.39, remaining) * smoothstep(0, .68, remaining);
 
 export function createAbyssalEye(seed, land) {
   let site = null,
@@ -23,6 +26,8 @@ export function createAbyssalEye(seed, land) {
     closed = [],
     leadIndex = -1;
   let awakening = null;
+  const choirs = new Map();
+  let clearEyes = [];
   let history = [],
     folding = null,
     last = null;
@@ -34,13 +39,20 @@ export function createAbyssalEye(seed, land) {
     pitch = [];
     neighbours = [];
     closed = [];
+    clearEyes = [];
+    choirs.clear();
     leadIndex = -1;
     history = [];
   }
   function blink(emit) {
     if (!view || !clear || view.distance > 88 || folding || grace > 0) return false;
-    if (gaze <= .04 && !(view.turnBend > .16 && view.shut < .58)) return false;
+    const opening = view.choirRole === 0 && view.choirBloom > .72 && view.shut < .3;
+    if (gaze <= .04 && !(view.turnBend > .16 && view.shut < .58) && !opening) return false;
     closed[leadIndex] = 4.6;
+    if (view.choir) {
+      const clock = choirs.get(view.id);
+      clock.closedUntil[leadIndex] = clock.time + 4.6;
+    }
     // A solitary eye stays blind. In a choir the nearest open sister can
     // answer after a short rest. A swimmer can use that rest to turn or run.
     grace = view.choir ? 0.95 : 4.6;
@@ -68,6 +80,9 @@ export function createAbyssalEye(seed, land) {
       survey = 0.45;
       const [next, ...nearby] = nearbyAbyssalTerritories(seed, body, land);
       neighbours = nearby;
+      for (const id of choirs.keys()) {
+        if (id !== next?.id && !nearby.some(other => other.id === id)) choirs.delete(id);
+      }
       if (next?.id !== site?.id) {
         gaze = warp = grace = 0;
         warned = watched = clear = false;
@@ -75,6 +90,7 @@ export function createAbyssalEye(seed, land) {
         yaw = [];
         pitch = [];
         closed = [];
+        clearEyes = [];
         history = [];
       }
       site = next;
@@ -97,8 +113,14 @@ export function createAbyssalEye(seed, land) {
       reveal = awakening(dt,sentinel,body,eye,ready && site.onRidge && view?.id === ridge.id && clear);
       if (site.onRidge) animals[0] = { ...sentinel, ...reveal };
     } else awakening = null;
-    let active = 0,
-      best = -Infinity;
+    let choirClock;
+    if (site.choir) {
+      if (!choirs.has(site.id)) {
+        choirs.set(site.id, { attention: 0, openedAt: null, seen: 0, sounded: 0, closedUntil: [-Infinity, -Infinity, -Infinity] });
+      }
+      choirClock = choirs.get(site.id);
+      choirClock.time = time;
+    }
     const metrics = animals.map((animal, index) => {
       const delta = V.sub(body.pos, animal.center),
         d = V.len(delta);
@@ -123,29 +145,47 @@ export function createAbyssalEye(seed, land) {
         animal.center[2] + Math.cos(yaw[index]) * forward * scale,
       ];
       const bearing = V.norm(V.sub(pupil, body.pos));
-      const facing = V.dot(nose, bearing),
-        sight = V.dot(eye.forward, V.norm(V.sub(pupil, eye.pos)));
-      closed[index] = Math.max(0, (closed[index] || 0) - dt);
-      const score = facing + 0.22 * sight - d / 160 - (closed[index] > 0.25 ? 5 : 0);
-      if (score > best) {
-        best = score;
-        active = index;
+      if (site.choir) animal.eyeAim = choirEyeAim(V.sub(body.pos, pupil), yaw[index], pitch[index]);
+      const fromCamera = V.norm(V.sub(pupil, eye.pos));
+      const facing = V.dot(nose, bearing), sight = V.dot(eye.forward, fromCamera);
+      let inFrame = sight > .70;
+      if (site.choir && eye.aspect && eye.fov) {
+        const height = sight * Math.tan(eye.fov / 2);
+        inFrame = Math.abs(V.dot(fromCamera, eye.up)) < height &&
+          Math.abs(V.dot(fromCamera, eye.right)) < height * eye.aspect;
       }
-      return { d, facing, sight, pupil };
+      closed[index] = Math.max(0, choirClock ? choirClock.closedUntil[index] - time : (closed[index] || 0) - dt);
+      const score = facing + 0.22 * sight - d / 160 - (closed[index] > 0.25 ? 5 : 0);
+      return { d, facing, sight, inFrame, pupil, score };
     });
-    const { d, facing, sight, pupil } = metrics[active];
-    if (visibleAt <= time || leadIndex !== active) {
+    if (visibleAt <= time || !clearEyes.length) {
       visibleAt = time + 0.14;
-      clear =
-        V.dist(pupil, body.pos) < 112 &&
+      clearEyes = metrics.map(({pupil}) => V.dist(pupil, body.pos) < 112 &&
         lineOfSight(body.pos, pupil) &&
-        (V.dist(eye.pos, body.pos) < 2 || lineOfSight(eye.pos, pupil));
+        (V.dist(eye.pos, body.pos) < 2 || lineOfSight(eye.pos, pupil)));
     }
+    let choirAge = -1;
+    if (choirClock) {
+      const first = metrics[0];
+      const observed = ready && clearEyes[0] && first.d < 103 && first.inFrame && first.sight > .70;
+      choirAge = approachChoir(choirClock, dt, time, observed);
+      for (let i = 0; i < animals.length; i++) Object.assign(animals[i], choirPose(site.id, i, choirAge));
+    }
+    // Pick an actual visible, open eye. The first light belongs to the
+    // middle singer even if one of the watchers happens to be nearer.
+    let active = 0, best = -Infinity;
+    for (let i = 0; i < metrics.length; i++) {
+      const score = metrics[i].score - (clearEyes[i] ? 0 : 8);
+      if (score > best) { best = score; active = i; }
+    }
+    if (site.choir && choirAge < 3.4 && clearEyes[0] && closed[0] === 0) active = 0;
+    const { d, facing, sight } = metrics[active];
+    clear = clearEyes[active];
     leadIndex = active;
     grace = Math.max(0, grace - dt);
     const eyeContact =
       clear && ready && d < 81 && facing > 0.36 && sight > 0.18 && grace === 0 && closed[active] === 0 &&
-      (!site.onRidge || reveal.turn > .80);
+      (!site.onRidge || reveal.turn > .80) && (!site.choir || choirAge > 3.65);
     if (!folding) {
       gaze = clamp(
         gaze + dt * (eyeContact ? (0.26 + 0.37 * (1 - smoothstep(18, 77, d))) * (site.choir ? 1.18 : 1) : -0.96),
@@ -157,11 +197,12 @@ export function createAbyssalEye(seed, land) {
     warp = damp(warp, folding ? 1 : smoothstep(0.12, 0.98, gaze), folding ? 13 : 5, dt);
     const shots = animals.map((a, index) => ({
       ...a,
+      eyePosition: metrics[index].pupil,
       yaw: yaw[index],
       pitch: pitch[index],
       focus: a.focus ?? body.pos,
       choir: site.choir,
-      shut: Math.max(a.shut ?? 0, smoothstep(4.6, 4.39, closed[index]) * smoothstep(0, 0.68, closed[index])),
+      shut: Math.max(a.shut ?? 0, sonarLid(closed[index])),
       gaze: closed[index] > 0.25 ? 0 : index === active ? gaze : gaze * 0.56,
       warp: index === active ? warp : 0,
       pupil:
@@ -169,9 +210,10 @@ export function createAbyssalEye(seed, land) {
         (1 - smoothstep(0, 0.72, closed[index])) * (0.85 - 0.67 * gaze + 0.045 * Math.sin(time * 0.8 + a.phase)),
     }));
     const stirs = site.onRidge && view?.id === site.id && view.shut >= .82 && shots[active].shut < .82;
+    const deepBasin = site.choir ? site : neighbours.find(other => other.choir);
     view = {
       ...shots[active],
-      eyePosition: pupil,
+      choirBasin: deepBasin ? [deepBasin.x, deepBasin.y, deepBasin.z] : null,
       id: site.id,
       name: site.choir ? 'The Unblinking Choir' : 'The Oculus Below',
       kind: 'abyssalEye',
@@ -179,9 +221,12 @@ export function createAbyssalEye(seed, land) {
       distance: d,
       visible: clear && ready,
       kin: shots.filter((_, i) => i !== active),
-      neighbours: neighbours.flatMap((other) =>
-        abyssalPod(other, time).map((animal) => {
+      neighbours: neighbours.flatMap(other => {
+        const clock = choirs.get(other.id);
+        const age = clock?.openedAt != null ? time - clock.openedAt : -1;
+        return abyssalPod(other, time).map((animal, index) => {
           const [dx, dy, dz] = V.sub(body.pos, animal.center);
+          const pose = other.choir ? choirPose(other.id, index, age) : other.onRidge ? reveal : null;
           return {
             ...animal,
             yaw: Math.atan2(dx, dz),
@@ -191,17 +236,31 @@ export function createAbyssalEye(seed, land) {
             gaze: 0,
             warp: 0,
             pupil: 0.85,
-            shut: 0,
-            ...(other.onRidge ? reveal : {}),
+            ...pose,
+            shut: Math.max(pose?.shut ?? 0, sonarLid((clock?.closedUntil[index] ?? 0) - time)),
           };
-        }),
-      ),
+        });
+      }),
       folding: !!folding,
       grace,
     };
     if (!ready) return;
+    if (site.choir) {
+      for (let i = 0; i < shots.length; i++) {
+        const bit = 1 << i;
+        if (!(choirClock.sounded & bit) && choirAge >= CHOIR_NOTES[i]) {
+          choirClock.sounded |= bit;
+          if (clearEyes[i] && choirAge < CHOIR_NOTES[i] + .18) emit('choirNote', shots[i]);
+        }
+        if (clearEyes[i] && metrics[i].inFrame && metrics[i].d < 100 && shots[i].choirReveal > .57 && shots[i].shut < .5) {
+          choirClock.seen |= bit;
+        }
+      }
+    }
     if (stirs && clear && reveal.turn < .4) emit('stir', view);
-    if (!watched && clear && d < 57 && sight > 0.32 && closed[active] === 0 && (!site.onRidge || reveal.turn > .75)) {
+    const recognized = site.choir ? choirClock.seen === 7 && clear && sight > .32 :
+      clear && d < 57 && sight > .32 && closed[active] === 0 && (!site.onRidge || reveal.turn > .75);
+    if (!watched && recognized) {
       watched = true;
       emit('sighting', view);
     }

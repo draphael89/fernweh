@@ -25,6 +25,7 @@ uniform float uShut;
 uniform vec4 uLife;         // scale, breathing phase, attention, pupil dilation
 uniform vec4 uLook;         // focus direction in the creature's frame, choir membership
 uniform vec3 uAwaken;       // native wake, first turn, angular bend (negative wake on other animals)
+uniform vec4 uChoir;        // singer / sister identity, local reveal, light from singer, reduced motion
 uniform vec3 uEyeAim;       // simulated retinal slopes, 1 when supplied
 uniform vec3 uCamPos;
 uniform float uTime;
@@ -39,14 +40,23 @@ out vec4 vPaint,vMotion;
 const vec3 pivot=vec3(${EYE_PIVOT.map(x=>x.toFixed(1)).join(',')});
 void main() {
   float branch=aMotion.x, flex=clamp(aMotion.y,0.,1.);
-  if(branch>12.5 && uAwaken.x<0.) { gl_Position=vec4(2.,2.,2.,1.); return; }
   float awake=uAwaken.x<0.?1.:clamp(uAwaken.x,0.,1.);
-  vec3 p=aPos+aSleepDelta*(1.-awake);
-  vec3 foldedNormal=aNormal+aSleepNormal*(1.-awake);
+  bool choirOrgan=branch>=32.;
+  // The sparse stream holds separate sculpted shapes. The choir's membranes
+  // unfold along their inserted foot, independently of the arms.
+  // At rest the singer's three valves conceal the seam of its shut lids.
+  // The sisters already watch from between wide, dark gills.
+  float restGap=uChoir.x==0.?.06:.82;
+  float spread=choirOrgan ? mix(restGap,1.,uChoir.y)*(1.-.23*uShut) : awake;
+  vec3 p=aPos+aSleepDelta*(1.-spread);
+  vec3 foldedNormal=aNormal+aSleepNormal*(1.-spread);
   vec3 n=dot(foldedNormal,foldedNormal)>.00001?normalize(foldedNormal):aNormal;
   float breath=sin(uTime*.53+uLife.y)*(.09+.91*awake);
   float tissue=floor(aPaint.a+.0001);
-  if(branch>12.5) {
+  if(choirOrgan) {
+    float current=sin(uTime*.49+uLife.y+4.1*aMotion.w-2.6*aMotion.y);
+    p.z+=.24*aMotion.z*spread*current*(1.-.8*uChoir.w);
+  } else if(branch>12.5) {
     // The sculpt owns the large change of silhouette. Only the unsupported
     // tips of the opened pipes and the thin caul move with the water.
     float loose=aMotion.z*awake;
@@ -86,7 +96,7 @@ void main() {
     float stalk=clamp(uLife.z,0.,1.);
     float tracking=uAwaken.x<0.?1.:smoothstep(.07,.82,uAwaken.y)*(1.-uShut);
     vec2 turn=clamp(uLook.xy,vec2(-.64,-.48),vec2(.64,.48))*(.46+.54*stalk)*tracking;
-    if(uAwaken.x>=0. && uEyeAim.z>.5) turn=uEyeAim.xy;
+    if(uEyeAim.z>.5 && (uAwaken.x>=0. || uChoir.x>=0.)) turn=uEyeAim.xy;
     vec3 front=normalize(vec3(turn,1.));
     vec3 right=normalize(cross(vec3(0,1,0),front)), up=cross(front,right);
     mat3 track=mat3(right,up,front);
@@ -114,10 +124,33 @@ void main() {
   gl_Position=project(vWorld-uCamPos);
 }`;
 
+const CHOIR_LIGHT = `
+uniform vec4 uChoir;
+uniform vec3 uSinger;
+// Light leaves the throat of the singer. Each sister's nearer valves receive
+// a broad reflection, and the wet ridges alone carry a sharp second image.
+vec3 singerLight(vec3 p,vec3 n,vec3 eye,out float glint) {
+  vec3 toLight=uSinger-p;
+  float d2=max(.001,dot(toLight,toLight));
+  vec3 incident=toLight*inversesqrt(d2);
+  float wrap=clamp((dot(n,incident)+.28)/1.28,0.,1.);
+  float mirror=max(0.,dot(reflect(-incident,n),eye));
+  glint=pow(mirror,16.);
+  float reach=uChoir.z/(1.+d2*.0017);
+  return reach*(vec3(.78,.41,.19)*(.09+.91*wrap)+vec3(.45,.75,.75)*glint);
+}
+// The current of light crawls along a gill from its attached margin to the
+// outer lip. Before it arrives, only the reflective mother-of-pearl is visible.
+float gillLight(float growth) {
+  return smoothstep(growth-.16,growth+.27,1.56*uChoir.y-.23)*uChoir.z;
+}
+`;
+
 export const OCULUS_FS = `
 ${COMMON}
 ${LIGHT}
 ${PRESENCE}
+${CHOIR_LIGHT}
 uniform vec3 uEyeWorld;
 uniform float uShut;
 uniform vec3 uAwaken;
@@ -142,6 +175,10 @@ void main() {
   float skim=1.-clamp(dot(n,eye),0.,1.);
   float sky=smoothstep(-.32,.78,reflected.y);
   float localLight=exp(-dot(p,p)/115.);
+  bool choir=uChoir.x>=0., singer=uChoir.x==0.;
+  float mirror=0.;
+  vec3 borrowed=vec3(0.);
+  if(choir) borrowed=singerLight(vWorld,n,eye,mirror);
   if(tissue==2.) {
     // Pigmented iris sectors retain their own warm/cool identity. Concentric
     // crypts and radial fibres resolve only while the swimmer is close.
@@ -156,14 +193,39 @@ void main() {
     float wavyRing=.5+.5*cos(r*12.+.9*sin(angle*8.));
     emission=(.23+.77*crypt)*(.72+.56*watch)*(.51+.55*fibre+.17*wavyRing)*(1.-.97*uShut);
     color+=tissueLight*(emission*1.48+crypt*.26)*(1.-.66*uShut)+base*.13;
+    if(choir) {
+      float limbus=1.-smoothstep(.82,1.005,length(p.xy/vec2(2.43,1.88)));
+      float stroma=(.11+.89*crypt)*(.62+.52*fibre+.22*wavyRing)*limbus;
+      float nacre=.5+.5*cos(1.35*angle+.63*r+.86*reflected.y);
+      vec3 pearl=mix(vec3(.20,.74,.84),vec3(1.35,.61,.19),smoothstep(.17,.71,.54*bronze+.57*nacre));
+      // Sisters keep their dark W pupils and an old blue glaze even in
+      // complete silence. The opening singer lights the deep amber crypts.
+      float listening=1.-uShut;
+      color=.17*waterLight(base,n,vWorld,0.)+vec3(.025,.065,.091)*stroma;
+      emission=stroma*listening*(singer ? 1.6*uChoir.z : .49*uChoir.y*uChoir.z);
+      if(singer) color+=pearl*emission*(.64+.62*crypt)+base*.17*uChoir.z;
+      else {
+        vec3 glaze=uChoir.x==1. ? vec3(.12,.38,.43) : vec3(.37,.24,.18);
+        color+=listening*stroma*(glaze*(.19+.59*uChoir.y*uChoir.z)+borrowed*(.10+2.1*uChoir.y));
+      }
+    }
   } else if(tissue==3.) {
     float band=reflected.y-.43;
     float reflection=exp(-52.*band*band)*smoothstep(-.12,.79,reflected.x+.22*reflected.z);
     color=base*(.13+.21*sky)+vec3(.31,.60,.72)*(.30*reflection+.069*skim*skim);
+    if(choir) color+=borrowed*(.024+.40*mirror)*(1.-uShut);
   } else if(tissue==4.) {
     float tide=.79+.21*sin(phase+vMotion.w+vMotion.y*5.6-uTime*.82);
     emission=finish*tide*(.60+.52*watch)*(1.-.81*uShut)*(1.-.88*dormant);
     color+=max(base,vec3(.045,.15,.14))*emission*1.85;
+    if(choir) {
+      float nerve=vMotion.x>=32.?1.:.12;
+      float opened=mix(.035,gillLight(vMotion.y),nerve);
+      float lumen=finish*opened*(1.-uShut);
+      vec3 pearl=singer ? vec3(1.17,.70,.36) : mix(vec3(.10,.44,.48),vec3(.69,.34,.19),step(1.5,uChoir.x));
+      color=waterLight(base,n,vWorld,0.)*.30+pearl*lumen+base*borrowed*nerve;
+      emission=lumen;
+    }
   } else {
     float iridescence=.5+.5*sin(2.6*reflected.y+3.5*reflected.x+.23*vLocal.z);
     vec3 nacre=mix(vec3(.045,.23,.27),vec3(.15,.19,.37),iridescence);
@@ -185,7 +247,7 @@ void main() {
     float facing=max(0.,dot(n,toGlobe/max(.001,length(toGlobe))));
     color+=base*localLight*(.013+.27*facing*facing)*(.53+.47*watch)*(1.-.90*uShut)*vec3(.83,.74,.56);
   }
-  if(tissue==7. || (dormant>0. && (tissue==0. || tissue==5.))) {
+  if((tissue==7. && !choir) || (dormant>0. && (tissue==0. || tissue==5.))) {
     // Laminae under the living skin return different wavelengths as the face
     // turns. Their narrow, wet reflection belongs to the same water as the garden.
     vec2 bed=vLocal.xz*.34+vLocal.y*vec2(.23,.39);
@@ -211,6 +273,24 @@ void main() {
       color=mix(color,glazeBody,dormant);
     }
   }
+  if(choir && (tissue==0. || tissue==5. || tissue==7.)) {
+    bool ridge=vMotion.x>=32. && tissue==7.;
+    float wet=.28+.72*finish;
+    float glancing=skim*skim;
+    if(ridge) {
+      float face=dot(n,normalize(vec3(-.46,.78,.42)));
+      float layer=.5+.5*cos(vMotion.y*18.+1.8*face+2.2*vMotion.w);
+      vec3 nacre=mix(vec3(.13,.31,.35),vec3(.51,.36,.29),layer*layer);
+      color=(.59*waterLight(base,n,vWorld,0.)+nacre*(.045+.29*glancing+.12*max(0.,face))*wet)*
+            (.31+.69*uChoir.y);
+      float conduit=gillLight(vMotion.y);
+      color+=borrowed*(.17+wet*(.21+.53*mirror))*(.14+.86*conduit);
+      color+=nacre*conduit*layer*(.035+.11*glancing);
+    } else {
+      float shoulder=exp(-dot(p,p)/245.);
+      color=color*vec3(.66,.81,.96)+borrowed*shoulder*(.026+.14*glancing+.28*mirror)*wet;
+    }
+  }
   oColor=vec4(color,1.+min(1.,emission));
   oDist=distanceToEye;
 }`;
@@ -219,6 +299,7 @@ export const OCULUS_VEIL = `
 ${COMMON}
 ${LIGHT}
 ${PRESENCE}
+${CHOIR_LIGHT}
 uniform vec4 uLife;
 uniform vec3 uAwaken;
 uniform float uShut;
@@ -250,6 +331,11 @@ void main() {
     float glint=exp(-57.*slope*slope)*smoothstep(-.27,.84,reflected.x-.17*reflected.z);
     float haze=exp(-.012*dist), a=(.20+.37*rim)*haze*(1.-uShut);
     vec3 clear=image+vec3(.43,.81,.88)*(.76*glint+.11*rim*rim);
+    if(uChoir.x>=0.) {
+      float mirror;
+      vec3 borrowed=singerLight(vWorld,n,eye,mirror);
+      clear=image+vec3(.32,.62,.70)*(.49*glint+.10*rim*rim)+borrowed*(.06+.88*mirror);
+    }
     oColor=vec4(clear*a,a);
     return;
   }
@@ -258,7 +344,19 @@ void main() {
   pigment*=vec3(.60,.83,.95);
   pigment+=vec3(.085,.31,.30)*(.13+.41*ripple*rim+.31*rim*rim)*(.72+.28*uLife.z);
   float a=clamp(.11+.28*vein+.28*rim,.12,.66)*haze;
-  if(vMotion.x>12.5) {
+  if(vMotion.x>=32.) {
+    float mirror;
+    vec3 borrowed=singerLight(vWorld,n,eye,mirror);
+    float seal=.5+.5*cos(vMotion.y*21.+vMotion.w*3.2+.72*n.y);
+    pigment=(.55*waterLight(vPaint.rgb,n,vWorld,0.)+vec3(.11,.31,.36)*rim*rim)*(.48+.52*uChoir.y);
+    float conduit=gillLight(vMotion.y);
+    pigment+=borrowed*(.29+.61*seal*rim+.52*mirror)*(.17+.83*conduit);
+    // Light scatters through the filaments of the open gill, strongest near
+    // the muscular foot. The thin translucent span keeps the water behind it.
+    vec3 pearl=mix(vec3(.11,.49,.53),vec3(1.05,.57,.24),seal*seal);
+    pigment+=pearl*conduit*(.055+.26*seal*rim)*(1.-.65*vMotion.y);
+    a=min(.68,(.17+.27*vein+.23*rim)*haze);
+  } else if(vMotion.x>12.5) {
     float layer=.5+.5*cos(vLocal.y*1.72+vLocal.z*.62+.7*ripple);
     vec3 nacre=mix(vec3(.20,.48,.58),vec3(.58,.39,.25),layer*layer);
     pigment+=nacre*(.08+.30*rim*rim+.08*layer);

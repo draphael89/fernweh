@@ -1623,7 +1623,7 @@ def gill_shields(detail):
     return [cloth, ribs, tissue]
 
 
-def build_parts(detail):
+def common_parts(detail):
     return [
         main_body(detail),
         head(detail),
@@ -1634,6 +1634,12 @@ def build_parts(detail):
         relief(detail),
         *ocelli(detail),
         funnel(detail),
+    ]
+
+
+def build_parts(detail):
+    return [
+        *common_parts(detail),
         *mantle_fans(detail),
         *orbital_caul(detail),
         *gill_shields(detail),
@@ -2240,10 +2246,19 @@ def build():
     bpy.ops.object.delete()
     mats = materials()
     models = {k: build_parts(k) for k in ("near", "far")}
+    # The garden and choir share a mantle. Only the packed runtime mesh
+    # includes both kinds of ornament; the two native studies remain separate.
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from oculus_choir import build_choir_parts
+
+    core = sys.modules[__name__]
     payload = (
         b"OCUL"
         + struct.pack("<I", 2)
-        + b"".join(packed(parts, mats, k) for k, parts in models.items())
+        + b"".join(
+            packed([*parts, *build_choir_parts(k, core)], mats, k) for k, parts in models.items()
+        )
     )
     options.out.write_bytes(payload)
     print(f"{len(payload)} bytes", flush=True)

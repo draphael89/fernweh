@@ -231,22 +231,22 @@ async function boot() {
   function hearAbyss(action, creature) {
     const me = traveller.body(), delta = V.sub(creature.center, me.pos);
     const pan = V.dot(delta, camera.right) / Math.max(1, V.len(delta));
-    audio.event('abyssalEye', { action, pan, choir: creature.choir, ridge: creature.wake !== undefined });
-    if (action === 'stir') return;
+    audio.event('abyssalEye', { action, pan, choir: creature.choir, role: creature.choirRole, ridge: creature.wake !== undefined });
+    if (action === 'stir' || action === 'choirNote') return;
     if (action === 'sighting') {
       if (wonders.found[creature.id]) return;
       wonders.discover({
         id: creature.id, name: creature.name, kind: creature.kind,
-        line: creature.choir ? 'Three bells hung in the dark. When one eye closed, the others kept watch.' :
+        line: creature.choir ? 'One eye opened. In its light I could see two more. Neither had needed to blink.' :
           creature.wake !== undefined ? 'I took its folded crown for another glass sponge. It lifted off the ridge and the water curved around its eye.' :
           'A folded mantle in the dark. The great eye opened, and the water seemed to remember my way here.',
-        pos: creature.center, depth: Math.round(-creature.center[1]),
+        pos: creature.center, depth: Math.round(-creature.center[1]), quiet: creature.choir,
       });
     } else if (!sheet) {
       const messages = {
         watch: 'It sees you · turn away or sound R',
         fold: 'The water carries you back',
-        break: creature.choir ? 'One eye closes. Another turns.' : 'The eye closes',
+        break: creature.choir ? 'One eye closes. The others keep watching.' : 'The eye closes',
       };
       ui.toast(messages[action]);
     }
@@ -332,8 +332,11 @@ async function boot() {
   }
 
   function handle(name, data = {}) {
-    juice.event(name, data);
     happened.push([name, data]);
+    // The Choir already has three spatial voices and a visible reveal. The
+    // sighting is in the dive chart without an achievement flash across it.
+    if (name === 'discover' && data.quiet) return;
+    juice.event(name, data);
     if (name === 'whale') {
       // The old singer is where it sounds: left, right, or muffled behind.
       const cam = camera.sample(1), p = traveller.body().pos;
@@ -594,7 +597,9 @@ async function boot() {
     const human = traveller.form === 'human';
     const swimming = traveller.form === 'dolphin';
     if (swimming && me.y <= -115) {
-      abyssalEye.step(dt, me, camera.sample(1), simTime, abyssReady && mode === 'fly' && !sheet, hearAbyss);
+      const sightline = camera.sample(1);
+      sightline.aspect = renderer.width / Math.max(1, renderer.height);
+      abyssalEye.step(dt, me, sightline, simTime, abyssReady && mode === 'fly' && !sheet, hearAbyss);
     } else if (abyssalEye.view) abyssalEye.reset();
     const climate = land.infoAt(me.pos[0], me.pos[2]);
     clock.advance(dt, { hurry: cmd.hurry, climate });

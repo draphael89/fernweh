@@ -5,7 +5,7 @@ import { forwardOf } from './flight.js';
 
 const REACH = 240, SPEED = 105;
 const bearings = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
-const voices = { glassGarden: 'A hollow glass note', reefArch: 'A hollow arch', ventField: 'A cluster of chimneys', choirPillars: 'Tall pillars', fossilReef: 'A vault of ribs', oarfish: 'A long, moving echo', lanternfish: 'A shoal in midwater', abyssalEye: 'Something answers in three voices', blueHole: 'A deep open shaft' };
+const voices = { veiledEye: 'A single low note', glassGarden: 'A hollow glass note', reefArch: 'A hollow arch', ventField: 'A cluster of chimneys', choirPillars: 'Tall pillars', fossilReef: 'A vault of ribs', oarfish: 'A long, moving echo', lanternfish: 'A shoal in midwater', abyssalEye: 'Something answers in three voices', blueHole: 'A deep open shaft' };
 
 function chooseContact(body, sites, charted, sounded, land) {
   const nose = forwardOf(body.yaw, body.pitch);
@@ -70,7 +70,8 @@ export function createEcholocation(land, seed) {
           if (aimed && closer) {
             // The folded crown rings like the glass sponges around it. The
             // living three-part return becomes audible as the mantle opens.
-            const kind = (beast.turn ?? 1) < .20 ? 'glassGarden' : 'abyssalEye';
+            let kind = (beast.turn ?? 1) < .20 ? 'glassGarden' : 'abyssalEye';
+            if (beast.choir && [beast, ...(beast.kin ?? [])].some(singer => singer.choirReveal < .57)) kind = 'veiledEye';
             site = { id: beast.id, kind, x, y, z };
           }
         }

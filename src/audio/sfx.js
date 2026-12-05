@@ -41,6 +41,7 @@ const reflections = {
   ventField: { taps: [0, .041, .104], high: 1230, low: 305, tail: .045 },
   blueHole: { taps: [0, .146], high: 1060, low: 315, tail: .057 },
   abyssalEye: { taps: [0,.131,.324], high: 790, low: 168, tail: .083 },
+  veiledEye: { taps: [0], high: 354, low: 211, tail: .20 },
   lanternfish: { high: 2180, low: 780, tail: .019 },
   oarfish: { taps: [0, .018, .044], high: 2660, low: 1120, tail: .021 },
 };
@@ -254,6 +255,33 @@ export function createSfx(ctx, buses, noise, rng, voices) {
       nodes.push(osc, gain);
     }
     voices.add('dolphin', end + .04, nodes);
+  }
+
+  // The centre sings a bowed A. A fifth arrives from one side, then the
+  // other watcher adds a near-unison whose overtones beat against both.
+  function choirNote(now, role, direction) {
+    if (voices.count('choirNote') >= 3) return;
+    const fundamental = [110, 164.8, 111.7][role];
+    if (!fundamental) return;
+    const output = pan(direction);
+    output.connect(buses.far);
+    const nodes = [output];
+    const duration = role === 0 ? 4.8 : 3.4;
+    for (const [i, multiple] of [1, 2, 3, 4.01].entries()) {
+      const voice = ctx.createOscillator(), gain = ctx.createGain();
+      const hz = fundamental * multiple, start = now + .06 * i;
+      const peak = (role === 0 ? .098 : .071) / (1 + .85 * i);
+      voice.frequency.setValueAtTime(hz * .987, start);
+      voice.frequency.exponentialRampToValueAtTime(hz, start + .65);
+      gain.gain.setValueAtTime(.0001, start);
+      gain.gain.exponentialRampToValueAtTime(peak, start + .47);
+      gain.gain.exponentialRampToValueAtTime(peak * .60, start + duration * .57);
+      gain.gain.exponentialRampToValueAtTime(.0001, start + duration);
+      voice.connect(gain).connect(output);
+      voice.start(start); voice.stop(start + duration);
+      nodes.push(voice, gain);
+    }
+    voices.add('choirNote', now + duration + .21, nodes);
   }
 
   // Close, slightly beating partials rise apart when the eye fixes on the
@@ -507,5 +535,5 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('ui', end + 0.05, [n, hp, g, o, og]);
   }
 
-  return { flap, gate, roll, splash, dolphinClick, abyssalEye, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
+  return { flap, gate, roll, splash, dolphinClick, abyssalEye, choirNote, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
 }
