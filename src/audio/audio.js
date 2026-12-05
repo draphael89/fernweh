@@ -542,6 +542,7 @@ export function createAudio(options = {}) {
         started: true,
         time: ctx.currentTime,
         contextState: ctx.state,
+        pauseGain: graph.pause.v,
         voices: graph.voices.list.length,
         transientNodes: graph.voices.nodes,
         persistentNodes: graph.persistentLists.reduce((a, l) => a + l.length, 0),
