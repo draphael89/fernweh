@@ -12,6 +12,7 @@ const has = (k) => process.argv.includes(k);
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const [width, height] = arg('--size', has('--time') ? '2429x1366' : arg('--frames', null) ? '1280x720' : '800x450').split('x').map(Number);
 const frames = arg('--frames', null);
+const root = arg('--root', undefined);
 
 // Runs inside the page. Each frame it looks at where it is and holds the keys a person would.
 const BOT = `(() => {
@@ -104,6 +105,9 @@ const BOT = `(() => {
     } else if (J.stage === 'ridge') {
       // Wings still, level, along the windward wall: whatever climb there is, the wind gave.
       fly(b, PLACES.ridgeOut, 0, { still: true });
+      const energy = b.y + (b.speed * b.speed) / 31;
+      if (J.e0 === undefined) { J.e0 = energy; J.e0at = J.since; }
+      if (J.since - J.e0at >= 120 * 12) mark('ridge energy gained in 12 s (m)', Math.round(energy - J.e0));
       const wing = D.flight.state;
       if (b.y <= J.low) { J.air = 0; J.nose = 0; J.entry = [+b.speed.toFixed(0), +b.pitch.toFixed(2)]; }
       J.air = (J.air || 0) + wing.updraft * 2 / 120;
@@ -111,8 +115,8 @@ const BOT = `(() => {
       J.low = Math.min(J.low, b.y);
       J.climb = Math.max(J.climb, b.y - J.low);
       if (J.climb >= 30) { if (J.done['lifted on the ridge (m)'] === undefined) J.log.push([+(J.t / 120).toFixed(1), 'that climb, from its lowest point', 'rising air ' + J.air.toFixed(0) + ' m, nose-up flight ' + J.nose.toFixed(0) + ' m, from ' + J.entry[0] + ' m/s at pitch ' + J.entry[1]]); mark('rising air in that climb (m)', Math.round(J.air)); mark('lifted on the ridge (m)', Math.round(J.climb)); if (J.ridgeOnly) next('end'); }
-      if (J.done['lifted on the ridge (m)'] !== undefined && J.since > 120 * 4) next('descend');
-      else if (b.z > 6080 || J.since > 120 * 22) { J.passes++; J.log.push([+(J.t / 120).toFixed(1), 'ridge pass ' + J.passes + ', best climb so far (m)', Math.round(J.climb)]); if (J.passes >= 3) { J.log.push([J.t / 120, 'no lift: best climb (m)', Math.round(J.climb)]); next(J.control ? 'end' : 'descend'); } else next('around'); }
+      if (J.done['lifted on the ridge (m)'] !== undefined && J.done['ridge energy gained in 12 s (m)'] !== undefined) next('descend');
+      else if (J.done['ridge energy gained in 12 s (m)'] !== undefined && (b.z > 6080 || J.since > 120 * 22)) { J.passes++; J.log.push([+(J.t / 120).toFixed(1), 'ridge pass ' + J.passes + ', best climb so far (m)', Math.round(J.climb)]); if (J.passes >= 3) { J.log.push([J.t / 120, 'no lift: best climb (m)', Math.round(J.climb)]); next(J.control ? 'end' : 'descend'); } else next('around'); }
     } else if (J.stage === 'around') {
       fly(b, [1560, 5000], 90);
       if (dist(b, [1560, 5000]) < 220 || J.since > 120 * 60) next('toridge');
@@ -123,7 +127,7 @@ const BOT = `(() => {
     } else if (J.stage === 'final') {
       fly(b, PLACES.ford, 9);
       const d = dist(b, PLACES.ford);
-      if (d < 125 && b.agl < 32) { hold('dive', true); hold('down', false); hold('flap', false); tap('transform'); next('touch'); }
+      if (d < 125 && b.agl < 32 && Math.abs(wrap(toward(b, PLACES.ford) - b.yaw)) < 0.5) { hold('dive', true); hold('down', false); hold('flap', false); tap('transform'); next('touch'); }
       else if (J.since > 120 * 25) next('descend');
     } else if (J.stage === 'touch') {
       hold('left', false); hold('right', false);
@@ -201,7 +205,7 @@ const BOT = `(() => {
   return true;
 })()`;
 
-const server = await startServer({ quiet: true });
+const server = await startServer({ quiet: true, root });
 let failed = 0;
 try {
   await withPage({ width, height }, async ({ send, evaluate, waitFor, logs }) => {
@@ -215,7 +219,7 @@ try {
     if (has('--ridge')) await evaluate('(journey.ridgeOnly = journey.control = true)');
     if (has('--no-handoff')) await evaluate('(__fernweh.debug.traveller.handoff = false, true)');
     if (frames) mkdirSync(frames, { recursive: true });
-    let n = 0;
+    let n = 0, luma = null;
     // A filmed run takes one turn of this loop per frame, so it needs room for the whole trip.
     for (let k = 0; k < (frames ? 13000 : 4000); k++) {
       let over;
@@ -226,6 +230,20 @@ try {
         const url = shot.url;
         writeFileSync(join(frames, `f${String(n++).padStart(5, '0')}.jpg`), Buffer.from(url.split(',')[1], 'base64'));
       } else over = await evaluate(`journey.run(300, ${has('--time')})`);
+      if (luma === null && (await evaluate("journey.stage === 'read'"))) {
+        luma = await evaluate(`(async () => {
+          const img = new Image();
+          img.src = __fernweh.capture(8);
+          await img.decode();
+          const c = document.createElement('canvas'); c.width = 320; c.height = 180;
+          const g = c.getContext('2d'); g.drawImage(img, 0, 0, 320, 180);
+          const d = g.getImageData(0, 0, 320, 180).data;
+          let s = 0;
+          for (let i = 0; i < d.length; i += 4) s += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+          return s / (d.length / 4);
+        })()`);
+        console.log(`mean luma at the stone: ${luma.toFixed(1)} (clock ${(await evaluate('__fernweh.info().hours')).toFixed(2)} h)`);
+      }
       if (over || (await evaluate('journey.t')) > 120 * 420) break;
     }
     const J = JSON.parse(await evaluate('JSON.stringify({ done: journey.done, log: journey.log, t: journey.t, stage: journey.stage })'));
@@ -235,9 +253,9 @@ try {
       ['passed within 400 m of the arch', d['passed the arch'] <= 400],
       ['stood in the carved cut facing the notch for a breath (3.5 s)', d['a breath in the mark, facing the notch (s)'] >= 3.5],
       ['climbed 30 m on the ridge with wings still', d['lifted on the ridge (m)'] >= 30],
-      // The climb alone can be had without any wind, by nosing up and trading speed. This guard
-      // was added after that control passed, with its figure set after seeing 11 and 0.
-      ['rising air gave at least 8 m of that climb', d['rising air in that climb (m)'] >= 8],
+      // The climb alone can be had without any wind, by nosing up and trading speed; energy height
+      // (docs/calling.md) cannot.
+      ['the wind adds at least 20 m of energy height in 12 s on the ridge', d['ridge energy gained in 12 s (m)'] >= 20],
       ['still 12 m/s a second after the skim landing', d['speed a second after landing'] >= 12],
       ['galloped 40 m through the ford', d['galloped through the ford (m)'] >= 40],
       ['halted within 6 m of the stone', d['halted at the stone (m)'] <= 6],

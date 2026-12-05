@@ -12,9 +12,21 @@ import { STEP } from '../core/loop.js';
 
 const URL_HERO = new URL('../../assets/bird.hero', import.meta.url).href;
 
-const VS = `
+// Another bird of the same build wears a coat of its own: its feathers are tinted before they are
+// lit, and the long ones turn toward a second colour at their tips. Bill, eye, skin and foot stay.
+const COAT_GLSL = `
+uniform vec3 uCoat;
+uniform vec3 uCoatTip;
+vec3 coat(vec3 c, int kind, float u) {
+  if (kind >= 3 && kind <= 6) return c;
+  bool lengthy = kind == 1 || kind == 7 || kind == 8 || kind == 9;
+  return c * mix(uCoat, uCoatTip, lengthy ? smoothstep(0.45, 1.0, u) : 0.0);
+}`;
+
+const VS = (coated) => `
 ${PROJECT_GLSL}
 ${SKIN_GLSL}
+${coated ? COAT_GLSL : ''}
 uniform vec3 uOffset;         // the bird relative to the camera
 uniform float uTime;
 uniform vec2 uBendPrimary;    // right, left: how far the flight feathers curve under load
@@ -49,7 +61,7 @@ void main() {
   mat4 skin = skinMatrix();
   vRel = uOffset + (skin * vec4(p, 1.0)).xyz;
   vNormal = mat3(skin) * aNormal;
-  vColor = aColor.rgb;
+  vColor = ${coated ? 'coat(aColor.rgb, kind, u)' : 'aColor.rgb'};
   vAo = aColor.a;
   vFeather = vec2(u, aExtra.w);
   vRest = aPos;
@@ -200,10 +212,11 @@ export class Bird {
     return new Bird(gl, await fetchHero(URL_HERO));
   }
 
-  constructor(gl, hero) {
+  constructor(gl, hero, coated = false) {
     this.gl = gl;
-    this.program = program(gl, 'bird', VS, FS);
-    this.depth = program(gl, 'bird-shadow', VS, SHADOW_FS);
+    const name = coated ? 'bird-coated' : 'bird';
+    this.program = program(gl, name, VS(coated), FS);
+    this.depth = program(gl, `${name}-shadow`, VS(coated), SHADOW_FS);
     this.hero = new HeroMesh(gl, hero);
     this.rig = makeRig(hero.header);
     this.matrices = new Float32Array(this.rig.count * 16);
@@ -294,5 +307,29 @@ export class Bird {
       this.tipsFor = pose;
     }
     return V.add(pose.pos, Q.rotate(pose.quat, wingTip(this.rig, this.tips, side)));
+  }
+}
+
+// The same bird as somebody else (the other wizard, src/hunt/duel.js): drawn where view.rival puts
+// it and in the coat that names, whatever the traveller is doing or hiding.
+export class OtherBird extends Bird {
+  static async load(gl) {
+    return new OtherBird(gl, await fetchHero(URL_HERO), true);
+  }
+
+  render(shader, frame, view, extra) {
+    super.render(shader, frame, view, { ...extra, uCoat: view.coat.body, uCoatTip: view.coat.tip });
+  }
+
+  draw(frame, view) {
+    if (!view.rival) return;
+    this.prepare(view.rival);
+    this.render(this.program, frame, view.rival, { uBirdShade: 0 });
+  }
+
+  drawShadow(frame, view) {
+    if (!view.rival) return;
+    this.prepare(view.rival);
+    this.render(this.depth, frame, view.rival, {});
   }
 }

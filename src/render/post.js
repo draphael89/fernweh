@@ -3,6 +3,7 @@ import { program, texture, target, destroyTarget, bindTarget, fullscreen } from 
 import { TAA_FS, BLOOM_DOWN_FS, BLOOM_UP_FS, SHAFT_MASK_FS, SHAFT_BLUR_FS, FINAL_FS } from '../shaders/post.js';
 
 const BLOOM_STEPS = 6;
+const HALF = [0.5, 0.5], STILL = [0, 1, 0];
 
 export class Post {
   constructor(gl) {
@@ -125,6 +126,7 @@ export class Post {
       uNight: opts.night, uFrame: opts.frame, uDroplets: opts.droplets, uTime: opts.time,
       uResolution: [gl.drawingBufferWidth, gl.drawingBufferHeight],
       uDread: opts.dread || 0, uCaught: opts.caught || 0,
+      uWarp: opts.warp || 0, uWarpAt: opts.warpAt || HALF, uRipple: opts.ripple || STILL, uHeat: opts.heat || 0,
     });
   }
 }

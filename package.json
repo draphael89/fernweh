@@ -5,6 +5,7 @@
   "scripts": {
     "play": "node tools/serve.mjs",
     "check": "node tools/check.mjs",
+    "check:music": "node tools/music-check.mjs",
     "capture": "node tools/capture.mjs",
     "bench": "node tools/bench.mjs"
   }

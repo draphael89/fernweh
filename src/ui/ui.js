@@ -1,4 +1,8 @@
 // The thin layer of words over the world: title, compass, discoveries, journal, photographs.
+import { SHAPES, STARS, NEED, BEGINS, WHOLE } from '../world/constellations.js';
+
+// The places the calls add, which have no banner of their own (src/world/calls.js).
+const NEWFOUND = { breath: 'Where the air rises', spout: 'A spout', wisp: 'A wandering light', choir: 'A singing ring' };
 const KIND = { arch: 'Stone arch', tree: 'World tree', isles: 'Floating isles', spire: 'Beacon tower', whale: 'Sky singer', stone: 'Standing stone', heart: 'The first stone' };
 const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff', stone: '#8ff0cf', heart: '#ffd27a' };
 
@@ -9,6 +13,7 @@ const MARKUP = `
     <h1>Fernweh</h1>
     <p class="def"><i>noun.</i> An ache for places you have never been.</p>
     <button type="button" id="begin">Take wing</button>
+    <button type="button" id="hunt">Hunt</button>
     <p class="touch-only touch-intro">Drag up on the left to climb, sideways to turn. Hold Beat for speed.</p>
     <p class="small">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and run</p>
   </div>
@@ -29,6 +34,7 @@ const MARKUP = `
 </div>
 <div id="region"><span></span></div>
 <div id="found"><small></small><strong></strong><em></em></div>
+<div id="star"></div>
 <div id="chime"></div>
 <div id="toast"></div>
 <div id="warn"></div>
@@ -36,6 +42,8 @@ const MARKUP = `
 <div id="witness"><small></small><strong></strong><em></em></div>
 <div id="prompt"></div>
 <div id="breath"><i></i></div>
+<div id="duel"><span><small>You</small><i><b></b></i></span><span><small>The other wizard</small><i><b></b></i></span></div>
+<div id="rival"><i></i></div>
 <div id="keys" class="sheet" hidden>
   <button class="touch-only close" data-close>Close</button><h2>Ways to fly, ways to run</h2>
   <div class="touch-only touch-ways">
@@ -49,7 +57,7 @@ const MARKUP = `
     <dt>Shift or right button</dt><dd>Fold and dive. Pull up to turn speed back into height.</dd>
     <dt>Q &middot; E</dt><dd>Roll aside.</dd>
     <dt>F</dt><dd>Set down as a horse. Hold W to run on with your speed, Shift to gallop in, S to halt. Press F again to take wing.</dd>
-    <dt>On hooves</dt><dd>W A S D run where you look (mouse; without it A and D turn). Shift gallops while your wind lasts, Space leaps, C creeps.</dd>
+    <dt>On hooves</dt><dd>W runs where you look (mouse; without it A and D turn), and the run never stops gathering: the faster you go, the faster you gain. Shift spurs it on, and held alone keeps the pace you have. S pulls up. Space leaps, C creeps. At a run you go through what gives and are stopped by what does not.</dd>
     <dt>E &middot; R (hold)</dt><dd>On hooves: read what is written &middot; call.</dd>
     <dt>T (hold)</dt><dd>Hurry the sun.</dd>
     <dt>V</dt><dd>Change the view.</dd>
@@ -57,7 +65,7 @@ const MARKUP = `
     <dt>J</dt><dd>Journal and chart.</dd>
     <dt>I &middot; M &middot; N</dt><dd>Invert pitch &middot; silence &middot; hide the compass.</dd>
     <dt>&minus; &middot; =</dt><dd>Lighter or sharper picture.</dd>
-    <dt>Gamepad</dt><dd>Left stick steers, right trigger beats, left trigger dives. B changes shape; on hooves the right stick looks, A leaps, X reads, the right trigger gallops.</dd>
+    <dt>Gamepad</dt><dd>Left stick steers, right trigger beats, left trigger dives. B changes shape; on hooves the right stick looks, A leaps, X reads, the right trigger spurs it on.</dd>
   </dl>
   <p class="key-ways">The land is alive and does not wait for you. Animals see, hear and smell: creep, and come from downwind. What hunts you on foot cannot follow you into the air. Fly through the golden rings for a gust. Leave the controls alone on the wing and the wind will carry you. H to close.</p>
 </div>
@@ -66,7 +74,14 @@ const MARKUP = `
   <p class="tally"></p>
   <div class="spread">
     <canvas id="chart" width="720" height="720"></canvas>
-    <ol></ol>
+    <div class="side">
+      <section class="stars" hidden>
+        <h3>The gathered stars</h3>
+        <canvas id="figures" width="720" height="250"></canvas>
+        <p class="places"></p>
+      </section>
+      <ol></ol>
+    </div>
   </div>
   <div class="spread lower">
     <section class="tales" hidden><h3>Witnessed</h3><ol></ol></section>
@@ -95,6 +110,109 @@ export function createUi() {
     timers[key] = setTimeout(() => el.classList.remove('show'), ms);
   };
   let shownHeight = '', shownPace = '';
+  let sky = null;       // the stars gathered so far, as the calls last told it
+
+  // The three figures: set stars bright and joined, the one gathering part lit with as many
+  // beads under it as finds it still takes, the rest only hinted.
+  function drawFigures(sets) {
+    const canvas = $('#figures'), g = canvas.getContext('2d');
+    g.clearRect(0, 0, canvas.width, canvas.height);
+    const active = sets.findIndex((x) => x.filled < STARS);
+    SHAPES.forEach((shape, f) => {
+      const { filled = 0, have = 0, need = NEED[f] } = sets[f] || {};
+      const gathering = f === active;
+      const cx = 120 + f * 240, cy = 104;
+      const at = ([x, y]) => [cx + x * 82, cy - y * 82];
+      g.lineWidth = 1.5;
+      g.strokeStyle = filled >= STARS ? 'rgba(214,226,255,0.85)' : 'rgba(214,226,255,0.45)';
+      for (const [a, b] of shape.lines) {
+        if (a >= filled || b >= filled) continue;
+        g.beginPath();
+        g.moveTo(...at(shape.stars[a]));
+        g.lineTo(...at(shape.stars[b]));
+        g.stroke();
+      }
+      shape.stars.forEach((p, i) => {
+        const [x, y] = at(p);
+        g.beginPath();
+        g.arc(x, y, i < filled ? 4.5 : 2, 0, Math.PI * 2);
+        g.fillStyle = i < filled ? '#f2f5ff' : 'rgba(214,226,255,0.26)';
+        g.shadowColor = '#cfdcff';
+        g.shadowBlur = i < filled ? 14 : 0;
+        g.fill();
+        g.shadowBlur = 0;
+        if (!gathering || i !== filled) return;
+        // The star that is gathering: a ring drawn round it as far as it has come.
+        g.strokeStyle = 'rgba(214,226,255,0.22)';
+        g.lineWidth = 2;
+        g.beginPath();
+        g.arc(x, y, 9, 0, Math.PI * 2);
+        g.stroke();
+        if (have > 0) {
+          const part = have / need;
+          g.strokeStyle = '#f2f5ff';
+          g.shadowColor = '#cfdcff';
+          g.shadowBlur = 8;
+          g.beginPath();
+          g.arc(x, y, 9, -Math.PI / 2, -Math.PI / 2 + part * Math.PI * 2);
+          g.stroke();
+          g.fillStyle = `rgba(242,245,255,${0.3 + 0.6 * part})`;
+          g.beginPath();
+          g.arc(x, y, 2 + 2 * part, 0, Math.PI * 2);
+          g.fill();
+          g.shadowBlur = 0;
+        }
+        g.strokeStyle = 'rgba(214,226,255,0.45)';
+        g.lineWidth = 1.5;
+      });
+      if (gathering && need > 1) {
+        for (let k = 0; k < need; k++) {
+          g.beginPath();
+          g.arc(cx + (k - (need - 1) / 2) * 13, 204, k < have ? 3.4 : 2.2, 0, Math.PI * 2);
+          g.fillStyle = k < have ? '#f2f5ff' : 'rgba(214,226,255,0.3)';
+          g.fill();
+        }
+      }
+      g.fillStyle = filled || have ? 'rgba(246,239,226,0.85)' : 'rgba(246,239,226,0.4)';
+      g.font = 'italic 21px "Iowan Old Style", Palatino, serif';
+      g.textAlign = 'center';
+      g.fillText(filled >= STARS ? shape.name : `${shape.name} · ${filled} of ${STARS}`, cx, 232);
+    });
+  }
+
+  const lower = (name) => name.replace(/^The/, 'the');
+
+  // What the find just made did for the stars, in words.
+  function starLine(found) {
+    const f = WHOLE.findIndex((whole) => found <= whole);
+    if (found < 1 || f < 0) return '';
+    const into = found - BEGINS[f], part = into % NEED[f];
+    if (!part) return `A star is set in ${lower(SHAPES[f].name)} · ${into / NEED[f]} of ${STARS}`;
+    return `A star is gathering in ${lower(SHAPES[f].name)} · ${part} of ${NEED[f]}`;
+  }
+
+  // A first visit, said quietly. Wonders, stones and figures already speak for themselves.
+  function visited({ kind, name, line, stars }) {
+    sky = stars || sky;
+    const star = stars ? starLine(stars.found) : '';
+    if (NEWFOUND[kind]) {
+      $('#found small').textContent = NEWFOUND[kind];
+      $('#found strong').textContent = name;
+      $('#found em').textContent = line;
+      flash($('#found'), 5200);
+    }
+    if (!star) return;
+    $('#star').textContent = star;
+    flash($('#star'), 5200);
+  }
+
+  // A few quiet lines to one side.
+  function note(small, strong, text) {
+    $('#witness small').textContent = small;
+    $('#witness strong').textContent = strong;
+    $('#witness em').textContent = text;
+    flash($('#witness'), 9000);
+  }
 
   function drawCompass(yaw, marks) {
     const g = compass.getContext('2d');
@@ -185,6 +303,18 @@ export function createUi() {
   }
 
   return {
+    // What the places and their signs did (src/world/calls.js).
+    call(name, data = {}) {
+      if (name === 'visit') visited(data);
+      else if (name === 'stars') sky = data.stars;
+      else if (name === 'constellation') {
+        sky = data.stars || sky;
+        note('In the night sky', data.figure, 'All seven of its stars are set. It is whole.');
+      } else if (name === 'beast') {
+        if (data.stage === 'coming') note('Out of the sky', `${data.figure} is coming down`, data.index === 2 ? 'Go with it. Its wake will carry you.' : 'Fly where it flies. Its wake will carry you.');
+        else note('Going back', data.figure, 'It returns to its stars.');
+      }
+    },
     loading(text) { loading.querySelector('p').textContent = text; },
     ready() { loading.classList.add('gone'); setTimeout(() => loading.remove(), 1400); },
     failed(message) { loading.querySelector('p').textContent = message; },
@@ -231,6 +361,7 @@ export function createUi() {
       if (read.hidden === !!readable) read.hidden = !readable;
     },
     onBegin(fn) { $('#begin').addEventListener('click', fn); },
+    onHunt(fn) { $('#hunt').addEventListener('click', fn); },
     hud(show) { hud.hidden = !show; },
     compass(show) { compass.style.visibility = show ? '' : 'hidden'; },
     clue(ms = 16000) { flash($('#clue'), ms); },
@@ -266,6 +397,33 @@ export function createUi() {
       el.classList.toggle('blown', blown);
       if (v !== null) el.firstElementChild.style.width = `${Math.round(v * 100)}%`;
     },
+    // What is left of two wizards, yours first, each 0..1, while they fight. Null takes it away.
+    duel(pair) {
+      const el = $('#duel');
+      el.classList.toggle('show', !!pair);
+      if (pair) el.querySelectorAll('b').forEach((b, i) => { b.style.width = `${Math.round(pair[i] * 100)}%`; });
+    },
+    // Where the other wizard is: on it while it is in view, on the edge of the screen toward it
+    // while it is not. `at` is in camera space, x and y already over tan(fov / 2). Null takes it away.
+    duelMark(at) {
+      const el = $('#rival');
+      el.classList.toggle('show', !!at);
+      if (!at) return;
+      let x = at.x / (innerWidth / innerHeight), y = at.y, off = at.z <= 0;
+      if (!off) { x /= at.z; y /= at.z; off = Math.abs(x) > 0.94 || Math.abs(y) > 0.9; }
+      if (off) {
+        // Straight behind there is no bearing to give, so it sits at the foot of the screen.
+        if (Math.hypot(x, y) < 1e-6) y = -1;
+        const k = 1 / Math.max(Math.abs(x) / 0.94, Math.abs(y) / 0.9);
+        x *= k;
+        y *= k;
+      }
+      el.style.transform = `translate(${((x + 1) / 2) * innerWidth}px, ${((1 - y) / 2) * innerHeight}px)`;
+      // Close and in view, the bird itself is the mark.
+      el.style.opacity = off ? 0.9 : Math.min(0.85, Math.max(0.15, (at.far - 25) / 40));
+      el.classList.toggle('off', off);
+      el.classList.toggle('stoop', !!at.stoop);
+    },
     // A line that stays as long as there is something to do. Null takes it away.
     prompt(text) {
       const el = $('#prompt');
@@ -290,13 +448,22 @@ export function createUi() {
     },
     help(show) {
       $('#keys').hidden = !show;
-      if (show) for (const id of ['#found', '#region', '#chime', '#witness', '#wake']) $(id).classList.remove('show');
+      if (show) for (const id of ['#found', '#region', '#chime', '#witness', '#wake', '#star']) $(id).classList.remove('show');
     },
     journal(data) {
       const el = $('#journal');
       el.hidden = !data;
       if (!data) return;
-      for (const id of ['#found', '#region', '#chime', '#witness', '#wake']) $(id).classList.remove('show');
+      for (const id of ['#found', '#region', '#chime', '#witness', '#wake', '#star']) $(id).classList.remove('show');
+      const gathered = data.stars || sky;
+      el.querySelector('.stars').hidden = !gathered?.found;
+      if (gathered?.found) {
+        drawFigures(gathered.sets);
+        const names = (gathered.visited || []).filter((v) => NEWFOUND[v.kind]).map((v) => v.name);
+        // The latest dozen by name; a long game would otherwise fill the page.
+        const more = names.length - 12;
+        el.querySelector('.places').textContent = names.length ? `Also found: ${more > 0 ? `${more} more, and ` : ''}${names.slice(-12).join(' · ')}` : '';
+      }
       const entry = (title, text, tint) => {
         const li = document.createElement('li');
         const strong = document.createElement('strong'), em = document.createElement('em');
@@ -314,8 +481,8 @@ export function createUi() {
       const found = data.entries;
       el.querySelector('.tally').textContent = found.length
         ? `${found.length} wonder${found.length === 1 ? '' : 's'} found · ${(data.flown / 1000).toFixed(1)} km on the wing`
-        : `Nothing written yet. Follow a shaft of light on the horizon. ${(data.flown / 1000).toFixed(1)} km on the wing.`;
-      const list = el.querySelector('.spread > ol');
+        : `No wonder written yet. Follow the birds, the falling light, the leaves going up. ${(data.flown / 1000).toFixed(1)} km on the wing.`;
+      const list = el.querySelector('.side > ol');
       list.replaceChildren(...found.map((f) => {
         const li = document.createElement('li');
         const strong = document.createElement('strong'), small = document.createElement('small'), em = document.createElement('em');

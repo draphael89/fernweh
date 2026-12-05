@@ -187,7 +187,6 @@ skim becomes a gallop); holding back flares to a halt. Taking wing keeps the hor
   anim,               // 'idle' 'graze' 'move' 'jump' 'fall' 'swim' 'read' 'sing' 'hurt'
   t,                  // seconds in this anim
   vy,                 // vertical speed while airborne
-  wind,               // stamina 0..1 (flanks heave as it falls)
   breeze: [x, z],     // world wind, for mane and tail
   appear }            // 0..1 while changing shape
 ```

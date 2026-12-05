@@ -1,0 +1,50 @@
+{
+ "chunk": 30,
+ "overlap": 0.25,
+ "pieces": {
+  "fjord": {
+   "seconds": 197.0135,
+   "chunks": 7,
+   "layers": [
+    "bed",
+    "lead"
+   ]
+  },
+  "steppe": {
+   "seconds": 178.4535,
+   "chunks": 6,
+   "layers": [
+    "bed",
+    "lead",
+    "pulse"
+   ]
+  },
+  "green": {
+   "seconds": 243.5735,
+   "chunks": 9,
+   "layers": [
+    "bed",
+    "lead",
+    "pulse"
+   ]
+  },
+  "sand": {
+   "seconds": 243.2135,
+   "chunks": 9,
+   "layers": [
+    "bed",
+    "lead",
+    "pulse"
+   ]
+  },
+  "aurora": {
+   "seconds": 229.2135,
+   "chunks": 8,
+   "layers": [
+    "bed",
+    "lead",
+    "pulse"
+   ]
+  }
+ }
+}

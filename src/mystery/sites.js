@@ -5,10 +5,21 @@ import { TAU } from '../core/math.js';
 
 const CELL = 1200;
 
+// Whether a figure lies where it could be read this moment: from the wing, high enough, ahead
+// and below or very nearly beneath.
+export function liesBelow(f, body) {
+  if (body.form !== 'bird' || !(body.agl > 55 && body.agl < 800)) return false;
+  const dx = f.x - body.x, dz = f.z - body.z, d = Math.hypot(dx, dz);
+  if (d > 150 + body.agl * 0.9) return false;
+  return d < 30 + body.agl * 0.3 || (dx * Math.sin(body.yaw) - dz * Math.cos(body.yaw)) / d > 0.55;
+}
+
 export function createSites(land, seed, spawn) {
   const cells = new Map();
   const stones = [];
   const figures = [];
+  const kept = [];                  // ground something else has taken: { x, z, r }
+  const taken = (x, z, r) => kept.some((k) => Math.hypot(k.x - x, k.z - z) < k.r + r);
 
   const standable = (x, z) => {
     const h = land.height(x, z);
@@ -36,13 +47,13 @@ export function createSites(land, seed, spawn) {
 
   function stoneAt(x, z, key, rng) {
     const s = { id: `s${key}`, x, z, yaw: rng() * TAU, scale: 0.9 + rng() * 0.35, seed: rng() };
-    stones.push(s);
+    if (!taken(x, z, 4)) stones.push(s);
     return s;
   }
 
   function figureAt(x, z, key, rng, type = Math.floor(rng() * 4)) {
     const f = { id: `f${key}`, x, z, rot: rng() * TAU, type, r: 88 + rng() * 28 };
-    figures.push(f);
+    if (!taken(x, z, f.r)) figures.push(f);
     return f;
   }
 
@@ -116,5 +127,12 @@ export function createSites(land, seed, spawn) {
       }
     },
     near: (list, x, z, r) => list.filter((s) => Math.hypot(s.x - x, s.z - z) < r),
+    // Leave these circles bare from now on, and lift whatever already stands in them. Call
+    // before anything has taken the lists by index (createCalls).
+    keepClear(zones) {
+      kept.push(...zones);
+      for (let i = stones.length - 1; i >= 0; i--) if (taken(stones[i].x, stones[i].z, 4)) stones.splice(i, 1);
+      for (let i = figures.length - 1; i >= 0; i--) if (taken(figures[i].x, figures[i].z, figures[i].r)) figures.splice(i, 1);
+    },
   };
 }

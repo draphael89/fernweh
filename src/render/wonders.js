@@ -1,5 +1,6 @@
-// Draws the wonders: their stone and leaves, their falling water, the far shafts of light
-// that mark the ones not yet found, and the flocks that keep them company.
+// Draws the wonders: their stone and leaves, their falling water, a soft light standing over the
+// far ones not yet found, the rings of wind that lead up to them, and the flocks that keep them
+// company.
 import { program, mesh } from '../gl/gl.js';
 import { COMMON } from '../shaders/common.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
@@ -8,7 +9,7 @@ import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL } from '../shaders/w
 import { Q, V, boxVisible, clamp } from '../core/math.js';
 import { gustAt, BREEZE } from '../world/gust.js';
 import { createRng } from '../core/rng.js';
-import { BUILDERS, buildRing, buildWhale } from './landmark-meshes.js';
+import { BUILDERS, buildWhale } from './landmark-meshes.js';
 
 const SHARED = `
 ${COMMON}
@@ -210,21 +211,23 @@ void main() {
   oColor = vec4(col * alpha, alpha);
 }`;
 
-const BEAM_VS = `
+// Over a wonder too far for its birds to be seen: a broad, soft light with no edge anywhere,
+// rounder than it is tall, breathing slowly.
+const GLOW_VS = `
 ${PROJECT_GLSL}
 uniform vec3 uBase;       // relative to the camera
 uniform float uRise, uWidth;
 out vec3 vRel;
 out vec2 vUv;
 void main() {
-  const vec2 c[6] = vec2[6](vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(-1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 1.0));
+  const vec2 c[6] = vec2[6](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0));
   vec2 q = c[gl_VertexID];
   vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), uBase));
-  vRel = uBase + vec3(0.0, q.y * uRise, 0.0) + side * q.x * uWidth * (1.0 + q.y * 1.4);
+  vRel = uBase + vec3(0.0, q.y * uRise, 0.0) + side * q.x * uWidth;
   vUv = q;
   gl_Position = project(vRel);
 }`;
-const BEAM_FS = `
+const GLOW_FS = `
 ${COMMON}
 uniform sampler2D uSceneDist;
 uniform vec3 uColor;
@@ -233,11 +236,123 @@ in vec3 vRel;
 in vec2 vUv;
 out vec4 oColor;
 void main() {
-  if (length(vRel) > abs(texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r) + 60.0) discard;
-  float across = exp(-vUv.x * vUv.x * 7.0) + exp(-vUv.x * vUv.x * 70.0) * 0.8;
-  float up = pow(1.0 - vUv.y, 1.7) * smoothstep(0.0, 0.05, vUv.y);
-  float shimmer = 0.78 + 0.22 * gnoise(vec2(vUv.x * 2.0, vUv.y * 9.0 - uTime * 0.45));
-  oColor = vec4(uColor * across * up * shimmer * uStrength, 0.0);
+  if (length(vRel) > abs(texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r) + 500.0) discard;
+  // Ragged and slowly turning, so that it reads as air lit from within.
+  vec2 q = vUv;
+  q.x += gnoise(vec2(q.y * 2.3 - uTime * 0.06, 3.0)) * 0.24;
+  q.y += gnoise(vec2(q.x * 2.7, uTime * 0.05)) * 0.16;
+  float r2 = q.x * q.x + q.y * q.y * (q.y > 0.0 ? 0.9 : 1.5);
+  float k = max(exp(-r2 * 4.2) - 0.015, 0.0) * smoothstep(1.0, 0.55, max(abs(vUv.x), abs(vUv.y)));
+  k *= 0.78 + 0.44 * gnoise(vec2(q.x * 3.4 + uTime * 0.04, q.y * 3.0 - uTime * 0.11));
+  oColor = vec4(uColor * max(k, 0.0) * uStrength, 0.0);
+}`;
+
+// A ring of wind: a broad soft band of light with currents running round inside it, seventeen
+// metres across, a few loose wisps peeling off it, and motes drawn through it the way it asks to
+// be flown.
+const RING_STREAKS = 9, RING_SEGMENTS = 40, RING_MOTES = 22;
+const RING_VS = `
+${COMMON}
+${PROJECT_GLSL}
+uniform vec3 uOffset;         // its middle, from the camera
+uniform mat3 uBasis;          // across, up, and the way through
+uniform float uTime, uFlare, uKey;
+uniform vec2 uTan;
+out vec3 vRel;
+out vec2 vUv;
+out vec4 vTint;
+out float vKind;
+const int STREAKS = ${RING_STREAKS};
+const int SEGMENTS = ${RING_SEGMENTS};
+vec2 corner(int i) {
+  const vec2 c[6] = vec2[6](vec2(0.0, -1.0), vec2(1.0, -1.0), vec2(0.0, 1.0), vec2(0.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0));
+  return c[i % 6];
+}
+void main() {
+  int id = gl_VertexID;
+  vec2 c = corner(id);
+  float R = 17.0 * (1.0 + 0.2 * uFlare);
+  int quad = id / 6;
+  vec3 warm = vec3(1.0, 0.82, 0.46), pale = vec3(0.8, 0.93, 1.0);
+  float d = length(uOffset);
+  float pixel = d * uTan.y / 270.0;
+  if (quad < (STREAKS + 1) * SEGMENTS) {
+    int streak = quad / SEGMENTS;
+    float u = (float(quad % SEGMENTS) + c.x) / float(SEGMENTS);
+    bool halo = streak == STREAKS;
+    vec4 h = hash42(ivec2(streak, int(uKey)), 91u);
+    float speed = (0.55 + 0.9 * h.y) * (1.0 + 1.4 * uFlare);
+    float span = halo ? TAU : 0.7 + 1.6 * h.z * h.z;
+    float a0 = halo ? 0.0 : h.x * TAU + uTime * speed;
+    float tube = halo ? 0.0 : 0.4 + 1.5 * h.w * h.w;
+    // Where a point u of the streak lies: round the ring, winding about it as it goes.
+    vec3 p[2];
+    for (int i = 0; i < 2; i++) {
+      float v = u + float(i) * 0.02;
+      float a = a0 + v * span;
+      float wind = h.w * TAU + a * (halo ? 0.0 : 1.7 + h.y) - uTime * 1.3;
+      // It breathes, only a little: more and it looks drawn by hand.
+      float heave = sin(a * 3.0 + uTime * 0.9 + uKey) * 0.25;
+      float r = R + heave + cos(wind) * tube + (halo ? 0.0 : (h.z - 0.5) * 1.6 - (1.0 - v) * (h.y - 0.4) * 2.6);
+      p[i] = uOffset + uBasis * vec3(cos(a) * r, sin(a) * r, sin(wind) * tube * 1.5);
+    }
+    vec3 side = normalize(cross(p[1] - p[0], p[0]));
+    float taper = halo ? 1.0 : pow(max(sin(u * PI), 0.0), 0.6) * (0.35 + 0.65 * u);
+    float width = halo ? 4.6 : (0.8 + 1.1 * h.z) * taper;
+    float drawn = max(width, pixel * (halo ? 3.4 : 1.6) * max(taper, 0.2));
+    vRel = p[0] + side * c.y * drawn;
+    vUv = vec2(u, c.y);
+    float far = smoothstep(260.0, 900.0, d);
+    float alpha = halo ? 0.78 : taper * (0.22 + 0.2 * h.x) * (1.0 - 0.7 * far);
+    vTint = vec4(mix(warm, pale, halo ? 0.1 : h.y * h.y), alpha * mix(0.75, 1.0, clamp(width / drawn, 0.0, 1.0)));
+    vKind = halo ? 1.0 : 0.0;
+  } else {
+    int k = quad - (STREAKS + 1) * SEGMENTS;
+    vec4 h = hash42(ivec2(k, int(uKey)), 97u);
+    float t = fract(h.x + uTime * (0.22 + 0.16 * h.w) * (1.0 + 2.0 * uFlare));
+    float a = h.y * TAU + t * 3.4;
+    float r = R * (0.55 + 0.35 * h.z) * (1.0 - 0.22 * sin(t * PI));
+    vec3 along = uBasis * vec3(0.0, 0.0, 1.0);
+    vec3 p = uOffset + uBasis * vec3(cos(a) * r, sin(a) * r, (t - 0.5) * 46.0);
+    vec3 side = normalize(cross(along, p));
+    float size = max(0.14 + 0.16 * h.w, pixel * 0.7);
+    vRel = p + along * (c.x - 0.5) * 1.5 * sin(t * PI) + side * c.y * size;
+    vUv = vec2(c.x, c.y);
+    vTint = vec4(mix(warm, pale, h.w), sin(t * PI) * 0.5 * (1.0 - smoothstep(300.0, 800.0, d)));
+    vKind = 2.0;
+  }
+  // Thins away against the eye, so that flying through it never blinds.
+  vTint.a *= smoothstep(4.0, 22.0, length(vRel));
+  gl_Position = project(vRel);
+}`;
+const RING_FS = `
+${SHARED}
+uniform sampler2D uSceneDist;
+uniform float uTime, uFlare, uExposure;
+in vec3 vRel;
+in vec2 vUv;
+in vec4 vTint;
+in float vKind;
+out vec4 oColor;
+void main() {
+  if (length(vRel) > abs(texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r)) discard;
+  float y = vUv.y;
+  float shape;
+  if (vKind > 1.5) shape = (1.0 - y * y) * sin(clamp(vUv.x, 0.0, 1.0) * PI);
+  else if (vKind > 0.5) {
+    // The band: soft to both edges, its currents sliding round at two paces. The noise is
+    // taken round a circle, so that there is no seam.
+    float turn = vUv.x * TAU - uTime * 0.9;
+    vec2 at = vec2(cos(turn), sin(turn));
+    float flow = gnoise(at * 2.6 + y * 1.7) + 0.6 * gnoise(vec2(at.y, -at.x) * 6.0 + y * 3.1 + uTime * 0.7);
+    float core = exp(-(y - flow * 0.22) * (y - flow * 0.22) * 14.0);
+    shape = max(exp(-y * y * 3.2) - 0.04, 0.0) * (0.55 + 0.45 * flow) + core * (0.35 + 0.35 * max(flow, 0.0));
+  } else shape = exp(-y * y * 3.0) - 0.05;
+  float k = clamp(shape * vTint.a * (1.0 + uFlare * 1.6), 0.0, 0.95);
+  float bright = (1.45 + 0.35 * exp(-y * y * 10.0)) * (1.0 + uFlare);
+  vec3 col = vTint.rgb * bright / (uExposure * 0.92 + 0.08);
+  // By day it covers a little of what is behind it, or the bright sky swallows it.
+  oColor = vec4(col * k, k * 0.72 * (1.0 - uNight));
 }`;
 
 const FLOCK_VS = `
@@ -280,11 +395,11 @@ export class WonderView {
       prop: program(gl, 'prop', PROP_VS, PROP_FS),
       cast: program(gl, 'prop-shadow', PROP_VS, PROP_DEPTH_FS),
       fall: program(gl, 'falls', FALL_VS, FALL_FS),
-      beam: program(gl, 'beacon', BEAM_VS, BEAM_FS),
+      glow: program(gl, 'far-light', GLOW_VS, GLOW_FS),
+      ring: program(gl, 'wind-ring', RING_VS, RING_FS),
       flock: program(gl, 'flock', FLOCK_VS, FLOCK_FS),
     };
     this.built = new Map();
-    this.ring = this.upload(buildRing().geo);
     this.whale = this.upload(buildWhale(seed));
     this.empty = gl.createVertexArray();
     this.rng = createRng(seed ^ 0x2545f491);
@@ -385,13 +500,6 @@ export class WonderView {
       p.use(frame, { uOffset: o, uBasis: this.basis(w.yaw), uWhale: 0, uGlow: 1 });
       solid.draw();
     }
-    for (const g of this.wonders.gates) {
-      const o = V.sub(g.pos, cam);
-      if (Math.hypot(...o) > 9000 || !boxVisible(planes, o[0] - 20, o[1] - 20, o[2] - 20, o[0] + 20, o[1] + 20, o[2] + 20)) continue;
-      const yaw = Math.atan2(g.normal[0], g.normal[2]), pitch = -Math.asin(clamp(g.normal[1], -1, 1));
-      p.use(frame, { uOffset: o, uBasis: this.basis(yaw, pitch), uWhale: 0, uGlow: 0.55 + g.flare * 4 });
-      this.ring.draw();
-    }
     const wh = this.wonders.whale;
     const o = V.sub(wh.pos, cam);
     if (Math.hypot(...o) < 22000 && boxVisible(planes, o[0] - 70, o[1] - 40, o[2] - 70, o[0] + 70, o[1] + 40, o[2] + 70)) {
@@ -403,7 +511,27 @@ export class WonderView {
     this.flockMesh.draw(FLOCKS * EACH);
   }
 
-  drawVeil(frame, view, distTex) {
+  // The rings of wind, over the finished land.
+  drawRings(frame, view, distTex, planes) {
+    const { gl, programs } = this;
+    const cam = view.camera.pos;
+    let used = false;
+    for (let i = 0; i < this.wonders.gates.length; i++) {
+      const g = this.wonders.gates[i];
+      const o = V.sub(g.pos, cam);
+      if (Math.hypot(...o) > 9000 || (planes && !boxVisible(planes, o[0] - 26, o[1] - 26, o[2] - 26, o[0] + 26, o[1] + 26, o[2] + 26))) continue;
+      if (!used) {
+        programs.ring.use(frame, { uSceneDist: distTex, uExposure: view.sky.exposure });
+        gl.bindVertexArray(this.empty);
+        used = true;
+      }
+      const yaw = Math.atan2(g.normal[0], g.normal[2]), pitch = -Math.asin(clamp(g.normal[1], -1, 1));
+      programs.ring.use({ uOffset: o, uBasis: this.basis(yaw, pitch), uFlare: clamp(g.flare / 1.6), uKey: i * 7 + 3 });
+      gl.drawArrays(gl.TRIANGLES, 0, ((RING_STREAKS + 1) * RING_SEGMENTS + RING_MOTES) * 6);
+    }
+  }
+
+  drawVeil(frame, view, distTex, planes) {
     const { gl, programs } = this;
     const cam = view.camera.pos;
     gl.enable(gl.BLEND);
@@ -417,13 +545,15 @@ export class WonderView {
     for (const w of this.wonders.list) {
       const o = V.sub([w.pos[0], w.pos[1] + (w.kind === 'tree' ? 250 : w.kind === 'spire' ? 160 : w.kind === 'arch' ? 130 : 60), w.pos[2]], cam);
       const d = Math.hypot(o[0], o[2]);
-      if (d > 34000 || d < 450) continue;
-      const near = clamp((d - 450) / 1400);
-      const strength = near * (w.found ? 0.07 : 0.42) * (1 + view.sky.night * 0.15) / (view.sky.exposure * 0.9 + 0.1) * 0.5;
-      programs.beam.use(frame, { uSceneDist: distTex, uBase: o, uRise: 1500, uWidth: Math.max(4, d * 0.0034), uColor: BEACON[w.kind], uStrength: strength });
+      // Near enough for the wheeling birds to be seen, they do the calling.
+      if (d > 34000 || d < 5000) continue;
+      const far = clamp((d - 5000) / 2500) * (1 - clamp((d - 24000) / 10000));
+      const strength = far * (w.found ? 0.03 : 0.2) * (1 - view.sky.night * 0.3) / (view.sky.exposure * 0.9 + 0.1);
+      programs.glow.use(frame, { uSceneDist: distTex, uBase: o, uRise: Math.max(330, d * 0.036), uWidth: Math.max(420, d * 0.045), uColor: BEACON[w.kind], uStrength: strength });
       gl.bindVertexArray(this.empty);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
+    this.drawRings(frame, view, distTex, planes);
     gl.bindVertexArray(null);
     gl.disable(gl.BLEND);
   }
@@ -504,6 +634,6 @@ export class WonderView {
   }
 
   veil() {
-    return { draw: (frame, view, dist) => this.drawVeil(frame, view, dist) };
+    return { draw: (frame, view, dist, planes) => this.drawVeil(frame, view, dist, planes) };
   }
 }

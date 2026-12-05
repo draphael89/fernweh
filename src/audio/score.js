@@ -5,6 +5,9 @@
 // their tonic and instrument colour from the biome. Swells with altitude,
 // speed and breaking out above the clouds. Also owns the musical one-shots:
 // discover (a real swell), region (a tender motif), gate chimes.
+//
+// While a recorded piece plays (songs.js) the pads and phrases rest, and every
+// one-shot takes that piece's key.
 
 import {
   Ctl, clamp, clamp01, lerp, mtof, smoothstep, weighted,
@@ -105,13 +108,33 @@ export function createScore(ctx, out, rng, voices, noise) {
     reed: makeWave(ctx, [1, 0.2, 0.35, 0.08, 0.12, 0.03, 0.04]),
   };
 
+  // The tailwind's own voice: an open chord held very quietly high up, only there while
+  // it blows. Three pairs of slightly parted airy tones that glide with the key.
+  const liftG = G(0);
+  liftG.connect(bus(0.3, 0.9));
+  const lifting = [-1, 1, -1].map((side, i) => {
+    const o = keep(ctx.createOscillator());
+    o.setPeriodicWave(waves.airy);
+    o.frequency.value = mtof(74 + [0, 7, 14][i]);
+    o.detune.value = side * (4 + i * 2);
+    const p = keep(ctx.createStereoPanner());
+    p.pan.value = side * 0.45 * (i + 1) / 3;
+    const g = G([0.5, 0.36, 0.2][i]);
+    o.connect(g).connect(p).connect(liftG);
+    o.start();
+    return o;
+  });
+
   const c = {
     dry: new Ctl(levelDry.gain, 0),
     wet: new Ctl(levelWet.gain, 0),
     tone: new Ctl(tone.frequency, 18000),
     pad: new Ctl(padLp.frequency, 1200),
     shimmer: new Ctl(shimmerIn.gain, 0),
+    lift: new Ctl(liftG.gain, 0),
+    liftF: lifting.map((o) => new Ctl(o.frequency, o.frequency.value)),
   };
+  let flowV = 0;
 
   // ------------------------------------------------------------ state
   let biome = 'verdant';
@@ -134,6 +157,8 @@ export function createScore(ctx, out, rng, voices, noise) {
   let lastEmerge = -100;
   let lastDiscover = -100;
   let title = false;
+  let tune = null;       // the key of the recorded piece being heard
+  let holding = false;   // pads and phrases rest for it
   const activePads = [];
   // Pads play into a "group" gain. To clear the stage (a discovery, a new
   // land) the whole group fades with one setTargetAtTime and a fresh group
@@ -166,6 +191,7 @@ export function createScore(ctx, out, rng, voices, noise) {
   }
 
   function keyFor(b, phase) {
+    if (tune) return makeKey(tune.tonic, tune.mode);
     const B = BIOMES[b] || BIOMES.verdant;
     const pent = B.day.endsWith('Pent');
     if (phase === 'day') return makeKey(B.root, B.day);
@@ -412,7 +438,7 @@ export function createScore(ctx, out, rng, voices, noise) {
       phraseEnd = t + len;
       // the last chord rings ~7.5 s past its length; the rest begins after
       const tail = 7.5;
-      const rest = lerp(Pn.rest[0], Pn.rest[1], rng()) * lerp(1.15, 0.6, swellV) * (title ? 0.45 : 1);
+      const rest = lerp(Pn.rest[0], Pn.rest[1], rng()) * lerp(1.15, 0.6, swellV) * (title ? 0.45 : 1) * (1 - 0.55 * flowV);
       nextChordAt = t + len + tail + rest;
       restNoteAt = rng() < 0.35 ? t + len + tail + rest * (0.4 + rng() * 0.3) : Infinity;
     }
@@ -468,7 +494,7 @@ export function createScore(ctx, out, rng, voices, noise) {
       if (k === n - 2) i = toChord(i);
     }
     melodyIdx = i;
-    nextGestureAt = tt + lerp(P.gap[0], P.gap[1], rng()) * (title ? 0.8 : 1) * lerp(1.1, 0.75, swellV);
+    nextGestureAt = tt + lerp(P.gap[0], P.gap[1], rng()) * (title ? 0.8 : 1) * lerp(1.1, 0.75, swellV) * (1 - 0.35 * flowV);
   }
 
   // ------------------------------------------------------- one-shots
@@ -572,7 +598,8 @@ export function createScore(ctx, out, rng, voices, noise) {
     padVoice(t + 0.7, snap(k, 7) - 12, 0.026, 1.8, 3, 5, padIn, waves.warm, 5);
     const tender = [0, 7, 9, 4];
     const times = [0, 0.6, 1.2, 2.3];
-    const lift = BIOMES[b].lift;
+    // The per-land transposition would step outside a recorded piece's key.
+    const lift = tune ? 0 : BIOMES[b].lift;
     for (let j = 0; j < tender.length; j++) {
       note(inst, t + 0.8 + times[j], snap(k, tender[j]) + lift, j === 2 ? 0.6 : 0.5, near, (j - 1.5) * 0.25);
     }
@@ -584,7 +611,8 @@ export function createScore(ctx, out, rng, voices, noise) {
 
   function gateMidi(index) {
     const k = key;
-    const pentIdx = k.N === 7 ? [0, 1, 2, 4, 5] : [0, 1, 2, 3, 4];
+    // Over a recorded minor piece the rising chain keeps to the minor pentatonic.
+    const pentIdx = k.N !== 7 ? [0, 1, 2, 3, 4] : tune && k.mode === 'aeolian' ? [0, 2, 3, 4, 6] : [0, 1, 2, 4, 5];
     const i = clamp(Math.floor(index), 0, 10);
     const deg = pentIdx[i % 5] + k.N * Math.floor(i / 5);
     return midiOf(k, deg) + (k.tonic < 55 ? 12 : 0);
@@ -605,7 +633,7 @@ export function createScore(ctx, out, rng, voices, noise) {
   }
 
   // Small key-aware musical moments for the living world.
-  const ORN_GAP = { glyph: 0.8, figure: 3, meteor: 2, up: 1, down: 1, wake: 4 };
+  const ORN_GAP = { glyph: 0.8, figure: 3, meteor: 2, up: 1, down: 1, wake: 4, constellation: 8 };
   const lastOrn = Object.create(null);
   function ornament(kind, now, data) {
     // rate-limit each kind so a burst of events cannot pile up voices
@@ -635,6 +663,22 @@ export function createScore(ctx, out, rng, voices, noise) {
       }
       brightBoost = Math.max(brightBoost, 0.7);
       holdNotesUntil = Math.max(holdNotesUntil, t + 6);
+    } else if (kind === 'constellation') {
+      // Seven stars made one thing: a wide chord that opens slowly, and seven notes down
+      // out of the height, one for each.
+      fadePads(now, 3);
+      inhale(t, 1.8, 0.09);
+      const chord = [midiOf(k, 0) - 24, midiOf(k, 0) - 12, midiOf(k, fifth) - 12, midiOf(k, N + third) - 12, midiOf(k, N + 1) - 12, midiOf(k, N + fifth) - 12];
+      chord.forEach((m, j) => padVoice(t + 0.3 + j * 0.18, m, j === 0 ? 0.04 : 0.032, 2.6, 6, 8, padIn, waves.warm, 4 + rng() * 4));
+      for (const m of [midiOf(k, 2 * N), midiOf(k, 2 * N + third)]) padVoice(t + 1.6, m, 0.015, 3.5, 4, 7, far, waves.airy, 7);
+      for (let j = 0; j < 7; j++) note(j % 2 ? 'glass' : 'bell', t + 1.2 + j * 0.46, midiOf(k, 2 * N + 4 - j * (N === 7 ? 2 : 1)), 0.58 - j * 0.025, j < 3 ? near : far, (j / 6) * 1.4 - 0.7);
+      boost = 1;
+      brightBoost = 1;
+      holdNotesUntil = Math.max(holdNotesUntil, t + 11);
+      chordDeg = 0;
+      phraseEnd = Infinity;
+      chordsLeft = 2;
+      nextChordAt = t + 13;
     } else if (kind === 'meteor') {
       inhale(t, 1.2, 0.07);
       for (let j = 0; j < 7; j++) {
@@ -658,6 +702,16 @@ export function createScore(ctx, out, rng, voices, noise) {
   }
   function num0(v) { return typeof v === 'number' && Number.isFinite(v) ? v : 0; }
 
+  // Told every tick what the recordings are doing.
+  function setSong(t, hold, now) {
+    if (hold && !holding) fadePads(now, 5);
+    holding = hold;
+    if (t !== tune) {
+      tune = t;
+      key = keyFor(biome, phaseName);
+    }
+  }
+
   // ------------------------------------------------------------ tick
   const LOOKAHEAD = 0.4;
 
@@ -670,7 +724,12 @@ export function createScore(ctx, out, rng, voices, noise) {
     const above = smoothstep(900, 2200, S.height) * (1 - S.cloud);
     boost = Math.max(0, boost - dt / 22);
     brightBoost = Math.max(0, brightBoost - dt / 12);
-    const target = title ? 0.45 : clamp01(0.15 + 0.4 * alt + 0.25 * spd + 0.3 * above + 0.35 * boost);
+    flowV += ((title ? 0 : clamp01(S.flow || 0)) - flowV) * (1 - Math.exp(-dt / 1.8));
+    const target = title ? 0.45 : clamp01(0.15 + 0.4 * alt + 0.25 * spd + 0.3 * above + 0.35 * boost + 0.4 * flowV);
+    // The held chord of the tailwind: tonic, fifth and ninth of whatever key it is now.
+    c.lift.set(0.03 * flowV * flowV * (1 - clamp01(S.musicDuck || 0)), now, 0.9);
+    const root = key.tonic + (key.tonic < 58 ? 24 : 12);
+    c.liftF.forEach((f, i) => f.set(mtof(root + [0, 7, 14][i]), now, 1.4));
     swellV += (target - swellV) * (1 - Math.exp(-dt / 3.5));
     shimmerAmt += ((title ? 0.2 : above) - shimmerAmt) * (1 - Math.exp(-dt / 4));
 
@@ -685,13 +744,15 @@ export function createScore(ctx, out, rng, voices, noise) {
     c.wet.set(lvl * (0.72 + 0.3 * S.cloud), now, 0.5);
     c.tone.set(lerp(18000, 2600, S.cloud), now, 0.4);
     const bright = pNow === 'night' ? 0.7 : pNow === 'dusk' ? 0.85 : 1;
-    c.pad.set((650 + 1700 * swellV + 1500 * brightBoost) * bright, now, 0.6);
-    c.shimmer.set(clamp01(shimmerAmt * 1.2 + 0.5 * boost), now, 0.8);
+    c.pad.set((650 + 1700 * swellV + 1500 * brightBoost + 1100 * flowV) * bright, now, 0.6);
+    c.shimmer.set(clamp01(shimmerAmt * 1.2 + 0.5 * boost + 0.45 * flowV), now, 0.8);
 
-    if (paused) {
+    if (paused || holding) {
       // keep time anchors fresh so nothing bursts out on resume
       if (nextChordAt < now + 1) nextChordAt = now + 1;
       if (nextGestureAt < now + 1) nextGestureAt = now + 1;
+      // after a recorded piece, begin a new phrase rather than finish an old one
+      if (holding) { phraseEnd = 0; restNoteAt = Infinity; }
       return;
     }
     // catch-up guard (tab was hidden or frames were dropped)
@@ -715,7 +776,7 @@ export function createScore(ctx, out, rng, voices, noise) {
   }
 
   return {
-    update, discover, region, gateMidi, emerge, ornament,
+    update, discover, region, gateMidi, emerge, ornament, setSong,
     keyMidi: (i) => midiOf(key, Math.round(i)),
     tonic: () => key.tonic,
     nodes: persistent,

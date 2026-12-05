@@ -1,0 +1,234 @@
+{
+ "j1-item-01": {
+  "death": "d9",
+  "condition": "bare",
+  "who": "wolves",
+  "box": "a",
+  "kind": {
+   "t": 18.925,
+   "type": "torn",
+   "by": "wolf",
+   "kind": "deer"
+  }
+ },
+ "j1-item-02": {
+  "death": "d4",
+  "condition": "tells",
+  "who": "bear",
+  "box": "a",
+  "kind": {
+   "t": 8.925,
+   "type": "torn",
+   "by": "bear",
+   "kind": "deer"
+  }
+ },
+ "j1-item-03": {
+  "death": "d2",
+  "condition": "tells",
+  "who": "wolves",
+  "box": "a",
+  "kind": {
+   "t": 10.658,
+   "type": "torn",
+   "by": "wolf",
+   "kind": "deer"
+  }
+ },
+ "j1-item-04": {
+  "death": "d5",
+  "condition": "tells",
+  "who": "follower",
+  "box": "a",
+  "kind": {
+   "t": 92.15,
+   "type": "torn",
+   "by": "follower",
+   "kind": "wolf"
+  }
+ },
+ "j1-item-05": {
+  "death": "d8",
+  "condition": "bare",
+  "who": "gleaner",
+  "box": "b",
+  "kind": {
+   "t": 19.3,
+   "type": "caught",
+   "by": "gleaner"
+  }
+ },
+ "j1-item-06": {
+  "death": "d1",
+  "condition": "tells",
+  "who": "wolves",
+  "box": "a",
+  "kind": {
+   "t": 21.258,
+   "type": "torn",
+   "by": "wolf",
+   "kind": "deer"
+  }
+ },
+ "j1-item-07": {
+  "death": "d10",
+  "condition": "bare",
+  "who": "wolves",
+  "box": "b",
+  "kind": {
+   "t": 20.592,
+   "type": "caught",
+   "by": "wolf"
+  }
+ },
+ "j1-item-08": {
+  "death": "d7",
+  "condition": "bare",
+  "who": "bear",
+  "box": "b",
+  "kind": {
+   "t": 10.525,
+   "type": "caught",
+   "by": "bear"
+  }
+ },
+ "j1-item-09": {
+  "death": "d3",
+  "condition": "tells",
+  "who": "bear",
+  "box": "a",
+  "kind": {
+   "t": 8.592,
+   "type": "torn",
+   "by": "bear",
+   "kind": "hare"
+  }
+ },
+ "j1-item-10": {
+  "death": "d6",
+  "condition": "bare",
+  "who": "wolves",
+  "box": "b",
+  "kind": {
+   "t": 20.192,
+   "type": "caught",
+   "by": "wolf"
+  }
+ },
+ "j2-item-01": {
+  "death": "d2",
+  "condition": "bare",
+  "who": "wolves",
+  "box": "a",
+  "kind": {
+   "t": 10.658,
+   "type": "torn",
+   "by": "wolf",
+   "kind": "deer"
+  }
+ },
+ "j2-item-02": {
+  "death": "d3",
+  "condition": "bare",
+  "who": "bear",
+  "box": "a",
+  "kind": {
+   "t": 8.592,
+   "type": "torn",
+   "by": "bear",
+   "kind": "hare"
+  }
+ },
+ "j2-item-03": {
+  "death": "d5",
+  "condition": "bare",
+  "who": "follower",
+  "box": "a",
+  "kind": {
+   "t": 92.15,
+   "type": "torn",
+   "by": "follower",
+   "kind": "wolf"
+  }
+ },
+ "j2-item-04": {
+  "death": "d7",
+  "condition": "tells",
+  "who": "bear",
+  "box": "b",
+  "kind": {
+   "t": 10.525,
+   "type": "caught",
+   "by": "bear"
+  }
+ },
+ "j2-item-05": {
+  "death": "d6",
+  "condition": "tells",
+  "who": "wolves",
+  "box": "b",
+  "kind": {
+   "t": 20.192,
+   "type": "caught",
+   "by": "wolf"
+  }
+ },
+ "j2-item-06": {
+  "death": "d10",
+  "condition": "tells",
+  "who": "wolves",
+  "box": "b",
+  "kind": {
+   "t": 20.592,
+   "type": "caught",
+   "by": "wolf"
+  }
+ },
+ "j2-item-07": {
+  "death": "d8",
+  "condition": "tells",
+  "who": "gleaner",
+  "box": "b",
+  "kind": {
+   "t": 19.3,
+   "type": "caught",
+   "by": "gleaner"
+  }
+ },
+ "j2-item-08": {
+  "death": "d1",
+  "condition": "bare",
+  "who": "wolves",
+  "box": "a",
+  "kind": {
+   "t": 21.258,
+   "type": "torn",
+   "by": "wolf",
+   "kind": "deer"
+  }
+ },
+ "j2-item-09": {
+  "death": "d4",
+  "condition": "bare",
+  "who": "bear",
+  "box": "a",
+  "kind": {
+   "t": 8.925,
+   "type": "torn",
+   "by": "bear",
+   "kind": "deer"
+  }
+ },
+ "j2-item-10": {
+  "death": "d9",
+  "condition": "tells",
+  "who": "wolves",
+  "box": "a",
+  "kind": {
+   "t": 18.925,
+   "type": "torn",
+   "by": "wolf",
+   "kind": "deer"
+  }
+ }
+}

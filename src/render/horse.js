@@ -1,4 +1,4 @@
-// The horse: built in Blender (tools/blender/horse.py), posed live from the mount record
+// The horse: built in Blender (tools/blender/horse.py), posed live by the mount record
 // (horse-pose.js) and lit here. The coat carries its grain, sheen and dapples per pixel from
 // the rest pose; mane, forelock and tail are cards cut into strands by an atlas made here with
 // the same rule as tools/blender/horse_hair.py.

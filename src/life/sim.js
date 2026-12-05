@@ -1389,12 +1389,21 @@ export class Life {
     // Herd mates keep a little room between them.
     if ((this.steps + c.id) % 4 === 0 && S.realm !== 'air') {
       const room = S.length * c.size * 0.9;
+      const x0 = c.x, z0 = c.z;
       this.near(c.x, c.z, room, (o, d2) => {
         if (o === c || o.sp !== c.sp || !o.alive || d2 < 1e-4) return;
         const l = Math.sqrt(d2), push = ((room - l) / l) * 0.35;
         c.x += (c.x - o.x) * push;
         c.z += (c.z - o.z) * push;
       });
+      // In a tight crowd the pushes feed on one another and can fling a beast beyond reach,
+      // where looking for its neighbours never ends. No tick moves it further than this.
+      const far = Math.hypot(c.x - x0, c.z - z0);
+      if (!(far <= room * 3)) {
+        const k = Number.isFinite(far) ? (room * 3) / far : 0;
+        c.x = x0 + (k ? (c.x - x0) * k : 0);
+        c.z = z0 + (k ? (c.z - z0) * k : 0);
+      }
     }
     c.phase += (c.speed * dt) / (1.4 * S.length * c.size);
     this.settleHeight(c, dt);

@@ -5,7 +5,9 @@ const WALK = 3.1, RUN = 7.6, CREEP = 1.35, SWIM = 2.1;
 const GRAVITY = 19, LEAP = 6.6;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
-export function createWanderer(land) {
+// `gait` lets the same legs walk at another animal's pace (?hunt); unnamed, it is the person.
+export function createWanderer(land, gait = {}) {
+  const { walk = WALK, run = RUN, creep = CREEP, turn = 10, leap = LEAP } = gait;
   const w = {
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, heading: 0, speed: 0, phase: 0, lean: 0,
     anim: 'idle', t: 0, onGround: true, swimming: false, crouch: false, surface: 'grass',
@@ -58,7 +60,7 @@ export function createWanderer(land) {
     const len = Math.hypot(mx, my);
     if (len > 1) { mx /= len; my /= len; }
     const moving = len > 0.12;
-    const top = w.swimming ? SWIM * (cmd.run ? 1.5 : 1) : w.crouch ? CREEP : cmd.run ? RUN : WALK;
+    const top = w.swimming ? SWIM * (cmd.run ? 1.5 : 1) : w.crouch ? creep : cmd.run ? run : walk;
     // Movement is relative to where the camera looks.
     const fx = Math.sin(camYaw), fz = -Math.cos(camYaw);
     const wx = moving ? (fx * my - fz * mx) * top : 0;
@@ -68,13 +70,13 @@ export function createWanderer(land) {
     w.vz = damp(w.vz, wz, grip, dt);
     if (moving) {
       const face = Math.atan2(wx, -wz);
-      const turn = wrap(face - w.heading);
-      w.heading = wrap(w.heading + turn * Math.min(1, dt * 10));
-      w.lean = damp(w.lean, clamp(turn * 2, -1, 1) * Math.min(1, top / RUN), 6, dt);
+      const off = wrap(face - w.heading);
+      w.heading = wrap(w.heading + off * Math.min(1, dt * turn));
+      w.lean = damp(w.lean, clamp(off * 2, -1, 1) * Math.min(1, top / run), 6, dt);
     } else w.lean = damp(w.lean, 0, 5, dt);
 
     if (cmd.jump && w.onGround && !w.swimming && w.busy <= 0) {
-      w.vy = LEAP;
+      w.vy = leap;
       w.onGround = false;
       w.events.push(['jump']);
     }
@@ -82,15 +84,15 @@ export function createWanderer(land) {
     let nx = w.x + w.vx * dt, nz = w.z + w.vz * dt;
     // Too steep to climb: slide along instead.
     const here = ground(w.x, w.z), there = ground(nx, nz);
-    const run = Math.hypot(nx - w.x, nz - w.z);
-    if (w.onGround && run > 1e-4 && there - Math.max(here, -1.15) > run * 1.45 && there > w.y + 0.12) {
+    const ahead = Math.hypot(nx - w.x, nz - w.z);
+    if (w.onGround && ahead > 1e-4 && there - Math.max(here, -1.15) > ahead * 1.45 && there > w.y + 0.12) {
       const gx = ground(nx + 0.8, nz) - ground(nx - 0.8, nz), gz = ground(nx, nz + 0.8) - ground(nx, nz - 0.8);
       const gl = Math.hypot(gx, gz) || 1;
       const into = (w.vx * gx + w.vz * gz) / gl;
       if (into > 0) { w.vx -= (gx / gl) * into; w.vz -= (gz / gl) * into; }
       nx = w.x + w.vx * dt;
       nz = w.z + w.vz * dt;
-      if (ground(nx, nz) - w.y > run * 1.9 + 0.1) { nx = w.x; nz = w.z; }
+      if (ground(nx, nz) - w.y > ahead * 1.9 + 0.1) { nx = w.x; nz = w.z; }
     }
     // Trunks, boulders and standing stones.
     for (const b of blockers) {

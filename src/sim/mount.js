@@ -1,19 +1,45 @@
 // The traveller on four legs: walking, trotting, cantering and galloping, leaping, wading
-// and swimming, with only so much wind in their chest. Footfalls follow the one table in
-// gaits.js, so what is heard and seen is the same beat.
-import { clamp, damp, smoothstep } from '../core/math.js';
+// and swimming. It never tires and has no top speed: for as long as it runs it gathers pace,
+// and the faster it goes the faster it gathers. What takes the pace off is the land, the
+// rein, and whatever it runs into. Footfalls follow the one table in gaits.js, so what is
+// heard and seen is the same beat.
+import { clamp, damp, lerp, smoothstep } from '../core/math.js';
 import { GAITS, LEGS, gaitFor, strideFor } from './gaits.js';
 
 export const PACE = { back: -1.1, creep: 1.35, walk: 1.7, trot: 4.4, canter: 8.4, gallop: 18.5, swim: 3.0 };
-const GRAVITY = 17, LEAP = 5.8;
-const SPENT = 17;                 // seconds of flat-out gallop in a full chest
+const GRAVITY = 17, LEAP = 5.8, LOFT = 9;
+const GATHER = 1.6, RUNAWAY = 0.075;   // past its asked pace it gathers GATHER + RUNAWAY x speed, m/s^2: no top
+const CLIMB = 0.3;                     // the least share of that gather a hill can leave it
+const SPUR = 1.5;                 // urged, it gathers that much harder
+const REIN = 0.9, EASE = 0.25;    // pulled up, or let be: what comes off each second, per m/s over a canter
+const SURE = 12;                  // m/s under which it stops and slows as a horse always has
+const WITS = [22, 45];            // m/s over which it stops looking after itself: past that, the rider steers
+const HIT = 9;                    // m/s straight into something, from which it is a blow and not a nudge
+const RUNG = 21.4375;             // m/s: a flat gallop, so the fourth doubling is the speed of sound
+const PACE_LEN = 0.8;             // metres: the ground is felt at least this often, however fast
+const SKIM = [22, 34];            // m/s over which deep water stops taking it and starts carrying it
+const SMOOTH = [30, 90];          // m/s over which it stops feeling every stone and rides the lie of the land
+const STEEP = 1.6;                // the most a stride climbs for each metre it covers
+const STRIDE = 0.45;              // the least distance a climb is judged over, however slow
+const SEES = 0.34;                // seconds ahead it minds a face or a trunk, and starts round it
+const EARLY = 0.15, LATE = 0.12;  // how soon before landing, or after the edge, a leap still takes
+const HELD = 0.74, CUT = 1.3;     // gravity on the way up with the leap held, or let go
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export function createMount(land) {
   const m = {
     x: 0, y: 0, z: 0, vy: 0, heading: 0, speed: 0, gait: 'stand', phase: 0, lean: 0, turn: 0,
     anim: 'idle', t: 0, onGround: true, swimming: false, wading: 0, crouch: false, surface: 'grass', slope: 0,
-    wind: 1, winded: false, busy: 0, busyAnim: null, held: 0, still: 0, braced: false, events: [], prev: null,
+    busy: 0, busyAnim: null, held: 0, still: 0, braced: false, events: [], prev: null,
+    skid: 0,            // how hard it is being pulled up at speed, 0..1
+    shaken: 0,          // seconds after a blow in which another is not counted
+    sprung: 0,          // the upward speed it left the ground with
+    rung: -1,           // how many doublings of a flat gallop it has reached
+    blows: 0,           // how many times it has run into something
+    asked: 0,           // a leap asked for and not yet taken
+    footing: 0,         // how long since leaving the ground a leap still counts
+    leapt: false,       // in the air because it jumped, not because the ground fell away
+    stagger: 0,         // speed a hard landing has still to take
   };
   const ground = (x, z) => land.heightAt(x, z);
   const snapshot = () => ({ x: m.x, y: m.y, z: m.z, heading: m.heading, speed: m.speed, phase: m.phase, lean: m.lean, turn: m.turn });
@@ -32,7 +58,7 @@ export function createMount(land) {
   function place({ x, z, heading = m.heading, speed = 0 }) {
     const h = ground(x, z);
     // Pulling back to land means halting, not backing off, until the rein is let go.
-    Object.assign(m, { x, z, y: Math.max(h, -1.3), vy: 0, heading, speed, onGround: h >= -1.3, swimming: h < -1.3, busy: 0, held: speed > 6 ? 2 : 0, still: 0, turn: 0, lean: 0, braced: speed < 0.5 });
+    Object.assign(m, { x, z, y: Math.max(h, -1.3), vy: 0, heading, speed, onGround: h >= -1.3, swimming: h < -1.3, busy: 0, held: speed > 6 ? 2 : 0, still: 0, turn: 0, lean: 0, braced: speed < 0.5, asked: 0, footing: 0, leapt: false, stagger: 0, skid: 0, shaken: 0, sprung: 0, rung: speed > RUNG ? Math.floor(Math.log2(speed / RUNG)) : -1 });
     m.gait = gaitFor(speed, speed > 11 ? 'gallop' : speed > 6 ? 'canter' : speed > 2.7 ? 'trot' : 'stand');
     m.prev = snapshot();
   }
@@ -50,11 +76,195 @@ export function createMount(land) {
     }
   }
 
-  // cmd: x, y relative to the eyes; run (gallop), jump, crouch (creep), sing.
+  // Whether going that way asks more than a stride can climb. Judged over a stride's length
+  // at least, so that creeping at a face gets no further up it than charging it.
+  const tooSteep = (x, z) => {
+    const d = Math.hypot(x - m.x, z - m.z) || 1e-6, far = Math.max(d, STRIDE);
+    const there = ground(m.x + ((x - m.x) / d) * far, m.z + ((z - m.z) / d) * far);
+    return there - Math.max(ground(m.x, m.z), -1.3) > far * STEEP && there > m.y + 0.1;
+  };
+
+  // Which hand a face already falls away on: +1 to the right. Turning that way only makes
+  // it more so, so the choice never dithers.
+  function falls(x, z) {
+    const gx = ground(x + 0.6, z) - ground(x - 0.6, z), gz = ground(x, z + 0.6) - ground(x, z - 0.6);
+    return gx * -Math.cos(m.heading) - gz * Math.sin(m.heading) >= 0 ? 1 : -1;
+  }
+
+  // A face or a body seen coming: how near it is (0..1) and which hand goes round it.
+  function mind(blockers) {
+    const look = m.speed * SEES;
+    const seen = { near: 0, side: 0, room: Infinity };
+    if (look < 1.2 || !m.onGround) return seen;
+    const fx = Math.sin(m.heading), fz = -Math.cos(m.heading);
+    for (const u of [0.3, 0.6, 1]) {
+      const x = m.x + fx * look * u, z = m.z + fz * look * u;
+      if (ground(x, z) - ground(x - fx * STRIDE, z - fz * STRIDE) <= STRIDE * STEEP) continue;
+      Object.assign(seen, { near: 1 - u * 0.6, side: falls(x, z), room: look * u * 0.7 });
+      break;
+    }
+    for (const b of blockers) {
+      if (b.y !== undefined && Math.abs(b.y - m.y) > (b.ry ?? b.r) + 2.4) continue;
+      const dx = b.x - m.x, dz = b.z - m.z, min = b.r + 0.6;
+      const along = dx * fx + dz * fz, across = dx * -fz + dz * fx;
+      if (along <= 0 || along > look + min || Math.abs(across) >= min) continue;
+      const near = (1 - along / (look + min * 2)) * (1 - 0.4 * Math.abs(across) / min);
+      if (near > seen.near) Object.assign(seen, { near, side: across > 0 ? -1 : 1 });
+    }
+    return seen;
+  }
+
+  // The part of a step that does not go into the face ahead: along it, not up it.
+  function alongFace(dx, dz) {
+    const x = m.x + dx, z = m.z + dz;
+    const gx = ground(x + 0.6, z) - ground(x - 0.6, z), gz = ground(x, z + 0.6) - ground(x, z - 0.6);
+    const g = Math.hypot(gx, gz);
+    if (g < 1e-4) return [0, 0];
+    const into = Math.max(0, (dx * gx + dz * gz) / g);
+    const sx = dx - (gx / g) * into, sz = dz - (gz / g) * into;
+    return Math.hypot(sx, sz) < 1e-5 || tooSteep(m.x + sx, m.z + sz) ? [0, 0] : [sx, sz];
+  }
+
+  // Something met at speed. `into` is the speed straight at it. What gives way is gone through
+  // and paid for; what does not takes everything but the part that ran along it.
+  function strike(what, into, at, gives) {
+    const v = Math.abs(m.speed);
+    if (gives) m.speed -= Math.min(v * 0.45, 3 + 20 * (at.r || 0.3) + 0.07 * into);
+    else {
+      const along = Math.sqrt(Math.max(0, 1 - (into / Math.max(v, into)) ** 2));
+      m.speed *= along * 0.7;
+      m.stagger = 0;
+      if (along < 0.85) hold('hurt', clamp(0.3 + into / 90, 0.35, 1.3));
+      m.shaken = 0.35;
+    }
+    m.blows++;
+    m.events.push(['impact', {
+      what, through: !!gives, speed: into, was: v, strength: clamp(into / 70),
+      x: at.x, y: m.y, z: at.z, r: at.r || 0, of: at.of,
+    }]);
+  }
+
+  // The land as the body rides it. At a walk that is every stone; at speed the hooves touch
+  // only now and then, and it is the lie of the land that carries the body.
+  function lie(x, z, fast) {
+    const here = ground(x, z);
+    const k = smoothstep(SMOOTH[0], SMOOTH[1], fast);
+    if (k <= 0) return here;
+    const span = 2 + 5 * k, fx = Math.sin(m.heading) * span, fz = -Math.cos(m.heading) * span;
+    const mean = (here + ground(x + fx, z + fz) + ground(x - fx, z - fz) + ground(x + fx * 0.5, z + fz * 0.5) + ground(x - fx * 0.5, z - fz * 0.5)) / 5;
+    // Never far under a crest it is standing on.
+    return Math.max(lerp(here, mean, k), here - 0.2);
+  }
+
+  // One pace of ground covered: what stands in the way, and where the ground now is.
+  function advance(h, cmd, blockers) {
+    const fx = Math.sin(m.heading), fz = -Math.cos(m.heading);
+    let nx = m.x + fx * m.speed * h, nz = m.z + fz * m.speed * h;
+    // Too steep to climb: go along it instead.
+    const step = Math.hypot(nx - m.x, nz - m.z);
+    // (A leap carries over a lip, not up through a wall.)
+    if (step > 1e-4 && !m.swimming && tooSteep(nx, nz)) {
+      const face = [nx, nz];
+      const [sx, sz] = alongFace(nx - m.x, nz - m.z);
+      nx = m.x + sx;
+      nz = m.z + sz;
+      const kept = Math.hypot(sx, sz) / step;
+      // The shoulders come round the way it is going (square on, to one hand), and what the
+      // slope took is lost: over time at a horse's pace, all at once at a run.
+      const round = kept > 0.1 ? wrap(Math.atan2(sx, -sz) - m.heading) : falls(...face);
+      m.heading = wrap(m.heading + clamp(round, -2.4 * h, 2.4 * h));
+      const into = m.speed * Math.sqrt(Math.max(0, 1 - kept * kept));
+      if (into > HIT && m.speed > WITS[0] && m.shaken <= 0) strike('face', into, { x: face[0], z: face[1] }, false);
+      else {
+        const left = Math.sign(m.speed) * Math.max(Math.abs(m.speed) * kept, kept > 0.1 ? Math.min(Math.abs(m.speed), 4) : 0);
+        m.speed += clamp(left - m.speed, -45 * h, 45 * h);
+      }
+    }
+    // Trunks, boulders, stones and other bodies, felt by the chest and the quarters.
+    for (const reach of [0.75, -0.55]) {
+      const ox = fx * reach, oz = fz * reach;
+      for (const b of blockers) {
+        if (b.gone || (b.y !== undefined && Math.abs(b.y - m.y) > (b.ry ?? b.r) + 2.4)) continue;
+        const dx = nx + ox - b.x, dz = nz + oz - b.z, d = Math.hypot(dx, dz), min = b.r + 0.42;
+        if (d >= min || d < 1e-3) continue;
+        // Met chest first at a run: a blow. A tree goes down before enough of it.
+        if (reach > 0 && m.speed > HIT && m.shaken <= 0) {
+          const into = m.speed * Math.max(0, -(dx * fx + dz * fz) / d);
+          const gives = b.what === 'beast' || (b.what === 'tree' && into > 16 + 26 * b.r);
+          if (into > HIT) strike(b.what || 'rock', into, b, gives);
+          if (into > HIT && gives) {
+            b.gone = true;
+            continue;
+          }
+        }
+        // No deeper than it already is, and out of it by degrees: a push, not a jump.
+        const was = Math.hypot(m.x + ox - b.x, m.z + oz - b.z);
+        const keep = was >= min ? min : was + (min - was) * Math.min(1, 9 * h);
+        if (d < keep) {
+          nx = b.x + (dx / d) * keep - ox;
+          nz = b.z + (dz / d) * keep - oz;
+        }
+      }
+    }
+    // Pulled up against something: slow over time.
+    const moved = Math.hypot(nx - m.x, nz - m.z);
+    if (step > 1e-4 && moved < step * 0.5 && m.speed > 3) m.speed = Math.max(3, m.speed - 40 * h);
+    m.x = nx;
+    m.z = nz;
+
+    const fast = Math.abs(m.speed);
+    const bed = ground(m.x, m.z), floor = lie(m.x, m.z, fast);
+    // Fast enough, deep water has no time to take it: it runs on the top.
+    const skim = smoothstep(SKIM[0], SKIM[1], fast);
+    const float = lerp(-1.3, -0.06, skim);
+    const deep = floor < -1.3;
+    m.wading = smoothstep(-0.1, -0.9, bed) * (1 - skim);
+    m.swimming = deep && m.y <= -1.0;
+    if (m.swimming) {
+      m.y = damp(m.y, -1.28, 6, h);
+      m.vy = 0;
+      m.onGround = false;
+    } else {
+      const rest = Math.max(floor, float);
+      // Over a crest at speed the ground may fall away; within a stride's reach, follow it.
+      if (m.onGround && m.y - rest < 0.35 + Math.min(fast, 20) * 0.025) {
+        m.vy = (rest - m.y) / Math.max(h, 1e-3) * 0.4;
+        m.y = rest;
+      } else {
+        // Run off a rise, it is thrown no higher than a great leap, however fast it climbed.
+        if (m.onGround) m.sprung = m.vy = Math.min(m.vy, LOFT + 3 * Math.log2(1 + fast / 20));
+        m.onGround = false;
+        // Held, a leap carries higher; let go, it comes down sooner.
+        m.vy -= GRAVITY * (m.leapt && m.vy > 0 ? (cmd.lift ? HELD : CUT) : 1) * h;
+        m.y += m.vy * h;
+        if (m.y <= rest) {
+          const sinks = deep && skim < 0.5;
+          // How hard it comes down is judged against how it went up and what it comes down on:
+          // a long leap is not a fall, and neither is a landing on ground that falls away ahead.
+          const hx = Math.sin(m.heading), hz = -Math.cos(m.heading);
+          const away = Math.max(0, (ground(m.x, m.z) - ground(m.x + hx * 3, m.z + hz * 3)) / 3);
+          const down = -m.vy - Math.max(0, m.sprung) - fast * away;
+          m.events.push([sinks ? 'splash' : 'land', { surface: surfaceAt(m.x, m.z, bed), strength: clamp(-m.vy / 12), speed: fast }]);
+          if (down > 15 && !sinks) {
+            hold('hurt', 0.8);
+            m.stagger = Math.max(0, m.speed) * 0.65;
+          }
+          m.y = rest;
+          m.vy = 0;
+          m.sprung = 0;
+          m.onGround = !sinks;
+        }
+      }
+    }
+    return bed;
+  }
+
+  // cmd: x, y relative to the eyes; run (urge it on), jump, lift (the leap held), crouch (creep), sing.
   function update(dt, cmd, camYaw, blockers = []) {
     m.prev = snapshot();
     m.t += dt;
     m.busy = Math.max(0, m.busy - dt);
+    m.shaken = Math.max(0, m.shaken - dt);
     m.crouch = !!cmd.crouch && m.onGround && !m.swimming;
     let ix = cmd.x || 0, iy = cmd.y || 0;
     if (m.busy > 0) ix = iy = 0;
@@ -62,122 +272,114 @@ export function createMount(land) {
       if (iy < -0.3) ix = iy = 0;
       else m.braced = false;
     }
+    const urged = !!cmd.run && m.busy <= 0;
+    // Urged with no hand on the rein, it keeps the pace it has and goes where the eyes go.
+    const keeping = urged && Math.hypot(ix, iy) <= 0.18 && m.speed > 6 && !m.braced;
+    if (keeping) iy = 1;
     const push = Math.min(1, Math.hypot(ix, iy));
     const going = push > 0.18;
     m.held = going ? m.held + dt : 0;
 
     // What the rider asks.
     const backing = going && iy < -0.7 && Math.abs(ix) < 0.45 && m.speed < 1.0;
-    let want = 0;
-    if (backing) want = PACE.back;
-    else if (going) {
-      if (m.crouch) want = PACE.creep;
-      else if (cmd.run && !m.winded) want = PACE.gallop;
-      else want = push < 0.55 ? PACE.walk : m.held < 1.1 && m.speed < 5 ? PACE.trot : PACE.canter;
-      // Down on the carved flags it picks its way, unless urged.
-      if (!cmd.run && land.cutAt?.(m.x, m.z) > 0.25) want = Math.min(want, PACE.trot);
-    } else if (cmd.run && m.speed > 6 && !m.winded) want = m.speed;
-
     let turnWant = 0;
     if (going && !backing) turnWant = wrap(camYaw + Math.atan2(ix, iy) - m.heading);
-    // Asked to turn right round at speed, it gathers itself first.
-    if (Math.abs(turnWant) > 2.2 && m.speed > 3) want = Math.min(want, 2.5);
+    // Asked to turn right round at speed, it pulls up first.
+    const pulling = Math.abs(turnWant) > 2.2 && m.speed > 3;
+    // `free` is the run itself: asked for a pace and already past it, it only goes faster.
+    let want = 0, free = false;
+    if (backing) want = PACE.back;
+    else if (pulling) want = 2.5;
+    else if (going) {
+      if (m.crouch) want = PACE.creep;
+      else if (keeping) want = m.speed;
+      else if (push < 0.55 && !urged) want = PACE.walk;
+      // It starts out at a trot, and down on the carved flags it picks its way, unless urged.
+      else if (!urged && (land.cutAt?.(m.x, m.z) > 0.25 || (m.held < 1.1 && m.speed < 5))) want = PACE.trot;
+      else {
+        want = urged ? PACE.gallop : PACE.canter;
+        free = true;
+      }
+    }
 
-    // Wind in the chest.
-    if (m.speed > 11.5) m.wind -= dt / SPENT;
-    else m.wind += dt / (m.speed > 6 ? 40 : m.speed > 0.5 ? 16 : 9);
-    m.wind = clamp(m.wind);
-    if (m.wind <= 0.02) m.winded = true;
-    else if (m.wind > 0.38) m.winded = false;
-
-    // Slopes: slower climbing, no walls.
+    // Slopes: slower climbing, no walls. Water drags at the legs until it is run over.
     const fx = Math.sin(m.heading), fz = -Math.cos(m.heading);
     const here = Math.max(ground(m.x, m.z), -1.3);
     const ahead = Math.max(ground(m.x + fx * 1.8, m.z + fz * 1.8), -1.3);
     m.slope = damp(m.slope, (ahead - here) / 1.8, 8, dt);
-    if (want > 0) want *= clamp(1 - Math.max(0, m.slope - 0.16) * 0.95, 0.22, 1) * (1 + clamp(-m.slope - 0.05, 0, 0.2) * 0.5);
-    m.wading = smoothstep(-0.1, -0.9, ground(m.x, m.z));
-    if (want > 0) want *= 1 - 0.2 * m.wading;
-    if (m.swimming) want = clamp(want, -0.8, PACE.swim);
-
-    // Gather and brake.
-    if (m.onGround || m.swimming) {
-      const rate = want > m.speed ? (m.speed < 8 ? 8.4 : 9.8) : going ? 9.5 : 5.2;
-      m.speed += clamp(want - m.speed, -rate * dt, rate * dt);
+    const grade = clamp(1 - Math.max(0, m.slope - 0.16) * 0.95, 0.22, 1) * (1 + clamp(-m.slope - 0.05, 0, 0.2) * 0.5) * (1 - 0.2 * m.wading);
+    if (want > 0 && !keeping) want *= grade;
+    if (m.swimming) {
+      want = clamp(want, -0.8, PACE.swim);
+      free = false;
     }
 
-    // Turn, tighter when slow, leaning into it when fast.
+    // Gather and brake.
+    m.skid = 0;
+    if (m.onGround || m.swimming) {
+      const v = m.speed, over = Math.max(0, v - SURE);
+      if (free && v >= want) {
+        // The run: the faster, the faster. A fall of ground gives a little, and a hill takes
+        // most of it but never all: while it runs it is always gaining.
+        const hill = m.slope / Math.hypot(1, m.slope);
+        const gather = (GATHER + RUNAWAY * v) * (urged ? SPUR : 1) * grade;
+        m.speed += Math.max(gather * CLIMB, gather - GRAVITY * hill) * dt;
+      } else {
+        const rate = want > v ? (v < 8 ? 8.4 : 9.8) : going ? 9.5 + REIN * over : 5.2 + EASE * over;
+        m.speed += clamp(want - v, -rate * dt, rate * dt);
+        if (going && want < v - 1) m.skid = clamp(over / 25);
+      }
+    }
+
+    // Each doubling of a flat gallop is a rung on a ladder with no top, and is told once.
+    const rung = m.speed > RUNG ? Math.floor(Math.log2(m.speed / RUNG)) : -1;
+    if (rung > m.rung && rung > 0) m.events.push(['surge', { step: rung, speed: m.speed }]);
+    if (rung > m.rung || m.speed < RUNG * 2 ** m.rung * 0.8) m.rung = rung;
+
+    // Turn, tighter when slow, leaning into it when fast: at a run it comes round in a wide arc.
     const fast = Math.abs(m.speed);
-    const rate = fast < 2 ? 2.8 : fast < 6 ? 2.5 : fast < 11 ? 1.95 : 1.3;
-    const turn = going && !backing && (m.onGround || m.swimming) ? clamp(turnWant * 3.6, -rate, rate) : 0;
+    const rate = fast < 2 ? 2.8 : fast < 6 ? 2.5 : fast < 11 ? 1.95 : Math.min(1.3, 26 / fast + 0.45);
+    let turn = going && !backing && !(pulling && fast > SURE) && (m.onGround || m.swimming) ? clamp(turnWant * 3.6, -rate, rate) : 0;
+    // Stepping round what is coming, whatever the rein says, and easing off a little for it:
+    // but only at a horse's pace. At a run nothing is seen in time, and it is for the rider.
+    const wits = 1 - smoothstep(WITS[0], WITS[1], fast);
+    if (wits > 0) {
+      const seen = mind(blockers);
+      if (seen.near) {
+        turn = lerp(turn, seen.side * (rate + 1.4), clamp(seen.near * 1.7) * wits);
+        if (m.speed > 6) m.speed -= 12 * seen.near * wits * dt;
+      }
+      // A face ahead is not met at full tilt: the pace comes off in the room there is.
+      if (seen.room < Infinity) m.speed -= clamp(m.speed - (5 + seen.room * 2), 0, 45 * dt) * wits;
+    }
     m.turn = damp(m.turn, turn, 9, dt);
     m.heading = wrap(m.heading + m.turn * dt);
     m.lean = damp(m.lean, clamp(Math.atan((m.speed * m.turn) / 12), -0.42, 0.42), 6, dt);
 
-    if (cmd.jump && m.onGround && !m.swimming && m.busy <= 0 && m.wind > 0.06) {
-      m.vy = LEAP + Math.max(0, m.speed) * 0.045;
+    // A leap asked for a moment early waits for the ground; a moment late still has it. The
+    // faster the run the longer the leap, and only a little higher.
+    m.asked = cmd.jump ? EARLY : Math.max(0, m.asked - dt);
+    if (m.onGround) m.leapt = false;
+    m.footing = m.onGround ? LATE : Math.max(0, m.footing - dt);
+    if (m.asked > 0 && (m.onGround || (m.footing > 0 && !m.leapt)) && !m.swimming && m.busy <= 0) {
+      m.vy = LEAP + Math.min(fast, 40) * 0.045 + 1.4 * Math.log2(Math.max(1, fast / 40));
+      m.sprung = m.vy;
       m.onGround = false;
-      m.wind -= 0.05;
-      m.events.push(['jump']);
+      m.leapt = true;
+      m.asked = 0;
+      m.events.push(['jump', { speed: fast }]);
+    }
+    // A hard landing takes its speed over a few strides' worth of time.
+    if (m.stagger > 0) {
+      const take = Math.min(m.stagger, Math.max(55, m.stagger * 2.5) * dt, Math.max(0, m.speed));
+      m.speed -= take;
+      m.stagger = take > 0 ? m.stagger - take : 0;
     }
 
-    let nx = m.x + Math.sin(m.heading) * m.speed * dt, nz = m.z - Math.cos(m.heading) * m.speed * dt;
-    // Too steep: refuse.
-    const step = Math.hypot(nx - m.x, nz - m.z);
-    if (m.onGround && step > 1e-4) {
-      const there = ground(nx, nz);
-      if (there - Math.max(ground(m.x, m.z), -1.3) > step * 1.6 && there > m.y + 0.1) {
-        nx = m.x;
-        nz = m.z;
-        m.speed *= 0.5;
-      }
-    }
-    // Trunks, boulders, stones and other bodies, felt by the chest and the quarters.
-    for (const reach of [0.75, -0.55]) {
-      const ox = Math.sin(m.heading) * reach, oz = -Math.cos(m.heading) * reach;
-      for (const b of blockers) {
-        if (b.y !== undefined && Math.abs(b.y - m.y) > (b.ry ?? b.r) + 2.4) continue;
-        const dx = nx + ox - b.x, dz = nz + oz - b.z, d = Math.hypot(dx, dz), min = b.r + 0.42;
-        if (d < min && d > 1e-3) {
-          nx = b.x + (dx / d) * min - ox;
-          nz = b.z + (dz / d) * min - oz;
-        }
-      }
-    }
-    const moved = Math.hypot(nx - m.x, nz - m.z);
-    if (step > 1e-4 && moved < step * 0.5 && m.speed > 3) m.speed *= 0.9;
-    m.x = nx;
-    m.z = nz;
-
-    const floor = ground(m.x, m.z);
-    const deep = floor < -1.3;
-    m.swimming = deep && m.y <= -1.0;
-    if (m.swimming) {
-      m.y = damp(m.y, -1.28, 6, dt);
-      m.vy = 0;
-      m.onGround = false;
-    } else {
-      const rest = Math.max(floor, -1.3);
-      // Over a crest at speed the ground may fall away; within a stride's reach, follow it.
-      if (m.onGround && m.y - rest < 0.35 + fast * 0.025) {
-        m.vy = (rest - m.y) / Math.max(dt, 1e-3) * 0.4;
-        m.y = rest;
-      } else {
-        m.onGround = false;
-        m.vy -= GRAVITY * dt;
-        m.y += m.vy * dt;
-        if (m.y <= rest) {
-          m.events.push([deep ? 'splash' : 'land', { surface: surfaceAt(m.x, m.z, floor), strength: clamp(-m.vy / 12) }]);
-          if (-m.vy > 15 && !deep) {
-            hold('hurt', 0.8);
-            m.speed *= 0.35;
-          }
-          m.y = rest;
-          m.vy = 0;
-          m.onGround = !deep;
-        }
-      }
-    }
+    // The ground is felt every pace, however far a tick carries it: nothing is stepped over.
+    const paces = clamp(Math.ceil((fast * dt) / PACE_LEN), 1, 64);
+    let floor = 0;
+    for (let i = 0; i < paces; i++) floor = advance(dt / paces, cmd, blockers);
 
     // The gait, and each hoof as it strikes.
     const moving = Math.abs(m.speed) > 0.12;
@@ -209,7 +411,7 @@ export function createMount(land) {
     return {
       x: mix('x'), y: mix('y'), z: mix('z'), heading: a.heading + wrap(b.heading - a.heading) * alpha,
       speed: mix('speed'), phase: mix('phase'), lean: mix('lean'), turn: mix('turn'),
-      gait: m.gait, anim: m.anim, t: m.t, vy: m.vy, wind: m.wind, slope: m.slope, crouch: m.crouch,
+      gait: m.gait, anim: m.anim, t: m.t, vy: m.vy, slope: m.slope, crouch: m.crouch, skid: m.skid,
     };
   }
 

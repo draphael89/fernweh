@@ -25,6 +25,7 @@ const CLEAR = { uClear: 1 };
 export class Vegetation {
   constructor(gl, land) {
     Object.assign(this, { gl, land });
+    this.felled = [];             // trees run down, by where they stood
     this.sow = program(gl, 'planting', null, PLANT_PASS_FS);
     this.tree = program(gl, 'tree', TREE_VS, plantFs(false, false));
     this.nearTree = program(gl, 'near-tree', TREE_VS, plantFs(true, true));
@@ -228,6 +229,7 @@ export class Vegetation {
       tile.data = data;
       tile.lo = lo;
       tile.hi = hi;
+      if (!ring.grass && !ring.clutter) for (const [x, z] of this.felled) if (x >= tile.x && x < tile.x + tile.size && z >= tile.z && z < tile.z + tile.size) this.clear(tile, x, z);
     });
   }
 
@@ -277,12 +279,32 @@ export class Vegetation {
           if (!rec || !r0) return;
           for (let k = 0; k < rec.length; k += 12) {
             const r = r0 * rec[k + 3] * rec[k + 9];
-            if (Math.hypot(rec[k] - x, rec[k + 2] - z) <= radius + r) out.push({ x: rec[k], z: rec[k + 2], r });
+            if (r > 0 && Math.hypot(rec[k] - x, rec[k + 2] - z) <= radius + r) out.push({ x: rec[k], z: rec[k + 2], r, what: s === 4 ? 'rock' : 'tree', tall: rec[k + 3] });
           }
         });
       }
     }
     return out;
+  }
+
+  // A tree run down. It is taken out of every picture of that ground now kept, and
+  // remembered, so that the ground does not grow it back when it is planted again.
+  fell(x, z) {
+    this.felled.push([x, z]);
+    if (this.felled.length > 4000) this.felled.shift();
+    for (const ring of this.rings) {
+      if (ring.grass || ring.clutter) continue;
+      const size = ring.n * ring.cell;
+      const tile = ring.cache.get(`${Math.floor(x / size)},${Math.floor(z / size)}`);
+      if (tile?.data) this.clear(tile, x, z);
+    }
+  }
+
+  clear(tile, x, z) {
+    tile.data.forEach((rec, s) => {
+      if (!rec || !TRUNK_RADIUS[s] || s === 4) return;
+      for (let k = 0; k < rec.length; k += 12) if (Math.abs(rec[k] - x) < 0.6 && Math.abs(rec[k + 2] - z) < 0.6) rec[k + 3] = 0;
+    });
   }
 
   // Once a frame, before anything is drawn: take in and plant what is near.

@@ -32,8 +32,8 @@ drag on the left to ride, drag on the right to look, and tap **Read** near a sta
 | Shift or right button | Fold and dive; pull up to turn speed back into height |
 | Q, E | Roll aside |
 | T (hold) | Hurry the sun |
-| F | Set down as a horse (hold W to run on with your speed, Shift to gallop in, S to halt); press again to take wing |
-| On hooves | W A S D run where you look, Shift gallops while your wind lasts, Space leaps, C creeps, E reads a stone, R (hold) calls |
+| F | Set down as a horse, from any height: from high up the bird swoops down (A and D steer, F again pulls out). Hold W to run on with your speed, Shift to gallop in, S to halt; F on hooves takes wing |
+| On hooves | W runs where you look, and the run never stops gathering: the faster you go, the faster you gain, with no top speed. Shift spurs it on, and held alone keeps the pace you have; S pulls up; A and D steer. Space leaps, C creeps, E reads a stone, R (hold) calls. At a run you go through what gives (animals, and any tree once you are fast enough for its girth) and are stopped by what does not (rock and cliffs), harder the faster you were going. Well past a gallop the run takes fire, and the picture bends round where you are heading |
 | N | Hide the compass (or open with `?compass=0`) |
 | V | Following, through your own eyes, or from afar |
 | P | Photo mode: drag, scroll, `[` `]` for time, Enter saves a PNG |
@@ -43,12 +43,40 @@ drag on the left to ride, drag on the right to look, and tap **Read** near a sta
 | `-` `=` | Lighter or sharper picture |
 | Gamepad | Left stick steers, right trigger beats, left trigger dives, B changes shape |
 
+### Hunt
+
+The second button on the title screen, **Hunt**, or `?hunt` in the address, starts a mode where you eat what you
+kill and wear what you eat (`docs/wear-what-you-eat.md`). It is a rough first build, and **Take wing** is still
+today's game. In it the controls above all work, a catch costs the skin you wear, and these are added:
+
+| Verb | Keys | Mouse | Gamepad |
+|---|---|---|---|
+| Strike | G | middle; left on foot | X |
+| Eat | hold G beside a body | hold left | hold X |
+| Wear the next skin | Z | wheel | d-pad right |
+| Go plain (person) | X | side button, on foot | d-pad left |
+| Throw off the skin and take wing | F | two right clicks, on foot | B |
+| Look back | hold Y | hold right, on foot | hold d-pad down |
+
+Add `&duel=1` to `?hunt` and another wizard is in the sky with you (`docs/wizards.md`). It flies a bird like yours
+in a dark coat, red at the feather tips, and has a hundred health, as you have. Strike it on the wing: the faster
+you close, the harder the blow, and a roll (Q or E) just before a blow lands turns it. A small mark on the screen
+follows it, sits on the edge when it is behind you, and beats when it stoops. On the ground you are left alone, for
+now. This is the first fight of a game still being built, and `tools/duel-check.mjs` holds it to its rules.
+
 ## Things to find
 
 Colossal stone arches, world trees, floating islands with waterfalls, beacon towers and a
-singing sky whale. Faint shafts of light mark the ones you have not found. Golden rings
-give a gust of speed. Skim water or meadows. Leave the controls alone for 45 seconds and
-the wind carries you.
+singing sky whale; and smaller places between them: wandering lights that lead you on,
+spiralling columns of leaves that lift you, spouts that throw you skyward, rings of singing
+stones. None of it is marked: birds wheel over it, light falls on it, the air itself shows it.
+The first time you reach a place a small light leaves it for the next, and a star is set; the
+journal gathers them into figures.
+
+Fly well and the wind comes with you: skimming low, threading arches, near misses and rolls
+build a tailwind that makes you faster, brightens your wingtips and plays a rising scale.
+Golden rings give a gust of speed. Leave the controls alone for 45 seconds and the wind
+carries you.
 
 ## A living world
 
@@ -58,10 +86,31 @@ happens between them is written down in your journal when you are near enough to
 Standing stones, figures cut into the hills (read them from the air) and the sky itself keep
 a secret with rules. See `docs/living-world.md` for how it is built and what it was judged on.
 
+## Music
+
+Five recorded pieces, made with Suno, one for each kind of land:
+
+| Piece | Where it is heard |
+|---|---|
+| First Light Horizon | meadows, forests and blossom country |
+| Wide Steppe Gallop | the steppe |
+| Green Patient | stone pillars and lagoons |
+| Heat Leaving the Sand | the desert |
+| Aurora Below | the ice, and wherever you come near the sky whale |
+
+A piece comes in out of the wind a little after you arrive, plays through once and then leaves a
+long quiet to the wind, the animals and the generated score. Cross into another land and it
+gives way, though not in its first 45 seconds; only the sky whale, or being taken, cuts in sooner. Each is split into layers that follow you: the lead
+comes forward as you climb or settle, and the drums arrive when you gallop or ride the tailwind.
+While a piece plays, everything else that makes notes (rings, discoveries, your own call) takes
+its key.
+
 ## Link options
 
 `?compass=0` find your way by the land · `?seed=7` another world (the default is 42) · `?time=6.3` start hour · `?quality=1` fix the
-picture scale instead of adapting it.
+picture scale instead of adapting it · `?calm=1` no camera shake, sudden zooms or bending of the picture at a run (also on when the
+system asks for reduced motion) · `?music=sand` play one piece wherever you are (`fjord`, `steppe`,
+`green`, `sand`, `aurora`) · `?music=off` the generated score only.
 
 For performance measurements, load with `?profile=1` and call `__fernweh.profile.report()`
 in the browser console. It reports up to 1,200 recent draws, including frame intervals,
@@ -78,7 +127,9 @@ touch event to draw submission. Call `__fernweh.profile.reset()` to start a new 
   reflections, valley mist, stars, moon and aurora.
 - Trees and grass are planted on the GPU once per patch, then drawn from cached records.
 - Sound is synthesized in `src/audio/`: wind that follows your speed and a generative score
-  that follows the time of day.
+  that follows the time of day. The recorded pieces in `assets/music/` are played by
+  `src/audio/songs.js`, 30 seconds at a time; if they cannot be loaded, the rest carries on.
+  `node tools/music.mjs <stems-dir>` rebuilds them from Suno stem exports (needs ffmpeg).
 
 ## Checks
 
@@ -94,7 +145,9 @@ npm run bench
 and verifies repeatable runs, error-free boot, no graphics errors in live flight, never flying
 under the ground, discovery, the wind rings and island collision, each against a control that
 must fail. `bench` times frames on this GPU.
-`npm run capture -- --out out/captures` saves screenshots.
+`npm run capture -- --out out/captures` saves screenshots. `npm run check:music` renders the
+audio offline and verifies that the parts join, that the music follows the land and the gallop,
+that the keys agree and that the game plays on without the recordings.
 
 `node tools/touch-check.mjs` exercises two-finger steering and the flight-to-ground controls.
 `node tools/mobile-bench.mjs` measures p50, p95 and p99 for a fixed route across the bay,

@@ -5,7 +5,10 @@
 //   audio.update(state, dt);              // every frame
 //   audio.event('discover', { kind: 'arch', name: 'The Old Gate' });
 //
-// Everything is synthesized with WebAudio. The graph is built on start();
+// Sound is synthesized with WebAudio, apart from the recorded pieces (songs.js), which
+// are fetched as they are needed. Without them everything else still plays.
+// createAudio({ music: 'off' }) never fetches them; music: 'fjord' (or another piece)
+// plays that one wherever you are. The graph is built on start();
 // update() and event() are no-ops before that. All timing runs off
 // AudioContext.currentTime, so an OfflineAudioContext can drive it too.
 
@@ -16,10 +19,12 @@ import {
 import { createWind, createSurface } from './wind.js';
 import { createAmbience } from './ambience.js';
 import { createScore, BIOMES } from './score.js';
-import { createSfx } from './sfx.js';
+import { createSongs } from './songs.js';
+import { createSfx, createPulse, scaleStep } from './sfx.js';
 import { createCreatures } from './creatures.js';
 import { createWeather, createFoot } from './ground.js';
 import { createMystery } from './mystery.js';
+import { giantSound } from './giant.js';
 
 const FORMS = { bird: 1, human: 1 };
 const SURFACES = { grass: 1, rock: 1, sand: 1, water: 1, snow: 1, forest: 1 };
@@ -49,8 +54,14 @@ export function createAudio(options = {}) {
     biome: 'verdant', title: false,
     form: 'bird', storm: 0, fire: 0, dread: 0, hush: 0, surface: 'grass',
     gust: -1,
+    flow: 0,
     musicDuck: 0, // internal
   };
+  // The tailwind's strength: from the state if it says, otherwise from what flow last told.
+  let flowTold = 0;
+  let flowInState = false;
+  let discoveredAt = -99;
+  const pulse = createPulse();
 
   function readState(s) {
     if (!s || typeof s !== 'object') return;
@@ -70,6 +81,8 @@ export function createAudio(options = {}) {
     if (typeof s.biome === 'string' && BIOMES[s.biome]) S.biome = s.biome;
     S.title = !!s.title;
     S.gust = s.gust === undefined ? -1 : clamp01(num(s.gust, 0));
+    flowInState = typeof s.flow === 'number';
+    if (flowInState) S.flow = clamp01(num(s.flow, 0));
     if (typeof s.form === 'string' && FORMS[s.form]) S.form = s.form;
     S.storm = clamp01(num(s.storm, S.storm));
     S.fire = clamp01(num(s.fire, S.fire));
@@ -170,6 +183,8 @@ export function createAudio(options = {}) {
     const surface = createSurface(ctx, world, noise, rng);
     const ambience = createAmbience(ctx, worldFar, noise, rng, voices);
     const score = createScore(ctx, { dry: musicDry, wet: musicWet }, rng, voices, noise);
+    const songs = options.music === 'off' ? null
+      : createSongs(ctx, { dry: musicDry, wet: musicWet }, rng, { only: options.music, base: options.musicBase });
     const sfx = createSfx(ctx, { near: sfxNear, far: sfxFar, whale: whaleBus, ui }, noise, rng, voices);
     const creatures = createCreatures(ctx, { near: lifeNear, far: lifeFar }, noise, rng, voices);
     const weather = createWeather(ctx, world, noise, rng);
@@ -182,10 +197,12 @@ export function createAudio(options = {}) {
     fadeG.gain.linearRampToValueAtTime(1, now + 2.5);
 
     graph = {
+      // what the giant's voice is built from (giant.js)
+      ctx, noise, buses: { near: mysNear, far: mysFar, deep: mysDeep },
       // live arrays: modules may add persistent nodes later (the song voice)
       persistentLists: [persistent, wind.nodes, surface.nodes, ambience.nodes, score.nodes,
-        weather.nodes, foot.nodes, mystery.nodes],
-      voices, wind, surface, ambience, score, sfx, creatures, weather, foot, mystery,
+        weather.nodes, foot.nodes, mystery.nodes, songs ? songs.nodes : []],
+      voices, wind, surface, ambience, score, songs, sfx, creatures, weather, foot, mystery,
       duckDry: new Ctl(duckDry.gain, 1),
       duckWet: new Ctl(duckWet.gain, 1),
       duckLevel: 1,
@@ -239,6 +256,7 @@ export function createAudio(options = {}) {
     void dt; // audio time is the clock; dt is accepted for the interface
     lastTick = now;
     try {
+      if (!flowInState) S.flow += (flowTold - S.flow) * (1 - Math.exp(-tdt / 0.5));
       graph.voices.prune(now);
       graph.wind.update(S, tdt, now);
       graph.surface.update(S, tdt, now);
@@ -248,6 +266,10 @@ export function createAudio(options = {}) {
       graph.mystery.update(S, tdt, now, paused);
       S.musicDuck = Math.max(S.hush, graph.mystery.singing ? 0.8 : 0, 0.5 * S.dread,
         now < graph.duckUntil ? 1 - graph.duckLevel : 0);
+      if (graph.songs) {
+        graph.songs.update(S, now, paused);
+        graph.score.setSong(graph.songs.tune(), graph.songs.holding(now), now);
+      }
       graph.score.update(S, tdt, now, paused);
       const dl = now < graph.duckUntil ? graph.duckLevel : 1;
       const tau = dl < graph.duckDry.v ? 0.12 : 1.2;
@@ -260,8 +282,10 @@ export function createAudio(options = {}) {
   }
 
   function event(name, data) {
-    if (!graph || disposed) return;
     const d = data && typeof data === 'object' ? data : {};
+    if (name === 'flow' || name === 'chain' || name === 'nearmiss') flowTold = clamp01(num(d.value, flowTold));
+    if (name === 'break') flowTold = clamp01(num(d.value, flowTold) * 0.4);
+    if (!graph || disposed) return;
     const now = ctx.currentTime;
     if (paused && name !== 'shutter') return;
     try {
@@ -270,8 +294,64 @@ export function createAudio(options = {}) {
           graph.sfx.flap(clamp01(num(d.strength, 0.6)), now);
           break;
         case 'discover':
+          discoveredAt = now;
           graph.wind.duckFor(now, 0.6, 7);
+          graph.songs?.bow(now, 7);
           graph.score.discover(typeof d.kind === 'string' ? d.kind : 'arch', now, S);
+          break;
+        // ---- the tailwind
+        case 'chain': {
+          // Up the pentatonic scale link by link, then circling near the top.
+          const step = Math.max(1, Math.floor(num(d.step, 1)));
+          const index = step <= 9 ? step - 1 : 5 + (step % 4);
+          // Moments (a near miss, an arch, a roll) ring out; holding on is only murmured.
+          const held = d.source === 'skim' || d.source === 'gallop' || d.source === 'ford' || d.source === 'air' || d.source === 'wake';
+          const at = pulse.at(now, held ? 0.25 : 1);
+          if (at !== null) graph.sfx.link(graph.score.gateMidi(index), at, (held ? 0.55 : 1) * (0.75 + 0.25 * clamp01(num(d.value, 0.5))));
+          break;
+        }
+        case 'nearmiss':
+          graph.sfx.whoosh(Math.sign(num(d.side, 0)), clamp01(num(d.strength, 0.6)), now);
+          break;
+        case 'break':
+          if (num(d.value, 0) > 0.2) graph.sfx.phrase([graph.score.gateMidi(3), graph.score.gateMidi(0)], now + 0.12, 0.22, 0.55);
+          break;
+        // ---- places and their signs
+        case 'visit': {
+          graph.wind.duckFor(now, 0.7, 4);
+          // A wonder found plays its own swell: then the bell is only a touch on top.
+          const root = graph.score.tonic();
+          graph.sfx.bell(root + (root < 58 ? 12 : 0), now, now - discoveredAt < 3 ? 0.5 : 1);
+          break;
+        }
+        case 'constellation':
+          graph.wind.duckFor(now, 0.55, 9);
+          graph.songs?.bow(now, 9);
+          graph.score.ornament('constellation', now);
+          break;
+        case 'chime': {
+          const step = Math.max(0, Math.floor(num(d.step, 0)));
+          const at = pulse.at(now);
+          if (at !== null) graph.sfx.wisp(graph.score.gateMidi(scaleStep(step)) + 12, at);
+          break;
+        }
+        // ---- what comes down from a whole figure
+        case 'beast': {
+          const note = (i) => graph.score.gateMidi(i);
+          if (d.stage === 'coming') {
+            graph.wind.duckFor(now, 0.55, 8);
+            graph.songs?.bow(now, 8);
+            const root = graph.score.tonic();
+            graph.sfx.bell(root - (root > 52 ? 12 : 0), now + 0.2, 0.9);
+            graph.sfx.phrase([note(0), note(2), note(4), note(7), note(9)], now + 1.4, 0.7, 1.1);
+          } else graph.sfx.phrase([note(7), note(4), note(2), note(0)], now + 0.2, 0.8, 0.7);
+          break;
+        }
+        case 'light':
+          graph.sfx.phrase([graph.score.gateMidi(2) + 12, graph.score.gateMidi(4) + 12, graph.score.gateMidi(7) + 12], now + 1.1, 0.3, 0.6);
+          break;
+        case 'launch':
+          graph.sfx.launch(clamp01(num(d.strength, 0.8)), now);
           break;
         case 'region':
           if (typeof d.biome === 'string' && BIOMES[d.biome]) S.biome = d.biome;
@@ -293,6 +373,7 @@ export function createAudio(options = {}) {
           break;
         case 'whale':
           graph.sfx.whale(Math.max(0, num(d.distance, 1500)), now, clamp(num(d.pan, 0), -1, 1), clamp01(num(d.behind, 0)));
+          graph.songs?.whale(Math.max(0, num(d.distance, 1e9)), now);
           break;
         case 'shutter':
           graph.sfx.shutter(now);
@@ -330,6 +411,7 @@ export function createAudio(options = {}) {
           graph.score.ornament('glyph', now, { index: num(d.index, 0) });
           break;
         case 'figure':
+          graph.songs?.bow(now, 5);
           graph.score.ornament('figure', now);
           break;
         case 'meteor':
@@ -352,6 +434,7 @@ export function createAudio(options = {}) {
         case 'wake':
           graph.duckUntil = 0; // the world comes back, gently
           graph.mystery.wake(now);
+          graph.songs?.wake(now);
           graph.score.ornament('wake', now);
           break;
         case 'song':
@@ -361,6 +444,11 @@ export function createAudio(options = {}) {
           graph.mystery.answer(now);
           duck(now + 0.5, 0.55, 10);
           break;
+        case 'giant': {
+          const quiet = giantSound(graph, d.what, d);
+          if (quiet) duck(now, quiet.level, quiet.seconds);
+          break;
+        }
         default:
           break;
       }
@@ -416,6 +504,7 @@ export function createAudio(options = {}) {
     disposed = true;
     if (suspendTimer) { clearTimeout(suspendTimer); suspendTimer = null; }
     if (graph) {
+      graph.songs?.dispose();
       graph.voices.clear();
       for (const list of graph.persistentLists) {
         for (const n of list) {
@@ -433,6 +522,8 @@ export function createAudio(options = {}) {
     start,
     update,
     event,
+    // Resolves when no recording is still loading (offline rendering waits on it).
+    settled: () => graph?.songs?.settled() ?? Promise.resolve(),
     setMuted,
     isMuted: () => muted,
     setPaused,
@@ -452,6 +543,8 @@ export function createAudio(options = {}) {
         phase: graph.score.phase,
         biome: graph.score.biome,
         swell: graph.score.swell,
+        song: graph.songs ? graph.songs.debug(ctx.currentTime) : null,
+        tonic: graph.score.tonic(),
         compReduction: graph.comp.reduction,
         seed,
       };

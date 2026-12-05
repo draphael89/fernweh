@@ -16,6 +16,9 @@ export const FIGURES = [
   { title: 'The one who stands', text: 'A small upright figure inside a ring, arms low, beneath an eye. It is not running.' },
   { title: 'The turning herd', text: 'Beasts drawn all around a coiled line, every one of them facing the centre.' },
   { title: 'Taller than the mountains', text: 'Four legs like river reeds, a very small head, and under it a range of mountains no higher than its knee.' },
+  // The two cut near the sleeper (src/world/sleeper.js).
+  { title: 'The one who goes round', text: 'A hill with its eye shut, and a bird going all the way about it, the hill always at its right wing, as the sun goes. The bird is cut low, scarcely higher over the hill than the hill is thick. The ring is a single stroke, begun and closed without lifting the tool: whoever flew it did not rest on the way.' },
+  { title: 'The one who calls', text: 'The same hill with its heavy head laid on the ground, and now the eye is open. A horse stands on the ground by the head, mouth open, and its voice is cut as lines going in. Over them the bird\u2019s ring is only just closed. The horse did not keep the hill waiting.' },
 ];
 
 export const DEEDS = {
@@ -24,4 +27,5 @@ export const DEEDS = {
   rained: { title: 'Blinded', text: 'It opened into the rain and could not find you.' },
   deep: { title: 'Something below', text: 'Out over the deep water a shape longer than any island passed beneath you, with lights where no lights should be.' },
   walker: { title: 'On the horizon', text: 'Far off, past the mountains, something very tall took one slow step.' },
+  risen: { title: 'It got up', text: 'You went about the hill as the sun goes, and stood by its head, and called. The hill drew one breath. Then it stood up, with the weather round its knees.' },
 };
