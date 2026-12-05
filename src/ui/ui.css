@@ -95,7 +95,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 #keys dt { opacity: 0.65; }
 #keys dd { margin: 0; }
 .spread { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; }
-#chart { width: 360px; max-width: 100%; height: auto; aspect-ratio: 1; border-radius: 50%; background: rgba(255, 244, 224, 0.035); }
+.chart-page { width: 360px; max-width: 100%; }
+.chart-selector:not([hidden]) { display: flex; justify-content: center; gap: 18px; margin-top: 8px; }
+.chart-selector button { font: inherit; font-size: 14px; background: none; color: inherit; border: 0; border-bottom: 1px solid transparent; padding: 5px 2px; cursor: pointer; opacity: 0.65; }
+.chart-selector button:focus-visible { outline: 1px solid currentColor; outline-offset: 3px; }
+.chart-selector button[aria-pressed="true"] { border-color: currentColor; opacity: 1; }
+#ui:has(#journal:not([hidden])) #prompt { visibility: hidden; }
+#chart { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 50%; background: rgba(255, 244, 224, 0.035); }
 #journal ol { list-style: none; margin: 0; padding: 0; flex: 1 1 280px; max-height: 360px; overflow: auto; display: flex; flex-direction: column; gap: 16px; }
 #journal li { display: flex; flex-direction: column; gap: 2px; }
 #journal li strong { font-weight: 400; font-size: 20px; }
@@ -107,6 +113,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 #journal .side { flex: 1 1 320px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 #journal .side > ol { flex: 0 1 auto; max-height: 200px; }
 #journal .side > .stars { flex: 0 0 auto; }
+#journal .soundings { flex: 0 0 auto; }
+#journal .soundings p { margin: 5px 0 12px; font-style: italic; font-size: 13px; }
+#profile { display: block; width: 100%; max-width: 410px; height: auto; }
 #figures { width: 100%; max-width: 520px; height: auto; }
 #journal .stars .places { margin: 4px 0 0; font-size: 13px; }
 #journal h3 { margin: 0 0 10px; font-weight: 400; font-size: 12px; letter-spacing: 0.3em; text-transform: uppercase; opacity: 0.65; }

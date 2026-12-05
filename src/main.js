@@ -182,8 +182,8 @@ async function boot() {
   // What the journal remembers about this flight.
   const log = { flown: 0, walked: 0, swum: 0, deepest: 0, track: [], lands: [], trackTimer: 0 };
   const region = { biome: null, name: '', candidate: null, held: 0, timer: 0 };
-  let seaSites = [], soundingAt = -Infinity, seaZone = '';
-  let nearestVent = null;
+  let seaSites = [], soundingAt = -Infinity, seaZone = '', seaLayer = 0;
+  let nearestVent = null, lastSeaEcho = null;
   const gates = { count: 0, since: 99 };
 
   function resize() {
@@ -220,10 +220,11 @@ async function boot() {
 
   function hearSounding(name, data) {
     audio.event(name === 'click' ? 'dolphinClick' : 'dolphinEcho', data);
+    if (name === 'echo') lastSeaEcho = data.target ? { ...data.target, heardAt: simTime } : null;
     if (data.text && !sheet) ui.toast(data.text);
   }
 
-  function exploreSea(me) {
+  function exploreSea(me, climate) {
     log.deepest = Math.max(log.deepest, me.depth);
     if (simTime - soundingAt > 0.5) {
       seaSites = nearbySeaSites(seed, me.x, me.z, land);
@@ -260,8 +261,17 @@ async function boot() {
     }
     // A little overlap at the boundaries keeps a level swim from renaming the water repeatedly.
     const depth = me.depth;
-    const zone = depth > (seaZone === 'Midnight Trench' ? 184 : 190) ? 'Midnight Trench'
-      : depth > (seaZone === 'Twilight Waters' ? 51 : 55) ? 'Twilight Waters' : 'Sunlit Reef';
+    seaLayer = depth > (seaLayer === 2 ? 184 : 190) ? 2 : depth > (seaLayer >= 1 ? 51 : 55) ? 1 : 0;
+    let zone = ['Sunlit Reef', 'Twilight Waters', 'Midnight Trench'][seaLayer];
+    const { temp, moist } = climate;
+    if (seaLayer === 0 && temp < (seaZone === 'Polar Shelf' ? 0.33 : 0.29)) zone = 'Polar Shelf';
+    if (seaLayer === 2) {
+      // Name the exposed mineral beds only where their material dominates the wall.
+      const ochre = seaZone === 'Ochre Canyon', silt = seaZone === 'Siltstone Channel';
+      if (temp > (ochre ? 0.65 : 0.665) && moist < (ochre ? 0.47 : 0.43)) zone = 'Ochre Canyon';
+      else if (temp > (silt ? 0.43 : 0.46) && temp < (silt ? 0.635 : 0.615)
+          && moist < (silt ? 0.47 : 0.43)) zone = 'Siltstone Channel';
+    }
     if (zone !== seaZone) {
       seaZone = zone;
       if (!sheet) ui.region(zone);
@@ -349,6 +359,7 @@ async function boot() {
     if (name === 'refuse') return ui.toast(data.why);
     if (name === 'relocate') return wakeElsewhere(data.by);
     if (name === 'transform') {
+      lastSeaEcho = null;
       changedAt = simTime;
       changes++;
       flash = Math.max(flash, 0.22);
@@ -356,6 +367,7 @@ async function boot() {
       else if (seaZone) {
         effects.clear();
         seaZone = '';
+        seaLayer = 0;
         seaSites = [];
         soundingAt = -Infinity;
       }
@@ -462,7 +474,7 @@ async function boot() {
     if (mode !== 'fly' || sheet || traveller.caught) return ui.prompt(null);
     if (me.form === 'dolphin') {
       if (me.surfacing) return ui.prompt('Rising to the surface');
-      return ui.prompt(simTime - changedAt < 12 ? 'S dive  ·  W rise  ·  Shift sprint  ·  R echolocate  ·  F surface' : null);
+      return ui.prompt(simTime - changedAt < 12 ? 'S dive  ·  W rise  ·  Shift sprint  ·  R sound ahead  ·  F surface' : null);
     }
     if (traveller.swoop) return ui.prompt('F — pull out');
     const hunted = simTime - dangerAt < 10;
@@ -481,6 +493,10 @@ async function boot() {
 
   function update(dt) {
     if (mode === 'photo') return;
+    if (sheet === 'journal' && traveller.form === 'dolphin') {
+      input.sample(dt); // Consume key presses made while studying the chart.
+      return;
+    }
     if (hunt?.frozen(dt)) return;
     simTime += dt;
     fade = Math.min(1, fade + dt / 2.6);
@@ -521,7 +537,7 @@ async function boot() {
     const moved = V.dist(previous, me.pos);
     if (mode !== 'title') {
       if (swimming) {
-        exploreSea(me);
+        exploreSea(me, climate);
         wonders.moveWhale(dt);
       } else {
         wonders.update(dt, me, previous);
@@ -531,14 +547,14 @@ async function boot() {
       log.trackTimer -= dt;
       if (log.trackTimer <= 0) {
         log.trackTimer = 2.5;
-        log.track.push([me.pos[0], me.pos[2]]);
+        log.track.push([me.pos[0], me.pos[2], me.form]);
         if (log.track.length > 900) log.track.shift();
       }
     } else {
       wonders.moveWhale(dt);
     }
     if (swimming || soundings.pulse || was.form === 'dolphin') {
-      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding);
+      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding, wonders.found);
     }
     const present = mode === 'fly' && !traveller.caught;
     const active = present && !swimming;
@@ -596,6 +612,7 @@ async function boot() {
 
   function draw(alpha, dt, immediate = loop.paused) {
     const me = traveller.body();
+    if (sheet === 'journal' && me.form === 'dolphin') alpha = 1;
     const walking = traveller.form === 'human';
     // Photographs hold still: no kick or shake in them.
     const eye = mode === 'photo' ? camera.sample(alpha) : juice.apply(camera.sample(alpha));
@@ -664,8 +681,8 @@ async function boot() {
     adapt(dt);
   }
 
-  function marks() {
-    if (traveller.form === 'dolphin') {
+  function marks(underwater = traveller.form === 'dolphin') {
+    if (underwater) {
       const me = traveller.body();
       return seaSites.map((s) => ({ ...s, found: !!wonders.found[s.id], distance: Math.hypot(s.x - me.x, s.z - me.z),
         bearing: Math.atan2(s.x - me.x, me.z - s.z) }));
@@ -761,25 +778,26 @@ async function boot() {
     return d < 950 ? `(${Math.round(d / 10) * 10} m ${point} of here.)` : `(${(d / 1000).toFixed(1)} km ${point} of here.)`;
   }
 
-  function chartMarks() {
-    const visible = marks().filter((m) => m.found || m.distance < 12000);
-    const onChart = new Set(visible.map((m) => m.id));
-    for (const [id, entry] of Object.entries(wonders.found)) {
-      if (id.startsWith('sea-') && !onChart.has(id)) visible.push({ ...entry, found: true });
-    }
-    return visible;
-  }
-
   function openSheet(next) {
     sheet = next;
     ui.help(next === 'help');
-    ui.journal(next === 'journal' ? {
-      pos: traveller.body().pos, yaw: traveller.body().yaw, reach: 15000, track: log.track, flown: log.flown, swum: log.swum, deepest: log.deepest, lands: log.lands,
-      stories: living.stories.slice(0, 30).map((s) => (s.x === undefined ? s : { ...s, text: `${s.text} ${whereFrom(s)}` })), signs: mystery.journal(),
-      entries: Object.values(wonders.found).sort((a, b) => a.at - b.at),
-      stars: calls.stars(),
-      marks: chartMarks(),
-    } : null);
+    if (next === 'journal') {
+      const body = traveller.body();
+      const diveMarks = Object.entries(wonders.found)
+        .filter(([id]) => id.startsWith('sea-'))
+        .map(([id, entry]) => ({ ...entry, id, found: true }));
+      ui.journal({
+        pos: [...body.pos], yaw: body.yaw, clearance: body.agl, reach: 15000, track: log.track.slice(),
+        flown: log.flown, swum: log.swum, deepest: log.deepest, lands: log.lands,
+        stories: living.stories.slice(0, 30).map((s) => (s.x === undefined ? s : { ...s, text: `${s.text} ${whereFrom(s)}` })),
+        signs: mystery.journal(), entries: Object.values(wonders.found).sort((a, b) => a.at - b.at),
+        stars: calls.stars(), marks: marks(false).filter((m) => m.found || m.distance < 12000).concat(diveMarks),
+        seabed: body.form === 'dolphin' ? land.surveySeabed(body.x, body.z) : null,
+        diveMarks, lastEcho: lastSeaEcho && simTime - lastSeaEcho.heardAt < 90 ? lastSeaEcho : null,
+      });
+    } else {
+      ui.journal(null);
+    }
     if (next) document.exitPointerLock?.();
     input.wake();
   }

@@ -228,6 +228,36 @@ export class TerrainMap {
     return s ? s[0] - this.cutAt(x, z) : -50;
   }
 
+  // Take one sounding sheet from the resident 16 m terrain level when the journal opens.
+  // Each entry is the elevation at a texel centre, in the same north-up grid as the sea.
+  surveySeabed(x, z) {
+    const level = 3, step = TEXEL0 * (1 << level), size = 81, half = (size - 1) / 2;
+    const left = (Math.round(x / step) - half) * step;
+    const top = (Math.round(z / step) - half) * step;
+    const ix = Math.round((left - this.clip[level * 4]) / step - 0.5);
+    const iz = Math.round((top - this.clip[level * 4 + 1]) / step - 0.5);
+    const elevations = new Float32Array(size * size);
+    const { gl } = this, previous = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    if (this.centers[level] && ix >= 0 && iz >= 0 && ix + size <= SIZE && iz + size <= SIZE) {
+      const pixels = new Float32Array(size * size * 4);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.heightTargets[level].fb);
+      gl.readPixels(ix, iz, size, size, gl.RGBA, gl.FLOAT, pixels);
+      for (let i = 0; i < elevations.length; i++) elevations[i] = pixels[i * 4];
+    } else {
+      // The player can open the journal on the first frame after a distant relocation.
+      const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), viewport = gl.getParameter(gl.VIEWPORT);
+      const points = Array.from(elevations, (_, i) => [left + i % size * step, top + Math.floor(i / size) * step]);
+      this.query(points, step).forEach((sample, i) => { elevations[i] = sample.h; });
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
+      gl.viewport(...viewport);
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, previous);
+    for (let i = 0; i < elevations.length; i++) {
+      elevations[i] -= this.cutAt(left + i % size * step, top + Math.floor(i / size) * step);
+    }
+    return { left, top, size, step, elevations };
+  }
+
   // How far a solid floe extends below the surface, in metres. Warm water
   // and land never allocate a texture or request a readback.
   iceDraftAt(x, z, sample = this.fine.sample(x, z) || this.wide.sample(x, z)) {

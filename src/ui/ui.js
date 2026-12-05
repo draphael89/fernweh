@@ -1,4 +1,5 @@
 // The thin layer of words over the world: title, compass, discoveries, journal, photographs.
+import { drawDiveChart, drawDiveProfile } from './dive-chart.js';
 import { SHAPES, STARS, NEED, BEGINS, WHOLE } from '../world/constellations.js';
 
 // The places the calls add, which have no banner of their own (src/world/calls.js).
@@ -46,7 +47,7 @@ const MARKUP = `
     <dt>Q &middot; E</dt><dd>Roll aside.</dd>
     <dt>F</dt><dd>Set down as a horse. Hold W to run on with your speed, Shift to gallop in, S to halt. Press F again to take wing.</dd>
     <dt>Into the sea</dt><dd>Dive into open water or press F above it to become a dolphin. Walking a horse into deep water also changes your shape.</dd>
-    <dt>As a dolphin</dt><dd>Steer with A and D. S takes you deeper, W or Space brings you up. Hold Shift to swim fast and release to glide. Q and E roll left and right, as do the controller bumpers. R sends a click. Listen for formations, the seafloor, or something moving in the dark. Press F to rise and take wing, or follow a beach onto land.</dd>
+    <dt>As a dolphin</dt><dd>Steer with A and D. S takes you deeper, W or Space brings you up. Hold Shift to swim fast and release to glide. Q and E roll left and right, as do the controller bumpers. Point and press R to sound ahead. Listen for formations, the seafloor, or something moving in the dark. Press F to rise and take wing, or follow a beach onto land.</dd>
     <dt>On hooves</dt><dd>W runs where you look (mouse; without it A and D turn), and the run never stops gathering: the faster you go, the faster you gain. Shift spurs it on, and held alone keeps the pace you have. S pulls up. Space leaps, C creeps. At a run you go through what gives and are stopped by what does not.</dd>
     <dt>E &middot; R (hold)</dt><dd>On hooves: read what is written &middot; call.</dd>
     <dt>T (hold)</dt><dd>Hurry the sun.</dd>
@@ -63,8 +64,19 @@ const MARKUP = `
   <h2>Journal</h2>
   <p class="tally"></p>
   <div class="spread">
-    <canvas id="chart" width="720" height="720"></canvas>
+    <div class="chart-page">
+      <canvas id="chart" width="720" height="720" role="img" aria-label="World chart"></canvas>
+      <div class="chart-selector" role="group" aria-label="Chart scale" hidden>
+        <button type="button" data-chart="seabed" aria-pressed="true">Seabed</button>
+        <button type="button" data-chart="world" aria-pressed="false">World</button>
+      </div>
+    </div>
     <div class="side">
+      <section class="soundings" hidden>
+        <h3>Seafloor ahead</h3>
+        <canvas id="profile" width="760" height="196" role="img"></canvas>
+        <p></p>
+      </section>
       <section class="stars" hidden>
         <h3>The gathered stars</h3>
         <canvas id="figures" width="720" height="250"></canvas>
@@ -243,6 +255,44 @@ export function createUi() {
     g.globalAlpha = 1;
   }
 
+  let journalPage = null, chartLayer = 'seabed';
+  const selector = $('.chart-selector');
+  function showChart() {
+    if (!journalPage) return;
+    const local = journalPage.seabed && chartLayer === 'seabed';
+    selector.hidden = !journalPage.seabed;
+    for (const button of selector.children) {
+      button.setAttribute('aria-pressed', String(button.dataset.chart === (local ? 'seabed' : 'world')));
+    }
+    const soundings = $('.soundings');
+    soundings.hidden = !local;
+    if (local) {
+      const profile = $('#profile');
+      const detail = drawDiveProfile(profile, journalPage);
+      profile.setAttribute('aria-label', detail.description);
+      soundings.querySelector('p').textContent = detail.caption;
+      chart.setAttribute('aria-label', drawDiveChart(chart, journalPage, TINT));
+    } else {
+      chart.setAttribute('aria-label', 'World chart, north up. Radius 15 kilometres.');
+      drawChart(journalPage);
+    }
+  }
+  for (const button of selector.children) {
+    button.addEventListener('click', () => { chartLayer = button.dataset.chart; showChart(); });
+  }
+
+  selector.addEventListener('keydown', (event) => {
+    if (['Enter', 'Space'].includes(event.code)) {
+      event.stopPropagation(); // Native button activation must stay out of flight controls.
+    } else if (['ArrowLeft', 'ArrowRight'].includes(event.code)) {
+      event.preventDefault();
+      event.stopPropagation();
+      const other = selector.querySelector('[aria-pressed="false"]');
+      other.click();
+      other.focus({ preventScroll: true });
+    }
+  });
+
   function drawChart(data) {
     const g = chart.getContext('2d');
     const s = chart.width, mid = s / 2;
@@ -409,6 +459,7 @@ export function createUi() {
     journal(data) {
       const el = $('#journal');
       el.hidden = !data;
+      journalPage = data;
       if (!data) return;
       for (const id of ['#found', '#region', '#chime', '#witness', '#wake', '#star']) $(id).classList.remove('show');
       const gathered = data.stars || sky;
@@ -435,12 +486,12 @@ export function createUi() {
         box.querySelector('ol').replaceChildren(...items.map((i) => entry(i.title, i.text, tint)));
       }
       const found = data.entries;
-      el.querySelector('.tally').textContent = found.length
-        ? `${found.length} wonder${found.length === 1 ? '' : 's'} found · ${(data.flown / 1000).toFixed(1)} km on the wing`
-        : `No wonder written yet. Follow the birds, the falling light, the leaves going up. ${(data.flown / 1000).toFixed(1)} km on the wing.`;
-      if (data.swum > 0) {
-        el.querySelector('.tally').textContent += ` · ${(data.swum / 1000).toFixed(1)} km swum · deepest dive ${Math.round(data.deepest)} m`;
-      }
+      const summary = found.length ? `${found.length} wonder${found.length === 1 ? '' : 's'} found`
+        : data.seabed ? 'Point and press R while swimming to sound ahead' : 'No wonder written yet. Follow the birds, the falling light, the leaves going up.';
+      const distances = [];
+      if (!data.seabed || data.flown >= 50) distances.push(`${(data.flown / 1000).toFixed(1)} km on the wing`);
+      if (data.swum > 0) distances.push(data.swum < 100 ? `${Math.round(data.swum)} m swum` : `${(data.swum / 1000).toFixed(1)} km swum`, `deepest dive ${Math.round(data.deepest)} m`);
+      el.querySelector('.tally').textContent = [summary, ...distances].join(' · ');
       const list = el.querySelector('.side > ol');
       list.replaceChildren(...found.map((f) => {
         const li = document.createElement('li');
@@ -453,7 +504,9 @@ export function createUi() {
         return li;
       }));
       el.querySelector('.lands').textContent = data.lands.length ? `Lands crossed: ${data.lands.join(' · ')}` : '';
-      drawChart(data);
+      showChart();
+      if (data.seabed) selector.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+      el.querySelector('.small').textContent = data.seabed ? '← → to change chart · J to close' : 'J to close';
     },
     photo(show) { $('#photo').hidden = !show; },
     hideAll(hidden) { root.classList.toggle('bare', hidden); },
