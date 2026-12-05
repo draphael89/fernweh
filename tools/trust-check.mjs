@@ -267,6 +267,28 @@ function underHelp() {
   return { open, still: moved(a, b), kept, shut, sound };
 }
 
+// Runs in the page. The sun's shadows at mid-morning as the renderer draws them: how strong it
+// makes them (0 leaves them out) and how many of its three maps it draws over eight frames. For
+// a horse standing at `place`, or with `over`, for a bird that many metres above the ground there.
+function shadowsAt({ place, over }) {
+  const F = __fernweh, D = F.debug, sh = D.renderer.shadows;
+  const real = sh.render.bind(sh);
+  let strength = 0, drawn = 0;
+  sh.render = (...a) => { const u = real(...a); strength = u.uSunReach[3]; drawn += sh.stats.drawn; return u; };
+  // The land is only known once the traveller is there, so go first and ask its height after.
+  if (over === null) F.walk({ x: place.x, z: place.z, heading: 0 });
+  else F.teleport({ x: place.x, z: place.z, yaw: 0, y: 2500, pitch: 0, speed: 45 });
+  const ground = D.land.heightAt(place.x, place.z);
+  if (over !== null) F.teleport({ x: place.x, z: place.z, yaw: 0, y: ground + over, pitch: 0, speed: 45 });
+  F.setTime(10);
+  F.tick(4);
+  drawn = 0;
+  F.capture(8);
+  sh.render = real;
+  const body = D.traveller.body();
+  return { ground, above: D.camera.pos[1] - D.land.heightAt(D.camera.pos[0], D.camera.pos[2]), form: body.form, strength, drawn };
+}
+
 try {
   // ---- 1. The eye, and a bird that is doing what it asks.
   // At 0.17 a second a flying bird at 0.5 is taken in under three seconds; the way down from
@@ -383,6 +405,18 @@ try {
     `under the sheet: ${went(help.still)} (bar 0 each); an F pressed under it ${help.kept ? 'set the bird down when it closed' : 'was not kept for when it closed'}; `
       + `the sound under it is ${says(help.sound.help)}, under the journal ${says(help.sound.journal)} (bar: held down under both); `
       + `control: the next 120 ticks with it shut, ${went(help.shut)}, and the sound ${says(help.sound.shut)}`);
+
+  // ---- 8. Shadows on high ground. They are left out when the eye is far above the ground,
+  // and that was measured from the sea, so ground 900 m up had none.
+  const HIGH = { x: 8400, z: 1800 };
+  const sun = (place, over = null) => session(({ evaluate }) => evaluate(inPage(shadowsAt, { place, over })));
+  const upland = await sun(HIGH), lowland = await sun(HILL), aloft = await sun(HIGH, 1200);
+  const lit = (r) => `strength ${r.strength.toFixed(2)}, ${r.drawn} maps drawn in 8 frames`;
+  row('a horse on high ground has its shadow, as on low ground',
+    upland.ground > 900 && upland.form === 'human' && upland.strength > 0 && upland.drawn > 0 && lowland.strength > 0 && lowland.drawn > 0,
+    aloft.above < 900 || aloft.strength > 0 || aloft.drawn > 0,
+    `at mid-morning, on ground ${upland.ground.toFixed(0)} m up (bar over 900): ${lit(upland)} (bar above 0 each); on ground ${lowland.ground.toFixed(0)} m up: ${lit(lowland)}; `
+      + `control: with the eye ${aloft.above.toFixed(0)} m over that high ground, where they are rightly left out: ${lit(aloft)}`);
 } finally {
   await server.close();
 }

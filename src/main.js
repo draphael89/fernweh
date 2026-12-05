@@ -632,6 +632,9 @@ async function boot() {
       wanderer,
       mount,
       heightAt: (x, z) => land.heightAt(x, z),
+      // The ground under the eye and under the traveller. Shadows are left out when the eye is
+      // far above it; measured from the sea instead, high ground had none.
+      floor: Math.max(0, land.heightAt(eye.pos[0], eye.pos[2]), land.heightAt(me.x, me.z)),
       hideBird: walking || submerged || Boolean(mount?.launching),
       playerPos: feet,
       ground: alive.ground,
