@@ -120,7 +120,7 @@ export function createInput(canvas) {
     if (inWater && held.has('crouch') && (locked || e.target === canvas)) {
       mouse.glanceX += e.movementX;
       mouse.glanceY += e.movementY;
-    } else if (inFlight && (altHeld || mouse.buttons.has(1)) && (locked || e.target === canvas)) {
+    } else if (inFlight && (altHeld || (!hunting && mouse.buttons.has(1))) && (locked || e.target === canvas)) {
       mouse.freeX += e.movementX;
       mouse.freeY += e.movementY;
     } else if (locked) {
@@ -265,7 +265,7 @@ export function createInput(canvas) {
       const inv = !!settings.invert;
       const pad = navigator.getGamepads?.().find((p) => p && p.connected);
       const glance = swimming && (down('crouch') || !!pad?.buttons[11]?.pressed);
-      const flightFreeLook = inFlight && (altHeld || mouse.buttons.has(1));
+      const flightFreeLook = inFlight && (altHeld || (!hunting && mouse.buttons.has(1)));
       if (glance) {
         stick.x = stick.y = 0;
       } else if (!freeLook) {

@@ -54,7 +54,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
   w.seize = (by) => traveller.seize(by);
   w.become = (kind) => {
     const b = here();
-    w.beast = createLegs(land, kind, b);
+    w.beast = createLegs(land, kind, b, traveller.deckAt);
     traveller.form = 'human';
     traveller.landing = traveller.swoop = null;
     traveller.look.yaw = b.heading ?? b.yaw;
@@ -63,7 +63,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
   };
   w.hooves = () => {
     const b = here();
-    traveller.walker.place({ x: b.x, z: b.z, heading: b.heading ?? b.yaw, speed: b.speed });
+    traveller.walker.place({ x: b.x, z: b.z, y: b.y, heading: b.heading ?? b.yaw, speed: b.speed });
     traveller.form = 'human';
     w.beast = null;
     camera.blend(0.35);
@@ -71,7 +71,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
   };
   w.wing = () => {
     const b = here();
-    traveller.walker.place({ x: b.x, z: b.z, heading: b.heading ?? b.yaw, speed: b.speed });
+    traveller.walker.place({ x: b.x, z: b.z, y: b.y, heading: b.heading ?? b.yaw, speed: b.speed });
     traveller.form = 'human';
     w.beast = null;
     traveller.look.yaw = b.heading ?? b.yaw;
@@ -106,7 +106,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     if (blockers?.length || w.beast) {
       const me = raw.body();
       const at = w.beast || me;
-      blockers = (blockers || []).filter((b) => Math.hypot(b.x - at.x, b.z - at.z) > 0.6);
+      blockers = (blockers || []).filter((b) => b.of !== life.player && b.of?.id !== 0);
       // Prevent worn beasts (and person) from clipping inside dead carcasses while staying in eating reach.
       if (w.beast && on) {
         life.near(at.x, at.z, 10, (c) => {
@@ -138,7 +138,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     const strafe = opts.locked || cmd.lookX ? cmd.x : 0;
     L.yaw += look[0] * 0.0024 + (cmd.lookX || 0) * dt * 2.6 + (opts.locked || cmd.lookX ? 0 : cmd.x * dt * 2.2);
     L.pitch = clamp(L.pitch - look[1] * 0.002 - (cmd.lookY || 0) * dt * 1.8, -1.2, 1.05);
-    w.beast.update(dt, traveller.caught ? { x: 0, y: 0 } : { ...cmd, x: strafe }, L.yaw, opts.blockers || []);
+    w.beast.update(dt, traveller.caught ? { x: 0, y: 0 } : { ...cmd, x: strafe }, L.yaw, opts.blockers || [], { deckAt: traveller.deckAt });
     const quick = clamp((w.beast.speed - 3) / 9);
     if (Math.abs(look[0]) + Math.abs(look[1]) < 0.5 && !cmd.lookX && quick > 0) L.yaw += Math.atan2(Math.sin(w.beast.heading - L.yaw), Math.cos(w.beast.heading - L.yaw)) * Math.min(1, dt * 1.4 * quick);
     for (const [name, data] of w.beast.man.drain()) if (name === 'step' || name === 'jump' || name === 'land' || name === 'splash') audio.event(name, data || {});
@@ -152,7 +152,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     return { ...flight.pose(alpha), pos: [p.x, p.y + 1.4, p.z], yaw: p.heading };
   };
   traveller.figure = (alpha, breeze) => (w.beast ? null : raw.figure(alpha, breeze));
-  traveller.aim = (dt, opts = {}) => (w.beast ? camera.follow(dt, w.beast.man.pose(1), traveller.look, opts) : raw.aim(dt, opts));
+  traveller.aim = (dt, opts = {}) => (w.beast ? camera.follow(dt, w.beast.man.pose(1), traveller.look, { ...opts, onDeckId: opts.onDeckId ?? w.beast.onDeck?.id ?? null }) : raw.aim(dt, opts));
   traveller.wake = (spot) => { shoreSkin = null; w.beast = null; raw.wake(spot); };
 
   // ------------------------------------------------------------ the rules over the world
@@ -469,11 +469,12 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     prompt,
     view,
     summary,
-    wearing: () => (on ? rules.wearing : null),
+    rematch: () => duel?.rematch?.() ?? false,
+    wearing: () => (on && traveller.form !== 'dolphin' ? rules.wearing : null),
     get stamina() { return w.beast ? w.beast.breath : 1; },
     get winded() { return w.beast ? w.beast.winded : false; },
     get pace() {
-      if (!on) return null;
+      if (!on || traveller.form === 'dolphin') return null;
       if (w.beast) return w.beast.pace;
       if (traveller.form === 'bird' && rules.wearing === 'eagle') return flight.state.tuck > 0.35 ? 'eagle · stoop' : 'eagle';
       return null;

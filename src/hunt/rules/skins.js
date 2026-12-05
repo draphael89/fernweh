@@ -76,7 +76,7 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
     const p = life.player;
     const prey = p && on && w.time > 60 && life.time > life.mercy && !(p.hidden > life.time) && p.sp === 'bird';
     if (c.state === 'stoop' && c.target === 0 && p && p.sp !== 'dolphin') {
-      if (p.hidden > life.time) { life.setState(c, 'calm'); c.target = 0; return; }
+      if (p.hidden > life.time) { life.setState(c, 'calm'); c.target = -1; return; }
       const sp = p.sp; p.sp = 'bird'; rawEagle(c, dt); if (life.player) p.sp = sp; return;
     }
     if (prey && c.state === 'calm' && c.cool <= 0 && c.hunger > 0.2 && (w.eagleAt ?? -99) < w.time - 85) {
@@ -137,7 +137,7 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
     if (!c) return;
     const g = c.group;
     if (g) { g.hunt = null; g.rest = life.time + s; }
-    for (const m of g?.members || [c]) { m.target = 0; m.cool = Math.max(m.cool, 3); if (m.state === 'chase' || m.state === 'charge' || m.state === 'stalk') life.setState(m, 'calm'); }
+    for (const m of g?.members || [c]) { m.target = -1; m.cool = Math.max(m.cool, 3); if (m.state === 'chase' || m.state === 'charge' || m.state === 'stalk' || m.state === 'stoop') life.setState(m, 'calm'); }
     life.mercy = Math.max(life.mercy, life.time + s * 0.6);
   }
   r.caught = () => { if (r.raw) { r.skins.delete(r.raw.kind); r.raw = null; } r.meal = null; r.shift = null; r.wearing = null; r.plain = 'bird'; r.torn = 0; r.follow = null; r.trail.length = 0; };
@@ -231,7 +231,7 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
       if (!c.alive || c.id === 0 || c.S.realm !== 'land') return;
       if (c.sp === 'wolf') {
         if (c.group) { c.group.hunt = null; c.group.rest = Math.max(c.group.rest || 0, life.time + 14); }
-        c.tx = me.x; c.tz = me.z; c.fear = 1; c.target = 0;
+        c.tx = me.x; c.tz = me.z; c.fear = 1; c.target = -1;
         life.setState(c, 'driven');
         scared++;
       } else if (c.sp === 'deer' || c.sp === 'hare') {
@@ -470,7 +470,7 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
       }
     } else if (c.state === 'charge' && c.target === 0 && (!p || p.hidden > life.time)) {
       life.setState(c, 'calm');
-      c.target = 0;
+      c.target = -1;
     }
     rawBear(c, dt);
     if (on && c.group.called > life.time && c.state === 'calm') c.want = Math.max(c.want, c.S.trot * 1.8);

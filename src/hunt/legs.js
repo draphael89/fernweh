@@ -27,15 +27,50 @@ function paceLabel(kind, s, G, attacking, rearing) {
   return `${kind} · walk`;
 }
 
-export function createLegs(land, kind, from) {
+export function createLegs(land, kind, from, deckAt = null) {
   const G = GAIT[kind] || GAIT.person;
-  const man = createWanderer(land, G);
+  let activeDeckFn = deckAt;
+  let onDeck = null;
+  const terrain = (x, z) => land.footingAt?.(x, z) ?? land.heightAt(x, z);
+  let refY = from.y ?? terrain(from.x, from.z);
+  const deckInfo = (x, z, y = refY) => {
+    if (!activeDeckFn) return null;
+    const d = activeDeckFn(x, z, y);
+    if (!d || !Number.isFinite(d.h) || d.h > y + 2.6) return null;
+    return d;
+  };
+  const ground = (x, z, y = refY) => {
+    const h = terrain(x, z);
+    const d = deckInfo(x, z, y);
+    return d && d.h > h ? d.h : h;
+  };
+  const deckLand = {
+    footingAt: (x, z) => ground(x, z),
+    heightAt: (x, z) => land.heightAt(x, z),
+    iceDraftAt: (x, z) => land.iceDraftAt?.(x, z) ?? 0,
+    infoAt: (x, z) => land.infoAt(x, z),
+  };
+  const man = createWanderer(deckLand, G);
   man.place({ x: from.x, z: from.z, heading: from.heading ?? from.yaw ?? 0 });
   let breath = 1, winded = false;
   let attackT = 0, rearT = 0;
   const impulse = { vx: 0, vz: 0, t: 0, dur: 0.18, kind: null };
   const s = man.state;
-  const ground = (x, z) => land.footingAt?.(x, z) ?? land.heightAt(x, z);
+  refY = s.y;
+  {
+    const d0 = deckInfo(s.x, s.z, s.y);
+    const th0 = terrain(s.x, s.z);
+    onDeck = d0 && d0.h >= th0 && s.y >= d0.h - 0.8 ? d0 : null;
+  }
+  const skipsBlocker = (b) => {
+    if (b.id && onDeck?.id && b.id === onDeck.id) return true;
+    if (b.y === undefined) return false;
+    const ry = b.ry ?? b.r;
+    if (b.y + ry <= s.y + 0.85) return true;
+    if (b.y - ry >= s.y + 2.4) return true;
+    if (onDeck && b.y + ry <= onDeck.h + 2.0) return true;
+    return false;
+  };
 
   // Move along a short physics impulse (jink or lunge) with slope sliding and blocker checks,
   // never teleporting through trees, boulders, cliffs, or carcasses.
@@ -65,6 +100,7 @@ export function createLegs(land, kind, from) {
       }
       // Keep out of trunks, stones, carcasses, and large beasts.
       for (const b of blockers) {
+        if (skipsBlocker(b)) continue;
         if (b.y !== undefined && Math.abs(b.y - s.y) > (b.ry ?? b.r) + 2) continue;
         const bx = nx - b.x, bz = nz - b.z, d = Math.hypot(bx, bz), min = b.r + 0.38;
         if (d < min && d > 1e-3) { nx = b.x + (bx / d) * min; nz = b.z + (bz / d) * min; }
@@ -96,6 +132,7 @@ export function createLegs(land, kind, from) {
     get attacking() { return attackT > 0; },
     get rearing() { return rearT > 0; },
     get jinking() { return impulse.t > 0 && impulse.kind === 'jink'; },
+    get onDeck() { return onDeck; },
     get pace() { return paceLabel(kind, s, G, attackT > 0, rearT > 0); },
     jink(side = 1) {
       const a = s.heading + (side < 0 ? -Math.PI / 2 : Math.PI / 2);
@@ -123,7 +160,9 @@ export function createLegs(land, kind, from) {
       breath = clamp(breath + amount);
       if (breath > 0.35) winded = false;
     },
-    update(dt, cmd, yaw, blockers = []) {
+    update(dt, cmd, yaw, blockers = [], opts = {}) {
+      if (opts.deckAt !== undefined) activeDeckFn = opts.deckAt;
+      refY = s.y;
       attackT = Math.max(0, attackT - dt);
       rearT = Math.max(0, rearT - dt);
       if (s.speed > G.walk * 1.6 && !s.swimming) breath -= dt / G.stamina;
@@ -134,15 +173,21 @@ export function createLegs(land, kind, from) {
       const moveCmd = rearT > 0
         ? { x: 0, y: 0, run: false, jump: false, crouch: false }
         : { x: cmd.x, y: cmd.y, run: cmd.run && !winded, jump: cmd.jump, crouch: cmd.crouch };
-      man.update(dt, moveCmd, yaw, blockers);
-      applyImpulse(dt, blockers);
+      const activeBlockers = blockers?.length ? blockers.filter((b) => !skipsBlocker(b)) : blockers;
+      man.update(dt, moveCmd, yaw, activeBlockers);
+      refY = s.y;
+      applyImpulse(dt, activeBlockers);
+      refY = s.y;
+      const dHere = deckInfo(s.x, s.z, s.y);
+      const thHere = terrain(s.x, s.z);
+      onDeck = dHere && dHere.h >= thHere && s.y >= dHere.h - 0.8 ? dHere : null;
     },
     body(look, appear = 1) {
       const label = paceLabel(kind, s, G, attackT > 0, rearT > 0);
       return {
         form: 'human', beast: kind, pos: [s.x, s.y + 1.4, s.z], x: s.x, y: s.y, z: s.z, yaw: look.yaw, heading: s.heading, pitch: look.pitch,
         speed: s.speed, vy: s.vy, agl: 2, roll: s.lean, skim: 0, tuck: 0, flapEffort: 0, crouch: s.crouch, swimming: s.swimming, surface: s.surface,
-        gait: label, pace: label, breath, winded, airborne: !s.onGround && !s.swimming, singing: false, appear,
+        gait: label, pace: label, breath, winded, airborne: !s.onGround && !s.swimming, singing: false, appear, onDeck,
       };
     },
   };

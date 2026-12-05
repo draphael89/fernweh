@@ -203,6 +203,10 @@ export class Fire {
             this.left[k] = 7 + this.rng() * 7;
             this.burning.push(k);
             this.bytes[k * 4 + 1] = 210;
+          } else {
+            this.state[k] = 2;
+            this.smolder[k] = 0;
+            this.bytes[k * 4 + 1] = 0;
           }
           continue;
         }

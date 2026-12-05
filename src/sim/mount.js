@@ -137,6 +137,7 @@ export function createMount(land, initOpts = {}) {
   // Whether a 3D blocker ellipsoid is vertically clear of the horse (e.g., an arch overhead
   // or a Floating Isle / Spire terrace supporting the hooves from beneath).
   const skipsBlocker = (b) => {
+    if (b.id && m.onDeck?.id && b.id === m.onDeck.id) return true;
     if (b.y === undefined) return false;
     const ry = b.ry ?? b.r;
     if (b.y + ry <= m.y + 0.85) return true;
@@ -343,6 +344,8 @@ export function createMount(land, initOpts = {}) {
   // opts: { capSpeed?, breathScale?, nearThreat?, deckAt? }
   function update(dt, cmd, camYaw, blockers = [], opts = {}) {
     activeDeck = opts.deckAt ?? null;
+    const startSpeed = m.speed;
+    const startBlows = m.blows;
     const breathScale = clamp(opts.breathScale ?? m.breathScale ?? 1, 1, 1.5);
     m.breathScale = breathScale;
     const capSpeed = opts.capSpeed ?? api.capSpeed ?? null;
@@ -468,22 +471,20 @@ export function createMount(land, initOpts = {}) {
     m.heading = wrap(m.heading + m.turn * dt);
     m.lean = damp(m.lean, clamp(Math.atan((m.speed * m.turn) / 12), -0.42, 0.42), 6, dt);
 
-    // Rear-kick stagger (X key, or Space while standing/slow/near threat) vs running leap.
-    const wantKick = !m.swimming && m.onGround && m.busy <= 0 && m.kickCooldown <= 0
-      && (cmd.kick || (cmd.jump && (opts.nearThreat || (fast < 2.0 && (!going || iy < -0.3)))));
+    // Rear-kick stagger (X key anytime with wind, or Space only when standing/slow with wind) vs running leap.
+    const kickCost = KICK_COST / breathScale;
+    const canKick = !m.swimming && m.onGround && m.busy <= 0 && m.kickCooldown <= 0 && m.wind >= kickCost * 0.5;
+    const wantKick = canKick && (cmd.kick || (cmd.jump && fast < 2.5 && (opts.nearThreat || !going || iy < -0.3)));
     if (wantKick) {
-      const cost = KICK_COST / breathScale;
-      if (m.wind >= cost * 0.5) {
-        m.wind = clamp(m.wind - cost);
-        m.kickTimer = KICK_WINDOW;
-        m.kickCooldown = KICK_COOLDOWN;
-        m.asked = 0;
-        m.vy = Math.max(m.vy, 2.8);
-        m.sprung = m.vy;
-        m.onGround = false;
-        m.leapt = true;
-        m.events.push(['kick', { x: m.x, y: m.y, z: m.z, heading: m.heading, strength: 1 }]);
-      }
+      m.wind = clamp(m.wind - kickCost);
+      m.kickTimer = KICK_WINDOW;
+      m.kickCooldown = KICK_COOLDOWN;
+      m.asked = 0;
+      m.vy = Math.max(m.vy, 2.8);
+      m.sprung = m.vy;
+      m.onGround = false;
+      m.leapt = true;
+      m.events.push(['kick', { x: m.x, y: m.y, z: m.z, heading: m.heading, strength: 1 }]);
     }
     m.rearKick = m.kickTimer > 0;
 
@@ -501,16 +502,29 @@ export function createMount(land, initOpts = {}) {
       m.events.push(['jump', { speed: fast }]);
     }
     // A hard landing takes its speed over a few strides' worth of time.
+    let staggerTaken = 0;
     if (m.stagger > 0) {
-      const take = Math.min(m.stagger, Math.max(55, m.stagger * 2.5) * dt, Math.max(0, m.speed));
-      m.speed -= take;
-      m.stagger = take > 0 ? m.stagger - take : 0;
+      staggerTaken = Math.min(m.stagger, Math.max(55, m.stagger * 2.5) * dt, Math.max(0, m.speed));
+      m.speed -= staggerTaken;
+      m.stagger = staggerTaken > 0 ? m.stagger - staggerTaken : 0;
     }
 
     // The ground is felt every pace, however far a tick carries it: nothing is stepped over.
     const paces = clamp(Math.ceil((fast * dt) / PACE_LEN), 1, 64);
     let floor = 0;
     for (let i = 0; i < paces; i++) floor = advance(dt / paces, cmd, blockers);
+
+    // Cap single-tick stacked deceleration (tooSteep + blocked + stagger + mind) unless a blow occurred,
+    // spreading any excess smoothly across subsequent ticks so speed never snaps.
+    if (m.blows === startBlows) {
+      const maxDrop = Math.max(168, 2.22 * Math.abs(startSpeed)) * dt;
+      const drop = startSpeed - m.speed;
+      if (drop > maxDrop) {
+        const refund = drop - maxDrop;
+        m.speed = startSpeed - maxDrop;
+        if (staggerTaken > 0) m.stagger += Math.min(staggerTaken, refund);
+      }
+    }
 
     // The gait, and each hoof as it strikes.
     const moving = Math.abs(m.speed) > 0.12;
@@ -530,6 +544,7 @@ export function createMount(land, initOpts = {}) {
     m.still = moving || going || cmd.sing ? 0 : m.still + dt;
     if (m.busy > 0) setAnim(m.busyAnim);
     else if (m.swimming) setAnim('swim');
+    else if (m.rearKick) setAnim('kick');
     else if (!m.onGround) setAnim(m.vy > 0 ? 'jump' : 'fall');
     else if (moving) setAnim('move');
     else if (cmd.sing) setAnim('sing');
@@ -544,7 +559,7 @@ export function createMount(land, initOpts = {}) {
       x: mix('x'), y: mix('y'), z: mix('z'), heading: a.heading + wrap(b.heading - a.heading) * alpha,
       speed: mix('speed'), phase: mix('phase'), lean: mix('lean'), turn: mix('turn'),
       gait: m.gait, anim: m.anim, t: m.t, vy: m.vy, slope: m.slope, crouch: m.crouch, skid: m.skid,
-      rearKick: m.rearKick,
+      rearKick: m.rearKick, onDeck: m.onDeck,
     };
   }
 

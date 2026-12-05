@@ -183,9 +183,9 @@ export function createCamera(land) {
 
   // The eye at the end of its arm from `from`: kept out of standing things, and lifted so
   // that the ground neither swallows it nor comes between. Both ease; neither jumps.
-  function place(dt, from, eye, solids, clearance) {
+  function place(dt, from, eye, solids, clearance, skipId = null) {
     const arm = V.sub(eye, from);
-    const out = armLength(solids, from, eye);
+    const out = armLength(solids, from, eye, skipId);
     let need = 0;
     for (const f of [0.3, 0.5, 0.7, 0.85, 1]) {
       const p = V.mad(from, arm, f * out);
@@ -208,10 +208,11 @@ export function createCamera(land) {
 
   // Push a point cleanly outside any solid ellipsoid it sits inside (for saddle/photo lenses),
   // without pushing downward into the terrain.
-  function solidClear(point, solids, pad = 0.5) {
+  function solidClear(point, solids, pad = 0.5, skipId = null) {
     if (!solids?.length) return point;
     const p = [...point];
     for (const o of solids) {
+      if (skipId && o.id === skipId) continue;
       const squash = o.r / (o.ry || o.r), r = o.r + pad;
       const dx = p[0] - o.c[0], dy = (p[1] - o.c[1]) * squash, dz = p[2] - o.c[2];
       const l = Math.hypot(dx, dy, dz);
@@ -244,9 +245,10 @@ export function createCamera(land) {
     return p;
   }
   // How much of the arm is free of the standing wonders, if its end lies inside one.
-  function armLength(solids, from, eye) {
+  function armLength(solids, from, eye, skipId = null) {
     let free = 1;
     for (const o of solids || []) {
+      if (skipId && o.id === skipId) continue;
       const squash = o.r / (o.ry || o.r), r = o.r + 0.5;
       const P = [from[0] - o.c[0], (from[1] - o.c[1]) * squash, from[2] - o.c[2]];
       const D = [eye[0] - from[0], (eye[1] - from[1]) * squash, eye[2] - from[2]];
@@ -370,7 +372,8 @@ export function createCamera(land) {
   // With the horse: behind and a little above, drawing back and opening up as it runs; or
   // from the saddle looking over the horse's neck and ears. Near something worth reading, it steps aside.
   let aside = 0;
-  function follow(dt, who, { yaw, pitch }, { focus = null, solids = null } = {}) {
+  function follow(dt, who, { yaw, pitch }, { focus = null, solids = null, onDeckId = null } = {}) {
+    const skipId = onDeckId ?? who?.onDeck?.id ?? null;
     walking = true;
     underwater = false;
     freeLooking = false;
@@ -408,7 +411,7 @@ export function createCamera(land) {
         Math.max(who.y + 2.36 - quick * 0.08, swim ? 1.05 : -1e9) + bob * 0.75,
         who.z - Math.cos(who.heading) * fwdShift,
       ];
-      const clamped = solidClear(V.mad(head, V.sub(desired, head), armLength(solids, head, desired)), solids, 0.35);
+      const clamped = solidClear(V.mad(head, V.sub(desired, head), armLength(solids, head, desired, skipId)), solids, 0.35, skipId);
       clamped[1] = Math.max(clamped[1], land.surfaceAt(clamped[0], clamped[2]) + 0.45);
       c.pos = clamped;
       aim(clamped, V.add(clamped, dir), c.roll);
@@ -422,7 +425,7 @@ export function createCamera(land) {
       const shoulder = wide ? 0 : 2.05 + quick * 0.60 + aside * 0.65;
       const anchor = V.add(head, V.scale(right, shoulder));
       // Never under the grass.
-      const eye = place(dt, head, V.add(V.mad(anchor, dir, -c.dist), [0, 0.28 + (c.mode === 'wide' ? 2 : 0) - quick * 0.22 - more * 0.3, 0]), solids, 0.6);
+      const eye = place(dt, head, V.add(V.mad(anchor, dir, -c.dist), [0, 0.28 + (c.mode === 'wide' ? 2 : 0) - quick * 0.22 - more * 0.3, 0]), solids, 0.6, skipId);
       c.pos = eye;
       let at = V.add(V.mad(V.mad(head, right, shoulder * 0.28), dir, wide ? 12 : 7), [0, 0.1 - quick * 0.5, 0]);
       if (aside > 0.01 && focus) at = V.lerp(at, [focus.x, (focus.y ?? who.y) + 1.5, focus.z], aside * 0.34);
@@ -535,7 +538,10 @@ export function createCamera(land) {
   function wetPoint(from, arm, fraction) {
     const p = V.mad(from, arm, fraction);
     const ice = p[1] > -2.5 ? land.iceDraftAt?.(p[0], p[2]) || 0 : 0;
-    p[1] = Math.min(p[1], -ice - 0.16);
+    const ceil = -ice - 0.16;
+    const soft = ice ? 0.35 : 1.0;
+    const d = p[1] - ceil;
+    p[1] = ceil + (d - Math.hypot(d, soft)) * 0.5;
     return p;
   }
 
@@ -706,7 +712,8 @@ export function createCamera(land) {
   }
 
   // A still orbit around the traveller, for photographs. Clamps cleanly against terrain and solids.
-  c.hold = (pose, orbit, solids = null) => {
+  c.hold = (pose, orbit, solids = null, opts = {}) => {
+    const skipId = opts?.onDeckId ?? pose?.onDeck?.id ?? null;
     const dir = forwardOf(orbit.yaw, orbit.pitch);
     const wanted = V.mad(pose.pos, dir, -orbit.distance);
     let eye = wanted;
@@ -714,7 +721,7 @@ export function createCamera(land) {
       eye = wetEye(pose.pos, wanted);
     } else {
       const arm = V.sub(wanted, pose.pos);
-      const free = armLength(solids, pose.pos, wanted);
+      const free = armLength(solids, pose.pos, wanted, skipId);
       eye = V.mad(pose.pos, arm, free);
       let lift = 0;
       for (const f of [0.45, 0.75, 1]) {
@@ -722,7 +729,7 @@ export function createCamera(land) {
         lift = Math.max(lift, (land.surfaceAt(p[0], p[2]) + (f === 1 ? 0.9 : 0.45) - p[1]) / f);
       }
       eye[1] += lift;
-      eye = solidClear(eye, solids, 0.45);
+      eye = solidClear(eye, solids, 0.45, skipId);
       eye[1] = Math.max(eye[1], land.surfaceAt(eye[0], eye[2]) + 0.9);
     }
     c.pos = eye;

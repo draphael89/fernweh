@@ -13,6 +13,7 @@ const WALK_OUT = -1.05;   // a separate threshold keeps a wading body from chang
 const BREACH_G = 17.0;
 const BREACH_MIN_SPEED = 18;
 const BREACH_MIN_PITCH = 0.35;
+const BREACH_SURGE_TIME = 0.45;
 const ICE_REFUSAL = 'Solid ice overhead — seek an open lead';
 
 export function createSwimmer(land) {
@@ -33,6 +34,8 @@ export function createSwimmer(land) {
   });
   let previous = snapshot();
   let lead = null, leadRetry = 0, ventPulseCooldown = 0;
+  let breachSurgeTotal = 0, breachSurgeElapsed = 0;
+  let cachedSites = null, cachedCellX = NaN, cachedCellZ = NaN, siteRefresh = 0;
 
   function place({ x, y = -1.4, z, yaw = 0, pitch = -0.24, speed = CRUISE }) {
     const bed = land.heightAt(x, z);
@@ -42,6 +45,12 @@ export function createSwimmer(land) {
     lead = null;
     leadRetry = 0;
     ventPulseCooldown = 0;
+    breachSurgeTotal = 0;
+    breachSurgeElapsed = 0;
+    cachedSites = null;
+    cachedCellX = NaN;
+    cachedCellZ = NaN;
+    siteRefresh = 0;
     s.events.length = 0;
     Object.assign(s, {
       pos: [x, clamp(y, bed + BELLY, WATERLINE), z], yaw, course: yaw, pitch, speed: clamp(speed, 4, BURST),
@@ -139,9 +148,11 @@ export function createSwimmer(land) {
       const clampedY = Math.max(bed + BELLY, Math.min(WATERLINE, ny));
       s.pos = [nx, clampedY, nz];
       const strength = clamp(s.breachPeak / 5.5, 0.3, 1);
-      // Joyous re-entry plunge grants a hydrodynamic speed & flow surge!
+      // Joyous re-entry plunge ramps smoothly into a hydrodynamic speed & flow surge over 0.45 s.
+      const targetSpeed = clamp(Math.max(s.speed, CRUISE + 6) + 6 + 9 * strength, CRUISE + 8, BURST + 8);
       s.breachBoost = 2.6;
-      s.speed = clamp(Math.max(s.speed, CRUISE + 6) + 6 + 9 * strength, CRUISE + 8, BURST + 8);
+      breachSurgeTotal = Math.max(0, targetSpeed - s.speed);
+      breachSurgeElapsed = 0;
       s.pitch = clamp(arcPitch, -0.95, -0.22);
       s.events.push(['breachDive', {
         pos: [nx, 0, nz],
@@ -156,12 +167,13 @@ export function createSwimmer(land) {
     return null;
   }
 
-  function update(dt, cmd = {}) {
+  function update(dt, cmd = {}, env = null) {
     previous = snapshot();
     if (s.breaching) return updateBreach(dt, cmd);
 
     if (s.breachBoost > 0) s.breachBoost = Math.max(0, s.breachBoost - dt);
     if (ventPulseCooldown > 0) ventPulseCooldown = Math.max(0, ventPulseCooldown - dt);
+    if (siteRefresh > 0) siteRefresh = Math.max(0, siteRefresh - dt);
 
     if (!s.surfacing) {
       lead = null;
@@ -185,6 +197,7 @@ export function createSwimmer(land) {
     s.swimPhase += dt * (1.65 + 4.35 * s.effort + 3.6 * rush * s.effort);
     const power = 1 + 0.42 * Math.cos(s.swimPhase - 0.55);
     const resistance = 0.32 + 0.24 * Math.abs(s.roll) + 0.14 * smoothstep(0, 0.9, s.pitch);
+    const prevSpeed = s.speed;
     const surgeBonus = 10 * smoothstep(0, 2.6, s.breachBoost);
     const terminal = lead
       ? clamp(remaining * 0.72, 5, 22)
@@ -192,6 +205,14 @@ export function createSwimmer(land) {
         ? BURST + surgeBonus * 0.75
         : CRUISE + surgeBonus + s.effort * Math.cos(s.swimPhase - 0.72);
     s.speed = damp(s.speed, terminal, fast ? (0.70 + 1.65 * s.effort) * power : resistance, dt);
+    if (breachSurgeTotal > 0 && breachSurgeElapsed < BREACH_SURGE_TIME) {
+      const prevU = smoothstep(0, BREACH_SURGE_TIME, breachSurgeElapsed);
+      breachSurgeElapsed = Math.min(BREACH_SURGE_TIME, breachSurgeElapsed + dt);
+      const nextU = smoothstep(0, BREACH_SURGE_TIME, breachSurgeElapsed);
+      s.speed = Math.min(BURST + 8, s.speed + breachSurgeTotal * (nextU - prevU));
+      if (breachSurgeElapsed >= BREACH_SURGE_TIME) breachSurgeTotal = 0;
+    }
+    s.speed = clamp(s.speed, prevSpeed - 120 * dt, prevSpeed + 140 * dt);
     // Bank first, then carve. Fin loading gives keys a progressive onset while
     // preserving the fine angular control of a partly deflected thumbstick.
     s.roll = damp(s.roll, steering * lerp(0.60, 0.88, rush), steering ? 8.5 : 5.8, dt);
@@ -234,7 +255,18 @@ export function createSwimmer(land) {
     // Hydrothermal vent plumes and canyon currents physically propel & lift the dolphin.
     let vfx = 0, vfy = 0, vfz = 0;
     if (y < -45) {
-      const push = ventCurrentAt(x, y, z, nearbySeaSites(land.seed, x, z, land));
+      let sites = env?.seaSites || env?.sites || null;
+      if (!sites) {
+        const cx = Math.round(x / 285), cz = Math.round(z / 285);
+        if (!cachedSites || cx !== cachedCellX || cz !== cachedCellZ || siteRefresh <= 0) {
+          cachedSites = nearbySeaSites(land.seed, x, z, land);
+          cachedCellX = cx;
+          cachedCellZ = cz;
+          siteRefresh = 0.5;
+        }
+        sites = cachedSites;
+      }
+      const push = ventCurrentAt(x, y, z, sites);
       vfx = push[0];
       vfy = push[1];
       vfz = push[2];
@@ -326,8 +358,10 @@ export function createSwimmer(land) {
       s.breaching = true;
       s.breachTime = 0;
       s.breachPeak = Math.max(0, ny);
-      const launchHoriz = Math.hypot(dir[0], dir[2]) * s.speed * 0.90;
+      breachSurgeTotal = 0;
+      breachSurgeElapsed = 0;
       const launchVy = clamp(dir[1] * s.speed * 0.64, 7.8, 16.2);
+      const launchHoriz = Math.sqrt(Math.max(1, s.speed * s.speed - launchVy * launchVy));
       s.vel = [Math.sin(s.course) * launchHoriz, launchVy, -Math.cos(s.course) * launchHoriz];
       s.pos = [nx, Math.max(WATERLINE + 0.05, ny), nz];
       s.bed = bed;

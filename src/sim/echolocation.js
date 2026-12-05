@@ -1,10 +1,11 @@
 // The first click picks up the nearest landmark. A swimmer can turn and sound
 // again to separate neighboring returns, even when one is already on the chart.
 import { forwardOf } from './flight.js';
-import { markSeaSitePinged } from '../world/sea-sites.js';
+import { markSeaSitePinged, seaSitePingedUntil } from '../world/sea-sites.js';
 
 export const SONAR_REACH = 240;
 export const PING_TTL = 28;
+export const pingedUntil = (id) => (id ? seaSitePingedUntil(id) : -1);
 const REACH = SONAR_REACH,
   SPEED = 105,
   EMPTY_COOLDOWN = 1.8;
@@ -83,16 +84,21 @@ function chooseContact(body, candidates, charted, sounded, land) {
 
 export function createEcholocation(land) {
   let pulse = null, held = false, sounded = false, clock = 0;
+  const pings = new Map();
 
   function stampPing(site, now, ttl) {
+    if (!site || !site.id) return;
     const until = now + ttl;
-    site.pingedUntil = Math.max(site.pingedUntil ?? -1, until);
-    site.pingedAt = now;
-    if (site.id) markSeaSitePinged(site.id, site.pingedUntil);
+    const prev = pings.get(site.id);
+    const nextUntil = Math.max(prev ? prev.pingedUntil : -1, until);
+    pings.set(site.id, { pingedAt: now, pingedUntil: nextUntil });
+    markSeaSitePinged(site.id, nextUntil);
   }
 
   return {
     get pulse() { return pulse; },
+    pingedUntil: (id) => (id ? (pings.get(id)?.pingedUntil ?? -1) : -1),
+    pingedAt: (id) => (id ? (pings.get(id)?.pingedAt ?? -1) : -1),
     // `extra` accepts either an array of extraTargets (pods, serpents, deepEye)
     // or `{ extraTargets, now, pingDuration }`.
     update(dt, call, body, sites, right, emit, charted, extra = null) {
@@ -135,14 +141,14 @@ export function createEcholocation(land) {
       pulse.age += dt;
 
       // As the outgoing acoustic front sweeps past landmarks and extra targets,
-      // stamp `pingedUntil` so undiscovered sea sites light up as decaying compass blips.
+      // record `pingedUntil` in the internal map so undiscovered sea sites light up as decaying compass blips.
       const front = Math.min(REACH, pulse.age * SPEED);
       for (let i = 0; i < candidates.length; i++) {
         const s = candidates[i];
-        if (!s || pulse.struck.has(s)) continue;
+        if (!s || !s.id || pulse.struck.has(s.id)) continue;
         const d = Math.hypot(s.x - pulse.origin[0], s.y - pulse.origin[1], s.z - pulse.origin[2]);
         if (d <= front && d <= REACH) {
-          pulse.struck.add(s);
+          pulse.struck.add(s.id);
           stampPing(s, clock, pingDuration);
         }
       }

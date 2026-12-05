@@ -311,7 +311,7 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say,
       z.rolled += dt;
     }
     if (rival.shown) {
-      const rivalObs = obstaclesFor(rival, obstacles);
+      const rivalObs = obstaclesAt ? (obstaclesAt(rival.flight.state.pos) || []) : obstaclesFor(rival, obstacles);
       rival.flight.update(dt, rival.cmd, rivalObs, w.now);
       rival.flight.drain();
       if (state === 'won' && ((fall -= dt) <= 0 || rival.flight.state.agl < 3)) rival.shown = false;
@@ -407,11 +407,28 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say,
     v.rival = { pose: p, bird: rival.flight.state, time: v.time, camera: v.camera, coat: TUNE.coat };
   }
 
+  function rematch() {
+    if (!on) return false;
+    clearUi();
+    state = 'waiting';
+    live = false;
+    rival.shown = false;
+    fall = 0;
+    w.inDuel = false;
+    you.phase = rival.phase = null;
+    Object.assign(harass, { mode: 'circle', t: 0, warned: false, target: null });
+    for (const z of both) {
+      Object.assign(z, { hp: TUNE.hp, swing: 0, rest: 0, grace: 0, rolled: 9, stagger: 0, knock: null });
+    }
+    return true;
+  }
+
   return {
     input,
     after,
     update: after,
     pause,
+    rematch,
     view,
     hud: () => (on && live && traveller.form !== 'dolphin' ? [you.hp / TUNE.hp, rival.hp / TUNE.hp] : null),
     summary: () => ({ ...record, state, active: on && live }),
@@ -442,6 +459,7 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say,
         const s = z.flight.state;
         Object.assign(z, { from: [...s.pos], at: [...s.pos], vel: V.scale(forwardOf(s.yaw, s.pitch), s.speed), stagger: 0, knock: null });
       },
+      rematch,
       reset() {
         state = 'waiting';
         live = rival.shown = false;
