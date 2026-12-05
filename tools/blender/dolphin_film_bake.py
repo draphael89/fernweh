@@ -143,10 +143,20 @@ def bake(engine, archive, output):
                         rms = ImageStat.Stat(delta).rms[0]
                     print(f'{field.stem}: native range {low}–{high}/255, input-to-output RMS {rms:.2f}/255')
                     baked.save(output / field.name)
+            pack_runtime_atlas(output)
         finally:
             process.terminate()
             process.wait(timeout=10)
             server.shutdown()
+
+
+def pack_runtime_atlas(folder):
+    """Two linear data channels for the mesh baker. Both flanks share this atlas."""
+    fields = []
+    for name in ('coverage', 'roughness'):
+        with Image.open(folder / (name + '.png')) as image:
+            fields.append(image.convert('L').resize((256, 96), Image.Resampling.BOX))
+    Image.merge('RGB', (*fields, Image.new('L', fields[0].size))).save(folder / 'dolphin-film.png')
 
 
 if __name__ == '__main__':

@@ -417,8 +417,13 @@ export function createCamera(land) {
     } else {
       // Swim alongside at an angle so the snout and the fluke stroke both read.
       // At a sprint, fall farther behind to give the player room to steer.
-      const distance = wide ? 19 + rush * 4 : 4.9 + rush * 3.5;
-      const anchor = V.mad(subject, right, wide ? 4.2 : 5.9 - rush * 2.4);
+      // On a sustained dive, look over the dorsal fin into the drop. A broad
+      // side view here points into the near canyon wall as the route bends.
+      const glance = smoothstep(.10, .70, Math.hypot(glanceYaw, glancePitch));
+      const descent = smoothstep(.26, .94, -c.pitch) * (1 - glance);
+      const distance = wide ? 19 + rush * 4 : 4.9 + rush * 3.5 + descent * 1.45;
+      const shoulder = (wide ? 4.2 : 5.9 - rush * 2.4) * (1 - .77 * descent);
+      const anchor = V.mad(subject, right, shoulder);
       const lift = wide ? 4.3 : 2.05;
       const wanted = V.add(V.mad(anchor, dir, -distance), [0, lift, 0]);
       if (pose.surfacing) {
@@ -428,7 +433,7 @@ export function createCamera(land) {
         wanted[1] += (subject[1] + lift - wanted[1]) * nearAir;
       }
       c.pos = swimEye(subject, wanted, dt);
-      aim(c.pos, V.add(V.mad(subject, dir, wide ? 8 : 2.6 + rush), [0, 0.1, 0]), c.roll);
+      aim(c.pos, V.add(V.mad(subject, dir, wide ? 8 : 2.6 + rush + 1.85 * descent), [0, 0.1, 0]), c.roll);
     }
     c.fov = damp(c.fov, 0.94 + rush * (c.calm ? 0.12 : 0.27), 2.8, dt);
     if (mix) {

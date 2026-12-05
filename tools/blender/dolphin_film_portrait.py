@@ -24,6 +24,12 @@ scene = bpy.context.scene
 mesh = bpy.data.objects['Dolphin'].data
 original = mesh.materials[0]
 original.use_fake_user = True
+# The reference variant uses the flat coat settings retained on the sockets.
+# Current game scenes link two rest-space attributes over those defaults.
+for socket in ('Coat Weight', 'Coat Roughness'):
+    for link in list(original.node_tree.nodes['Principled BSDF'].inputs[socket].links):
+        if link.from_node.type == 'ATTRIBUTE':
+            original.node_tree.links.remove(link)
 film = original.copy()
 film.name = 'Dolphin · mapped water film'
 nodes, links = film.node_tree.nodes, film.node_tree.links

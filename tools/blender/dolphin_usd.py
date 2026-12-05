@@ -1,4 +1,4 @@
-"""Export the animated, constant-coat dolphin and a matching standalone MaterialX look.
+"""Export the animated dolphin with its skin primvars and a matching standalone MaterialX look.
 
     blender -b Dolphin.blend --python-exit-code 1 --python tools/blender/dolphin_usd.py -- /path/to/Dolphin.usdc
 
@@ -22,9 +22,19 @@ from dolphin_usd_look import author_material, check_shader_types
 
 def write_materialx(path, networks):
     doc = ET.Element('materialx', version='1.39')
-    for name, primvar, kind in [('Pigment', 'displayColor', 'color3'), ('SkinRoughness', 'Rough', 'float')]:
-        reader = ET.SubElement(doc, 'geompropvalue', name=name, type=kind)
-        ET.SubElement(reader, 'input', name='geomprop', type='string', value=primvar)
+    readers = set()
+    for _, surface, _ in networks:
+        for socket in surface.GetInputs():
+            connection = socket.GetConnectedSource()
+            if not connection:
+                continue
+            source = UsdShade.Shader(connection[0].GetPrim())
+            name = source.GetPrim().GetName()
+            if name not in readers:
+                readers.add(name)
+                kind = 'color3' if socket.GetTypeName() == Sdf.ValueTypeNames.Color3f else 'float'
+                reader = ET.SubElement(doc, 'geompropvalue', name=name, type=kind)
+                ET.SubElement(reader, 'input', name='geomprop', type='string', value=source.GetInput('geomprop').Get())
     look = ET.Element('look', name='SwimmingDolphin')
     for name, surface, subset in networks:
         node = ET.SubElement(doc, 'open_pbr_surface', name=name + 'Surface', type='surfaceshader')
@@ -73,8 +83,13 @@ def export(output):
             source = bpy.data.materials[material.GetPrim().GetAttribute('userProperties:blender:data_name').Get()]
             label = {'Countershaded skin': 'SwimmerHide', 'Eye': 'Cornea'}[source.name]
             bsdf = source.node_tree.nodes['Principled BSDF']
-            if any(bsdf.inputs[socket].is_linked for socket in ('Coat Weight', 'Coat Roughness')):
-                raise ValueError('Use the base Dolphin.blend for the constant-coat export.')
+            for socket in ('Coat Weight', 'Coat Roughness'):
+                for link in bsdf.inputs[socket].links:
+                    if link.from_node.type != 'ATTRIBUTE':
+                        raise ValueError('Use the portrait exporter for an image-mapped wet film.')
+                    field = primvars.GetPrimvar(link.from_node.attribute_name)
+                    if not field or not field.HasValue() or field.GetTypeName() != Sdf.ValueTypeNames.FloatArray:
+                        raise ValueError(f'Missing exported skin field for {socket}')
             fallback, _, _ = material.ComputeSurfaceSource()
             if fallback:
                 stage.RemovePrim(fallback.GetPath())

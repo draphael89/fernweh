@@ -10,7 +10,7 @@ uniform highp sampler2D uBones;          // a bone to a row: the four columns of
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec4 aColor;     // linear colour, occlusion
-layout(location = 3) in vec4 aExtra;     // material id / 255, roughness
+layout(location = 3) in vec4 aExtra;     // material id / 255, roughness, coat weight, coat roughness
 layout(location = 4) in uvec4 aJoints;
 layout(location = 5) in vec4 aWeights;
 mat4 boneAt(uint i) {

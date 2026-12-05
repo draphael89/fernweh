@@ -479,6 +479,27 @@ bpy.ops.object.delete(use_global=False)
 mesh = bpy.data.meshes.new("Dolphin")
 mesh.from_pydata([(-x, z, y) for x, y, z in vertices], [], faces)
 mesh.update()
+# Sample Adobe's paired wet-film masks once in rest space. The two small
+# fields follow the skin through a roll in both Blender and the game.
+film_fields = (("CoatCoverage", "Coat Weight"), ("CoatRoughness", "Coat Roughness"))
+atlas = bpy.data.images.load(str(HERE / "dolphin-film.png"))
+atlas.colorspace_settings.name = "Non-Color"
+width, height = atlas.size
+pixels = np.empty(width * height * 4, np.float32)
+atlas.pixels.foreach_get(pixels)
+pixels = pixels.reshape(height, width, 4)
+x, up, length = np.asarray(vertices).T
+u = np.clip((length + 2.45) / 5.1 * width - .5, 0, width - 1)
+v = np.clip((.5 + np.arctan2(up, np.abs(x) + 1e-8) / np.pi) * height - .5, 0, height - 1)
+i, j = u.astype(int), v.astype(int)
+right, above = np.minimum(i + 1, width - 1), np.minimum(j + 1, height - 1)
+du, dv = u - i, v - j
+for channel, (field, _) in enumerate(film_fields):
+    row = pixels[j, i, channel] * (1 - du) + pixels[j, right, channel] * du
+    other = pixels[above, i, channel] * (1 - du) + pixels[above, right, channel] * du
+    values = row * (1 - dv) + other * dv
+    mesh.attributes.new(field, "FLOAT", "POINT").data.foreach_set("value", values.astype(np.float32))
+bpy.data.images.remove(atlas)
 for name, rough in [("Countershaded skin", .32), ("Eye", .13)]:
     mat = bpy.data.materials.new(name)
     if bpy.app.version < (5, 0, 0):
@@ -497,6 +518,10 @@ for name, rough in [("Countershaded skin", .32), ("Eye", .13)]:
         bsdf.inputs["Subsurface Weight"].default_value = TISSUE
         bsdf.inputs["Subsurface Scale"].default_value = TISSUE_DEPTH
         bsdf.inputs["Subsurface Radius"].default_value = (1.,.56,.33)
+        for field, socket in film_fields:
+            attribute = nodes.new("ShaderNodeAttribute")
+            attribute.attribute_name = field
+            mat.node_tree.links.new(attribute.outputs["Fac"], bsdf.inputs[socket])
     bsdf.inputs["Coat Roughness"].default_value = rough*.6
     mesh.materials.append(mat)
 mesh.polygons.foreach_set("material_index", np.array(material_ids, np.int32))
@@ -545,7 +570,7 @@ for i, ws in enumerate(weights):
             groups[group].add([i], w, "REPLACE")
 obj.parent = arm
 obj.modifiers.new("Swimming rig", "ARMATURE").object = arm
-hero_io.export(args.out, obj, arm, "dolphin")
+hero_io.export(args.out, obj, arm, "dolphin", coat_attrs=[field for field, _ in film_fields])
 if args.blend:
     # One repeating stroke in the native asset. Translate engine axes into each bone's
     # rest frame, so the same arc remains editable with Blender's normal pose tools.

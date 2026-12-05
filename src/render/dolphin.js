@@ -12,7 +12,7 @@ ${PROJECT_GLSL}
 ${SKIN_GLSL}
 uniform vec3 uOffset;
 out vec3 vRel, vNormal, vColor, vRest;
-out vec2 vSurface;
+out vec4 vSurface;
 flat out int vEye;
 void main() {
   mat4 skin = skinMatrix();
@@ -20,7 +20,7 @@ void main() {
   vNormal = mat3(skin) * aNormal;
   vColor = aColor.rgb;
   vRest = aPos;
-  vSurface = vec2(aExtra.y, aColor.a);
+  vSurface = vec4(aExtra.y, aColor.a, aExtra.zw);
   vEye = int(aExtra.x * 255. + .5);
   gl_Position = project(vRel);
 }`;
@@ -30,7 +30,7 @@ ${COMMON}
 uniform vec3 uSunDir, uMoonDir, uCamPos;
 uniform float uTime, uNight, uSeaSparkle;
 in vec3 vRel, vNormal, vColor, vRest;
-in vec2 vSurface;
+in vec4 vSurface; // base roughness, occlusion, wet-film coverage and roughness
 flat in int vEye;
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out float oDist;
@@ -105,9 +105,26 @@ void main() {
   vec3 halfVector = normalize(eye + key);
   float highlight = max(dot(n,halfVector),0.);
   float rough2 = rough*rough;
-  float spec = .134*pow(highlight, 10.0 + (1.0-rough)*13.)
-             + .295*pow(highlight, 2./(rough2*rough2+.005));
+  // Evaluate derivatives across the entire fragment quad, including eye edges.
+  vec3 dx = dFdx(n), dy = dFdy(n);
+  float normalVariance = .15 * (dot(dx,dx) + dot(dy,dy));
+  float spec = .134*pow(highlight, 10.0 + (1.0-rough)*13.);
+  if (vSurface.w == 0.) spec += .295*pow(highlight, 2./(rough2*rough2+.005));
   col += mix(vec3(.24,.63,.90),vec3(1.30,1.49,1.43),daylight) * spec;
+  if (vSurface.w > .0 && vEye == 0) {
+    // A second lobe reflects a stripe of the rippled ceiling across the melon
+    // and shoulder. Both its extent and its spread come from the Substance bake.
+    float coat = vSurface.z, coatRough = vSurface.w;
+    float grazing = pow(1.-facing, 2.8);
+    float filmFresnel = coat * (.041 + .53*grazing);
+    vec3 ceiling = reflection(ray,world,daylight,coatRough);
+    col = mix(col,ceiling,filmFresnel);
+    float slope = max(.025, coatRough*coatRough);
+    float a2 = slope*slope + normalVariance;
+    float denominator = 1.-highlight*highlight*(1.-a2);
+    float glint = min(2.1,.015*a2/(denominator*denominator));
+    col += vec3(1.23,1.45,1.40)*coat*glint*max(keyDot,0.)*daylight;
+  }
   vec2 lightPos = (mod(uCamPos.xz,4096.) + vRel.xz) * 1.68 + world.y * key.xz * .49;
   vec2 waves = sin(lightPos + .62 * sin(lightPos.yx * 1.31) + uTime * vec2(.66,-.51));
   float caustic = pow(max(0.,1.-abs(waves.x+.83*waves.y)*2.7), 2.3);

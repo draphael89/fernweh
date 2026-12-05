@@ -61,6 +61,15 @@ def author_material(stage, path, blender_material):
     for name, socket in [('specular_ior', 'IOR'), ('coat_weight', 'Coat Weight'),
                          ('coat_roughness', 'Coat Roughness'), ('coat_ior', 'Coat IOR')]:
         openpbr.CreateInput(name, types.Float).Set(sockets[socket].default_value)
+    for socket, portable, mtlx in [('Coat Weight', 'clearcoat', 'coat_weight'),
+                                   ('Coat Roughness', 'clearcoatRoughness', 'coat_roughness')]:
+        links = sockets[socket].links
+        if links and links[0].from_node.type == 'ATTRIBUTE':
+            field = links[0].from_node.attribute_name
+            value = reader('Preview' + field, 'UsdPrimvarReader_float', 'varname', field, 'result', types.Float)
+            preview.GetInput(portable).ConnectToSource(value)
+            value = reader(field, 'ND_geompropvalue_float', 'geomprop', field, 'out', types.Float)
+            openpbr.GetInput(mtlx).ConnectToSource(value)
     if sockets['Subsurface Weight'].default_value:
         openpbr.CreateInput('subsurface_color', types.Color3f).ConnectToSource(pigment)
         openpbr.CreateInput('subsurface_weight', types.Float).Set(sockets['Subsurface Weight'].default_value)

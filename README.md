@@ -6,11 +6,13 @@ A world to fly through, run across and dive into: you are a large pale bird over
 land of fjords, meadows, forests, deserts, stone pillar seas and ice. Set down as a horse and
 the land is alive: herds graze, wolves hunt them, storms start fires, and something looks down from the
 sky. Plunge into the sea and you become a dolphin. In the home bay, swim between banks of giant kelp
-and under the coral arch. At night your flukes and the passing pods stir blue sea sparkle. Beyond
-the arch the sand falls away into a canyon of lantern jellies and volcanic vents. Nothing is lost when
+and under the coral arch. Where the last kelp thins out, silver hatchetfish tip over the shelf.
+Bank left and dive with them to reach the bones of the Ribbed Vault. At night your flukes and the
+passing pods stir blue sea sparkle. Beyond the arch the sand falls away into a canyon of lantern jellies
+and volcanic vents. Nothing is lost when
 you are taken; you wake on the wing somewhere else.
 
-[Swim through the kelp forest by day and by night](docs/ocean/kelp-forest.mp4)
+[Swim from the reef to the Ribbed Vault](docs/ocean/silver-descent.mp4) · [Visit the kelp forest by day and night](docs/ocean/kelp-forest.mp4)
 
 ## Fly
 
@@ -75,8 +77,9 @@ stones. None of it is marked: birds wheel over it, light falls on it, the air it
 The first time you reach a place a small light leaves it for the next, and a star is set; the
 journal gathers them into figures.
 
-At sea, follow the bannerfish through the home arch. Silver jacks wheel over the drop,
-moon jellies drift beside the fossil vault, and a moving echo can lead you to a solitary
+At sea, follow the bannerfish through the home arch. Silver jacks wheel over the drop.
+Hatchetfish part around the dolphin as they descend through the ribs. Smaller schools gather along steep offshore slopes.
+Moon jellies drift beside the fossil vault, and a moving echo can lead you to a solitary
 oarfish. Follow a wild pod down from the air and you can hear its feeding calls and watch it
 herd fish. A feeding frenzy can draw the sea serpent up beneath it. A lanternfish shoal rises from the canyon after dusk. On warmer coasts, look for
 a dark blue circle in the pale shelf water. The limestone collar opens into a shaft deep
@@ -138,15 +141,18 @@ system asks for reduced motion) · `?music=sand` play one piece wherever you are
   dolphin, oarfish, manta, branching elkhorn coral and three growth forms of giant kelp. The dolphin
   generator also accepts `-- --blend dolphin.blend` to save the editable rig and lighting scene.
   `dolphin_pod.py` bakes two lighter meshes from that same sculpt for wild pod members.
-  The [dolphin rig](art/blender/dolphin.blend) and [kelp forest scene](art/blender/giant-kelp.blend)
+  The [dolphin rig](art/blender/dolphin.blend), [marine hatchetfish](art/blender/hatchetfish.blend) and [kelp forest scene](art/blender/giant-kelp.blend)
   open directly in Blender. The [sculpt comparison](docs/ocean/dolphin-sculpt.jpg) shows the flipper roots,
-  blowhole and flukes in close-up and from the game's camera.
+  blowhole and flukes in close-up and from the game's camera. The [hatchetfish close-up](docs/ocean/hatchetfish.jpg)
+  shows the silver flank and translucent fins in Blender and among the kelp.
   `tools/blender/dolphin.mtlx` contains the OpenPBR skin and cornea for interchange.
-  The earlier [portrait USDZ](docs/ocean/dolphin-portrait.usdz) preserves the material study's sculpt at frame 11 with the original pigment,
+  The game's dolphin carries the coverage and roughness of a [Substance-filtered wet film](tools/blender/dolphin_film_bake.py)
+  in two vertex channels. They move with the rig and add no runtime texture request.
+  The [portrait USDZ](docs/ocean/dolphin-portrait.usdz) holds the same sculpt at frame 11 with its pigment,
   portrait lights, cameras and two skin variants. In Maya's USD Layer Editor choose **Create → Stage from File**.
   On `/Portrait`, switch `wetFilm` between `authored` and `mapped`. Use `PortraitCamera` for the full animal
   or `ShoulderCamera` for the eye and shoulder. The mapped variant uses the two packed Substance-filtered textures.
-  The [matched Cycles and Storm renders](docs/ocean/dolphin-portrait-renderers.jpg) use the same AgX display transform.
+  The [surface comparison](docs/ocean/dolphin-portrait-renderers.jpg) shows the previous and mapped skin in Cycles, OpenUSD Storm and the game's photo mode.
   The [portrait exporter](tools/blender/dolphin_portrait_usdz.py) rebuilds that scene from the wet-film Blender study.
   The [animated USD exporter](tools/blender/dolphin_usd.py) exports the full swim cycle from the base Blender rig.
   A second MaterialX graph varies the wet film and adds fine transverse ridges for close portraits.
@@ -175,6 +181,8 @@ and verifies repeatable runs, error-free boot, no graphics errors in live flight
 under the ground, discovery, the wind rings and island collision, each against a control that
 must fail. `node tools/undersea-check.mjs` swims from the title through the home reef, dives into the
 midnight zone, checks the journal, returns to flight and re-enters the water.
+`node tools/silver-descent-check.mjs` follows the school from the reef and checks that fish clear the dolphin and the ribs.
+`node tools/dolphin-film-check.mjs` measures the two wet-film channels independently in the chase camera.
 `node tools/marine-life-check.mjs` follows the oarfish and dives into a charted blue hole.
 `node tools/polar-ice-check.mjs` tests a floe and its open lead, and `node tools/sea-sites-check.mjs`
 checks approaches to offshore landmarks and their foundations. `node tools/wildlife-crossing-check.mjs`

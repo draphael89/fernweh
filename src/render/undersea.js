@@ -9,6 +9,7 @@ import { FEEDING_VS, MINERAL_VS, MINERAL_FS } from '../shaders/vent-current.js';
 import { distantSchools, pelagicKinds, plantShoal, updateSchools } from './shoals.js';
 import { updateMantas } from './manta.js';
 import { GiantKelp } from './giant-kelp.js';
+import { SilverDescent } from './silver-descent.js';
 import { SalpChains } from './salps.js';
 import { reefSculpture } from './reef-meshes.js';
 import {
@@ -132,6 +133,7 @@ export class Undersea {
     this.schools = [];
     this.rays = [];
     this.kelp = new GiantKelp(gl, land, seed);
+    this.silverDescent = new SilverDescent(gl, seed, land);
     this.salps = new SalpChains(gl, seed, land);
     this.schoolGroups = [];
     const batches = Object.keys(KINDS).map(kind => [kind, kind]);
@@ -334,7 +336,9 @@ export class Undersea {
       }
     this.vents = [];
     this.currents = [];
-    for (const site of nearbySeaSites(this.seed, cx, cz, land)) {
+    const sites = nearbySeaSites(this.seed, cx, cz, land);
+    this.silverDescent.explore(cx, cy, cz, sites);
+    for (const site of sites) {
       const current = site.current;
       if (
         current &&
@@ -508,6 +512,7 @@ export class Undersea {
     }
     this.cullScenery(frame);
     this.kelp.update(frame, this.viewPlanes);
+    this.silverDescent.update(frame, this.viewPlanes, view.pose);
     updateMantas(this, frame, patchChanged);
     this.salps.update(frame, this.viewPlanes);
     this.visibleCurrents = this.currents.filter(({ min, max }) =>
@@ -536,6 +541,7 @@ export class Undersea {
     this.floorPaint.use(frame, this.ventUniforms);
     this.floor.draw();
     this.kelp.draw(frame, this.ventUniforms);
+    this.silverDescent.draw(frame, this.ventUniforms);
     for (const [kind, g] of Object.entries(this.groups)) {
       const count = g.scenery ? g.scenery.count : g.n;
       if (count && kind !== 'jelly') {
@@ -582,6 +588,7 @@ export class Undersea {
     post.pass(post.scene, this.copy, { uSource: post.world.tex });
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.silverDescent.drawFins(frame, post.world, this.ventUniforms);
     const jellies = this.groups.jelly;
     if (jellies.n) {
       this.jellyPaint.use(frame, this.echoUniforms, {
