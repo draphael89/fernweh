@@ -146,8 +146,14 @@ export class Dolphin {
     const effort = pose.effort ?? .4;
     const coast = 1 - effort;
     const drive = .13 + .93 * effort;
-    const turn = clamp(pose.bank ?? pose.roll ?? 0, -.9, .9);
+    const bank = pose.bank ?? pose.roll ?? 0;
+    const turn = clamp(bank, -.9, .9);
     const pitch = clamp(pose.pitch || 0, -.9, .9);
+    // The bank steers the swimmer. Its additional axial rotation sweeps one
+    // pectoral first, draws both aft through inversion, then opens the other
+    // first to catch the water. Both terms meet smoothly at a full revolution.
+    const axialRoll = (pose.roll ?? bank) - bank;
+    const tuck = .5 * (1 - Math.cos(axialRoll)), exchange = Math.sin(axialRoll);
     const beat = (lag) => Math.sin(phase - lag) + .09 * Math.sin(2 * (phase - lag) - .5);
     const joints = {
       body: Q.mul(Q.axis(ACROSS, -.042 * drive * beat(-.8)), Q.axis(BACK, .016 * Math.sin(phase*.48))),
@@ -157,10 +163,10 @@ export class Dolphin {
     };
     for (const [side, hand] of [[1, 'R'], [-1, 'L']]) {
       const inside = Math.max(0, side * turn);
-      const lift = .29 * turn + side * (.060 * beat(.68) * drive + .09 * coast - .15 * pitch);
-      const sweep = side * (.06 + .26 * rush + .19 * inside - .12 * coast);
+      const lift = .29 * turn + side * (.060 * beat(.68) * drive + .09 * coast - .15 * pitch - .14 * tuck);
+      const sweep = side * (.06 + .26 * rush + .19 * inside - .12 * coast + .61 * tuck) + .19 * exchange;
       joints['flipper.' + hand] = Q.mul(Q.axis(BACK, lift), Q.axis(UP, -sweep));
-      joints['hand.' + hand] = Q.mul(Q.axis(ACROSS, .14 * pitch - .10 * inside),
+      joints['hand.' + hand] = Q.mul(Q.axis(ACROSS, .14 * pitch - .10 * inside + .19 * tuck + side * .12 * exchange),
         Q.axis(BACK, side * (.08 * coast - .09 * rush) + turn * .09));
       // The lobe roots follow the peduncle. Their distal edges trail and cup
       // independently under pressure. A turn loads the outside lobe first.

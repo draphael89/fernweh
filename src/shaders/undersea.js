@@ -94,6 +94,9 @@ void main(){
   vec3 basalt=mix(vec3(0.026,0.031,0.061),vec3(0.18,0.135,0.17),clamp(0.37+0.17*strata+0.86*broken+0.25*fleck,0.0,1.0));
   basalt *= 0.82+0.13*gravel+0.10*grain;
   float shelfBand=sin(p.y*0.48+geology*3.4+broken*0.72)*0.5+0.5;
+  // The opaque colour buffer's spare channel carries the local sound return.
+  // Exposed bands and mineral seams take the leading edge of a click.
+  float acoustic=mix(0.20+0.09*ripple,0.17+0.78*smoothstep(0.62,0.91,shelfBand),rock);
   basalt=mix(basalt,vec3(0.20,0.17,0.22),smoothstep(0.63,0.92,shelfBand)*smoothstep(-0.29,0.33,geology+0.2*fleck)*0.58);
   float algae=smoothstep(-0.10,0.28,geology+0.22*broad)*smoothstep(0.54,0.76,n.y);
   chalk=mix(chalk,chalk*vec3(0.49,0.84,0.57),algae*0.67);
@@ -111,6 +114,8 @@ void main(){
     float seam=(1.0-smoothstep(0.018,0.087+min(fwidth(folded)*0.036,0.10),fineEdge))
                *smoothstep(-0.16,0.45,lens+0.37*geology);
     float exposure=smoothstep(-0.55,0.14,lens+0.20*geology);
+    float hardBeds=max(seam,smoothstep(0.53,0.92,bedding)*(0.40+0.60*exposure));
+    acoustic=mix(acoustic,0.15+0.85*hardBeds,deep*max(redBeds,fans));
     vec3 umber=mix(vec3(0.12,0.058,0.069),vec3(0.49,0.235,0.159),smoothstep(-0.48,0.70,bedding));
     umber=mix(umber,vec3(0.64,0.51,0.35),seam*0.80);
     basalt=mix(basalt,umber*(0.81+0.32*broken+0.15*fleck),redBeds*(0.42+0.49*exposure));
@@ -137,7 +142,7 @@ void main(){
   float vein=exp(-abs(strata+broken*2.7+fleck*0.47)*18.0)*smoothstep(0.02,0.47,broad)*deep;
   vein*=smoothstep(0.02,0.24,geology)*smoothstep(0.10,0.72,broken+0.4);
   col=waterLight(col,n,p,0.0)+vein*vec3(0.041,0.34,0.38);
-  oColor=vec4(col,1.0);oDist=length(p-uCamPos);
+  oColor=vec4(col,max(acoustic,vein));oDist=length(p-uCamPos);
 }`;
 // uKind: static rock, fan, plates, kelp, lantern, fish, manta, jelly, tube sponge.
 export const REEF_VS = `${BED}
@@ -296,10 +301,10 @@ void main(){
 export const ECHO_GLSL = `
 uniform vec4 uEcho;          // camera-relative source, then radius (negative while quiet)
 uniform float uEchoStrength;
-vec3 echoLight(vec3 relativePoint) {
+vec3 echoLight(vec3 relativePoint, float widthScale) {
   float range = length(relativePoint - uEcho.xyz);
   float lag = uEcho.w - range;
-  float width = 0.9 + range * 0.008;
+  float width = (0.9 + range * 0.008) * widthScale;
   // A cool leading edge catches the object first. A trace of gold lingers behind it.
   float head = lag / width;
   float tail = (head - 2.2) / 1.45;
@@ -320,7 +325,7 @@ uniform float uPolar, uSilt, uOchre, uDeepSuspension;
 uniform vec2 uTan,uJitter;
 uniform float uTime,uNight;
 ${VENT_LIGHT}
-uniform sampler2D uColor,uDist;
+uniform sampler2D uColor,uDist,uSurfaceSky;
 uniform sampler2DArrayShadow uReefShadow;
 uniform mat4 uReefLight;
 in vec2 vUv;
@@ -370,17 +375,10 @@ vec3 underIce(vec2 p,vec3 rd,float edge,float toward) {
 }
 // Distant sky seen through the interface is compressed into Snell's window.
 // The mountain skyline uses the game's own coarse terrain around the swimmer.
-vec3 skyWindow(vec3 ray, vec2 surface, float incidence) {
-  vec3 sun=normalize(uSunDir);
-  float horizon=smoothstep(-0.01,0.36,ray.y);
-  float warmth=exp(-abs(sun.y)*3.4);
-  vec3 haze=mix(vec3(1.04,1.19,1.31),vec3(1.95,1.23,0.70),warmth*0.78);
-  vec3 air=mix(haze,vec3(0.36,0.77,1.29),horizon);
-  vec2 cloud=ray.xz/max(0.14,0.24+ray.y);
-  float vapor=fbm(cloud*3.9+vec2(3.7,uTime*0.009),4);
-  air=mix(air,vec3(1.87,1.76,1.54),smoothstep(-0.03,0.32,vapor)*0.73*horizon);
-  float sunDist=1.0-max(dot(ray,sun),0.0);
-  air+=vec3(2.3,1.84,1.06)*exp(-sunDist*53.0)+vec3(9.5,7.3,4.9)*exp(-sunDist*9400.0);
+vec3 skyWindow(vec3 ray, vec2 surface, float incidence, float blur) {
+  vec2 xz=ray.xz/max(0.001,abs(ray.x)+max(0.0,ray.y)+abs(ray.z));
+  vec2 uv=0.5+0.5*vec2(xz.x+xz.y,xz.y-xz.x);
+  vec3 air=textureLod(uSurfaceSky,uv,blur).rgb;
   if(ray.y<0.48) {
     float skyline=-0.012;
     vec2 azimuth=ray.xz/max(0.001,length(ray.xz));
@@ -393,17 +391,23 @@ vec3 skyWindow(vec3 ray, vec2 surface, float incidence) {
       reach*=1.63;
     }
     float slope=ray.y/max(0.12,length(ray.xz));
-    vec3 shore=mix(vec3(0.12,0.24,0.26),vec3(0.44,0.47,0.39),incidence*warmth);
+    float warmth=exp(-abs(uSunDir.y)*3.4);
+    vec3 shore=mix(vec3(0.12,0.24,0.26),vec3(0.44,0.47,0.39),incidence*warmth)*(1.0-0.97*uNight);
     air=mix(shore,air,smoothstep(skyline-0.012,skyline+0.012,slope));
   }
-  return air*(1.0-uNight*0.89);
+  return air;
 }
 vec3 surfaceMirror(vec3 hit,vec3 reflection,float chop) {
   float down=max(0.045,-reflection.y);
+  float bedDepth=-reflectedBed(hit.xz);
   vec3 marine=mix(vec3(0.026,0.103,0.13),vec3(0.13,0.27,0.23),down);
+  // A reflection past the reef sees the blue water below the wave. The bed
+  // contributes less as the reflected ray crosses the shelf break.
+  vec3 openWater=mix(vec3(0.018,0.120,0.184),vec3(0.003,0.036,0.079),down);
+  marine=mix(marine,openWater,smoothstep(38.0,165.0,bedDepth));
   // Intersect the reflected ray with the local floor. At long range the return
   // is swallowed by the same water column, with no hard cutoff on the horizon.
-  float dist=clamp(-reflectedBed(hit.xz)/down,0.5,225.0);
+  float dist=clamp(bedDepth/down,0.5,225.0);
   for(int i=0;i<2;i++){
     float nextDist=clamp(-reflectedBed(hit.xz+reflection.xz*dist)/down,0.5,225.0);
     dist=mix(dist,nextDist,0.72);
@@ -519,7 +523,13 @@ void main(){
   water=mix(water,mix(vec3(0.006,0.042,0.086),vec3(0.09,0.32,0.42),up)*(1.0-uNight*0.85),
             uPolar*(1.0-deep)*0.84);
   water+=vec3(0.0025,0.06,0.091)*twilight*pow(toward,2.0);
-  vec3 lit=texture(uColor,vUv).rgb;
+  // Once light has scattered many times, only its broad blue bearing remains.
+  // This fills the column in front of distant terrain as well as the open sea.
+  float daylight=smoothstep(-0.10,0.20,uSunDir.y)*(1.0-uNight);
+  float downwelling=smoothstep(24.0,112.0,depth)*exp(-0.0047*depth)*daylight;
+  water+=vec3(0.005,0.079,0.152)*downwelling*up*pow(toward,4.0);
+  vec4 opaque=texture(uColor,vUv);
+  vec3 lit=opaque.rgb;
   if (dist<ceiling && dist<145.0) {
     vec3 uvz=(uReefLight*vec4(rd*dist,1.0)).xyz*0.5+0.5;
     float edge=max(abs(uvz.x-0.5),abs(uvz.y-0.5));
@@ -536,7 +546,18 @@ void main(){
       lit*=mix(vec3(0.21,0.32,0.43),vec3(1.0),shadow);
     }
   }
-  if (ceiling<dist) {
+  // Extinction of an image is faster than absorption of blue light. Angular
+  // scattering first softens distinct cloud banks, then erases the wave facets,
+  // Snell rim and the surface image altogether. Oblique paths lose detail first.
+  float scatteredPath=0.0, surfaceDetail=0.0;
+  if (!opaqueHit) {
+    scatteredPath=max(0.0,ceiling-18.0)*(1.0+0.32*uSilt);
+    surfaceDetail=exp(-0.022*scatteredPath)*(1.0-smoothstep(137.0,207.0,scatteredPath));
+    lit=water;
+    dist=ceiling;
+    signedDist=ceiling;
+  }
+  if (!opaqueHit && surfaceDetail>0.0) {
     // Seen from below, the surface is a silver mirror outside Snell's window.
     vec2 p=uCamPos.xz+rd.xz*ceiling;
     float a=sin(p.x*0.43+p.y*0.19+uTime*1.03+sin(p.y*0.37-uTime*0.62));
@@ -557,12 +578,16 @@ void main(){
     vec3 airRay=normalize(eta*rd-(eta*incidence-sqrt(max(0.00001,discriminant)))*normal);
     float threshold=max(0.012,min(fwidth(discriminant),0.12));
     float through=smoothstep(-threshold,threshold,discriminant);
-    float fresnel=0.0204+0.9796*pow(1.0-incidence,5.0);
-    // At the edge, warm sky and cold mirror interleave along moving wave ridges.
-    vec3 outside=through>0.0001?skyWindow(airRay,p,incidence):vec3(0.0);
-    float silver=exp(-abs(discriminant)*19.0)*(0.36+0.64*max(normal.y,0.0));
-    lit=mix(mirror,outside,through*(1.0-fresnel))+silver*vec3(0.29,0.36,0.35)*(1.0-uNight*0.84);
-    dist=ceiling;signedDist=ceiling;
+    // From water to air the reflectance rises sharply at the critical angle.
+    // Combining both polarizations lets the local sky and the reflected water
+    // supply the light along the rim, including moonlight after dark.
+    float cosine=sqrt(max(0.0,discriminant));
+    float rs=(eta*incidence-cosine)/max(0.001,eta*incidence+cosine);
+    float rp=(incidence-eta*cosine)/max(0.001,incidence+eta*cosine);
+    float fresnel=0.5*(rs*rs+rp*rp);
+    float blur=log2(1.0+0.30*scatteredPath);
+    vec3 outside=through>0.0001?skyWindow(airRay,p,incidence,blur):vec3(0.0);
+    lit=mix(mirror,outside,through*(1.0-fresnel));
     vec3 top=ceiling<900.0?iceAt(p,ceiling):vec3(0.0);
     if(top.z>0.02) {
       // A lead has a blue vertical lip. Beneath the adjoining floe the eye
@@ -582,6 +607,7 @@ void main(){
         signedDist=dist;
       }
     }
+    lit=mix(water,lit,surfaceDetail);
   }
   float transmitted=1.0;
   if(uPolar>0.001 && depth<145.0 && opaqueHit && dist<190.0) {
@@ -598,8 +624,17 @@ void main(){
     result=mix(result,deepWaterLight(rd,dist,result),
                uDeepSuspension*smoothstep(16.0,28.0,dist));
   }
-  if (uEcho.w >= 0.0 && reefReturn) {
-    result += echoLight(rd * dist) * (0.12 + 0.65 * sqrt(trans));
+  if (uEcho.w >= 0.0) {
+    // The wave picks out a ridge as it wraps around it. Head-on, return the
+    // material's own fine detail so a flat wall stays legible through the pulse.
+    vec3 point = rd * dist;
+    vec3 facet = cross(dFdx(point),dFdy(point));
+    vec3 ray = point - uEcho.xyz;
+    float incidence = abs(dot(facet,ray)) / max(0.00001,length(facet)*length(ray));
+    float grazing = 1.0 - smoothstep(0.36,0.98,incidence);
+    vec3 pigment = min(vec3(0.8),sqrt(max(lit,vec3(0.0)))*1.7);
+    if (reefReturn) result += echoLight(point,0.26) * (0.04 + 0.72 * sqrt(trans))
+      * (vec3(0.018 + 0.19 * grazing) + pigment) * opaque.a;
   }
   // Integrate light shafts over the visible ray. Projecting into the same moving
   // surface field from each sample keeps the columns planted when the swimmer turns.
@@ -644,7 +679,7 @@ void main() {
   vec3 rel=p-uCamPos;
   vDistance=length(rel);
   vBrightness=(0.10+0.53*h.w*h.w)*(1.0-smoothstep(9.0,23.0,vDistance))*smoothstep(0.4,1.7,vDistance);
-  if (uEcho.w >= 0.0) vBrightness *= 1.0 + 2.0 * echoLight(rel).g;
+  if (uEcho.w >= 0.0) vBrightness *= 1.0 + 2.0 * echoLight(rel,1.0).g;
   gl_Position=project(rel);
   gl_PointSize=clamp((0.008+0.014*h.w)/(max(0.4,gl_Position.w)*uPixelAngle),1.0,5.5);
   if(p.y>-0.3)gl_Position=vec4(2,2,2,1);

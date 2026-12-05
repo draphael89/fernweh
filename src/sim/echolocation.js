@@ -6,7 +6,7 @@ const REACH = 240, SPEED = 105;
 const bearings = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
 const voices = { reefArch: 'A hollow arch', ventField: 'A cluster of chimneys', choirPillars: 'Tall pillars', fossilReef: 'A vault of ribs', oarfish: 'A long, moving echo', blueHole: 'A deep open shaft' };
 
-function chooseLandmark(body, sites, charted, sounded) {
+function chooseContact(body, sites, charted, sounded, land) {
   const nose = forwardOf(body.yaw, body.pitch);
   let nearest = null, nearestRange = Infinity, fresh = null, freshRange = Infinity;
   let aimed = null, bestAim = Infinity;
@@ -33,11 +33,15 @@ function chooseLandmark(body, sites, charted, sounded) {
       bestAim = score;
     }
   }
-  if (!nearest || (!sounded && !charted?.[nearest.id])) return nearest;
-  return aimed || fresh || nearest;
+  if (nearest && !sounded && !charted?.[nearest.id]) return nearest;
+  if (aimed) return aimed;
+  const ground = land?.soundSeabed(body, nose, REACH);
+  if (ground && (!nearest || (ground.kind === 'rockFace' &&
+      Math.hypot(ground.x - body.x, ground.y - body.y, ground.z - body.z) < nearestRange))) return ground;
+  return fresh || nearest;
 }
 
-export function createEcholocation() {
+export function createEcholocation(land) {
   let pulse = null, held = false, sounded = false;
   return {
     get pulse() { return pulse; },
@@ -50,7 +54,7 @@ export function createEcholocation() {
       }
       if (call && !held && (!pulse || pulse.returned && pulse.age > 1)) {
         let target = null, range = REACH;
-        const site = chooseLandmark(body, sites, charted, sounded);
+        const site = chooseContact(body, sites, charted, sounded, land);
         if (site) {
           const { id, kind, x, y, z } = site;
           target = { id, kind, x, y, z };
@@ -74,10 +78,19 @@ export function createEcholocation() {
         const level = Math.abs(dy) < 6 ? 'level with you' : `${Math.round(Math.abs(dy))} m ${dy < 0 ? 'below' : 'above'}`;
         const behind = flat >= 8 && dx * Math.sin(body.yaw) - dz * Math.cos(body.yaw) < -.5 * flat;
         const label = charted?.[target.id]?.name || voices[target.kind];
-        const text = target.kind === 'floor' ? `Seafloor echo · ${Math.round(pulse.range)} m below your click` :
-          `${label} · ${flat < 8 ? 'close by' : Math.round(flat) + ' m ' + direction} · ${level}${behind ? ' · behind you' : ''}`;
-        const echo = { text, pan: (dx * right[0] + dz * right[2]) / Math.max(1,flat), range: pulse.range };
-        if (target.kind !== 'floor') echo.target = target;
+        let text;
+        if (target.id) {
+          text = `${label} · ${flat < 8 ? 'close by' : Math.round(flat) + ' m ' + direction} · ${level}${behind ? ' · behind you' : ''}`;
+        } else if (target.kind === 'floor') {
+          text = `Seafloor echo · ${Math.round(pulse.range)} m below your click`;
+        } else {
+          const fromX = target.x - pulse.origin[0], fromZ = target.z - pulse.origin[2];
+          const bearing = bearings[(Math.round(Math.atan2(fromX, -fromZ) * 4 / Math.PI) + 8) % 8];
+          const place = Math.hypot(fromX, fromZ) < 2 ? 'below' : bearing;
+          text = `${target.kind === 'rockFace' ? 'Rock face' : 'Seabed'} · ${Math.round(pulse.range)} m from your click · ${place}`;
+        }
+        const echo = { text, kind: target.kind, pan: (dx * right[0] + dz * right[2]) / Math.max(1,flat), range: pulse.range };
+        if (target.id) echo.target = target;
         emit('echo', echo);
         pulse.returned = true;
       }

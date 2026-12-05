@@ -245,9 +245,9 @@ export function createAudio(options = {}) {
         : Promise.resolve();
       return startPromise;
     }
-    // second call: just make sure our own context is running
+    // Retry within the new gesture. An earlier autoplay-blocked resume may still be pending.
     if (own && ctx && ctx.state === 'suspended' && !hiddenPause) {
-      return startPromise.then(() => ctx.resume()).catch(() => {});
+      return ctx.resume().catch(() => {});
     }
     return startPromise;
   }
@@ -374,7 +374,7 @@ export function createAudio(options = {}) {
           graph.sfx.dolphinClick(now);
           break;
         case 'dolphinEcho':
-          graph.sfx.dolphinClick(now, true, num(d.pan, 0), num(d.range, 0));
+          graph.sfx.dolphinClick(now, true, num(d.pan, 0), num(d.range, 0), d.kind);
           break;
         case 'splash':
           graph.sfx.splash(clamp01(num(d.strength, 0.6)), now);

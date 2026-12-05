@@ -16,7 +16,7 @@ const MARKUP = `
     <button type="button" id="begin">Take wing</button>
     <button type="button" id="sea">Enter the sea</button>
     <button type="button" id="hunt">Hunt</button>
-    <p class="small">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and run</p>
+    <p class="small">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and run<br>D-pad or left stick to choose &middot; A or Start to begin</p>
   </div>
 </section>
 <div id="hud" hidden>
@@ -24,14 +24,16 @@ const MARKUP = `
   <div id="gauge"><span id="height"></span><span id="pace"></span></div>
   <div id="clue">F to set down and run &middot; H for all the ways &middot; J for your journal</div>
 </div>
-<div id="region"><span></span></div>
+<div id="notices">
+  <div id="toast"></div>
+  <div id="region"><span></span></div>
+</div>
 <div id="captions">
   <div id="found"><small></small><strong></strong><em></em></div>
   <div id="prompt"></div>
 </div>
 <div id="star"></div>
 <div id="chime"></div>
-<div id="toast"></div>
 <div id="warn"></div>
 <div id="wake"></div>
 <div id="witness"><small></small><strong></strong><em></em></div>
@@ -48,7 +50,7 @@ const MARKUP = `
     <dt>F</dt><dd>Set down as a horse. Hold W to run on with your speed, Shift to gallop in, S to halt. Press F again to take wing.</dd>
     <dt>Into the sea</dt><dd>Dive into open water or press F above it to become a dolphin. Walking a horse into deep water also changes your shape.</dd>
     <dt>Swim</dt><dd>A and D turn, S dives, W or Space rises. Hold Shift to swim fast and release to glide. Q and E roll, as do the controller bumpers. Press F to rise and take wing, or follow a beach onto land.</dd>
-    <dt>Look and listen</dt><dd>Hold C and move the mouse or steering keys to look around while coasting. On a controller, press and hold the right stick while tilting it. Release to look ahead. Point the dolphin’s nose and press R to sound for formations, the seafloor or something moving in the dark. A nearby pod may whistle back and swim alongside.</dd>
+    <dt>Look and listen</dt><dd>Hold C and move the mouse or steering keys to look around while coasting. On a controller, press and hold the right stick while tilting it. Release to look ahead. Point the dolphin’s nose and press R or the controller’s View/Back button to sound for formations, the seafloor or something moving in the dark. A nearby pod may whistle back and swim alongside.</dd>
     <dt>On hooves</dt><dd>W runs where you look (mouse; without it A and D turn), and the run never stops gathering: the faster you go, the faster you gain. Shift spurs it on, and held alone keeps the pace you have. S pulls up. Space leaps, C creeps. At a run you go through what gives and are stopped by what does not.</dd>
     <dt>E &middot; R (hold)</dt><dd>On hooves: read what is written &middot; call.</dd>
     <dt>T (hold)</dt><dd>Hurry the sun.</dd>
@@ -57,7 +59,7 @@ const MARKUP = `
     <dt>J</dt><dd>Journal and chart.</dd>
     <dt>I &middot; M &middot; N</dt><dd>Invert pitch &middot; silence &middot; hide the compass.</dd>
     <dt>&minus; &middot; =</dt><dd>Lighter or sharper picture.</dd>
-    <dt>Gamepad</dt><dd>Left stick steers, right trigger beats, left trigger dives. B changes shape; on hooves the right stick looks, A leaps, X reads, the right trigger spurs it on.</dd>
+    <dt>Gamepad</dt><dd>Left stick steers and B changes shape. In the air, the right trigger beats and the left trigger dives. In water, either trigger sprints, A rises and B surfaces. On hooves the right stick looks, A leaps, X reads and the right trigger spurs it on.</dd>
   </dl>
   <p>The land is alive and does not wait for you. Animals see, hear and smell: creep, and come from downwind. What hunts you on foot cannot follow you into the air. Fly through the golden rings for a gust. Leave the controls alone on the wing and the wind will carry you. H to close.</p>
 </div>
@@ -365,6 +367,15 @@ export function createUi() {
         setTimeout(() => { title.hidden = true; }, 1600);
       }
     },
+    navigateTitle(action) {
+      const choices = [...title.querySelectorAll('button')];
+      const active = Math.max(0, choices.indexOf(document.activeElement));
+      if (action === 'accept') choices[active].click();
+      else {
+        const step = action === 'next' ? 1 : -1;
+        choices[(active + step + choices.length) % choices.length].focus({ preventScroll: true, focusVisible: true });
+      }
+    },
     onBegin(fn) { $('#begin').addEventListener('click', fn); },
     onSea(fn) { $('#sea').addEventListener('click', fn); },
     onHunt(fn) { $('#hunt').addEventListener('click', fn); },
@@ -378,6 +389,7 @@ export function createUi() {
       if (h !== shownHeight) $('#height').textContent = shownHeight = h;
       if (p !== shownPace) $('#pace').textContent = shownPace = p;
       hud.classList.toggle('quiet', quiet);
+      root.classList.toggle('underwater', depth !== null);
     },
     region(name) {
       $('#region span').textContent = name;

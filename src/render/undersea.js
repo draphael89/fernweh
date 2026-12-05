@@ -1,8 +1,9 @@
-import { program, texture, mesh, bindTarget, fullscreen } from '../gl/gl.js';
+import { program, texture, target, mesh, bindTarget, fullscreen } from '../gl/gl.js';
 import { V, boxVisible, frustumPlanes, smoothstep } from '../core/math.js';
 import { createRng, hashInts } from '../core/rng.js';
 import { nearbySeaSites } from '../world/sea-sites.js';
 import { JELLY_FS } from '../shaders/jelly.js';
+import { SURFACE_SKY_FS } from '../shaders/clouds.js';
 import { SHOAL_VS, SHOAL_FS } from '../shaders/shoals.js';
 import { FEEDING_VS, MINERAL_VS, MINERAL_FS } from '../shaders/vent-current.js';
 import { distantSchools, pelagicKinds, plantShoal, updateSchools } from './shoals.js';
@@ -91,6 +92,9 @@ export class Undersea {
     this.shoalUniforms = { uSwimmer: [0, 0, 0], uRibbon: new Float32Array(4), uRibbonPitch: 0 };
     this.lifePaint = program(gl, 'reef-life', REEF_VS, REEF_FS);
     this.water = program(gl, 'water-column', null, WATER_COLUMN_FS);
+    this.surfaceSky = texture(gl, { w: 256, h: 256, format: 'rgba16f', mips: true });
+    this.skyTarget = target(gl, [this.surfaceSky]);
+    this.skyPaint = program(gl, 'surface-sky', null, SURFACE_SKY_FS);
     this.copy = program(
       gl,
       'undersea-resolve',
@@ -435,6 +439,31 @@ export class Undersea {
       plantShoal(this, 'lanternfish', -18, -96, -93, 1.08, 0.36, rng, 33, { migrates: true });
     }
   }
+  updateSurfaceSky(frame, skyTables) {
+    const [x, y, z] = frame.uCamPos;
+    const topRay = frame.uCamFwd[1] + Math.abs(frame.uCamUp[1] * frame.uTan[1]) +
+      Math.abs(frame.uCamRight[1] * frame.uTan[0]);
+    if (topRay <= 0 || y <= -225) return;
+    const previous = this.lastSky;
+    if (previous) {
+      const sun = frame.uSunDir;
+      const sameLight = Math.abs(sun[0] - previous.sun[0]) + Math.abs(sun[1] - previous.sun[1]) +
+        Math.abs(sun[2] - previous.sun[2]) < 0.004;
+      if (sameLight && Math.abs(frame.uTime - previous.time) < 0.5 &&
+          Math.hypot(x - previous.x, z - previous.z) < 35) return;
+    }
+    this.lastSky = { x, z, sun: [...frame.uSunDir], time: frame.uTime };
+    const air = { ...frame, uCamPos: [x, 2, z] };
+    const gl = this.gl;
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    skyTables.update(air);
+    bindTarget(gl, this.skyTarget);
+    this.skyPaint.use(air);
+    fullscreen(gl);
+    gl.bindTexture(gl.TEXTURE_2D, this.surfaceSky.tex);
+    gl.generateMipmap(gl.TEXTURE_2D);
+  }
   draw(frame, view) {
     const { gl } = this,
       [x, y, z] = frame.uCamPos;
@@ -531,6 +560,7 @@ export class Undersea {
     gl.disable(gl.BLEND);
     bindTarget(gl, post.world.target);
     this.water.use(frame, this.echoUniforms, {
+      uSurfaceSky: this.surfaceSky,
       uColor: post.opaque.tex,
       uDist: post.opaque.dist,
       uReefShadow: this.shadow,

@@ -58,4 +58,20 @@ click();
 assert.equal(listen(), undefined, 'deep open water gives an outbound click and no invented fix');
 click();
 assert.equal(listen(), undefined, 'the next sounding works after a silent interval');
+
+const wall = { kind: 'rockFace', x: 0, y: -90, z: -22 };
+const canyon = createEcholocation({ soundSeabed: () => wall });
+body.y = -90;
+body.pitch = body.yaw = 0;
+sites.push(arch);
+function targetAfterClick() {
+  canyon.update(.01, true, body, sites, [1,0,0], () => {}, {});
+  const target = canyon.pulse.target;
+  for (let i = 0; i < 560; i++) canyon.update(1/120, false, body, sites, [1,0,0], () => {}, {});
+  return target;
+}
+assert.equal(targetAfterClick().id, arch.id, 'the first landmark still answers behind the swimmer');
+assert.equal(targetAfterClick().kind, wall.kind, 'aiming away from it resolves a nearer rock face');
+body.yaw = Math.PI;
+assert.equal(targetAfterClick().id, arch.id, 'turn back toward the formation to hear it again');
 console.log('Sounded an uncharted pair, charted feature, moving target, two depths, floor and open water.');

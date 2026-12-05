@@ -181,6 +181,7 @@ export class Renderer {
     }
     if (view.submerged) {
       this.undersea ??= new Undersea(gl, this.seed, land);
+      this.undersea.updateSurfaceSky(frame, this.sky);
       this.insideCloud = 0;
       this.clearOpaque();
       this.undersea.draw(frame, view);

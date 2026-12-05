@@ -136,7 +136,7 @@ async function boot() {
   camera.calm = calm;
   const juice = createJuice({ calm });
   const flow = createFlow();
-  const soundings = createEcholocation();
+  const soundings = createEcholocation(land);
   const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped, clues: sleeper.clues });
   const signs = new Signs(gl, land, seed);
   // The hunt (docs/wear-what-you-eat.md): a mode, loaded only when asked for. There is one way in, used
@@ -477,7 +477,10 @@ async function boot() {
     if (mode !== 'fly' || sheet || traveller.caught) return ui.prompt(null);
     if (me.form === 'dolphin') {
       if (me.surfacing) return ui.prompt('Rising to the surface');
-      return ui.prompt(simTime - changedAt < 12 ? 'S dive  ·  W rise  ·  Shift sprint  ·  R sound ahead  ·  F surface' : null);
+      if (simTime - changedAt >= 12) return ui.prompt(null);
+      return ui.prompt(input.usingPad
+        ? 'Left stick steer  ·  LT / RT sprint  ·  A rise  ·  View / Back sound  ·  B surface'
+        : 'S dive  ·  W rise  ·  Shift sprint  ·  R sound ahead  ·  F surface');
     }
     if (traveller.swoop) return ui.prompt('F — pull out');
     const hunted = simTime - dangerAt < 10;
@@ -504,7 +507,11 @@ async function boot() {
     simTime += dt;
     fade = Math.min(1, fade + dt / 2.6);
     const walking = traveller.form === 'human';
-    let cmd = input.sample(dt, { freeLook: walking, swimming: traveller.form === 'dolphin' });
+    let cmd = input.sample(dt, { freeLook: walking, swimming: traveller.form === 'dolphin', title: mode === 'title' });
+    if (cmd.titleAction) {
+      ui.navigateTitle(cmd.titleAction);
+      if (mode !== 'title') return;
+    }
     let look = walking ? input.takeLook() : [0, 0];
     if (mode !== 'fly' || sheet) {
       cmd = { ...cmd, x: 0, y: 0, flap: false, dive: false, jump: false, run: false, transform: false, rollRight: false, sing: false, lookX: 0, lookY: 0, glance: null };
@@ -889,7 +896,9 @@ async function boot() {
   ui.onSea(() => begin(true));
   ui.onHunt(() => startHunt().then(begin, (e) => console.warn('The hunt did not load:', e.message)));
   canvas.addEventListener('click', () => {
-    if (mode === 'fly' && !sheet && document.pointerLockElement !== canvas) lockPointer();
+    if (mode !== 'fly' || sheet) return;
+    sound();
+    if (document.pointerLockElement !== canvas) lockPointer();
   });
   let dragging = null;
   canvas.addEventListener('pointerdown', (e) => { if (mode === 'photo') dragging = [e.clientX, e.clientY]; });

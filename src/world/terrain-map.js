@@ -228,6 +228,38 @@ export class TerrainMap {
     return s ? s[0] - this.cutAt(x, z) : -50;
   }
 
+  // Follow one outgoing click through the collision terrain. The sonar's 240 m
+  // beam fits in one 256 m patch if it travels past the resident two-metre probe.
+  soundSeabed(body, direction, reach) {
+    const [dx, dy, dz] = direction;
+    const end = dy > 0 ? Math.min(reach, -body.y / dy) : reach;
+    let patch;
+    const bed = (x, z) => {
+      if (!patch) {
+        const sample = this.fine.sample(x, z);
+        if (sample) return sample[0] - this.cutAt(x, z);
+        patch = this.readBedPatch(body.x + dx * end / 2, body.z + dz * end / 2);
+      }
+      return patch(x, z);
+    };
+    const clearance = d => body.y + d * dy - bed(body.x + d * dx, body.z + d * dz);
+    for (let lo = 0; lo < end;) {
+      let hi = Math.min(lo + TEXEL0 / 2, end);
+      if (clearance(hi) <= 0) {
+        for (let i = 0; i < 6; i++) {
+          const middle = (lo + hi) / 2;
+          if (clearance(middle) > 0) lo = middle;
+          else hi = middle;
+        }
+        const x = body.x + hi * dx, z = body.z + hi * dz;
+        const slope = Math.hypot(bed(x + 1, z) - bed(x - 1, z), bed(x, z + 1) - bed(x, z - 1)) / 2;
+        return { kind: slope > .8 ? 'rockFace' : 'seabed', x, y: body.y + hi * dy, z };
+      }
+      lo = hi;
+    }
+    return null;
+  }
+
   // Take one sounding sheet from the resident 16 m terrain level when the journal opens.
   // Each entry is the elevation at a texel centre, in the same north-up grid as the sea.
   surveySeabed(x, z, yaw = 0) {

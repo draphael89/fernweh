@@ -35,12 +35,14 @@ export function createInput(canvas) {
   let idle = 0;
   let invert = false;
   let sensitivity = 1;
-  let inWater = false;
+  let inWater = false, padActive = false;
+  let titleStick = 0, acceptHeld = false;
 
   const emit = (key) => listeners.forEach((fn) => fn(key));
 
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    padActive = false;
     // Title choices retain native Tab, Enter and Space activation.
     if (document.querySelector('#title:not([hidden]):not(.gone)') &&
         (e.code === 'Tab' || (e.target instanceof HTMLButtonElement && (e.code === 'Enter' || e.code === 'Space')))) return;
@@ -72,9 +74,11 @@ export function createInput(canvas) {
       mouse.dx += e.movementX;
       mouse.dy += e.movementY;
     } else return;
+    padActive = false;
     idle = 0;
   });
   canvas.addEventListener('mousedown', (e) => {
+    padActive = false;
     mouse.buttons.add(e.button);
     idle = 0;
   });
@@ -156,6 +160,7 @@ export function createInput(canvas) {
     onKey: (fn) => listeners.push(fn),
     enableHunt,
     get idle() { return idle; },
+    get usingPad() { return padActive; },
     wake() { idle = 0; },
     toggleInvert() { invert = !invert; return invert; },
     set sensitivity(v) { sensitivity = v; },
@@ -166,7 +171,7 @@ export function createInput(canvas) {
       return out;
     },
     // Sampled once per simulation tick.
-    sample(dt, { freeLook = false, swimming = false } = {}) {
+    sample(dt, { freeLook = false, swimming = false, title = false } = {}) {
       idle += dt;
       inWater = swimming;
       const pad = navigator.getGamepads?.().find((p) => p && p.connected);
@@ -194,21 +199,32 @@ export function createInput(canvas) {
       let run = down('dive');
       let crouch = down('crouch');
       let sing = down('sing');
-      let lookX = 0, lookY = 0;
+      let lookX = 0, lookY = 0, titleAction = null;
       if (pad) {
         const dead = (v) => (Math.abs(v) < 0.14 ? 0 : v);
         const ax = dead(pad.axes[0] || 0), ay = dead(pad.axes[1] || 0);
         x += ax;
         y += ay * (invert ? 1 : -1);
-        flap ||= !!(pad.buttons[0]?.pressed || pad.buttons[7]?.value > 0.3);
+        const pressed = (i) => !!pad.buttons[i]?.pressed;
+        const fresh = (i) => pressed(i) && !padWas.has(i);
+        const axis = Math.abs(ay) > Math.abs(ax) ? ay : ax;
+        const direction = title && Math.abs(axis) > .55 ? Math.sign(axis) : 0;
+        if (title) {
+          if (fresh(0) || fresh(9)) titleAction = 'accept';
+          else if (fresh(12) || fresh(14) || (direction < 0 && direction !== titleStick)) titleAction = 'previous';
+          else if (fresh(13) || fresh(15) || (direction > 0 && direction !== titleStick)) titleAction = 'next';
+        }
+        titleStick = direction;
+        acceptHeld = pressed(0) && (acceptHeld || title);
+        // RT flaps in flight and spurs a mount. Underwater it is independent
+        // thrust, so a swimmer can sprint down a slope or hold a level course.
+        flap ||= (!acceptHeld && pressed(0)) || (!swimming && pad.buttons[7]?.value > 0.3);
         dive ||= !!(pad.buttons[6]?.value > 0.3);
         rollLeft ||= !!pad.buttons[4]?.pressed;
         rollRight ||= !!pad.buttons[5]?.pressed;
         hurry ||= !!pad.buttons[3]?.pressed;
-        const pressed = (i) => !!pad.buttons[i]?.pressed;
-        const fresh = (i) => pressed(i) && !padWas.has(i);
         transform ||= fresh(1);
-        jump ||= fresh(0);
+        jump ||= !acceptHeld && fresh(0);
         rollRight ||= fresh(2);
         run ||= pressed(10) || pad.buttons[7]?.value > 0.3;
         crouch ||= pressed(11);
@@ -217,7 +233,14 @@ export function createInput(canvas) {
         lookY = dead(pad.axes[3] || 0);
         padWas.clear();
         pad.buttons.forEach((b, i) => { if (b.pressed) padWas.add(i); });
-        if (ax || ay || flap || dive || lookX || lookY || transform) idle = 0;
+        if (ax || ay || lookX || lookY || padWas.size) {
+          idle = 0;
+          padActive = true;
+        }
+      } else {
+        padActive = acceptHeld = false;
+        titleStick = 0;
+        padWas.clear();
       }
       let hunt = null;
       if (hunting) {
@@ -233,7 +256,7 @@ export function createInput(canvas) {
         else scripted.set(a, n - 1);
       }
       taps.clear();
-      const cmd = { x: clamp(x, -1, 1), y: clamp(y, -1, 1), flap, dive, hurry, rollLeft, rollRight, transform, jump, run, crouch, sing, lookX, lookY };
+      const cmd = { x: clamp(x, -1, 1), y: clamp(y, -1, 1), flap, dive, hurry, rollLeft, rollRight, transform, jump, run, crouch, sing, lookX, lookY, titleAction };
       if (glance) {
         cmd.glance = [
           (mouse.dx + mouse.glanceX) * .0024 * sensitivity + clamp(cmd.x + lookX, -1, 1) * dt * 2.35,

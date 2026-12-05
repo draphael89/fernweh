@@ -1,4 +1,5 @@
 // Volumes of cloud you can fly into: marched at half size, steadied over time.
+import { SKY_GLSL } from './sky.js';
 import { COMMON } from './common.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from './atmosphere.js';
 import { WEATHER_GLSL, LIGHT_GLSL } from './world.js';
@@ -6,7 +7,6 @@ import { WEATHER_GLSL, LIGHT_GLSL } from './world.js';
 export const DENSITY_GLSL = `
 uniform sampler3D uCloudBody;
 uniform sampler3D uCloudDetail;
-uniform float uTime;
 
 float cloudDensity(vec3 p, float lod, bool fine) {
   float h = (p.y - uCloud.y) / (uCloud.z - uCloud.y);
@@ -34,22 +34,7 @@ float cloudDensity(vec3 p, float lod, bool fine) {
 }
 `;
 
-export const CLOUD_MARCH_FS = `
-${COMMON}
-${ATMOS_GLSL}
-${ATMOS_LOOKUP_GLSL}
-${WEATHER_GLSL}
-${LIGHT_GLSL}
-${DENSITY_GLSL}
-uniform sampler2D uSceneDist;
-uniform vec3 uCamRight, uCamUp, uCamFwd;
-uniform vec2 uTan, uJitter;
-uniform float uFrame;
-uniform float uNight;
-in vec2 vUv;
-layout(location = 0) out vec4 oColor;     // light, transmittance
-layout(location = 1) out vec2 oDist;      // mean distance of the cloud, march limit
-
+const CLOUD_LIGHT_GLSL = `
 #define SIGMA 0.030
 
 float hg(float c, float g) {
@@ -57,13 +42,7 @@ float hg(float c, float g) {
   return (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * g * c, 1.5));
 }
 
-void main() {
-  vec2 ndc = vUv * 2.0 - 1.0 - uJitter;
-  vec3 rd = normalize(uCamFwd + uCamRight * ndc.x * uTan.x + uCamUp * ndc.y * uTan.y);
-  vec2 tx = 0.5 / vec2(textureSize(uSceneDist, 0));
-  float scene = max(max(abs(texture(uSceneDist, vUv + tx).r), abs(texture(uSceneDist, vUv - tx).r)),
-                    max(abs(texture(uSceneDist, vUv + vec2(tx.x, -tx.y)).r), abs(texture(uSceneDist, vUv - vec2(tx.x, -tx.y)).r)));
-
+vec4 cloudLight(vec3 rd, float scene, float jitter, out float mean) {
   vec3 light = vec3(0.0);
   float through = 1.0, weighted = 0.0;
 
@@ -83,7 +62,6 @@ void main() {
   float phase = mix(hg(nu, 0.62), hg(nu, -0.18), 0.32) + hg(nu, 0.9) * 0.07;
   vec3 skyUp = skyLight(vec3(0.0, 1.0, 0.0)) / PI;
   vec3 skyDown = skyLight(vec3(0.0, -1.0, 0.0)) / PI;
-  float jitter = ign(gl_FragCoord.xy, uFrame);
 
   if (t1 > t0) {
     float t = t0;
@@ -123,7 +101,7 @@ void main() {
   }
   through = through < 0.015 ? 0.0 : through;
   float cover = 1.0 - through;
-  float mean = cover > 0.001 ? weighted / max(cover, 1e-4) : min(t0 > 0.0 ? t0 + 3000.0 : 22000.0, 42000.0);
+  mean = cover > 0.001 ? weighted / max(cover, 1e-4) : min(t0 > 0.0 ? t0 + 3000.0 : 22000.0, 42000.0);
 
   // Distance haze: far cloud fades into the sky it floats in.
   if (cover > 0.001) {
@@ -147,8 +125,58 @@ void main() {
       through *= 1.0 - a;
     }
   }
-  oColor = vec4(light, through);
+  return vec4(light, through);
+}`;
+
+export const CLOUD_MARCH_FS = `
+${COMMON}
+${ATMOS_GLSL}
+${ATMOS_LOOKUP_GLSL}
+${WEATHER_GLSL}
+${LIGHT_GLSL}
+uniform float uNight, uTime;
+${DENSITY_GLSL}
+uniform sampler2D uSceneDist;
+uniform vec3 uCamRight, uCamUp, uCamFwd;
+uniform vec2 uTan, uJitter;
+uniform float uFrame;
+in vec2 vUv;
+layout(location = 0) out vec4 oColor;     // light, transmittance
+layout(location = 1) out vec2 oDist;      // mean distance of the cloud, march limit
+
+${CLOUD_LIGHT_GLSL}
+void main() {
+  vec2 ndc = vUv * 2.0 - 1.0 - uJitter;
+  vec3 rd = normalize(uCamFwd + uCamRight * ndc.x * uTan.x + uCamUp * ndc.y * uTan.y);
+  vec2 tx = 0.5 / vec2(textureSize(uSceneDist, 0));
+  float scene = max(max(abs(texture(uSceneDist, vUv + tx).r), abs(texture(uSceneDist, vUv - tx).r)),
+                    max(abs(texture(uSceneDist, vUv + vec2(tx.x, -tx.y)).r), abs(texture(uSceneDist, vUv - vec2(tx.x, -tx.y)).r)));
+  float mean;
+  oColor = cloudLight(rd, scene, ign(gl_FragCoord.xy, uFrame), mean);
   oDist = vec2(mean, scene);
+}`;
+
+// A hemisphere as seen just above the waterline. Store the same atmospheric,
+// celestial and cloud radiance that the player sees on the wing. Local waves
+// bend into this map every frame, independently of slow changes in the sky.
+export const SURFACE_SKY_FS = `
+${COMMON}
+${ATMOS_GLSL}
+${ATMOS_LOOKUP_GLSL}
+${WEATHER_GLSL}
+${LIGHT_GLSL}
+${SKY_GLSL}
+${DENSITY_GLSL}
+${CLOUD_LIGHT_GLSL}
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+  vec2 q = vUv * 2.0 - 1.0;
+  vec2 xz = vec2(q.x - q.y, q.x + q.y) * 0.5;
+  vec3 ray = normalize(vec3(xz.x, max(0.0, 1.0 - abs(xz.x) - abs(xz.y)), xz.y));
+  float mean;
+  vec4 cloud = cloudLight(ray, 200000.0, 0.5, mean);
+  oColor = vec4(skyColor(ray, true) * cloud.a + cloud.rgb, 1.0);
 }`;
 
 export const CLOUD_STEADY_FS = `
@@ -224,6 +252,7 @@ void main() {
 }`;
 
 export const CLOUD_PROBE_FS = `
+uniform float uTime;
 ${COMMON}
 ${WEATHER_GLSL}
 ${DENSITY_GLSL}

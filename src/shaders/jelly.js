@@ -35,6 +35,6 @@ void main(){
   vec3 scene=texture(uWaterImage,refractUV).rgb;
   vec3 color=mix(vPaint.rgb*vec3(0.82,0.94,1.0),mix(scene,tint,0.44+0.24*rim),bell);
   vec3 living=tint*(0.10+0.37*canal+0.26*rim+0.13*fringe)*bell*light;
-  if(uEcho.w>=0.0)living+=echoLight(rel);
+  if(uEcho.w>=0.0)living+=echoLight(rel,1.0);
   oColor=vec4((color+living)*alpha,alpha);
 }`;

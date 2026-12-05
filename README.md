@@ -12,7 +12,7 @@ you are taken; you wake on the wing somewhere else.
 ## Fly
 
 **Play it online:** <https://draphael89.github.io/fernweh/> in a desktop browser with WebGL2, then
-click **Take wing** or **Enter the sea**.
+click **Take wing** or **Enter the sea**. On a controller, choose with the D-pad or left stick and press A or Start.
 
 Or run it yourself:
 
@@ -32,7 +32,7 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | T (hold) | Hurry the sun |
 | F | Set down as a horse, from any height: from high up the bird swoops down (A and D steer, F again pulls out). Hold W to run on with your speed, Shift to gallop in, S to halt; F on hooves takes wing |
 | On hooves | W runs where you look, and the run never stops gathering: the faster you go, the faster you gain, with no top speed. Shift spurs it on, and held alone keeps the pace you have; S pulls up; A and D steer. Space leaps, C creeps, E reads a stone, R (hold) calls. At a run you go through what gives (animals, and any tree once you are fast enough for its girth) and are stopped by what does not (rock and cliffs), harder the faster you were going. Well past a gallop the run takes fire, and the picture bends round where you are heading |
-| In the water | Dive as a bird, press F over open water, or wade in as a horse to become a dolphin. A/D turn, S dives, W or Space rises, and Shift accelerates. Release to coast, or roll with Q/E or the controller bumpers. Hold C and move the mouse or steering keys to look around while coasting, or hold down and tilt the right stick. Point the dolphin’s nose and press R to sound for formations, the seafloor or the moving oarfish. A nearby wild pod may whistle back and swim alongside. Press F to surface and take wing. Beneath pack ice, the dolphin seeks an open lead. Swim onto a beach to stand on hooves. |
+| In the water | Dive as a bird, press F over open water, or wade in as a horse to become a dolphin. A/D turn, S dives, W or Space rises, and Shift accelerates. Release to coast, or roll with Q/E or the controller bumpers. Hold C and move the mouse or steering keys to look around while coasting, or hold down and tilt the right stick. Point the dolphin’s nose and press R to sound for a canyon wall, a formation or the moving oarfish. A wall gives a quick double return, a fossil vault a scatter of echoes, and the soft seafloor a single low click. A nearby wild pod may whistle back and swim alongside. Press F to surface and take wing. Beneath pack ice, the dolphin seeks an open lead. Swim onto a beach to stand on hooves. |
 | N | Hide the compass (or open with `?compass=0`) |
 | V | Following, through your own eyes, or from afar |
 | P | Photo mode: drag, scroll, `[` `]` for time, Enter saves a PNG |
@@ -40,7 +40,7 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | H | Help |
 | M | Silence |
 | `-` `=` | Lighter or sharper picture |
-| Gamepad | Left stick steers, right trigger beats, left trigger dives, B changes shape |
+| Gamepad | Left stick steers and B changes shape. In flight the right trigger beats and the left trigger dives. Underwater either trigger sprints, A rises, and View/Back sounds ahead. |
 
 ### Hunt
 
