@@ -3,8 +3,8 @@ import { SHAPES, STARS, NEED, BEGINS, WHOLE } from '../world/constellations.js';
 
 // The places the calls add, which have no banner of their own (src/world/calls.js).
 const NEWFOUND = { breath: 'Where the air rises', spout: 'A spout', wisp: 'A wandering light', choir: 'A singing ring' };
-const KIND = { arch: 'Stone arch', tree: 'World tree', isles: 'Floating isles', spire: 'Beacon tower', whale: 'Sky singer', stone: 'Standing stone', heart: 'The first stone' };
-const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff', stone: '#8ff0cf', heart: '#ffd27a' };
+const KIND = { arch: 'Stone arch', tree: 'World tree', isles: 'Floating isles', spire: 'Beacon tower', whale: 'Sky singer', stone: 'Standing stone', heart: 'The first stone', reefArch: 'Reef arch', ventField: 'Vent field', choirPillars: 'Basalt pillars' };
+const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff', stone: '#8ff0cf', heart: '#ffd27a', reefArch: '#ffae92', ventField: '#97eedb', choirPillars: '#ceb3ff' };
 
 const MARKUP = `
 <div id="loading"><p></p></div>
@@ -13,6 +13,7 @@ const MARKUP = `
     <h1>Fernweh</h1>
     <p class="def"><i>noun.</i> An ache for places you have never been.</p>
     <button type="button" id="begin">Take wing</button>
+    <button type="button" id="sea">Enter the sea</button>
     <button type="button" id="hunt">Hunt</button>
     <p class="small">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and run</p>
   </div>
@@ -35,13 +36,15 @@ const MARKUP = `
 <div id="duel"><span><small>You</small><i><b></b></i></span><span><small>The other wizard</small><i><b></b></i></span></div>
 <div id="rival"><i></i></div>
 <div id="keys" class="sheet" hidden>
-  <h2>Ways to fly, ways to run</h2>
+  <h2>Flight, land and sea</h2>
   <dl>
     <dt>Mouse, W A S D, arrows</dt><dd>Steer. Push toward S to sink, W to climb.</dd>
     <dt>Space or left button</dt><dd>Beat your wings. Keep beating to sprint, while your breath lasts.</dd>
     <dt>Shift or right button</dt><dd>Fold and dive. Pull up to turn speed back into height.</dd>
     <dt>Q &middot; E</dt><dd>Roll aside.</dd>
     <dt>F</dt><dd>Set down as a horse. Hold W to run on with your speed, Shift to gallop in, S to halt. Press F again to take wing.</dd>
+    <dt>Into the sea</dt><dd>Dive into open water or press F above it to become a dolphin. Walking a horse into deep water also changes your shape.</dd>
+    <dt>As a dolphin</dt><dd>Steer with A and D. S takes you deeper, W or Space brings you up. Hold Shift to swim fast. R sends a click through the water. Listen for a returning echo to locate a formation or the seafloor. Press F to rise and take wing, or follow a beach onto land.</dd>
     <dt>On hooves</dt><dd>W runs where you look (mouse; without it A and D turn), and the run never stops gathering: the faster you go, the faster you gain. Shift spurs it on, and held alone keeps the pace you have. S pulls up. Space leaps, C creeps. At a run you go through what gives and are stopped by what does not.</dd>
     <dt>E &middot; R (hold)</dt><dd>On hooves: read what is written &middot; call.</dd>
     <dt>T (hold)</dt><dd>Hurry the sun.</dd>
@@ -310,13 +313,15 @@ export function createUi() {
       }
     },
     onBegin(fn) { $('#begin').addEventListener('click', fn); },
+    onSea(fn) { $('#sea').addEventListener('click', fn); },
     onHunt(fn) { $('#hunt').addEventListener('click', fn); },
     hud(show) { hud.hidden = !show; },
     compass(show) { compass.style.visibility = show ? '' : 'hidden'; },
     clue(ms = 16000) { flash($('#clue'), ms); },
-    frame({ yaw, marks, height, speed, quiet, walking = false, pace = null }) {
+    frame({ yaw, marks, height, speed, quiet, walking = false, depth = null, pace = null }) {
       drawCompass(yaw, marks);
-      const h = `${Math.round(height)} m`, p = walking ? `${pace || 'on foot'}  ${Math.round(speed * 3.6)} km/h` : `${Math.round(speed * 3.6)} km/h`;
+      const h = depth === null ? `${Math.round(height)} m` : `${Math.round(depth)} m deep`;
+      const p = walking ? `${pace || 'on foot'}  ${Math.round(speed * 3.6)} km/h` : `${Math.round(speed * 3.6)} km/h`;
       if (h !== shownHeight) $('#height').textContent = shownHeight = h;
       if (p !== shownPace) $('#pace').textContent = shownPace = p;
       hud.classList.toggle('quiet', quiet);
@@ -431,13 +436,16 @@ export function createUi() {
       el.querySelector('.tally').textContent = found.length
         ? `${found.length} wonder${found.length === 1 ? '' : 's'} found · ${(data.flown / 1000).toFixed(1)} km on the wing`
         : `No wonder written yet. Follow the birds, the falling light, the leaves going up. ${(data.flown / 1000).toFixed(1)} km on the wing.`;
+      if (data.swum > 0) {
+        el.querySelector('.tally').textContent += ` · ${(data.swum / 1000).toFixed(1)} km swum · deepest dive ${Math.round(data.deepest)} m`;
+      }
       const list = el.querySelector('.side > ol');
       list.replaceChildren(...found.map((f) => {
         const li = document.createElement('li');
         const strong = document.createElement('strong'), small = document.createElement('small'), em = document.createElement('em');
         strong.textContent = f.name;
         strong.style.color = TINT[f.kind];
-        small.textContent = KIND[f.kind];
+        small.textContent = Number.isFinite(f.depth) ? `${KIND[f.kind]} · ${f.depth} m deep` : KIND[f.kind];
         em.textContent = f.line;
         li.append(strong, small, em);
         return li;

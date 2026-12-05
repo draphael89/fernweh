@@ -40,6 +40,9 @@ export function createInput(canvas) {
 
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // Title choices retain native Tab, Enter and Space activation.
+    if (document.querySelector('#title:not([hidden]):not(.gone)') &&
+        (e.code === 'Tab' || (e.target instanceof HTMLButtonElement && (e.code === 'Enter' || e.code === 'Space')))) return;
     const action = KEYS[e.code];
     if (action || e.code === 'Tab') e.preventDefault();
     if (!e.repeat) {
