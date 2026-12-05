@@ -1,0 +1,168 @@
+// The common dolphin built by tools/blender/dolphin.py. Each stroke travels from the
+// loin down the peduncle; the flukes pitch against the stroke to push water aft.
+import { program } from '../gl/gl.js';
+import { COMMON } from '../shaders/common.js';
+import { PROJECT_GLSL } from '../shaders/world.js';
+import { Q, V, clamp, smoothstep } from '../core/math.js';
+import { HeroMesh, SKIN_GLSL, fetchHero } from './hero-mesh.js';
+
+const URL_HERO = new URL('../../assets/dolphin.hero', import.meta.url).href;
+const VS = `
+${PROJECT_GLSL}
+${SKIN_GLSL}
+uniform vec3 uOffset;
+out vec3 vRel, vNormal, vColor, vRest;
+out vec2 vSurface;
+flat out int vEye;
+void main() {
+  mat4 skin = skinMatrix();
+  vRel = uOffset + (skin * vec4(aPos, 1.)).xyz;
+  vNormal = mat3(skin) * aNormal;
+  vColor = aColor.rgb;
+  vRest = aPos;
+  vSurface = vec2(aExtra.y, aColor.a);
+  vEye = int(aExtra.x * 255. + .5);
+  gl_Position = project(vRel);
+}`;
+
+const FS = `
+${COMMON}
+uniform vec3 uSunDir, uCamPos;
+uniform float uTime, uNight;
+in vec3 vRel, vNormal, vColor, vRest;
+in vec2 vSurface;
+flat in int vEye;
+layout(location = 0) out vec4 oColor;
+layout(location = 1) out float oDist;
+
+// Looking into smooth skin, the dorsal cape reflects the moving silver ceiling.
+// The underside picks up a wider, warmer reflection from the illuminated sand.
+vec3 reflection(vec3 ray, vec3 p, float daylight, float rough) {
+  float sky = smoothstep(-0.28, 0.8, ray.y);
+  vec2 q = ray.xz / (abs(ray.y) + 0.35) * 2.2 + p.xz * 0.13;
+  float swell = gnoise(q + uTime * vec2(.12, -.08));
+  float opening = smoothstep(.52, .83, ray.y + swell * .23);
+  vec3 deep = mix(vec3(.009,.021,.046), vec3(.07,.32,.48), sky);
+  vec3 shoal = mix(vec3(.26,.18,.095), vec3(.15,.56,.65), sky);
+  shoal += vec3(.64,1.01,1.03) * opening * (.8 + .3 * swell);
+  float stripe = exp(-abs(ray.y - .32 - .13 * swell) / (.036 + rough * .18));
+  return mix(deep, shoal, daylight) + vec3(.30,.57,.64) * stripe * (.20 + .80 * daylight);
+}
+
+void main() {
+  vec3 n = normalize(vNormal), eye = -normalize(vRel);
+  vec3 world = uCamPos + vRel;
+  float daylight = exp(min(0.0, world.y) * 0.012) * (1.0 - 0.85 * uNight);
+  vec3 key = normalize(vec3(uSunDir.x * .69, .88, uSunDir.z * .69));
+  float keyDot = dot(n, key), up = .5 + .5 * n.y;
+  float facing = clamp(dot(n,eye), 0., 1.);
+  float rough = clamp(vSurface.x, .1, .56);
+  vec3 base = vColor;
+
+  // Local pigment and skin grain stay attached through the stroke. Fade the finest
+  // frequencies when their wavelength gets smaller than a pixel.
+  vec2 skin = vec2(vRest.z, vRest.y * .90 + abs(vRest.x) * .28);
+  float broad = gnoise(skin * vec2(12.,31.));
+  float grain = gnoise(skin * vec2(92.,145.));
+  float detail = 1. - smoothstep(.003,.020,max(fwidth(skin.x),fwidth(skin.y)));
+  base *= 1. + .035 * broad + .065 * grain * detail;
+  vec3 diffuse = mix(vec3(.11,.15,.21), vec3(.27,.39,.47), up)
+    + mix(vec3(.32,.60,.90), vec3(1.48,1.35,1.04), daylight) * (.17 + .96 * max(keyDot,0.));
+  vec3 col = base * diffuse * vSurface.y;
+  vec3 ray = reflect(-eye,n);
+  float fresnel = .055 + .62 * pow(1. - facing, 4.0);
+  vec3 env = reflection(ray, world, daylight, rough);
+  col = col * (1. - fresnel * .45) + env * fresnel;
+  // Broad wet highlights describe the muscle, with a sharper glint riding over them.
+  vec3 halfVector = normalize(eye + key);
+  float highlight = max(dot(n,halfVector),0.);
+  float spec = .23 * pow(highlight, 13.) + .67 * pow(highlight, mix(122.,34.,rough));
+  col += mix(vec3(.24,.63,.90),vec3(1.30,1.49,1.43),daylight) * spec;
+  vec2 lightPos = (mod(uCamPos.xz,4096.) + vRel.xz) * 1.68 + world.y * key.xz * .49;
+  vec2 waves = sin(lightPos + .62 * sin(lightPos.yx * 1.31) + uTime * vec2(.66,-.51));
+  float caustic = pow(max(0.,1.-abs(waves.x+.83*waves.y)*2.7), 2.3);
+  col += (base + .09) * vec3(.89,1.01,.70) * caustic * max(0.,keyDot) * daylight;
+
+  // Thin lobes pass a little warm light at the edge of a backlit fin.
+  float fin = max(smoothstep(.36,.86,abs(vRest.x)),smoothstep(.48,.75,vRest.y));
+  col += vec3(.52,.32,.19) * fin * (1.-facing) * max(-keyDot,0.) * daylight;
+  if (vEye == 1) {
+    float glint = pow(max(dot(ray,key),0.),135.);
+    col = base * (.34+.52*up) + env*(.10+.45*pow(1.-facing,3.)) + vec3(1.2,1.5,1.55)*glint;
+  }
+  oColor = vec4(col,1.);
+  oDist = -length(vRel);
+}`;
+
+const ACROSS = [1, 0, 0];
+const UP = [0, 1, 0];
+const BACK = [0, 0, 1];
+
+export class Dolphin {
+  static async load(gl) {
+    return new Dolphin(gl, await fetchHero(URL_HERO));
+  }
+
+  constructor(gl, asset) {
+    this.shader = program(gl, 'dolphin', VS, FS);
+    this.mesh = new HeroMesh(gl, asset);
+    this.bones = asset.header.bones;
+    this.matrices = new Float32Array(16 * this.bones.length);
+  }
+
+  draw(frame, view) {
+    if (!view.pose || (view.camera.mode === 'eyes' && !frame.uOrtho)) return;
+    const { pose, camera } = view;
+    const phase = pose.swimPhase ?? view.time * 4.8;
+    const speed = pose.speed ?? view.bird?.speed ?? 14;
+    const rush = smoothstep(17, 34, speed);
+    // Between groups of strokes the dolphin streamlines and coasts. At full
+    // speed the same cycle opens into a sustained push through both fluke lobes.
+    const coast = smoothstep(.28, .94, Math.sin(phase * .26)) * (1 - rush);
+    const drive = (.39 + .61 * smoothstep(3, 29, speed)) * (1 - .64 * coast);
+    const turn = clamp(pose.roll || 0, -.9, .9);
+    const pitch = clamp(pose.pitch || 0, -.9, .9);
+    const beat = (lag) => Math.sin(phase - lag) + .09 * Math.sin(2 * (phase - lag) - .5);
+    const joints = {
+      body: Q.mul(Q.axis(ACROSS, -.026 * drive * beat(-.8)), Q.axis(BACK, .021 * Math.sin(phase*.48))),
+      loin: Q.mul(Q.axis(UP, .125 * turn), Q.axis(ACROSS, .205 * drive * beat(-.12))),
+      peduncle: Q.mul(Q.axis(UP, .10 * turn), Q.axis(ACROSS, .329 * drive * beat(.62))),
+      flukes: Q.axis(ACROSS, -.39 * drive * Math.cos(phase - .43) - .055 * pitch),
+    };
+    for (const [side, hand] of [[1, 'R'], [-1, 'L']]) {
+      const inside = Math.max(0, side * turn);
+      const lift = .29 * turn + side * (.060 * beat(.68) * drive + .09 * coast - .15 * pitch);
+      const sweep = side * (.06 + .26 * rush + .19 * inside - .12 * coast);
+      joints['flipper.' + hand] = Q.mul(Q.axis(BACK, lift), Q.axis(UP, -sweep));
+      joints['hand.' + hand] = Q.mul(Q.axis(ACROSS, .14 * pitch - .10 * inside),
+        Q.axis(BACK, side * (.08 * coast - .09 * rush) + turn * .09));
+      // The lobe roots follow the peduncle. Their distal edges trail and cup
+      // independently under pressure. A turn loads the outside lobe first.
+      const load = drive * Math.cos(phase - .89 - side * turn * .12);
+      joints['fluke.' + hand] = Q.axis(BACK, side * (.12 * load - .021) + .032 * turn);
+      joints['tip.' + hand] = Q.mul(Q.axis(BACK, side * (.20 * load - .024)),
+        Q.axis(ACROSS, -.12 * drive * beat(1.06)));
+    }
+
+    const rotations = [], offsets = [];
+    this.bones.forEach(({ name, parent, head }, i) => {
+      const base = parent < 0 ? pose.quat : rotations[parent];
+      const origin = parent < 0 ? [0, 0, 0] : offsets[parent];
+      const rotation = Q.mul(base, joints[name]);
+      // Anchor this rotation to the head after its parent has posed it.
+      const offset = V.add(origin, V.sub(Q.rotate(base, head), Q.rotate(rotation, head)));
+      rotations[i] = rotation;
+      offsets[i] = offset;
+      const m = this.matrices;
+      const k = i * 16;
+      m.set(Q.rotate(rotation, ACROSS), k);
+      m.set(Q.rotate(rotation, UP), k + 4);
+      m.set(Q.rotate(rotation, BACK), k + 8);
+      m.set(offset, k + 12);
+      m[k + 15] = 1;
+    });
+    this.mesh.setBones(this.matrices);
+    this.shader.use(frame, { uOffset: V.sub(pose.pos, camera.pos), uBones: this.mesh.bones });
+    this.mesh.draw();
+  }
+}

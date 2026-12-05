@@ -26,7 +26,7 @@ import { createWeather, createFoot } from './ground.js';
 import { createMystery } from './mystery.js';
 import { giantSound } from './giant.js';
 
-const FORMS = { bird: 1, human: 1 };
+const FORMS = { bird: 1, human: 1, dolphin: 1 };
 const SURFACES = { grass: 1, rock: 1, sand: 1, water: 1, snow: 1, forest: 1 };
 
 const TICK = 1 / 33; // control-rate updates, seconds
@@ -69,7 +69,7 @@ export function createAudio(options = {}) {
     S.dive = clamp01(num(s.dive, S.dive));
     S.flapping = clamp01(num(s.flapping, S.flapping));
     S.agl = clamp(num(s.agl, S.agl), 0, 20000);
-    S.height = clamp(num(s.height, S.height), -100, 20000);
+    S.height = clamp(num(s.height, S.height), -20000, 20000);
     S.overWater = !!s.overWater;
     S.skim = clamp01(num(s.skim, S.skim));
     S.cloud = clamp01(num(s.cloud, S.cloud));
@@ -125,7 +125,11 @@ export function createAudio(options = {}) {
     const clip = keep(ctx.createWaveShaper());
     clip.curve = softClipCurve();
     clip.oversample = 'none';
-    pre.connect(pauseLp).connect(pauseG).connect(mix);
+    // The water rolls high frequencies off the world as the listener descends.
+    const waterLp = keep(ctx.createBiquadFilter());
+    waterLp.type = 'lowpass';
+    waterLp.Q.value = 0.45;
+    pre.connect(waterLp).connect(pauseLp).connect(pauseG).connect(mix);
     ui.connect(mix);
     mix.connect(muteG).connect(fadeG).connect(comp).connect(trim).connect(clip).connect(ctx.destination);
 
@@ -209,6 +213,7 @@ export function createAudio(options = {}) {
       duckUntil: 0,
       mute: new Ctl(muteG.gain, muted ? 0 : 1),
       pause: new Ctl(pauseG.gain, 1),
+      waterLp: new Ctl(waterLp.frequency, 20000),
       pauseLp: new Ctl(pauseLp.frequency, 20000),
       comp,
     };
@@ -258,6 +263,7 @@ export function createAudio(options = {}) {
     try {
       if (!flowInState) S.flow += (flowTold - S.flow) * (1 - Math.exp(-tdt / 0.5));
       graph.voices.prune(now);
+      graph.waterLp.set(S.form === 'dolphin' ? 650 + 2100 * Math.exp(Math.min(0, S.height) / 48) : 20000, now, 0.18);
       graph.wind.update(S, tdt, now);
       graph.surface.update(S, tdt, now);
       graph.ambience.update(S, tdt, now, paused);
@@ -362,6 +368,12 @@ export function createAudio(options = {}) {
           graph.sfx.gate(index, graph.score.gateMidi(index), now);
           break;
         }
+        case 'dolphinClick':
+          graph.sfx.dolphinClick(now);
+          break;
+        case 'dolphinEcho':
+          graph.sfx.dolphinClick(now, true, num(d.pan, 0), num(d.range, 0));
+          break;
         case 'splash':
           graph.sfx.splash(clamp01(num(d.strength, 0.6)), now);
           break;
@@ -390,6 +402,10 @@ export function createAudio(options = {}) {
           break;
         }
         case 'transform': {
+          if (d.to === 'dolphin') {
+            graph.score.ornament('down', now);
+            break;
+          }
           const to = d.to === 'human' ? 'human' : 'bird';
           graph.foot.transform(to, now);
           graph.score.ornament(to === 'human' ? 'down' : 'up', now);
