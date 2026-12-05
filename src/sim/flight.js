@@ -21,6 +21,16 @@ const SURGE = 46, SURGE_RATE = 105;
 const STEP_CAP = 1.3;         // the most the speed may change in one tick, m/s
 const SLOPE_LIFT = 15;        // rising air on a windward slope in a full wind, m/s
 const FRONT_LIFT = 20;        // and in front of a wall the wind is running at
+const EMPTY = Object.freeze([]);
+const RIDGE_D = [80, 160];
+const WALL_T = [0.18, 0.35, 0.55, 0.8, 1.15];
+const LOOK_T = [0.22, 0.5, 0.95, 1.5];
+const FEEL_T = new Float64Array(LOOKS + 1);
+const FEEL_W = new Float64Array(LOOKS + 1);
+for (let k = 1; k <= LOOKS; k++) {
+  FEEL_T[k] = (FEEL * k) / LOOKS;
+  FEEL_W[k] = smoothstep(1, 0.15, k / LOOKS);
+}
 
 export const forwardOf = (yaw, pitch) => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
 const angleDelta = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
@@ -46,9 +56,31 @@ export function createFlight(land) {
   const api = { state: s, lifts: null };
 
   const leanOf = () => clamp(s.steer * 0.34, -0.75, 0.75);
-  const snapshot = () => ({ pos: [...s.pos], yaw: s.yaw, pitch: s.pitch, roll: s.roll + s.spin + leanOf(), flapPhase: s.flapPhase, flapAmp: s.flapAmp, tuck: s.tuck });
+  const prevSnap = { pos: [0, 0, 0], yaw: 0, pitch: 0, roll: 0, flapPhase: 0, flapAmp: 0, tuck: 0 };
+  const curSnap = { pos: [0, 0, 0], yaw: 0, pitch: 0, roll: 0, flapPhase: 0, flapAmp: 0, tuck: 0 };
+  const writeSnap = (dst) => {
+    dst.pos[0] = s.pos[0]; dst.pos[1] = s.pos[1]; dst.pos[2] = s.pos[2];
+    dst.yaw = s.yaw; dst.pitch = s.pitch; dst.roll = s.roll + s.spin + leanOf();
+    dst.flapPhase = s.flapPhase; dst.flapAmp = s.flapAmp; dst.tuck = s.tuck;
+    return dst;
+  };
   const wind = BREEZE;
   const surfaceAt = (x, z) => land.surfaceAt(x, z);
+  const maxSurfaceIn = (minX, minZ, maxX, maxZ) => {
+    const fine = land.fine;
+    if (fine && fine.coversRect && fine.coversRect(minX, minZ, maxX, maxZ)) return Math.max(fine.maxHeight, 0);
+    const wide = land.wide;
+    if (wide && wide.coversRect && wide.coversRect(minX, minZ, maxX, maxZ)) {
+      const m = fine && fine.origin ? Math.max(fine.maxHeight, wide.maxHeight) : wide.maxHeight;
+      return Math.max(m, 0);
+    }
+    return Infinity;
+  };
+  const sideVec = [0, 0, 0];
+  const pathVec = [0, 0, 0];
+  const feelV = [0, 0, 0];
+  const feelOut = { v: feelV, touch: null };
+  const bendOut = { v: feelV, touch: null };
 
   const settle = () => Object.assign(s, { surge: 0, surging: 0, scrub: 0, kick: 0, hop: 0, side: 0, steer: 0, cush: 0, clear: 1 });
 
@@ -56,7 +88,7 @@ export function createFlight(land) {
     s.pos = [x, y, z];
     Object.assign(s, { yaw, pitch, speed, roll: 0, spin: 0, spinDir: 0, boost: 0, tuck: 0, wall: 0, updraft: 0 });
     settle();
-    s.prev = snapshot();
+    s.prev = writeSnap(prevSnap);
   }
 
   function slopeAlong(dirX, dirZ, d) {
@@ -70,7 +102,8 @@ export function createFlight(land) {
     const onSlope = smoothstep(0.1, 0.85, slopeAlong(wind[0], wind[1], 55)) * smoothstep(380, 30, s.agl) * SLOPE_LIFT;
     const here = surfaceAt(x, z);
     let wall = 0;
-    for (const d of [80, 160]) {
+    for (let i = 0; i < RIDGE_D.length; i++) {
+      const d = RIDGE_D[i];
       const top = surfaceAt(x + wind[0] * d, z + wind[1] * d);
       wall = Math.max(wall, smoothstep(0.15, 0.8, (top - here) / d) * smoothstep(top + 170, top - 20, y));
     }
@@ -83,10 +116,14 @@ export function createFlight(land) {
     const level = Math.max(s.speed * Math.cos(s.pitch), 25);
     const climb = clamp(Math.tan(clamp(s.pitch, 0, 1)) * 0.7, 0.62, 0.95);
     const dx = Math.sin(yaw), dz = -Math.cos(yaw);
+    const px = s.pos[0], py = s.pos[1], pz = s.pos[2];
+    const ex = px + dx * (level * 1.15), ez = pz + dz * (level * 1.15);
+    if (py >= maxSurfaceIn(px < ex ? px : ex, pz < ez ? pz : ez, px > ex ? px : ex, pz > ez ? pz : ez) + 1.5) return 0;
     let worst = 0;
-    for (const t of [0.18, 0.35, 0.55, 0.8, 1.15]) {
+    for (let i = 0; i < WALL_T.length; i++) {
+      const t = WALL_T[i];
       const d = level * t;
-      const over = surfaceAt(s.pos[0] + dx * d, s.pos[2] + dz * d) + 1.5 - (s.pos[1] + level * climb * (t - 0.1));
+      const over = surfaceAt(px + dx * d, pz + dz * d) + 1.5 - (py + level * climb * (t - 0.1));
       worst = Math.max(worst, clamp(over / 18) * (1.35 - t));
     }
     return worst;
@@ -120,55 +157,74 @@ export function createFlight(land) {
   // on at once. A face too tall to go over is met sideways instead: the part of the path
   // going into it is taken out. Returns the bent path and what was most in the way.
   function feelGround(dt, path) {
-    const [x, y, z] = s.pos;
-    const level = Math.hypot(path[0], path[2]);
+    const x = s.pos[0], y = s.pos[1], z = s.pos[2];
+    const px = path[0], py = path[1], pz = path[2];
+    const ex = x + px * FEEL, ez = z + pz * FEEL;
+    const maxH = maxSurfaceIn(x < ex ? x : ex, z < ez ? z : ez, x > ex ? x : ex, z > ez ? z : ez);
+    if (y >= maxH + CLEAR + Math.max(0, -py) * FEEL) {
+      s.cush = Math.max(0, s.cush - SETTLE * dt);
+      feelV[0] = px; feelV[1] = py + s.cush; feelV[2] = pz;
+      feelOut.v = feelV;
+      feelOut.touch = null;
+      return feelOut;
+    }
+    const level = Math.hypot(px, pz);
     const most = Math.max(28, level * 0.9);            // the upward speed it can be given
     const n = LOOKS;
-    const needAt = (v, t) => (surfaceAt(x + v[0] * t, z + v[2] * t) + CLEAR - y) / t - v[1];
+    const threshold = most + Math.max(0, -py);
     // The nearest point ahead that no amount of lift would clear: a face. The speed into it
     // is let off in proportion to the room left, so that it is met softly, along its side.
-    let v = path, wall = null;
-    const beyond = (t) => needAt(path, t) > most + Math.max(0, -path[1]);
-    let free = null, was = 0;
-    for (let k = 1; k <= n && free === null; k++) {
-      const t = (FEEL * k) / n;
-      if (beyond(t)) {
+    let vx = px, vy = py, vz = pz, wall = null;
+    let free = null, was = 0, up = 0, upT = 0;
+    for (let k = 1; k <= n; k++) {
+      const t = FEEL_T[k];
+      const need = (surfaceAt(x + px * t, z + pz * t) + CLEAR - y) / t - py;
+      if (need > threshold) {
         let lo = was, hi = t;
         for (let i = 0; i < 4; i++) {
           const mid = (lo + hi) / 2;
-          if (beyond(mid)) hi = mid;
+          if ((surfaceAt(x + px * mid, z + pz * mid) + CLEAR - y) / mid - py > threshold) hi = mid;
           else lo = mid;
         }
         free = lo;
+        break;
       }
+      const ask = Math.min(need, most) * FEEL_W[k];
+      if (ask > up) { up = ask; upT = t; }
       was = t;
     }
     if (free !== null) {
       const press = 1 - smoothstep(0.1, 1, free / FACE);
-      const at = [x + path[0] * (free + 0.02), z + path[2] * (free + 0.02)];
+      const at = [x + px * (free + 0.02), z + pz * (free + 0.02)];
       const gx = surfaceAt(at[0] + 2.5, at[1]) - surfaceAt(at[0] - 2.5, at[1]);
       const gz = surfaceAt(at[0], at[1] + 2.5) - surfaceAt(at[0], at[1] - 2.5);
       const g = Math.hypot(gx, gz);
-      const out = g > 1 ? [-gx / g, 0, -gz / g] : [-path[0] / (level || 1), 0, -path[2] / (level || 1)];
-      const into = Math.max(0, -dot(path, out));
-      v = [path[0] + out[0] * into * press, path[1], path[2] + out[2] * into * press];
+      const out = g > 1 ? [-gx / g, 0, -gz / g] : [-px / (level || 1), 0, -pz / (level || 1)];
+      const into = Math.max(0, -(px * out[0] + py * out[1] + pz * out[2]));
+      vx = px + out[0] * into * press;
+      vz = pz + out[2] * into * press;
       wall = { n: out, press, into, at };
-    }
-    let up = 0, upT = 0;
-    for (let k = 1; k <= n; k++) {
-      const t = (FEEL * k) / n;
-      const ask = Math.min(needAt(v, t), most) * smoothstep(1, 0.15, k / n);
-      if (ask > up) { up = ask; upT = t; }
+      up = 0; upT = 0;
+      for (let k = 1; k <= n; k++) {
+        const t = FEEL_T[k];
+        const ask = Math.min((surfaceAt(x + vx * t, z + vz * t) + CLEAR - y) / t - vy, most) * FEEL_W[k];
+        if (ask > up) { up = ask; upT = t; }
+      }
     }
     // Over a crest the lift dies away, quickly but not at once.
     s.cush = Math.max(up, s.cush - SETTLE * dt);
-    if (up <= 0) return { v: [v[0], v[1] + s.cush, v[2]], touch: wall };
-    const at = [x + v[0] * upT, z + v[2] * upT];
+    feelV[0] = vx; feelV[1] = vy + s.cush; feelV[2] = vz;
+    feelOut.v = feelV;
+    if (up <= 0) {
+      feelOut.touch = wall;
+      return feelOut;
+    }
+    const at = [x + vx * upT, z + vz * upT];
     const face2 = normalAt(at[0], at[1]);
-    const into = Math.max(0, -dot(v, face2));
+    const into = Math.max(0, -(vx * face2[0] + vy * face2[1] + vz * face2[2]));
     const ground = { n: face2, press: clamp(up / Math.max(into, 4)), into, at };
-    v = [v[0], v[1] + s.cush, v[2]];
-    return { v, touch: wall && wall.press * wall.into > ground.press * ground.into ? wall : ground };
+    feelOut.touch = wall && wall.press * wall.into > ground.press * ground.into ? wall : ground;
+    return feelOut;
   }
 
   // The same against a sphere, or a squashed sphere where ry differs from r.
@@ -193,8 +249,10 @@ export function createFlight(land) {
 
   // The path bent along the land, and round whatever solid things it is about to meet.
   function bend(dt, path, obstacles) {
-    let { v, touch } = feelGround(dt, path);
-    for (const o of obstacles) {
+    const fg = feelGround(dt, path);
+    let v = fg.v, touch = fg.touch;
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
       const hit = solidAhead(s.pos, v, o);
       if (!hit) continue;
       const press = smoothstep(1, 0.1, hit.t / FEEL);
@@ -202,11 +260,15 @@ export function createFlight(land) {
       let change = vn < 0 ? -vn * press : 0;
       // Somehow inside something: ease back out of it.
       if (hit.depth > 0) change = Math.max(0, Math.min(30, 4 + hit.depth * 6) - vn);
-      v = [v[0] + hit.n[0] * change, v[1] + hit.n[1] * change, v[2] + hit.n[2] * change];
+      v[0] += hit.n[0] * change;
+      v[1] += hit.n[1] * change;
+      v[2] += hit.n[2] * change;
       const into = Math.max(0, -dot(path, hit.n));
       if (!touch || press * into > touch.press * touch.into) touch = { ...hit, press, into };
     }
-    return { v, touch };
+    bendOut.v = v;
+    bendOut.touch = touch;
+    return bendOut;
   }
 
   function strike(touch) {
@@ -274,7 +336,7 @@ export function createFlight(land) {
   }
 
   function update(dt, cmd, obstacles = [], now = 0) {
-    s.prev = snapshot();
+    s.prev = writeSnap(prevSnap);
     const speedWas = s.speed;
     const surface = surfaceAt(s.pos[0], s.pos[2]);
     s.agl = s.pos[1] - surface;
@@ -366,14 +428,22 @@ export function createFlight(land) {
     if (s.air.gust > 0.05) s.speed += s.air.gust * 3.2 * dt;
 
     // Look ahead and ease the nose up before the ground arrives.
-    const f = forwardOf(s.yaw, s.pitch);
+    const cp = Math.cos(s.pitch), sp = Math.sin(s.pitch);
+    const fx0 = Math.sin(s.yaw) * cp, fy0 = sp, fz0 = -Math.cos(s.yaw) * cp;
     let urgency = 0;
-    for (const t of [0.22, 0.5, 0.95, 1.5]) {
-      const d = s.speed * t;
-      const x = s.pos[0] + f[0] * d, z = s.pos[2] + f[2] * d;
-      const y = s.pos[1] + f[1] * d;
-      const need = surfaceAt(x, z) + (cmd.y < -0.5 || cmd.assist ? 1.6 : 4.5) + t * (cmd.assist ? 1 : 5);
-      urgency = Math.max(urgency, clamp((need - y) / (14 + t * 34)) * (1.5 - t * 0.55));
+    const px = s.pos[0], py = s.pos[1], pz = s.pos[2];
+    const ex = px + fx0 * (s.speed * 1.5), ez = pz + fz0 * (s.speed * 1.5);
+    const lookMax = maxSurfaceIn(px < ex ? px : ex, pz < ez ? pz : ez, px > ex ? px : ex, pz > ez ? pz : ez);
+    const lookPad = (cmd.y < -0.5 || cmd.assist ? 1.6 : 4.5) + 1.5 * (cmd.assist ? 1 : 5);
+    if (py + Math.min(0, fy0 * s.speed * 1.5) < lookMax + lookPad) {
+      for (let i = 0; i < LOOK_T.length; i++) {
+        const t = LOOK_T[i];
+        const d = s.speed * t;
+        const x = px + fx0 * d, z = pz + fz0 * d;
+        const y = py + fy0 * d;
+        const need = surfaceAt(x, z) + (cmd.y < -0.5 || cmd.assist ? 1.6 : 4.5) + t * (cmd.assist ? 1 : 5);
+        urgency = Math.max(urgency, clamp((need - y) / (14 + t * 34)) * (1.5 - t * 0.55));
+      }
     }
     s.pitch += urgency * 3.1 * dt;
     s.wall = Math.max(0, s.wall - dt);
@@ -384,19 +454,18 @@ export function createFlight(land) {
     // Move.
     s.kick = Math.max(0, s.kick - 30 * dt);
     s.hop = damp(s.hop, s.kick, 18, dt);
-    const fw = forwardOf(s.yaw, s.pitch);
-    const side = [Math.cos(s.yaw) * sidestep, 0, Math.sin(s.yaw) * sidestep];
-    const path = [
-      fw[0] * s.speed + side[0] + wind[0] * 1.2,
-      fw[1] * s.speed + s.updraft + s.hop - Math.max(32 - s.speed, 0) * 0.35,
-      fw[2] * s.speed + side[2] + wind[1] * 1.2,
-    ];
-    const { v, touch } = bend(dt, path, obstacles);
+    const cp2 = Math.cos(s.pitch);
+    const fw0 = Math.sin(s.yaw) * cp2, fw1 = Math.sin(s.pitch), fw2 = -Math.cos(s.yaw) * cp2;
+    sideVec[0] = Math.cos(s.yaw) * sidestep; sideVec[1] = 0; sideVec[2] = Math.sin(s.yaw) * sidestep;
+    pathVec[0] = fw0 * s.speed + sideVec[0] + wind[0] * 1.2;
+    pathVec[1] = fw1 * s.speed + s.updraft + s.hop - Math.max(32 - s.speed, 0) * 0.35;
+    pathVec[2] = fw2 * s.speed + sideVec[2] + wind[1] * 1.2;
+    const { v, touch } = bend(dt, pathVec, obstacles);
     if (touch && touch.press > 0) {
       if (!s.wall && touch.into > 9 && touch.press > 0.25) strike(touch);
       // Scraping along costs a little all the while.
       if (touch.into > 6) s.speed = Math.max(Math.min(s.speed, 24), s.speed - Math.min(40, touch.into * 0.5) * touch.press * dt);
-      heed(dt, touch, v, side);
+      heed(dt, touch, v, sideVec);
     }
     // Whatever is asking, the nose and the heading only come round so fast.
     s.pitch = toward(s.prev.pitch, s.pitch, 5 * dt);
@@ -404,7 +473,7 @@ export function createFlight(land) {
     const y0 = s.pos[1];
     advance(dt, v);
     // Whatever lift the ground gave beyond what was foreseen is momentum too: it dies away.
-    s.cush = clamp((s.pos[1] - y0) / dt - path[1], s.cush, Math.max(28, s.speed * 0.9));
+    s.cush = clamp((s.pos[1] - y0) / dt - pathVec[1], s.cush, Math.max(28, s.speed * 0.9));
     s.speed = clamp(s.speed, speedWas - STEP_CAP, speedWas + STEP_CAP);
 
     // Wingbeats: strong when asked, lazy and occasional while gliding.
@@ -423,7 +492,7 @@ export function createFlight(land) {
 
   // The bird being carried along a path (setting down), with its wings working as asked.
   function guide(dt, { pos, yaw, pitch, speed, flap }) {
-    s.prev = snapshot();
+    s.prev = writeSnap(prevSnap);
     s.pos = pos;
     Object.assign(s, { yaw, pitch, speed, roll: damp(s.roll, 0, 5, dt), spin: 0, spinDir: 0, tuck: damp(s.tuck, 0, 8, dt), skim: 0 });
     settle();
@@ -442,16 +511,18 @@ export function createFlight(land) {
 
   // Smoothed pose between the last two ticks, for drawing.
   function pose(alpha) {
-    const a = s.prev || snapshot(), b = snapshot();
-    const mix = (k) => a[k] + (b[k] - a[k]) * alpha;
+    const a = s.prev || writeSnap(prevSnap), b = writeSnap(curSnap);
     const yaw = a.yaw + angleDelta(a.yaw, b.yaw) * alpha;
-    const pitch = mix('pitch');
+    const pitch = a.pitch + (b.pitch - a.pitch) * alpha;
     const roll = a.roll + angleDelta(a.roll, b.roll) * alpha;
     return {
-      pos: [0, 1, 2].map((i) => a.pos[i] + (b.pos[i] - a.pos[i]) * alpha),
+      pos: [a.pos[0] + (b.pos[0] - a.pos[0]) * alpha, a.pos[1] + (b.pos[1] - a.pos[1]) * alpha, a.pos[2] + (b.pos[2] - a.pos[2]) * alpha],
       yaw, pitch, roll,
       quat: Q.euler(yaw, pitch, roll),
-      flapPhase: mix('flapPhase'), flapAmp: mix('flapAmp'), tuck: mix('tuck'), sprint: s.sprint,
+      flapPhase: a.flapPhase + (b.flapPhase - a.flapPhase) * alpha,
+      flapAmp: a.flapAmp + (b.flapAmp - a.flapAmp) * alpha,
+      tuck: a.tuck + (b.tuck - a.tuck) * alpha,
+      sprint: s.sprint,
     };
   }
 
@@ -472,5 +543,5 @@ export function createFlight(land) {
   }
 
   place({ x: 0, y: 120, z: 0 });
-  return Object.assign(api, { update, pose, place, guide, surge, autopilot, drain: () => s.events.splice(0) });
+  return Object.assign(api, { update, pose, place, guide, surge, autopilot, drain: () => (s.events.length ? s.events.splice(0) : EMPTY) });
 }

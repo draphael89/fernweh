@@ -65,6 +65,13 @@ export class Life {
     this.steps = 0;
     this.grassUsed = new Map();
     this.hash = new Map();
+    this._bucketPool = [];
+    this._usedBuckets = [];
+    this.carcasses = [];
+    this.ravens = [];
+    this.wolves = [];
+    this.dolphins = [];
+    this.eaglePrey = [];
     this.player = null;
     this.wind = [0.83, 0.56];
     this.light = 1;
@@ -211,6 +218,7 @@ export class Life {
     c.meat = MEALS[c.sp] * c.size;
     c.deadFor = 0;
     if (c.S.realm === 'water') c.meat = 0;
+    if (c.meat > 0.05) this.carcasses.push(c);
     if (c.S.realm === 'air') c.y = c.alt = Math.max(this.land.height(c.x, c.z), 0);
     const ev = how === 'kill' ? extra.ev : this.emit(how, extra.who ? [c, ...extra.who] : [c], { cause: extra.cause ?? c.cause });
     c.killEv = ev;
@@ -259,15 +267,61 @@ export class Life {
   // ---------------------------------------------------------------- senses
 
   rebuild() {
+    const used = this._usedBuckets;
+    const pool = this._bucketPool;
+    for (let i = 0; i < used.length; i++) {
+      used[i].length = 0;
+      pool.push(used[i]);
+    }
+    used.length = 0;
     this.hash.clear();
-    const add = (c) => {
+
+    const carcasses = this.carcasses;
+    const ravens = this.ravens;
+    const wolves = this.wolves;
+    const dolphins = this.dolphins;
+    const eaglePrey = this.eaglePrey;
+    carcasses.length = 0;
+    ravens.length = 0;
+    wolves.length = 0;
+    dolphins.length = 0;
+    eaglePrey.length = 0;
+
+    const hash = this.hash;
+    const creatures = this.creatures;
+    for (let i = 0; i < creatures.length; i++) {
+      const c = creatures[i];
+      if (c.gone) continue;
       const k = (Math.floor(c.x / BUCKET) << 16) ^ (Math.floor(c.z / BUCKET) & 0xffff);
-      let cell = this.hash.get(k);
-      if (!cell) this.hash.set(k, (cell = []));
+      let cell = hash.get(k);
+      if (!cell) {
+        cell = pool.length ? pool.pop() : [];
+        hash.set(k, cell);
+        used.push(cell);
+      }
       cell.push(c);
-    };
-    for (const c of this.creatures) if (!c.gone) add(c);
-    if (this.player) add(this.player);
+
+      if (!c.alive) {
+        if (c.meat > 0.05) carcasses.push(c);
+      } else {
+        const sp = c.sp;
+        if (sp === 'raven') ravens.push(c);
+        else if (sp === 'wolf') wolves.push(c);
+        else if (sp === 'dolphin') dolphins.push(c);
+        else if (sp === 'hare' || sp === 'fish' || sp === 'flamingo') eaglePrey.push(c);
+      }
+    }
+    const p = this.player;
+    if (p) {
+      const k = (Math.floor(p.x / BUCKET) << 16) ^ (Math.floor(p.z / BUCKET) & 0xffff);
+      let cell = hash.get(k);
+      if (!cell) {
+        cell = pool.length ? pool.pop() : [];
+        hash.set(k, cell);
+        used.push(cell);
+      }
+      cell.push(p);
+    }
   }
 
   near(x, z, r, fn) {
@@ -343,18 +397,27 @@ export class Life {
     return best ? { o: best, level } : null;
   }
 
-  carcass(c, r, test = () => true) {
+  carcass(c, r, test) {
     if (!this.interactions) return null;
+    const list = this.carcasses;
+    const n = list.length;
+    if (!n) return null;
+    const r2 = r * r, cx = c.x, cz = c.z, landOnly = c.S.realm === 'land';
     let best = null, score = 0;
-    this.near(c.x, c.z, r, (o, d2) => {
-      if (o.alive || o.gone || !(o.meat > 0.05) || o.id === c.avoid || (o.sp === 'wolf' && c.sp === 'wolf') || !test(o)) return;
-      if (c.S.realm === 'land' && this.land.height(o.x, o.z) < -0.4) return;
+    for (let i = 0; i < n; i++) {
+      const o = list[i];
+      if (o.alive || o.gone || !(o.meat > 0.05) || o.id === c.avoid || (o.sp === 'wolf' && c.sp === 'wolf')) continue;
+      const dx = o.x - cx, dz = o.z - cz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > r2) continue;
+      if (test && !test(o)) continue;
+      if (landOnly && this.land.height(o.x, o.z) < -0.4) continue;
       const v = o.meat / (30 + Math.sqrt(d2));
       if (v > score) {
         score = v;
         best = o;
       }
-    });
+    }
     return best;
   }
 
@@ -380,7 +443,14 @@ export class Life {
       if ((this.steps + c.id) % THINK === 0) this.think(c, dt * THINK);
       this.move(c, dt);
     }
-    if (this.steps % 90 === 0) this.creatures = this.creatures.filter((c) => !c.gone);
+    if (this.steps % 90 === 0) {
+      this.creatures = this.creatures.filter((c) => !c.gone);
+      if (this.grassUsed.size > 0) {
+        for (const [k, u] of this.grassUsed) {
+          if (u.v + (this.time - u.t) / 260 >= 1) this.grassUsed.delete(k);
+        }
+      }
+    }
   }
 
   needs(c, dt) {
@@ -526,11 +596,15 @@ export class Life {
   }
 
   grassAt(x, z) {
-    const k = `${Math.floor(x / 32)},${Math.floor(z / 32)}`;
+    const k = (Math.floor(x / 32) << 16) ^ (Math.floor(z / 32) & 0xffff);
     const used = this.grassUsed.get(k);
     const base = this.land.grass(x, z);
     if (!used) return base;
-    const left = Math.min(1, used.v + (this.time - used.t) / 260);
+    const left = used.v + (this.time - used.t) / 260;
+    if (left >= 1) {
+      this.grassUsed.delete(k);
+      return base;
+    }
     return base * left;
   }
 
@@ -538,10 +612,16 @@ export class Life {
     const here = this.grassAt(c.x, c.z);
     if (here < 0.06) return 0;
     c.hunger = Math.max(0, c.hunger - (dt / 13) * (0.35 + here));
-    const k = `${Math.floor(c.x / 32)},${Math.floor(c.z / 32)}`;
+    const k = (Math.floor(c.x / 32) << 16) ^ (Math.floor(c.z / 32) & 0xffff);
     const u = this.grassUsed.get(k);
     const left = u ? Math.min(1, u.v + (this.time - u.t) / 260) : 1;
-    this.grassUsed.set(k, { v: Math.max(0.05, left - (dt * c.S.mass ** 0.5) / 5200), t: this.time });
+    const nextV = Math.max(0.05, left - (dt * c.S.mass ** 0.5) / 5200);
+    if (u) {
+      u.v = nextV;
+      u.t = this.time;
+    } else {
+      this.grassUsed.set(k, { v: nextV, t: this.time });
+    }
     return here;
   }
 
@@ -1029,7 +1109,17 @@ export class Life {
       return;
     }
     // Ravens wheeling overhead mean meat.
-    const flock = c.hunger > 0.2 && this.interactions ? this.closest(c, 420, (o) => o.alive && o.sp === 'raven' && o.state === 'gather') : null;
+    let flock = null;
+    if (c.hunger > 0.2 && this.interactions && this.ravens.length) {
+      let bd = 420 * 420;
+      const ravens = this.ravens;
+      for (let i = 0; i < ravens.length; i++) {
+        const o = ravens[i];
+        if (!o.alive || o.state !== 'gather') continue;
+        const d2 = (o.x - c.x) ** 2 + (o.z - c.z) ** 2;
+        if (d2 < bd) { bd = d2; flock = o; }
+      }
+    }
     const body = c.hunger > 0.18 ? this.carcass(c, c.S.smell) : null;
     if (body) {
       const d = Math.hypot(body.x - c.x, body.z - c.z);
@@ -1135,13 +1225,18 @@ export class Life {
     c.alt = ground + 55 + (c.id % 5) * 14 + Math.sin(this.time * 0.13 + c.id) * 12;
     if (c.hunger > 0.3 && c.cool <= 0 && this.interactions) {
       let best = null, score = 0;
-      this.near(c.x, c.z, c.S.sight, (o, d2) => {
-        if (!o.alive || o.hidden > this.time || !PREY.eagle.includes(o.sp)) return;
+      const r2 = c.S.sight * c.S.sight;
+      const list = this.eaglePrey;
+      for (let i = 0; i < list.length; i++) {
+        const o = list[i];
+        if (!o.alive || o.hidden > this.time) continue;
+        const d2 = (o.x - c.x) ** 2 + (o.z - c.z) ** 2;
+        if (d2 > r2) continue;
         const open = o.S.realm === 'land' ? 1 - this.land.forest(o.x, o.z) : 1;
         const stirred = this.recent(o, 14) ? 2.6 : 1;
         const v = (open * stirred * (o.sp === 'fish' ? 0.35 : 1)) / (80 + Math.sqrt(d2));
         if (v > score) { score = v; best = o; }
-      });
+      }
       if (best) {
         this.setState(c, 'stoop');
         c.target = best.id;
@@ -1182,7 +1277,17 @@ export class Life {
       return;
     }
     // Follow the hunters: where wolves run, there will be pickings.
-    const wolf = this.interactions ? this.closest(c, 320, (o) => o.alive && o.sp === 'wolf' && (o.state === 'chase' || o.state === 'stalk')) : null;
+    let wolf = null;
+    if (this.interactions && this.wolves.length) {
+      let bd = 320 * 320;
+      const wolves = this.wolves;
+      for (let i = 0; i < wolves.length; i++) {
+        const o = wolves[i];
+        if (!o.alive || (o.state !== 'chase' && o.state !== 'stalk')) continue;
+        const d2 = (o.x - c.x) ** 2 + (o.z - c.z) ** 2;
+        if (d2 < bd) { bd = d2; wolf = o; }
+      }
+    }
     this.setState(c, wolf ? 'shadow' : 'calm');
     const cx = wolf ? wolf.x : g.gx, cz = wolf ? wolf.z : g.gz;
     if (wolf && !this.recent(c, 20)) this.mark(c, wolf.huntEv);
@@ -1328,7 +1433,14 @@ export class Life {
     // Commotion on the surface wakes it.
     let cause = null, target = null;
     if (this.interactions && f && this.time - f.t < 20 && Math.hypot(f.x - c.x, f.z - c.z) < 460) {
-      target = this.closest(c, 480, (o) => o.alive && o.sp === 'dolphin');
+      let bd = 480 * 480;
+      const dolphins = this.dolphins;
+      for (let i = 0; i < dolphins.length; i++) {
+        const o = dolphins[i];
+        if (!o.alive) continue;
+        const d2 = (o.x - c.x) ** 2 + (o.z - c.z) ** 2;
+        if (d2 < bd) { bd = d2; target = o; }
+      }
       cause = f.ev;
     } else if (this.interactions && c.hunger > 0.5) {
       target = this.closest(c, 150, (o) => o.alive && (o.sp === 'dolphin' || o.sp === 'flamingo'));

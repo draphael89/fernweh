@@ -3,9 +3,9 @@
 // and the wanderer's own sounds: footsteps by surface, jump, land and the
 // whoosh of changing form.
 
-import { Ctl, clamp, clamp01, smoothstep } from './util.js';
+import { Ctl, Gate, clamp, clamp01, smoothstep } from './util.js';
 
-export function createWeather(ctx, dest, noise, rng) {
+export function createWeather(ctx, dest, noise, rng, mobile = false) {
   const now0 = ctx.currentTime;
   const persistent = [];
   const keep = (n) => (persistent.push(n), n);
@@ -28,47 +28,53 @@ export function createWeather(ctx, dest, noise, rng) {
   out.connect(dest);
 
   // rain: a soft hiss, droplets, and a low patter when it pours
+  const rainBus = gain(1);
+  const rainGate = new Gate(rainBus, out, mobile, 2.5);
   const rHiss = loop(noise.white, 0.9);
   const rHissBp = filt('bandpass', 5000, 0.5);
   const rHissG = gain();
-  rHiss.connect(rHissBp).connect(rHissG).connect(out);
+  rHiss.connect(rHissBp).connect(rHissG).connect(rainBus);
   const rDrop = loop(noise.crackle, 1.6);
   const rDropHp = filt('highpass', 1800, 0.6);
   const rDropG = gain();
-  rDrop.connect(rDropHp).connect(rDropG).connect(out);
+  rDrop.connect(rDropHp).connect(rDropG).connect(rainBus);
   const rPat = loop(noise.crackle, 0.55);
   const rPatLp = filt('lowpass', 900, 0.6);
   const rPatG = gain();
-  rPat.connect(rPatLp).connect(rPatG).connect(out);
+  rPat.connect(rPatLp).connect(rPatG).connect(rainBus);
 
   // storm: a deep gusting body and a moaning resonance
+  const stormBus = gain(1);
+  const stormGate = new Gate(stormBus, out, mobile, 2.5);
   const sBody = loop(noise.pink, 0.75);
   const sBodyBp = filt('bandpass', 320, 0.7);
   const sBodyG = gain();
-  sBody.connect(sBodyBp).connect(sBodyG).connect(out);
+  sBody.connect(sBodyBp).connect(sBodyG).connect(stormBus);
   const sMoan = loop(noise.pink, 1.1);
   const sMoanBp = filt('bandpass', 520, 7);
   const sMoanG = gain();
   const sMoanPan = keep(ctx.createStereoPanner());
-  sMoan.connect(sMoanBp).connect(sMoanG).connect(sMoanPan).connect(out);
+  sMoan.connect(sMoanBp).connect(sMoanG).connect(sMoanPan).connect(stormBus);
 
   // fire: crackle and pops, a low roar, and hiss where rain meets flame
+  const fireBus = gain(1);
+  const fireGate = new Gate(fireBus, out, mobile, 2.5);
   const fCr = loop(noise.crackle, 1.0);
   const fCrBp = filt('bandpass', 2200, 0.7);
   const fCrG = gain();
-  fCr.connect(fCrBp).connect(fCrG).connect(out);
+  fCr.connect(fCrBp).connect(fCrG).connect(fireBus);
   const fPop = loop(noise.crackle, 0.35);
   const fPopLp = filt('lowpass', 1400, 0.8);
   const fPopG = gain();
-  fPop.connect(fPopLp).connect(fPopG).connect(out);
+  fPop.connect(fPopLp).connect(fPopG).connect(fireBus);
   const fRoar = loop(noise.brown, 1.3);
   const fRoarLp = filt('lowpass', 320, 0.6);
   const fRoarG = gain();
-  fRoar.connect(fRoarLp).connect(fRoarG).connect(out);
+  fRoar.connect(fRoarLp).connect(fRoarG).connect(fireBus);
   const fHiss = loop(noise.white, 1.1);
   const fHissHp = filt('highpass', 5500, 0.6);
   const fHissG = gain();
-  fHiss.connect(fHissHp).connect(fHissG).connect(out);
+  fHiss.connect(fHissHp).connect(fHissG).connect(fireBus);
 
   const c = {
     rHiss: new Ctl(rHissG.gain, 0), rDrop: new Ctl(rDropG.gain, 0), rPat: new Ctl(rPatG.gain, 0),
@@ -87,19 +93,28 @@ export function createWeather(ctx, dest, noise, rng) {
     const rain = S.rain, storm = S.storm, fire = S.fire;
     const human = S.form === 'human';
     const cover = human && S.surface === 'forest' ? 0.6 : 1; // canopy softens rain
-    c.rHiss.set(0.22 * rain * cover, now, 0.4);
-    c.rDrop.set(0.3 * rain * (human ? 1 : 0.6), now, 0.4);
-    c.rPat.set(0.35 * smoothstep(0.4, 1, rain) * (human && S.surface === 'forest' ? 1.6 : 1), now, 0.5);
-    c.sBody.set(0.5 * storm * (0.55 + 0.6 * gust), now, 0.2);
-    c.sBodyF.set(220 + 260 * gust * storm, now, 0.3);
-    c.sMoan.set(0.12 * smoothstep(0.3, 1, storm) * gust, now, 0.3);
-    c.sMoanF.set(420 + 380 * gust, now, 0.5);
-    c.sMoanPan.set(Math.sin(ph * 0.21) * 0.6, now, 0.5);
-    const f = fire * fire;
-    c.fCr.set(0.3 * fire, now, 0.3);
-    c.fPop.set(0.4 * f, now, 0.3);
-    c.fRoar.set(0.28 * f * (0.8 + 0.3 * gust), now, 0.3);
-    c.fHiss.set(0.18 * fire * rain, now, 0.4);
+    rainGate.update(rain > 1e-4, now);
+    if (rainGate.connected) {
+      c.rHiss.set(0.22 * rain * cover, now, 0.4);
+      c.rDrop.set(0.3 * rain * (human ? 1 : 0.6), now, 0.4);
+      c.rPat.set(0.35 * smoothstep(0.4, 1, rain) * (human && S.surface === 'forest' ? 1.6 : 1), now, 0.5);
+    }
+    stormGate.update(storm > 1e-4, now);
+    if (stormGate.connected) {
+      c.sBody.set(0.5 * storm * (0.55 + 0.6 * gust), now, 0.2);
+      c.sBodyF.set(220 + 260 * gust * storm, now, 0.3);
+      c.sMoan.set(0.12 * smoothstep(0.3, 1, storm) * gust, now, 0.3);
+      c.sMoanF.set(420 + 380 * gust, now, 0.5);
+      c.sMoanPan.set(Math.sin(ph * 0.21) * 0.6, now, 0.5);
+    }
+    fireGate.update(fire > 1e-4, now);
+    if (fireGate.connected) {
+      const f = fire * fire;
+      c.fCr.set(0.3 * fire, now, 0.3);
+      c.fPop.set(0.4 * f, now, 0.3);
+      c.fRoar.set(0.28 * f * (0.8 + 0.3 * gust), now, 0.3);
+      c.fHiss.set(0.18 * fire * rain, now, 0.4);
+    }
     c.out.set(1 - 0.5 * S.cloud * (human ? 0 : 1), now, 0.4);
   }
   return { update, nodes: persistent };
@@ -107,7 +122,7 @@ export function createWeather(ctx, dest, noise, rng) {
 
 // ------------------------------------------------------------ on foot
 
-export function createFoot(ctx, buses, noise, rng, voices) {
+export function createFoot(ctx, buses, noise, rng, voices, mobile = false) {
   // buses: { near (dry, close), env (persistent ambience dest) }
   const now0 = ctx.currentTime;
   const persistent = [];
@@ -122,18 +137,20 @@ export function createFoot(ctx, buses, noise, rng, voices) {
   const pgain = (v = 0) => { const g = keep(ctx.createGain()); g.gain.value = v; return g; };
 
   // close ambience while walking
+  const ambBus = pgain(1);
+  const ambGate = new Gate(ambBus, buses.env, mobile, 1.8);
   const leaves = loop(noise.pink, 1.3);
   const leavesBp = pfilt('bandpass', 2600, 0.7);
   const leavesG = pgain();
-  leaves.connect(leavesBp).connect(leavesG).connect(buses.env);
+  leaves.connect(leavesBp).connect(leavesG).connect(ambBus);
   const lap = loop(noise.brown, 1.8);
   const lapLp = pfilt('lowpass', 650, 0.7);
   const lapG = pgain();
-  lap.connect(lapLp).connect(lapG).connect(buses.env);
+  lap.connect(lapLp).connect(lapG).connect(ambBus);
   const meadow = loop(noise.white, 0.7);
   const meadowBp = pfilt('bandpass', 6200, 4);
   const meadowG = pgain();
-  meadow.connect(meadowBp).connect(meadowG).connect(buses.env);
+  meadow.connect(meadowBp).connect(meadowG).connect(ambBus);
   const c = { leaves: new Ctl(leavesG.gain, 0), lap: new Ctl(lapG.gain, 0), meadow: new Ctl(meadowG.gain, 0) };
 
   let ph = rng() * 40, rustle = 0, rustleT = 0, rTimer = 0;
@@ -143,6 +160,8 @@ export function createFoot(ctx, buses, noise, rng, voices) {
     if (rTimer <= 0) { rTimer = 0.8 + rng() * 2.5; rustleT = rng() * rng(); }
     rustle += (rustleT - rustle) * (1 - Math.exp(-dt / 0.7));
     const human = S.form === 'human' ? 1 : 0;
+    ambGate.update(human > 0, now);
+    if (!ambGate.connected) return;
     const hush = 1 - S.hush;
     const forest = S.surface === 'forest' ? 1 : 0.35;
     c.leaves.set(human * hush * forest * (0.05 + 0.12 * rustle + 0.15 * S.storm), now, 0.3);

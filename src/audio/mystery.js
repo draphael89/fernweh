@@ -5,9 +5,9 @@
 // Loud moments stay dark (low-passed, slow attacks) so they frighten
 // without hurting.
 
-import { Ctl, clamp, mtof, smoothstep } from './util.js';
+import { Ctl, Gate, clamp, mtof, smoothstep } from './util.js';
 
-export function createMystery(ctx, buses, noise, rng, voices, key) {
+export function createMystery(ctx, buses, noise, rng, voices, key, mobile = false) {
   // buses: { near, far, deep }  key: { midi(i), tonic() }
   const now0 = ctx.currentTime;
   const persistent = [];
@@ -18,7 +18,7 @@ export function createMystery(ctx, buses, noise, rng, voices, key) {
 
   // ---------------------------------------------------------- dread bed
   const droneG = pgain(0);
-  droneG.connect(buses.deep);
+  const droneGate = new Gate(droneG, buses.deep, mobile, 3.0);
   const beatG = pgain(0.35);
   posc('sine', 36.7).connect(beatG);
   posc('sine', 38.9).connect(beatG);
@@ -52,7 +52,7 @@ export function createMystery(ctx, buses, noise, rng, voices, key) {
   // hush: the faint ring of your own ears
   const ringG = pgain(0);
   posc('sine', 7600).connect(ringG);
-  ringG.connect(buses.near);
+  const ringGate = new Gate(ringG, buses.near, mobile, 4.0);
 
   const c = { drone: new Ctl(droneG.gain, 0), ring: new Ctl(ringG.gain, 0) };
 
@@ -293,8 +293,8 @@ export function createMystery(ctx, buses, noise, rng, voices, key) {
       pre.connect(b).connect(fg).connect(g);
       forms.push(b);
     });
-    g.connect(buses.voice);
-    voice = { o1, o2, vibG, forms, g };
+    const gate = new Gate(g, buses.voice, mobile, 1.5);
+    voice = { o1, o2, vibG, forms, g, gate };
   }
 
   function singNote(t) {
@@ -326,6 +326,7 @@ export function createMystery(ctx, buses, noise, rng, voices, key) {
     singing = !!on;
     if (singing) {
       if (!voice) buildVoice();
+      voice.gate.update(true, now);
       phraseLeft = 4;
       idx = 0;
       nextNote = now + 0.1;
@@ -377,8 +378,12 @@ export function createMystery(ctx, buses, noise, rng, voices, key) {
   // ---------------------------------------------------------------- tick
   function update(S, dt, now, paused) {
     const d = S.dread;
-    c.drone.set(0.22 * Math.pow(d, 1.3), now, 0.6);
-    c.ring.set(0.0035 * smoothstep(0.3, 1, S.hush), now, 1.0);
+    droneGate.update(d > 1e-4, now);
+    if (droneGate.connected) c.drone.set(0.22 * Math.pow(d, 1.3), now, 0.6);
+    const hush = S.hush;
+    ringGate.update(hush > 0.3, now);
+    if (ringGate.connected) c.ring.set(0.0035 * smoothstep(0.3, 1, hush), now, 1.0);
+    if (voice) voice.gate.update(singing, now);
     if (singing && voice && !paused) {
       if (nextNote < now - 0.5) nextNote = now + 0.05;
       if (nextNote < now + 0.25) singNote(Math.max(nextNote, now + 0.01));

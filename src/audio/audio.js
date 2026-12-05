@@ -13,7 +13,7 @@
 // AudioContext.currentTime, so an OfflineAudioContext can drive it too.
 
 import {
-  Ctl, Voices, clamp, clamp01, num, makeRng,
+  Ctl, Voices, clamp, clamp01, num, makeRng, isMobileAudio,
   makeNoiseBuffer, makeCrackleBuffer, makeImpulse, makeCricketBuffer, softClipCurve,
 } from './util.js';
 import { createWind, createSurface } from './wind.js';
@@ -33,6 +33,7 @@ const TICK = 1 / 33; // control-rate updates, seconds
 
 export function createAudio(options = {}) {
   const injected = options && options.context ? options.context : null;
+  const mobile = options && options.mobile !== undefined ? !!options.mobile : (!injected && isMobileAudio());
   const seed = options && Number.isFinite(options.seed) ? options.seed : (Math.random() * 2 ** 32) >>> 0;
   const rng = makeRng(seed);
 
@@ -44,7 +45,6 @@ export function createAudio(options = {}) {
   let muted = false;
   let paused = false;
   let hiddenPause = false;
-  let suspendTimer = null;
   let lastTick = -1;
 
   // Sanitised copy of the latest state (no per-frame allocation).
@@ -97,11 +97,11 @@ export function createAudio(options = {}) {
     const G = (v) => { const g = keep(ctx.createGain()); g.gain.value = v; return g; };
 
     const noise = {
-      white: makeNoiseBuffer(ctx, rng, 6, 'white'),
-      pink: makeNoiseBuffer(ctx, rng, 7, 'pink'),
-      brown: makeNoiseBuffer(ctx, rng, 6.5, 'brown'),
-      crackle: makeCrackleBuffer(ctx, rng, 3.3),
-      crickets: makeCricketBuffer(ctx, rng, 5.3),
+      white: makeNoiseBuffer(ctx, rng, mobile ? 2.5 : 6, 'white'),
+      pink: makeNoiseBuffer(ctx, rng, mobile ? 3.0 : 7, 'pink'),
+      brown: makeNoiseBuffer(ctx, rng, mobile ? 2.5 : 6.5, 'brown'),
+      crackle: makeCrackleBuffer(ctx, rng, mobile ? 2.0 : 3.3),
+      crickets: makeCricketBuffer(ctx, rng, mobile ? 2.5 : 5.3),
     };
 
     // ---- master chain: pre -> pause -> mute -> fade -> comp -> trim -> softclip
@@ -134,7 +134,7 @@ export function createAudio(options = {}) {
     const preDelay = keep(ctx.createDelay(0.2));
     preDelay.delayTime.value = 0.035;
     const conv = keep(ctx.createConvolver());
-    conv.buffer = makeImpulse(ctx, rng, 4.6);
+    conv.buffer = makeImpulse(ctx, rng, mobile ? 1.8 : 4.6);
     const revOut = G(0.9);
     reverbIn.connect(preDelay).connect(conv).connect(revOut).connect(pre);
 
@@ -179,18 +179,18 @@ export function createAudio(options = {}) {
     }
 
     const voices = new Voices();
-    const wind = createWind(ctx, world, noise, rng);
-    const surface = createSurface(ctx, world, noise, rng);
-    const ambience = createAmbience(ctx, worldFar, noise, rng, voices);
+    const wind = createWind(ctx, world, noise, rng, mobile);
+    const surface = createSurface(ctx, world, noise, rng, mobile);
+    const ambience = createAmbience(ctx, worldFar, noise, rng, voices, mobile);
     const score = createScore(ctx, { dry: musicDry, wet: musicWet }, rng, voices, noise);
     const songs = options.music === 'off' ? null
-      : createSongs(ctx, { dry: musicDry, wet: musicWet }, rng, { only: options.music, base: options.musicBase });
+      : createSongs(ctx, { dry: musicDry, wet: musicWet }, rng, { only: options.music, base: options.musicBase, mobile });
     const sfx = createSfx(ctx, { near: sfxNear, far: sfxFar, whale: whaleBus, ui }, noise, rng, voices);
     const creatures = createCreatures(ctx, { near: lifeNear, far: lifeFar }, noise, rng, voices);
-    const weather = createWeather(ctx, world, noise, rng);
-    const foot = createFoot(ctx, { near: sfxNear, env: world }, noise, rng, voices);
+    const weather = createWeather(ctx, world, noise, rng, mobile);
+    const foot = createFoot(ctx, { near: sfxNear, env: world }, noise, rng, voices, mobile);
     const mystery = createMystery(ctx, { near: mysNear, far: mysFar, deep: mysDeep, voice: mysVoice },
-      noise, rng, voices, { midi: (i) => score.keyMidi(i), tonic: () => score.tonic() });
+      noise, rng, voices, { midi: (i) => score.keyMidi(i), tonic: () => score.tonic() }, mobile);
 
     const now = ctx.currentTime;
     fadeG.gain.setValueAtTime(0, now);
@@ -212,7 +212,7 @@ export function createAudio(options = {}) {
       pauseLp: new Ctl(pauseLp.frequency, 20000),
       comp,
     };
-    lastTick = now;
+    lastTick = now - TICK;
   }
 
   function start() {
@@ -226,6 +226,15 @@ export function createAudio(options = {}) {
           if (!AC) return (startPromise = Promise.resolve());
           ctx = new AC({ latencyHint: 'interactive' });
           own = true;
+          ctx.onstatechange = () => {
+            if (!ctx || disposed || !graph) return;
+            // Recover smoothly when iOS Safari returns from 'interrupted' or 'suspended'.
+            if (ctx.state === 'running' && !paused) {
+              const t = ctx.currentTime;
+              graph.pause.fade(1, t, 0.35);
+              graph.pauseLp.fade(20000, t, 0.35);
+            }
+          };
         }
         build();
       } catch (err) {
@@ -238,11 +247,17 @@ export function createAudio(options = {}) {
         : Promise.resolve();
       return startPromise;
     }
-    // second call: just make sure our own context is running
-    if (own && ctx && ctx.state === 'suspended' && !hiddenPause) {
-      return startPromise.then(() => ctx.resume()).catch(() => {});
+    // Repeat call (e.g. tap/key unlock after iOS 'interrupted' or 'suspended').
+    if (own && ctx && ctx.state !== 'running' && ctx.state !== 'closed' && !hiddenPause) {
+      return startPromise.then(() => (ctx && ctx.state !== 'running' && ctx.state !== 'closed' ? ctx.resume() : undefined)).catch(() => {});
     }
     return startPromise;
+  }
+
+  function needsUpdate() {
+    if (!graph || disposed) return false;
+    const now = ctx.currentTime;
+    return now < lastTick || now - lastTick >= TICK;
   }
 
   function update(state, dt) {
@@ -468,24 +483,22 @@ export function createAudio(options = {}) {
     graph.mute.fade(muted ? 0 : 1, ctx.currentTime, 0.06);
   }
 
-  function setPaused(p) {
+  function setPaused(p, opts) {
     p = !!p;
-    if (p === paused) return;
+    const isHidden = p && ((opts && opts.hidden) || (typeof document !== 'undefined' && document.hidden));
+    if (p === paused && (!p || isHidden === hiddenPause)) return;
     paused = p;
-    if (!graph) return;
+    if (!graph) {
+      hiddenPause = !!isHidden;
+      return;
+    }
     const now = ctx.currentTime;
-    if (suspendTimer) { clearTimeout(suspendTimer); suspendTimer = null; }
     if (paused) {
-      const hidden = typeof document !== 'undefined' && document.hidden;
-      hiddenPause = !!hidden;
-      if (hidden) {
-        graph.pause.fade(0, now, 0.2);
-        if (own) {
-          suspendTimer = setTimeout(() => {
-            suspendTimer = null;
-            if (paused && ctx.state === 'running') ctx.suspend().catch(() => {});
-          }, 350);
-        }
+      hiddenPause = !!isHidden;
+      if (hiddenPause) {
+        // Suspend immediately on hide: iOS freezes timers before a delayed suspend can fire.
+        graph.pause.fade(0, now, 0.04);
+        if (own && ctx.state === 'running') ctx.suspend().catch(() => {});
       } else {
         // photo mode: the world holds its breath, softly
         graph.pause.fade(0.3, now, 0.45);
@@ -494,11 +507,12 @@ export function createAudio(options = {}) {
     } else {
       hiddenPause = false;
       const resume = () => {
+        if (!graph || disposed || paused) return;
         const t = ctx.currentTime;
         graph.pause.fade(1, t, 0.6);
         graph.pauseLp.fade(20000, t, 0.6);
       };
-      if (own && ctx.state === 'suspended') ctx.resume().then(resume, resume);
+      if (own && ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().then(resume, resume);
       else resume();
     }
   }
@@ -506,7 +520,6 @@ export function createAudio(options = {}) {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    if (suspendTimer) { clearTimeout(suspendTimer); suspendTimer = null; }
     if (graph) {
       graph.songs?.dispose();
       graph.voices.clear();
@@ -518,12 +531,16 @@ export function createAudio(options = {}) {
       }
       graph = null;
     }
-    if (own && ctx && ctx.state !== 'closed') ctx.close().catch(() => {});
+    if (own && ctx) {
+      ctx.onstatechange = null;
+      if (ctx.state !== 'closed') ctx.close().catch(() => {});
+    }
     ctx = null;
   }
 
   return {
     start,
+    needsUpdate,
     update,
     event,
     // Resolves when no recording is still loading (offline rendering waits on it).

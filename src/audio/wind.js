@@ -4,7 +4,7 @@
 // Also the surface layer: water hiss and spray when skimming, ground rush,
 // and a slow ocean swell heard when low over water.
 
-import { Ctl, clamp, clamp01, lerp, smoothstep, saturationCurve } from './util.js';
+import { Ctl, Gate, clamp, clamp01, lerp, smoothstep, saturationCurve } from './util.js';
 
 // Overall wind loudness (linear gain) against airspeed in m/s.
 const LOUD = [
@@ -23,7 +23,7 @@ function loudness(speed) {
   return 1;
 }
 
-export function createWind(ctx, dest, noise, rng) {
+export function createWind(ctx, dest, noise, rng, mobile = false) {
   const now0 = ctx.currentTime;
   const persistent = [];
   const keep = (n) => (persistent.push(n), n);
@@ -90,7 +90,8 @@ export function createWind(ctx, dest, noise, rng) {
   roarShape.curve = saturationCurve(2.2);
   const roarHp = filter('highpass', 32, 0.7);
   const roarG = gain();
-  roarSrc.connect(roarLp).connect(roarShape).connect(roarHp).connect(roarG).connect(sum);
+  roarSrc.connect(roarLp).connect(roarShape).connect(roarHp).connect(roarG);
+  const roarGate = new Gate(roarG, sum, mobile, 1.5);
 
   // whistle: two narrow resonances that sing faintly at high speed
   const whSrc = loop(noise.white, 1.02);
@@ -99,7 +100,7 @@ export function createWind(ctx, dest, noise, rng) {
   const whG = gain();
   whSrc.connect(wh1).connect(whG);
   whSrc.connect(wh2).connect(whG);
-  whG.connect(sum);
+  const whGate = new Gate(whG, sum, mobile, 1.5);
 
   const c = {
     body: new Ctl(bodyG.gain, 0),
@@ -172,12 +173,19 @@ export function createWind(ctx, dest, noise, rng) {
     c.edgePan.set(-bankN * 0.35, now, 0.15);
     c.pan.set(bankN * 0.4, now, 0.2);
     const roar = smoothstep(70, 150, sp) * smoothstep(0.25, 0.9, dive);
-    c.roar.set(L * 0.9 * roar, now, 0.12);
-    c.roarLp.set(140 + 160 * roar + 60 * g, now, 0.2);
-    const wf = 900 + sp * 9;
-    c.wh.set(L * 0.35 * smoothstep(60, 150, sp) * (0.4 + 0.6 * dive) * (0.6 + 0.4 * g), now, 0.15);
-    c.wh1.set(wf, now, 0.2);
-    c.wh2.set(wf * 1.49, now, 0.2);
+    roarGate.update(roar > 1e-4, now);
+    if (roarGate.connected) {
+      c.roar.set(L * 0.9 * roar, now, 0.12);
+      c.roarLp.set(140 + 160 * roar + 60 * g, now, 0.2);
+    }
+    const whLvl = L * 0.35 * smoothstep(60, 150, sp) * (0.4 + 0.6 * dive) * (0.6 + 0.4 * g);
+    whGate.update(whLvl > 1e-4, now);
+    if (whGate.connected) {
+      const wf = 900 + sp * 9;
+      c.wh.set(whLvl, now, 0.15);
+      c.wh1.set(wf, now, 0.2);
+      c.wh2.set(wf * 1.49, now, 0.2);
+    }
 
     // Cloud: wrap the wind in cotton.
     const cloud = S.cloud;
@@ -197,7 +205,7 @@ export function createWind(ctx, dest, noise, rng) {
   return { update, duckFor, nodes: persistent };
 }
 
-export function createSurface(ctx, dest, noise, rng) {
+export function createSurface(ctx, dest, noise, rng, mobile = false) {
   const now0 = ctx.currentTime;
   const persistent = [];
   const keep = (n) => (persistent.push(n), n);
@@ -226,11 +234,13 @@ export function createSurface(ctx, dest, noise, rng) {
   out.connect(dest);
 
   // water hiss with bubbly amplitude flutter driven by slow noise
+  const skimBus = gain(1);
+  const skimGate = new Gate(skimBus, out, mobile, 1.5);
   const hissSrc = loop(noise.white, 1.0);
   const hissBp = filter('bandpass', 4200, 0.6);
   const hissMod = gain(0.6);
   const hissG = gain();
-  hissSrc.connect(hissBp).connect(hissMod).connect(hissG).connect(out);
+  hissSrc.connect(hissBp).connect(hissMod).connect(hissG).connect(skimBus);
   const modSrc = loop(noise.brown, 6.0);
   const modDepth = gain(0.9);
   modSrc.connect(modDepth).connect(hissMod.gain);
@@ -239,27 +249,29 @@ export function createSurface(ctx, dest, noise, rng) {
   const sprSrc = loop(noise.crackle, 1.0);
   const sprHp = filter('highpass', 2600, 0.6);
   const sprG = gain();
-  sprSrc.connect(sprHp).connect(sprG).connect(out);
+  sprSrc.connect(sprHp).connect(sprG).connect(skimBus);
 
   // wake: low churn of water under you when skimming
   const wakeSrc = loop(noise.brown, 1.4);
   const wakeLp = filter('lowpass', 500, 0.8);
   const wakeG = gain();
-  wakeSrc.connect(wakeLp).connect(wakeG).connect(out);
+  wakeSrc.connect(wakeLp).connect(wakeG).connect(skimBus);
 
   // ground rush
   const gSrc = loop(noise.pink, 0.88);
   const gHp = filter('highpass', 110, 0.5);
   const gLp = filter('lowpass', 750, 0.7);
   const gG = gain();
-  gSrc.connect(gHp).connect(gLp).connect(gG).connect(out);
+  gSrc.connect(gHp).connect(gLp).connect(gG);
+  const groundGate = new Gate(gG, out, mobile, 1.5);
 
   // distant ocean swell when low over water
   const seaSrc = loop(noise.brown, 0.8);
   const seaLp = filter('lowpass', 420, 0.5);
   const seaHp = filter('highpass', 40, 0.5);
   const seaG = gain();
-  seaSrc.connect(seaHp).connect(seaLp).connect(seaG).connect(out);
+  seaSrc.connect(seaHp).connect(seaLp).connect(seaG);
+  const seaGate = new Gate(seaG, out, mobile, 2.5);
 
   const c = {
     hiss: new Ctl(hissG.gain, 0),
@@ -283,22 +295,33 @@ export function createSurface(ctx, dest, noise, rng) {
     const near = 1 - smoothstep(3, 45, S.agl);
 
     const skimW = sSkim * water;
-    c.hiss.set(0.4 * (skimW * (0.4 + 0.6 * spd) + 0.12 * near * water * spd), now, 0.06);
-    c.hissF.set(3000 + 3000 * spd, now, 0.1);
-    c.spray.set(0.22 * skimW * spd, now, 0.05);
-    c.wake.set(0.55 * skimW * (0.5 + 0.5 * spd), now, 0.08);
+    const hissLvl = 0.4 * (skimW * (0.4 + 0.6 * spd) + 0.12 * near * water * spd);
+    skimGate.update(hissLvl > 1e-4 || skimW > 1e-4, now);
+    if (skimGate.connected) {
+      c.hiss.set(hissLvl, now, 0.06);
+      c.hissF.set(3000 + 3000 * spd, now, 0.1);
+      c.spray.set(0.22 * skimW * spd, now, 0.05);
+      c.wake.set(0.55 * skimW * (0.5 + 0.5 * spd), now, 0.08);
+    }
 
     const skimL = sSkim * land;
     const rush = (near * spd * 0.8 + skimL * 0.7) * land * (S.title ? 0 : 1);
-    c.ground.set(0.45 * rush, now, 0.08);
-    c.groundLp.set(500 + 1400 * spd * near, now, 0.1);
+    groundGate.update(rush > 1e-4, now);
+    if (groundGate.connected) {
+      c.ground.set(0.45 * rush, now, 0.08);
+      c.groundLp.set(500 + 1400 * spd * near, now, 0.1);
+    }
 
     // slow swells, 7..11 s period, with a little randomness
     const wave = 0.55 + 0.3 * Math.sin(t * 0.71) + 0.15 * Math.sin(t * 0.43 + 2.1);
     const low = 1 - smoothstep(40, 650, S.agl);
     const lagoon = S.biome === 'lagoon' ? 1.35 : 1;
-    c.sea.set((S.overWater ? 1 : 0) * low * wave * 0.32 * lagoon * (1 - 0.6 * S.cloud), now, 0.4);
-    c.seaLp.set(300 + 260 * wave, now, 0.4);
+    const seaLvl = (S.overWater ? 1 : 0) * low * wave * 0.32 * lagoon * (1 - 0.6 * S.cloud);
+    seaGate.update(seaLvl > 1e-4, now);
+    if (seaGate.connected) {
+      c.sea.set(seaLvl, now, 0.4);
+      c.seaLp.set(300 + 260 * wave, now, 0.4);
+    }
   }
 
   return { update, nodes: persistent };

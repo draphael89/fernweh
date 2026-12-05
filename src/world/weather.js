@@ -70,11 +70,19 @@ export function createWeather(seed) {
         w.flash = Math.max(w.flash, clamp(1.1 - d / 1100, 0.12, 1));
       }
     }
-    for (const b of w.bolts) b.age += dt;
-    w.bolts = w.bolts.filter((b) => b.age < 0.55);
+    if (w.bolts.length) {
+      let n = 0;
+      for (let i = 0; i < w.bolts.length; i++) {
+        const b = w.bolts[i];
+        b.age += dt;
+        if (b.age < 0.55) w.bolts[n++] = b;
+      }
+      w.bolts.length = n;
+    }
   };
 
-  w.drain = () => w.events.splice(0);
+  const EMPTY = Object.freeze([]);
+  w.drain = () => (w.events.length ? w.events.splice(0) : EMPTY);
   w.clear();
   w.length = rng.range(150, 260);
   return w;

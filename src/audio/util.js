@@ -16,6 +16,20 @@ export function num(v, fallback) {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
 }
 
+// Coarse pointer or touch-primary small viewport: used to trim mobile audio RAM/CPU
+// while leaving desktop and headless OfflineAudioContext renders completely untouched.
+export function isMobileAudio() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    const narrow = Math.min(window.innerWidth || 9999, window.innerHeight || 9999) <= 500;
+    const touch = (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) || 'ontouchstart' in window;
+    return !!(coarse || (touch && narrow));
+  } catch {
+    return false;
+  }
+}
+
 // mulberry32: small, fast, seedable.
 export function makeRng(seed) {
   let a = (seed >>> 0) || 0x9e3779b9;
@@ -70,16 +84,17 @@ function fillNoise(out, rng, color) {
 }
 
 function normaliseRms(data, target) {
-  let sum = 0, mean = 0;
-  for (let i = 0; i < data.length; i++) mean += data[i];
-  mean /= data.length;
-  for (let i = 0; i < data.length; i++) {
-    data[i] -= mean;
-    sum += data[i] * data[i];
+  const n = data.length;
+  let sum = 0, sq = 0;
+  for (let i = 0; i < n; i++) {
+    const v = data[i];
+    sum += v;
+    sq += v * v;
   }
-  const rms = Math.sqrt(sum / data.length) || 1;
-  const k = target / rms;
-  for (let i = 0; i < data.length; i++) data[i] *= k;
+  const mean = sum / n;
+  const variance = Math.max(0, sq / n - mean * mean);
+  const k = target / (Math.sqrt(variance) || 1);
+  for (let i = 0; i < n; i++) data[i] = (data[i] - mean) * k;
 }
 
 // Stereo, decorrelated, seamlessly looping noise (RMS 0.25 per channel).
@@ -93,12 +108,11 @@ export function makeNoiseBuffer(ctx, rng, seconds, color) {
     fillNoise(tmp, rng, color);
     const data = buf.getChannelData(ch);
     // Crossfade the overrun into the head so end -> start is continuous.
-    for (let i = 0; i < n; i++) {
-      if (i < fade) {
-        const w = i / fade;
-        data[i] = tmp[i] * Math.sqrt(w) + tmp[n + i] * Math.sqrt(1 - w);
-      } else data[i] = tmp[i];
+    for (let i = 0; i < fade; i++) {
+      const w = i / fade;
+      data[i] = tmp[i] * Math.sqrt(w) + tmp[n + i] * Math.sqrt(1 - w);
     }
+    data.set(tmp.subarray(fade, n), fade);
     normaliseRms(data, 0.25);
   }
   return buf;
@@ -128,21 +142,28 @@ export function makeImpulse(ctx, rng, seconds) {
   const n = Math.floor(sr * seconds);
   const buf = ctx.createBuffer(2, n, sr);
   const decay = 6.9 / seconds; // -60 dB at the end
+  const envStep = Math.exp(-decay / sr);
+  const cutT = seconds * 0.7;
+  const cutN = Math.min(n, Math.floor(cutT * sr));
+  const c0 = Math.exp((-2 * Math.PI * 7500) / sr);
+  const cEnd = Math.exp((-2 * Math.PI * 900) / sr);
+  const cStep = cutT > 0 ? Math.exp((-2 * Math.PI * (900 - 7500)) / (sr * sr * cutT)) : 1;
+  const onsetN = Math.floor(0.03 * sr);
+  const invOnset = onsetN > 0 ? 1 / (0.03 * sr) : 1;
   for (let ch = 0; ch < 2; ch++) {
     const d = buf.getChannelData(ch);
-    let y = 0;
+    let y = 0, env = 1, c = c0;
     for (let i = 0; i < n; i++) {
-      const t = i / sr;
-      const fc = lerp(7500, 900, Math.min(1, t / (seconds * 0.7)));
-      const c = Math.exp((-2 * Math.PI * fc) / sr);
       y = (1 - c) * (rng() * 2 - 1) + c * y;
-      const onset = t < 0.03 ? t / 0.03 : 1;
-      d[i] = y * Math.exp(-t * decay) * onset;
+      const onset = i < onsetN ? i * invOnset : 1;
+      d[i] = y * env * onset;
+      env *= envStep;
+      c = i + 1 < cutN ? c * cStep : cEnd;
     }
     // a few soft early reflections
     for (let k = 0; k < 6; k++) {
       const at = Math.floor(sr * (0.011 + rng() * 0.07));
-      d[at] += (rng() < 0.5 ? -1 : 1) * (0.25 - k * 0.03);
+      if (at < n) d[at] += (rng() < 0.5 ? -1 : 1) * (0.25 - k * 0.03);
     }
   }
   return buf;
@@ -227,6 +248,36 @@ export class Ctl {
   fade(v, now, seconds) {
     this.v = v;
     this.p.setTargetAtTime(v, now, seconds / 3);
+  }
+}
+
+// Click-free subgraph gate: disconnects a silent branch from its destination after its
+// exponential fade settles, and reconnects before waking, saving audio-thread CPU on mobile.
+export class Gate {
+  constructor(node, dest, enabled = false, hold = 2.0) {
+    this.node = node;
+    this.dest = dest;
+    this.enabled = !!enabled;
+    this.hold = hold;
+    this.connected = !this.enabled;
+    this.silentSince = -1;
+    if (!this.enabled) node.connect(dest);
+  }
+  update(active, now) {
+    if (!this.enabled) return;
+    if (active) {
+      this.silentSince = -1;
+      if (!this.connected) {
+        this.node.connect(this.dest);
+        this.connected = true;
+      }
+    } else if (this.connected) {
+      if (this.silentSince < 0) this.silentSince = now;
+      else if (now - this.silentSince >= this.hold) {
+        try { this.node.disconnect(this.dest); } catch { /* ignore */ }
+        this.connected = false;
+      }
+    }
   }
 }
 

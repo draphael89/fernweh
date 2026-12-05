@@ -55,7 +55,7 @@ export class HeroMesh {
     const buffer = (target, from, length) => {
       const b = gl.createBuffer();
       gl.bindBuffer(target, b);
-      gl.bufferData(target, bytes.slice(base + from, base + from + length), gl.STATIC_DRAW);
+      gl.bufferData(target, bytes.subarray(base + from, base + from + length), gl.STATIC_DRAW);
       return b;
     };
     ['position', 'normal', 'color', 'extra', 'joints', 'weights'].forEach((key, loc) => {

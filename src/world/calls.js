@@ -472,7 +472,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     stars: () => (enabled ? summary() : { found: 0, figure: null, filled: 0, need: 1, have: 0, active: 0, creature: null, beast: null, sets: [], visited: [], flare: 1e9 }),
     // For judges and pictures: bring a figure's creature down now, `age` seconds into its visit.
     summon: (index, body, age = 0) => beasts.summon(index, body, age),
-    drain: () => events.splice(0),
+    drain: () => (events.length ? events.splice(0) : EMPTY_EVENTS),
     // Every place known, near and far: wonders, stones, figures and the new ones.
     get places() { return enabled ? places : []; },
     // The thread light in flight, or null.
@@ -492,3 +492,4 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
   };
   return calls;
 }
+const EMPTY_EVENTS = Object.freeze([]);

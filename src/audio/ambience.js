@@ -1,7 +1,7 @@
 // Small ambient life: distant birdsong near the ground by day (most at
 // dawn), and crickets on warm nights. Both stay quiet and far away.
 
-import { Ctl, clamp01, smoothstep } from './util.js';
+import { Ctl, Gate, clamp01, smoothstep } from './util.js';
 
 const INSECT_BIOME = {
   verdant: 1, steppe: 0.9, desert: 0.6, karst: 0.8, frost: 0, lagoon: 0.8, blossom: 1,
@@ -10,7 +10,7 @@ const BIRD_BIOME = {
   verdant: 1, steppe: 0.7, desert: 0.25, karst: 0.8, frost: 0.15, lagoon: 0.6, blossom: 1,
 };
 
-export function createAmbience(ctx, dest, noise, rng, voices) {
+export function createAmbience(ctx, dest, noise, rng, voices, mobile = false) {
   const persistent = [];
   const keep = (n) => (persistent.push(n), n);
 
@@ -20,7 +20,8 @@ export function createAmbience(ctx, dest, noise, rng, voices) {
   const insLp = keep(ctx.createBiquadFilter());
   insLp.type = 'lowpass';
   insLp.frequency.value = 9000;
-  insG.connect(insLp).connect(dest);
+  insG.connect(insLp);
+  const insGate = new Gate(insLp, dest, mobile, 3.0);
   for (const rate of [1.0, 0.93]) {
     const s = keep(ctx.createBufferSource());
     s.buffer = noise.crickets;
@@ -101,8 +102,11 @@ export function createAmbience(ctx, dest, noise, rng, voices) {
     const clear = 1 - S.cloud;
     const hush = 1 - S.hush;
     const ins = night * nearGround * land * (INSECT_BIOME[S.biome] ?? 0.8) * clear * hush * (1 - 0.7 * S.rain);
-    cIns.set(ins * 0.08 * (S.title ? 0.7 : 1), now, 0.6);
-    cInsLp.set(4000 + 6000 * nearGround, now, 0.5);
+    insGate.update(ins > 1e-4, now);
+    if (insGate.connected) {
+      cIns.set(ins * 0.08 * (S.title ? 0.7 : 1), now, 0.6);
+      cInsLp.set(4000 + 6000 * nearGround, now, 0.5);
+    }
 
     // birds: dawn chorus strongest, some through the day
     const h = S.timeOfDay;
