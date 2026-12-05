@@ -1,6 +1,6 @@
 // G6: what the hunt costs a frame, at 2429×1366, turned on and off by turns in one session so the
 // machine's drift falls on both alike. Off still draws the same world; only the hunt stops.
-//   node tools/hunt-cost.mjs [--box a]
+//   node tools/hunt-cost.mjs
 // The control adds a 3 ms load a frame, which must be seen as at least 2 ms.
 // What is timed is the main thread: two ticks and the drawing calls, with the queue emptied between
 // frames and that wait left out. The whole frame with its wait sits near 16.7 ms here and swallowed
@@ -8,14 +8,13 @@
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
 
-const i = process.argv.indexOf('--box');
-const box = i > 0 ? process.argv[i + 1] : 'a';
+if (process.argv.includes('--box')) throw new Error('--box is gone: box B was removed, and this judges the one hunt there is');
 
 // Each scene: how to stand there, and what to wait for (ticks of 1/120 s).
 const valley = '__fernweh.walk({ x: 3500, z: 1500, heading: 0.4 })';
-const wear = box === 'a' ? '(__fernweh.hunt.w.become("deer"), __fernweh.hunt.rules.wearing = "deer", __fernweh.hunt.rules.bringAt = 0, true)' : 'true';
+const wear = '(__fernweh.hunt.w.become("deer"), __fernweh.hunt.rules.wearing = "deer", __fernweh.hunt.rules.bringAt = 0, true)';
 const SCENES = {
-  'among the herds on foot': [valley, box === 'a' ? '__fernweh.hunt.w.become("person")' : 'true', '__fernweh.tick(240)'],
+  'among the herds on foot': [valley, '__fernweh.hunt.w.become("person")', '__fernweh.tick(240)'],
   'low over the valley': ['__fernweh.teleport({ x: 3500, y: __fernweh.debug.land.heightAt(3500, 1500) + 14, z: 1500, yaw: 0.4, pitch: 0, speed: 100 })', '__fernweh.tick(120)'],
   'eaters on the way': [valley, wear, '__fernweh.tick(2400)'],
 };
@@ -26,7 +25,7 @@ let worstMedian = -1e9, worstTail = -1e9, control = null;
 try {
   await withPage({ width: 2429, height: 1366 }, async ({ send, evaluate, waitFor, logs }) => {
     for (const [name, stage] of Object.entries(SCENES)) {
-      await send('Page.navigate', { url: `${server.url}index.html?seed=42&paused=1&quality=1&compass=0&mode=fly&hunt=${box}` });
+      await send('Page.navigate', { url: `${server.url}index.html?seed=42&paused=1&quality=1&compass=0&mode=fly&hunt=a` });
       await waitFor('window.__fernweh && window.__fernweh.ready', 'boot', 240000);
       await evaluate('__fernweh.setTime(15), true');
       for (const step of stage) await evaluate(`${step}, true`);
