@@ -62,6 +62,23 @@ try {
     await tap('KeyJ');
     assert.match(await chart(), /^World chart/);
     assert.equal(await evaluate("document.querySelector('.chart-selector').hidden"), true);
+    // The 16 m contour grid interpolated across a sharp rib on this bearing,
+    // predicting 149 m at a point where the actual collision floor is 83 m deep.
+    await send('Page.navigate', { url: server.url + '?paused=1&mode=fly&quality=1&seed=913' });
+    await waitFor('window.__fernweh?.ready', 'offshore canyon');
+    const rib = await evaluate(`(() => {
+      const f = __fernweh, { land } = f.debug, x = -9079.75, z = 983.25;
+      f.teleport({x, y:30, z});
+      const { profile } = land.surveySeabed(x, z, 0);
+      let error = 0;
+      for (let i = 0; i <= 400; i += 40) {
+        land.fine.update(x, z-i, true);
+        error = Math.max(error, Math.abs(profile[i / 2] - Math.max(0, -land.heightAt(x,z-i))));
+      }
+      return { error, forecast: profile.at(-1), gl: land.gl.getError() };
+    })()`);
+    assert.ok(rib.error < 0.01 && rib.forecast > 82 && rib.forecast < 84, JSON.stringify(rib));
+    assert.equal(rib.gl, 0);
     assert.deepEqual(logs.filter(line => /^(exception|error):/.test(line)), []);
     console.log('Resident and remote terrain samples match. The journal charts a sounding, records the discovered gate, switches scales with the keyboard and returns to the world chart in flight.');
   });

@@ -230,7 +230,7 @@ export class TerrainMap {
 
   // Take one sounding sheet from the resident 16 m terrain level when the journal opens.
   // Each entry is the elevation at a texel centre, in the same north-up grid as the sea.
-  surveySeabed(x, z) {
+  surveySeabed(x, z, yaw = 0) {
     const level = 3, step = TEXEL0 * (1 << level), size = 81, half = (size - 1) / 2;
     const left = (Math.round(x / step) - half) * step;
     const top = (Math.round(z / step) - half) * step;
@@ -255,7 +255,19 @@ export class TerrainMap {
     for (let i = 0; i < elevations.length; i++) {
       elevations[i] -= this.cutAt(left + i % size * step, top + Math.floor(i / size) * step);
     }
-    return { left, top, size, step, elevations };
+    // The chart covers a coastline. Its forward section must also resolve thin
+    // rock ribs that fall between 16 m chart texels. Two 256 m patches cover
+    // the 400 m line at collision resolution, even on a diagonal bearing.
+    const headingX = Math.sin(yaw), headingZ = -Math.cos(yaw);
+    const reach = 400, profile = new Float32Array(reach / TEXEL0 + 1);
+    for (let start = 0; start < reach; start += reach / 2) {
+      const middle = start + reach / 4;
+      const bed = this.readBedPatch(x + headingX * middle, z + headingZ * middle);
+      for (let d = start; d <= start + reach / 2; d += TEXEL0) {
+        profile[d / TEXEL0] = Math.max(0, -bed(x + d * headingX, z + d * headingZ));
+      }
+    }
+    return { left, top, size, step, elevations, profile };
   }
 
   // How far a solid floe extends below the surface, in metres. Warm water

@@ -225,25 +225,10 @@ export function drawDiveChart(canvas, data, tints) {
     .join(' ');
 }
 
-// A section on the swimmer's current horizontal bearing, on the same grid as the chart.
-export function drawDiveProfile(canvas, { seabed, pos, yaw, clearance }) {
-  const { elevations, left, top, size, step } = seabed;
-  const range = 400;
-  const profile = [];
-  for (let distance = 0; distance <= range; distance += step) {
-    const x = (pos[0] + Math.sin(yaw) * distance - left) / step;
-    const z = (pos[2] - Math.cos(yaw) * distance - top) / step;
-    const col = Math.floor(x),
-      row = Math.floor(z),
-      i = row * size + col;
-    const u = x - col,
-      v = z - row;
-    const north = elevations[i] * (1 - u) + elevations[i + 1] * u;
-    const south = elevations[i + size] * (1 - u) + elevations[i + size + 1] * u;
-    profile.push(Math.max(0, -(north * (1 - v) + south * v)));
-  }
+// A section along the swimmer's bearing, sampled on the two-metre collision mesh.
+export function drawDiveProfile(canvas, { seabed, pos, clearance }) {
+  const { profile } = seabed;
   const here = Math.max(0, -pos[1]);
-  profile[0] = here + clearance; // The collision probe resolves narrow features directly below the swimmer.
   const deepest = Math.max(...profile);
   const bottom = Math.max(25, Math.ceil(Math.max(deepest, here) / 25) * 25);
   const g = canvas.getContext('2d'),

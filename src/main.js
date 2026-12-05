@@ -778,7 +778,9 @@ async function boot() {
     return d < 950 ? `(${Math.round(d / 10) * 10} m ${point} of here.)` : `(${(d / 1000).toFixed(1)} km ${point} of here.)`;
   }
 
-  function openSheet(next) {
+  let returnToMouseLook = false;
+  function openSheet(next, restoreMouse = true) {
+    if (next && !sheet) returnToMouseLook = document.pointerLockElement === canvas;
     sheet = next;
     ui.help(next === 'help');
     if (next === 'journal') {
@@ -792,13 +794,17 @@ async function boot() {
         stories: living.stories.slice(0, 30).map((s) => (s.x === undefined ? s : { ...s, text: `${s.text} ${whereFrom(s)}` })),
         signs: mystery.journal(), entries: Object.values(wonders.found).sort((a, b) => a.at - b.at),
         stars: calls.stars(), marks: marks(false).filter((m) => m.found || m.distance < 12000).concat(diveMarks),
-        seabed: body.form === 'dolphin' ? land.surveySeabed(body.x, body.z) : null,
+        seabed: body.form === 'dolphin' ? land.surveySeabed(body.x, body.z, body.yaw) : null,
         diveMarks, lastEcho: lastSeaEcho && simTime - lastSeaEcho.heardAt < 90 ? lastSeaEcho : null,
       });
     } else {
       ui.journal(null);
     }
     if (next) document.exitPointerLock?.();
+    else {
+      if (returnToMouseLook && restoreMouse) lockPointer();
+      returnToMouseLook = false;
+    }
     input.wake();
   }
 
@@ -809,7 +815,7 @@ async function boot() {
   }
   function setPhoto(on) {
     if (on) {
-      openSheet(null);
+      openSheet(null, false);
       mode = 'photo';
       const me = traveller.body();
       orbit.yaw = me.yaw;
@@ -858,7 +864,7 @@ async function boot() {
     if (code === 'KeyP') setPhoto(true);
     else if (code === 'KeyJ' || code === 'Tab') openSheet(sheet === 'journal' ? null : 'journal');
     else if (code === 'KeyH') openSheet(sheet === 'help' ? null : 'help');
-    else if (code === 'Escape') openSheet(null);
+    else if (code === 'Escape') openSheet(null, false);
     else if (code === 'KeyV') ui.toast({ chase: 'Following', eyes: 'Through your own eyes', wide: 'From afar' }[camera.cycle()]);
     else if (code === 'KeyN') {
       needle = !needle;
