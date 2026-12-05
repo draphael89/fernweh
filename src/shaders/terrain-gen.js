@@ -183,6 +183,37 @@ vec4 land(vec2 p, float texel) {
     amp *= 0.54;
   }
 
+  // Patch reefs rise along the rims of long submarine canyons. Both the probe used
+  // by the swimmer and the clipmap used to draw the reef go through this function.
+  if (h < -8.0) {
+    float ocean = smoothstep(8.0, 85.0, -h);
+    vec2 q = p + vec2(gnoise(p / 690.0), gnoise(p / 560.0 + 7.3)) * 110.0;
+    float shelf = abs(sin(q.x * 0.0084 + 1.55 * sin(q.y * 0.0047)));
+    float cleft = 1.0 - smoothstep(0.09, 0.78, shelf);
+    float spur = gnoise(p / 105.0 + 3.7) * 10.0 + gnoise(p / 34.0) * 3.5;
+    float reef = -23.0 + spur - 45.0 * (1.0 - shelf) - cleft * (96.0 - h * 2.25);
+    h = mix(h, reef, ocean);
+    // A sunny lip in the home bay: swim through its arch and the bottom falls away.
+    float garden = 1.0 - smoothstep(73.0, 170.0, length(p * vec2(1.0, 0.74)));
+    float sill = -22.0 + spur * 0.49 + 4.0 * sin(p.x / 12.0 + p.y / 24.0);
+    float fall = smoothstep(25.0, 104.0, -p.y + 8.0 * sin(p.x / 30.0));
+    float downstream = max(-p.y, 0.0);
+    if (downstream > 22.0 && downstream < 1900.0) {
+      float axis = -0.195 * downstream + 20.0 * sin(downstream / 127.0);
+      float wall = abs(p.x - axis) + 8.0 * gnoise(p / 48.0);
+      float valley = (1.0 - smoothstep(74.0, 215.0, wall)) *
+                     (1.0 - smoothstep(890.0, 1900.0, downstream));
+      garden = max(garden, valley * smoothstep(22.0, 59.0, downstream));
+      sill -= smoothstep(86.0, 300.0, downstream) * 176.0 +
+              smoothstep(245.0, 850.0, downstream) * 124.0;
+    }
+    float homeBed = sill - fall * 280.0;
+    // A level bench collects silt around the warm vents at the foot of the descent.
+    float ventShelf = 1.0 - smoothstep(24.0, 62.0, length(p - vec2(-34.0, -215.0)));
+    homeBed = mix(homeBed, -418.0 + spur * 0.09, ventShelf);
+    h = mix(h, homeBed, garden * ocean);
+  }
+
   // One authored place in the home world: a sill of sand and gravel across the mouth of
   // the gorge past the arch, shallow enough to run through.
   if (uSeed == 42u) {
