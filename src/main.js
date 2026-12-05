@@ -4,6 +4,7 @@ import { Bird, OtherBird } from './render/bird.js';
 import { HorseView } from './render/horse.js';
 import { Dolphin } from './render/dolphin.js';
 import { DolphinWake } from './render/dolphin-wake.js';
+import { prepareGiantKelp } from './render/giant-kelp.js';
 import { nearbyBlueHole } from './world/blue-holes.js';
 import { silverOar } from './world/oarfish.js';
 import { nearbySeaSites, seaObstacleAt } from './world/sea-sites.js';
@@ -539,8 +540,6 @@ async function boot() {
     const me = traveller.body();
     const human = traveller.form === 'human';
     const swimming = traveller.form === 'dolphin';
-    if (swimming) renderer.dolphinWake.update(dt, traveller.pose(1), simTime);
-    else if (was.form === 'dolphin') renderer.dolphinWake.clear();
     const climate = land.infoAt(me.pos[0], me.pos[2]);
     clock.advance(dt, { hurry: cmd.hurry, climate });
     const sky = clock.state();
@@ -569,6 +568,8 @@ async function boot() {
     const present = mode === 'fly' && !traveller.caught;
     const active = present && !swimming;
     living.update(dt, { body: me, sky, immediate: loop.paused, present });
+    if (swimming) renderer.dolphinWake.update(dt, traveller.pose(1), simTime, sky.night, land, living.life);
+    else if (was.form === 'dolphin') renderer.dolphinWake.clear();
     mystery.update(dt, { body: me, sky, active });
     if (active) mystery.sing(dt, me);
     sleeper.update(dt, me, { calling: !!me.singing, sunUp: sky.sun[1], active });
@@ -764,6 +765,7 @@ async function boot() {
     ui.title(false);
     ui.hud(true);
     if (inSea === true) {
+      prepareGiantKelp();
       // The home bay has a reef gate looking out over the shelf.
       land.update(10, 48, clock.state().key, { all: true, immediate: true });
       const floor = land.heightAt(10, 48);

@@ -212,7 +212,10 @@ void main(){
   vJelly=vec4(aPos,aShape.y);
   vPaint.rgb*=mix(vec3(1.0),vec3(0.82,1.13,1.08),aShape.w);
   if(uKind==1 || uKind==2) vPaint.rgb=mix(vPaint.rgb,vPaint.rgb*vec3(0.79,0.55,1.52),aShape.w*0.67);
-  if(uKind==3) vPaint.rgb*=mix(vec3(0.91,1.04,0.80),vec3(1.14,0.86,0.70),aShape.w);
+  if(uKind==3) {
+    vPaint.rgb*=mix(vec3(0.91,1.04,0.80),vec3(1.14,0.86,0.70),aShape.w);
+    vPaint.rgb*=mix(vec3(1.0),vec3(1.09,0.64,0.70),aShape.z);
+  }
   gl_Position=project(vWorld-uCamPos);
   if(vWorld.y>0.1 || aPlace.w<0.001)gl_Position=vec4(2,2,2,1);
 }`;
@@ -293,7 +296,8 @@ void main(){
     float wet=.021+.30*pow(1.-facing,3.8);
     light+=sun*(vec3(.29,.54,.66)*wet*sky+vec3(1.09,1.20,1.12)*.18*pow(highlights,2./(rough*rough+.008)));
   }
-  oColor=vec4(light,1.0);oDist=length(vWorld-uCamPos);
+  float emission=uKind==6 ? 0. : max(0.,vPaint.a);
+  oColor=vec4(light,1.+emission/(.6+emission));oDist=length(vWorld-uCamPos);
 }`;
 
 // The call leaves the dolphin at a point in the world. Measure each visible
@@ -320,8 +324,8 @@ ${BIOME_GLSL}
 ${WORLD_GLSL}
 ${SEA_ICE_GLSL}
 ${ECHO_GLSL}
-uniform vec3 uCamRight,uCamUp,uCamFwd,uCamPos,uSunDir;
-uniform float uPolar, uSilt, uOchre, uDeepSuspension;
+uniform vec3 uCamRight,uCamUp,uCamFwd,uCamPos,uSunDir,uMoonDir;
+uniform float uPolar, uSilt, uOchre, uDeepSuspension, uKelpCanopy;
 uniform vec2 uTan,uJitter;
 uniform float uTime,uNight;
 ${VENT_LIGHT}
@@ -419,7 +423,7 @@ vec3 surfaceMirror(vec3 hit,vec3 reflection,float chop) {
   float rocks=smoothstep(0.18,0.68,abs(reflectedBed(bedPos+vec2(1.9,0.0))-h));
   vec3 bottom=mix(vec3(0.71,0.60,0.35),vec3(0.087,0.24,0.114),max(kelp,rocks));
   bottom*=0.78+0.25*sand+0.14*chop;
-  return mix(marine,bottom,exp(-dist*0.029))*(1.0-uNight*0.76);
+  return mix(marine,bottom,exp(-dist*0.029))*mix(vec3(1.),vec3(.085,.14,.29),uNight);
 }
 
 // Shelf water carries fine sediment down a slope. Some settles at its toe;
@@ -523,6 +527,14 @@ void main(){
   water=mix(water,mix(vec3(0.006,0.042,0.086),vec3(0.09,0.32,0.42),up)*(1.0-uNight*0.85),
             uPolar*(1.0-deep)*0.84);
   water+=vec3(0.0025,0.06,0.091)*twilight*pow(toward,2.0);
+  // Look across a dark shelf and the open water is indigo. Look back toward
+  // the refracted moon and a band of scattered silver picks out the canopy.
+  vec3 waterMoon=-refract(-uMoonDir,vec3(0,1,0),1.0/1.333);
+  float moonUp=smoothstep(-.018,.21,uMoonDir.y);
+  float towardMoon=max(dot(rd,waterMoon),0.);
+  vec3 nightSea=mix(vec3(.0017,.005,.021),vec3(.007,.046,.098),up);
+  nightSea+=vec3(.011,.035,.047)*pow(towardMoon,5.)*moonUp;
+  water=mix(water,nightSea,uNight*(1.-deep));
   // Once light has scattered many times, only its broad blue bearing remains.
   // This fills the column in front of distant terrain as well as the open sea.
   float daylight=smoothstep(-0.10,0.20,uSunDir.y)*(1.0-uNight);
@@ -530,6 +542,18 @@ void main(){
   water+=vec3(0.005,0.079,0.152)*downwelling*up*pow(toward,4.0);
   vec4 opaque=texture(uColor,vUv);
   vec3 lit=opaque.rgb;
+  if (opaqueHit && uNight>0.) {
+    vec3 hit=uCamPos+rd*dist;
+    float shelf=smoothstep(-92.,-22.,hit.y);
+    vec2 surface=hit.xz-hit.y*waterMoon.xz/max(.35,waterMoon.y);
+    vec2 ripple=surface*.39+vec2(.19,-.11)*uTime;
+    float wave=sin(ripple.x+.75*sin(ripple.y*.71))+.80*sin(ripple.y+sin(ripple.x*.78));
+    float caustic=exp(-8.*wave*wave)*exp(min(hit.y,0.)*.063)*moonUp;
+    vec3 moonlight=vec3(.118,.205,.39)+moonUp*vec3(.048,.062,.093)+caustic*vec3(.21,.42,.60);
+    // Above one, the acoustic channel also encodes the self-lit fraction.
+    float emission=clamp(opaque.a-1.,0.,1.);
+    lit*=mix(vec3(1.),moonlight,uNight*shelf*(1.-emission));
+  }
   if (dist<ceiling && dist<145.0) {
     vec3 uvz=(uReefLight*vec4(rd*dist,1.0)).xyz*0.5+0.5;
     float edge=max(abs(uvz.x-0.5),abs(uvz.y-0.5));
@@ -634,22 +658,34 @@ void main(){
     float grazing = 1.0 - smoothstep(0.36,0.98,incidence);
     vec3 pigment = min(vec3(0.8),sqrt(max(lit,vec3(0.0)))*1.7);
     if (reefReturn) result += echoLight(point,0.26) * (0.04 + 0.72 * sqrt(trans))
-      * (vec3(0.018 + 0.19 * grazing) + pigment) * opaque.a;
+      * (vec3(0.018 + 0.19 * grazing) + pigment) * min(opaque.a,1.);
   }
   // Integrate light shafts over the visible ray. Projecting into the same moving
   // surface field from each sample keeps the columns planted when the swimmer turns.
   float reach=min(dist,185.0), shafts=0.0;
   float penetration=1.0-smoothstep(75.0,180.0,depth);
-  if (penetration>0.0 && uNight<0.97) {
+  vec3 shaftLight=mix(vec3(.30,.36,.22),vec3(.014,.038,.069)*moonUp,uNight);
+  vec3 shaftAxis=normalize(mix(waterSun,waterMoon,uNight));
+  if (penetration>0.0 && shaftLight.b>.001) {
     for(int i=0;i<9;i++){
-      vec3 sampleP=uCamPos+rd*reach*(float(i)+0.5)/9.0;
-      vec2 q=sampleP.xz-sampleP.y*waterSun.xz/waterSun.y;
+      vec3 rel=rd*reach*(float(i)+0.5)/9.0;
+      vec3 sampleP=uCamPos+rel;
+      vec2 q=sampleP.xz-sampleP.y*shaftAxis.xz/shaftAxis.y;
       float filament=sin(q.x*0.33+q.y*0.12+sin(q.y*0.075+uTime*0.12)*2.0);
       float banks=sin(q.x*0.083+q.y*0.042+sin(q.y*0.03+uTime*0.08)*1.6)+0.53*sin(q.y*0.065-q.x*0.026);
-      shafts+=smoothstep(0.23,1.28,banks)*(0.53+0.47*filament)*exp(min(sampleP.y,0.0)*0.017);
+      float openWater=1.;
+      if (uKelpCanopy>0.) {
+        // Sample the animated canopy in the same light map that dapples the
+        // floor. Gaps between crowns admit light into the water below them.
+        vec3 uvz=(uReefLight*vec4(rel,1.)).xyz*.5+.5;
+        float edge=max(abs(uvz.x-.5),abs(uvz.y-.5));
+        if(edge<.5) openWater=mix(.18+.82*texture(uReefShadow,vec4(uvz.xy,0.,uvz.z-.0008)),
+          1.,smoothstep(.43,.50,edge));
+      }
+      shafts+=openWater*smoothstep(0.23,1.28,banks)*(0.53+0.47*filament)*exp(min(sampleP.y,0.0)*0.017);
     }
-    result+=vec3(0.30,0.36,0.22)*shafts/9.0*(1.0-exp(-reach*0.033))*
-      (1.0-uNight*0.92)*penetration*(0.52+1.22*pow(toward,2.0))*transmitted;
+    result+=shaftLight*shafts/9.0*(1.0-exp(-reach*0.033))*
+      penetration*(0.52+1.22*pow(max(dot(rd,shaftAxis),0.),2.0))*transmitted;
   }
   // Warm suspended minerals light a volume, with the silhouette of a chimney in front.
   if(uVent.w>0.0) {

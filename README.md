@@ -5,9 +5,12 @@
 A world to fly through, run across and dive into: you are a large pale bird over an endless procedural
 land of fjords, meadows, forests, deserts, stone pillar seas and ice. Set down as a horse and
 the land is alive: herds graze, wolves hunt them, storms start fires, and something looks down from the
-sky. Plunge into the sea and you become a dolphin. Swim beneath the coral arch in the home bay
-and the sand falls away into a canyon of lantern jellies and volcanic vents. Nothing is lost when
+sky. Plunge into the sea and you become a dolphin. In the home bay, swim between banks of giant kelp
+and under the coral arch. At night your flukes and the passing pods stir blue sea sparkle. Beyond
+the arch the sand falls away into a canyon of lantern jellies and volcanic vents. Nothing is lost when
 you are taken; you wake on the wing somewhere else.
+
+[Swim through the kelp forest by day and by night](docs/ocean/kelp-forest.mp4)
 
 ## Fly
 
@@ -132,11 +135,14 @@ system asks for reduced motion) · `?music=sand` play one piece wherever you are
 - The reef, twilight water and midnight trench share their terrain with the swimming simulation.
   Vent light and stereo sound come from the chimneys, and the ice ceiling shares its footprint
   with the floes seen from the air. The Blender scripts in `tools/blender/` build the rigged
-  dolphin, the oarfish, the manta and the branching elkhorn coral meshes used in the game. The dolphin
+  dolphin, oarfish, manta, branching elkhorn coral and three growth forms of giant kelp. The dolphin
   generator also accepts `-- --blend dolphin.blend` to save the editable rig and lighting scene.
   `dolphin_pod.py` bakes two lighter meshes from that same sculpt for wild pod members.
+  The [dolphin rig](art/blender/dolphin.blend) and [kelp forest scene](art/blender/giant-kelp.blend)
+  open directly in Blender. The [sculpt comparison](docs/ocean/dolphin-sculpt.jpg) shows the flipper roots,
+  blowhole and flukes in close-up and from the game's camera.
   `tools/blender/dolphin.mtlx` contains the OpenPBR skin and cornea for interchange.
-  The [portrait USDZ](docs/ocean/dolphin-portrait.usdz) holds the dolphin at frame 11 with the original pigment,
+  The earlier [portrait USDZ](docs/ocean/dolphin-portrait.usdz) preserves the material study's sculpt at frame 11 with the original pigment,
   portrait lights, cameras and two skin variants. In Maya's USD Layer Editor choose **Create → Stage from File**.
   On `/Portrait`, switch `wetFilm` between `authored` and `mapped`. Use `PortraitCamera` for the full animal
   or `ShoulderCamera` for the eye and shoulder. The mapped variant uses the two packed Substance-filtered textures.

@@ -49,9 +49,9 @@ rgb = color[:, :3] * (.5 + .5 * color[:, 3:])
 indices = np.empty(len(mesh.loop_triangles) * 3, np.uint32)
 mesh.loop_triangles.foreach_get("vertices", indices)
 
-# The corneas, eyelids and blowhole are separate shells. At the 70-pixel LOD
-# transition their outlines are about a pixel across. Preserve the painted face
-# beneath them and reserve the distance budget for the body and the four fins.
+# The corneas and eyelids are separate shells. At the 70-pixel LOD transition
+# their outlines are about a pixel across. Preserve the painted face beneath
+# them and reserve the distance budget for the connected body and fins.
 groups, _ = mesh.calc_smooth_groups()
 polygons = np.empty(len(mesh.loop_triangles), np.int32)
 mesh.loop_triangles.foreach_get("polygon_index", polygons)

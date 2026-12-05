@@ -28,7 +28,7 @@ void main() {
 const FS = `
 ${COMMON}
 uniform vec3 uSunDir, uCamPos;
-uniform float uTime, uNight;
+uniform float uTime, uNight, uSeaSparkle;
 in vec3 vRel, vNormal, vColor, vRest;
 in vec2 vSurface;
 flat in int vEye;
@@ -105,6 +105,9 @@ void main() {
   col += vec3(.52,.32,.19) * fin * (1.-facing) * max(-keyDot,0.) * daylight;
   float thin = fin * (.24+.76*(1.-facing)) * (.30+.70*max(-keyDot,0.));
   col += skylight * thin * vec3(.052,.185,.24);
+  // Nearby flashes return a streak of blue to the wet edge of the raised fluke.
+  float caudal=smoothstep(1.32,2.17,vRest.z)*smoothstep(.16,.76,abs(vRest.x));
+  col+=uNight*uSeaSparkle*caudal*vec3(.012,.37,.78)*(.22+.78*(1.-facing));
   if (vEye == 1) {
     // The amber iris sits below the cornea. Its dark center remains visible
     // through a narrow reflection of the sky window and the tiny refracted sun.

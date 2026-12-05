@@ -8,6 +8,7 @@ import { SHOAL_VS, SHOAL_FS } from '../shaders/shoals.js';
 import { FEEDING_VS, MINERAL_VS, MINERAL_FS } from '../shaders/vent-current.js';
 import { distantSchools, pelagicKinds, plantShoal, updateSchools } from './shoals.js';
 import { updateMantas } from './manta.js';
+import { GiantKelp } from './giant-kelp.js';
 import { SalpChains } from './salps.js';
 import { reefSculpture } from './reef-meshes.js';
 import {
@@ -130,6 +131,7 @@ export class Undersea {
     this.groups = {};
     this.schools = [];
     this.rays = [];
+    this.kelp = new GiantKelp(gl, land, seed);
     this.salps = new SalpChains(gl, seed, land);
     this.schoolGroups = [];
     const batches = Object.keys(KINDS).map(kind => [kind, kind]);
@@ -193,6 +195,10 @@ export class Undersea {
         place: [x, y, z, scale], shape: [turn, phase, course, tint], batch: null,
       });
       return;
+    }
+    if (kind === 'kelp') {
+      course = this.kelp.understoryAt(x, z);
+      scale *= 1 - 0.47 * course;
     }
     const g = this.groups[kind];
     if (g.n >= g.max) return;
@@ -484,6 +490,7 @@ export class Undersea {
     }
     this.echoUniforms.uEchoStrength = view.calm ? 0.32 : 1;
     const patch = [Math.floor(x / 6.5), Math.floor(y / 7), Math.floor(z / 6.5)].join(',');
+    this.kelp.growAt(x, y, z);
     const patchChanged = patch !== this.lastPatch;
     if (patchChanged) {
       this.lastPatch = patch;
@@ -500,6 +507,7 @@ export class Undersea {
         }
     }
     this.cullScenery(frame);
+    this.kelp.update(frame, this.viewPlanes);
     updateMantas(this, frame, patchChanged);
     this.salps.update(frame, this.viewPlanes);
     this.visibleCurrents = this.currents.filter(({ min, max }) =>
@@ -527,6 +535,7 @@ export class Undersea {
     }
     this.floorPaint.use(frame, this.ventUniforms);
     this.floor.draw();
+    this.kelp.draw(frame, this.ventUniforms);
     for (const [kind, g] of Object.entries(this.groups)) {
       const count = g.scenery ? g.scenery.count : g.n;
       if (count && kind !== 'jelly') {
@@ -555,6 +564,7 @@ export class Undersea {
         this.depthLife.use(lightFrame, { uKind: KINDS[kind] });
         g.model.draw(g.scenery.count);
       }
+    this.kelp.draw(lightFrame, this.ventUniforms, true);
     castHero?.(lightFrame);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
@@ -565,6 +575,7 @@ export class Undersea {
       uDist: post.opaque.dist,
       uReefShadow: this.shadow,
       uReefLight: this.shadowMatrix,
+      uKelpCanopy: this.kelp.batches.some(batch => batch.count > 0) ? 1 : 0,
       ...this.ventUniforms,
     });
     fullscreen(gl);

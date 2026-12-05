@@ -211,5 +211,7 @@ void main(){
   vec3 col=waterLight(albedo,n,vWorld,0.0);
   col+=steel*(0.20+0.80*day)*(pearl*(uKind==5?0.15:0.79)+pow(skim,3.0)*side*0.095);
   col+=vPaint.a*albedo*(0.86+0.14*sin(uTime*0.84+vWorld.z*0.17));
-  oColor=vec4(col,1.0);oDist=length(vWorld-uCamPos);
+  // Photophores carry their own light when the school rises at night.
+  float emission=max(0.,vPaint.a);
+  oColor=vec4(col,1.+emission/(.42+emission));oDist=length(vWorld-uCamPos);
 }`;
