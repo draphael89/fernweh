@@ -14,6 +14,7 @@ const OVER = 4.3;       // and until the dark has lifted
 const NEAR = 80;        // metres above the land from which the bird can set straight down
 const RUN_IN = 40;      // m/s: the most of the bird's speed the hooves can take up as they touch
 const WINGS = 180;      // m/s: the most of a run the wings can take up as they open
+const PUSH_OFF = 0.18;  // seconds to gather the hindquarters and spring into the first stroke
 
 export function createTraveller({ land, flight, camera, effects, seed }) {
   const walker = createMount(land);
@@ -23,7 +24,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   const t = {
     form: 'bird',                       // 'bird' | 'landing' | 'human' | 'dolphin'
     look: { yaw: 0, pitch: -0.12 },
-    appear: 0, lift: 0, landing: null, caught: null, singing: false, events: [],
+    appear: 0, lift: 0, launch: null, landing: null, caught: null, singing: false, events: [],
     swoop: null,                        // coming down from high up, still on the wing
     handoff: true,                      // off only to judge what momentum adds
     guide: true,                        // off only to judge what the carved curve does
@@ -32,12 +33,20 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   };
 
   // A scatter of down and light where one shape becomes the other.
-  function burst(at) {
+  function burst(at, heading, speed) {
+    const forward = [Math.sin(heading), -Math.cos(heading)];
+    const carried = Math.min(speed * 0.62, 42);
     for (let i = 0; i < 90; i++) {
       const a = rng() * TAU, u = rng() * 2 - 1, r = Math.sqrt(1 - u * u);
       const k = 1.2 + rng() * 3.4;
-      const v = [Math.cos(a) * r * k, u * 1.8 + 1.3, Math.sin(a) * r * k];
-      effects.emit([at[0] + v[0] * 0.14, at[1] + u * 0.7, at[2] + v[2] * 0.14], v, rng() < 0.55 ? [1.0, 0.84, 0.56] : [0.93, 0.95, 1.0], 0.02 + rng() * 0.055, 0.6 + rng() * 1.1);
+      const across = Math.cos(a) * r, along = Math.sin(a) * r;
+      const p = [
+        at[0] - forward[1] * across * 1.15 + forward[0] * along * 0.4,
+        at[1] + u * 0.42,
+        at[2] + forward[0] * across * 1.15 + forward[1] * along * 0.4,
+      ];
+      const v = [forward[0] * (carried + along) - forward[1] * across * k, u * 1.8 + 1.3, forward[1] * (carried + along) + forward[0] * across * k];
+      effects.emit(p, v, rng() < 0.55 ? [1.0, 0.84, 0.56] : [0.93, 0.95, 1.0], 0.035 + rng() * 0.075, 0.55 + rng() * 0.65);
     }
   }
 
@@ -127,6 +136,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     t.landing = L;
     t.swoop = null;
     t.form = 'landing';
+    t.events.push(['approach', { duration: L.T }]);
   }
 
   // F: set down. Straight there if a place lies just ahead; otherwise a long swoop to one.
@@ -218,15 +228,17 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     walker.place({ x, z, heading, speed });
     t.form = 'human';
     t.landing = null;
+    t.launch = null;
     t.swoop = null;
     t.lift = 0;
     t.look.yaw = heading;
     t.look.pitch = -0.1;
-    t.appear = quiet ? 1 : 0;
+    // The feet and much of the body are already there on first contact.
+    t.appear = quiet ? 1 : 0.70;
     camera.blend(quiet ? 0.01 : speed > 8 ? 0.55 : 1.0);
     if (quiet) return;
-    burst([walker.state.x, walker.state.y + 1.0, walker.state.z]);
-    t.events.push(['transform', { to: 'human' }]);
+    burst([walker.state.x, walker.state.y + 1.0, walker.state.z], heading, speed);
+    t.events.push(['transform', { to: 'human', surface: walker.state.surface, speed }]);
   }
 
   function dive({ quiet = false, ...at }) {
@@ -262,7 +274,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
       t.lift = 1.0;
       t.look.yaw = s.yaw;
       camera.blend(0.55);
-      burst([s.pos[0], 0.3, s.pos[2]]);
+      burst([s.pos[0], 0.3, s.pos[2]], s.yaw, Math.max(28, s.speed));
       t.events.push(['splash', { strength: 0.85 }], ['transform', { to: 'bird' }]);
     }
   }
@@ -276,6 +288,13 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     const yaw = running ? w.heading : t.look.yaw;
     const pitch = running && v > 7 ? clamp(0.3 + w.slope * 0.8 + w.vy * 0.025, 0.12, 0.62) : 0.55;
     const speed = running ? clamp(v * 1.55 + 7, 23, WINGS) : 23;
+    // The hooves keep the pace they had while the old shape gathers, though never more than
+    // the wings set off with, so that it cannot run out from under them.
+    const level = speed * Math.cos(pitch), onward = clamp(w.speed, -level, level);
+    t.launch = w.onGround ? {
+      t: 0, from: walker.pose(1), run: [Math.sin(w.heading) * onward, -Math.cos(w.heading) * onward],
+      was: 0, carried: 0,
+    } : null;
     flight.place({ x: at[0], y: at[1], z: at[2], yaw, pitch, speed });
     t.swoop = null;
     t.look.yaw = yaw;
@@ -284,7 +303,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     stopSong();
     camera.snap();
     camera.blend(running ? 0.6 : 0.9);
-    burst([at[0], at[1] - 0.6, at[2]]);
+    burst([at[0], at[1] - 0.6, at[2]], yaw, speed);
     t.events.push(['transform', { to: 'bird' }]);
   }
 
@@ -301,6 +320,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     t.caught = { t: 0, by, moved: false };
     t.swoop = null;
     if (t.form === 'human') walker.hold('hurt', 2.6);
+    t.launch = null;
     stopSong();
     t.events.push(['caught', { by }]);
     return true;
@@ -310,6 +330,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   t.wake = (spot) => {
     t.form = 'bird';
     t.landing = null;
+    t.launch = null;
     t.swoop = null;
     t.lift = 0;
     flight.place(spot);
@@ -324,6 +345,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   };
 
   t.update = (dt, cmd, { look = [0, 0], locked = false, blockers = [], obstacles = [], simTime = 0 } = {}) => {
+    if (t.launch && (t.launch.t += dt) >= PUSH_OFF) t.launch = null;
     const c = t.caught;
     if (c) {
       c.t += dt;
@@ -342,6 +364,11 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
       else if (t.swoop) t.swoop = null;
       else if (t.form === 'bird' && t.lift < 0.6) comeDown(cmd);
     }
+    // The wings fly from the tick of the press, so the hooves are carried on from it too.
+    if (t.launch) {
+      t.launch.was = t.launch.carried;
+      t.launch.carried += dt;
+    }
 
     if (t.form === 'dolphin') swim(dt, held ? {} : cmd);
     else if (t.form === 'landing') glide(dt, cmd);
@@ -350,7 +377,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
       let wings = held ? { ...flight.autopilot(simTime) } : cmd;
       if (t.lift > 0) {
         t.lift -= dt;
-        wings = { ...wings, flap: true, y: Math.abs(wings.y) < 0.1 ? 0.16 : wings.y };
+        wings = { ...wings, flap: !t.launch, y: Math.abs(wings.y) < 0.1 ? 0.16 : wings.y };
       }
       const s = flight.state;
       const plunge = !wings.auto && t.lift <= 0 && (wings.dive || wings.y < -0.32 || s.pitch < -0.42) && ground(s.pos[0], s.pos[2]) <= SWIM_ENTRY;
@@ -439,7 +466,29 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   };
 
   // The horse as it is drawn (view.mount).
-  t.figure = (alpha, breeze) => (t.form === 'human' ? { ...walker.pose(alpha), breeze, appear: t.appear } : null);
+  t.figure = (alpha, breeze) => {
+    if (t.form === 'human') return { ...walker.pose(alpha), breeze, appear: t.appear };
+    if (!t.launch) return null;
+    const L = t.launch, k = L.t / PUSH_OFF, from = L.from;
+    const bird = flight.pose(alpha).pos;
+    const spring = smoothstep(0.34, 1, k);
+    // The old shape gathers where its run carries it, then meets the rising pair of wings. The
+    // bird leaves at once and the eye goes with it: a horse left standing where the key was
+    // pressed slid out of the bottom of the picture from a gallop. It runs level, as a body
+    // about to leap does, or up with ground that rises under it, no steeper than one in one.
+    // From a standstill there is no run, and it gathers on the spot as it always did.
+    const since = lerp(L.was, L.carried, alpha);
+    const x = from.x + L.run[0] * since, z = from.z + L.run[1] * since;
+    const far = Math.hypot(x - from.x, z - from.z);
+    const y = Math.max(from.y, Math.min(ground(x, z), from.y + far));
+    return {
+      ...from, x: lerp(x, bird[0], spring), z: lerp(z, bird[2], spring),
+      y: lerp(y, bird[1] - 1.1, spring), breeze, launching: true,
+      anim: spring > 0.05 ? 'jump' : from.anim, vy: spring * 5,
+      gather: Math.sin(Math.PI * smoothstep(0, 0.78, k)), spring,
+      appear: 1 - 0.55 * smoothstep(0.72, 1, k),
+    };
+  };
 
   t.aim = (dt, opts = {}) => {
     if (t.form === 'dolphin') camera.swim(dt, swimmer.pose(1), swimLook);
@@ -455,6 +504,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   t.reset = () => {
     t.form = 'bird';
     t.landing = null;
+    t.launch = null;
     t.swoop = null;
     t.caught = null;
     t.lift = 0;

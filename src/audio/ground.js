@@ -272,11 +272,11 @@ export function createFoot(ctx, buses, noise, rng, voices) {
 
   // Changing form: up to the sky is a rising, opening rush; down to the
   // ground is a falling, settling one.
-  function transform(to, now) {
+  function transform(to, now, duration = 1.4) {
     if (voices.count('transform') >= 2) return;
     const up = to !== 'human';
     const t = now + 0.01;
-    const dur = 1.4;
+    const dur = duration;
     const nodes = [];
     const n = nsrc(noise.pink);
     const b = filt('bandpass', 600, 1.3);
@@ -292,7 +292,7 @@ export function createFoot(ctx, buses, noise, rng, voices) {
     n.connect(b).connect(g).connect(p).connect(buses.near);
     n.start(t, rng() * 3); n.stop(t + dur + 0.05);
     nodes.push(n, b, g, p);
-    // a flutter of feathers (to bird) or a soft landing (to human)
+    // A flutter of feathers as the wings open. Touchdown is sounded by the actual contact.
     if (up) {
       const f = nsrc(noise.pink);
       const fb = filt('bandpass', 1100, 1.4);
@@ -307,8 +307,6 @@ export function createFoot(ctx, buses, noise, rng, voices) {
       f.connect(fb).connect(fg).connect(buses.near);
       f.start(t, rng() * 3); f.stop(t + 1.3);
       nodes.push(f, fb, fg);
-    } else {
-      thump(t + dur * 0.8, 70, 0.22, 0.06, buses.near, nodes);
     }
     voices.add('transform', t + dur + 0.6, nodes);
   }

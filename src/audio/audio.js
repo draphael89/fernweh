@@ -235,12 +235,13 @@ export function createAudio(options = {}) {
           own = true;
         }
         build();
+        if (paused) applyPause();
       } catch (err) {
         console.warn('[audio] could not start', err);
         graph = null;
         return (startPromise = Promise.resolve());
       }
-      startPromise = (own && ctx.state !== 'running' && !paused)
+      startPromise = (own && ctx.state !== 'running' && !hiddenPause)
         ? ctx.resume().catch(() => {})
         : Promise.resolve();
       return startPromise;
@@ -403,13 +404,20 @@ export function createAudio(options = {}) {
           graph.creatures[name](cd, now);
           break;
         }
+        case 'approach':
+          graph.foot.transform('human', now, clamp(num(d.duration, 1), 0.25, 2.5));
+          break;
         case 'transform': {
           if (d.to === 'dolphin') {
             graph.score.ornament('down', now);
             break;
           }
           const to = d.to === 'human' ? 'human' : 'bird';
-          graph.foot.transform(to, now);
+          // A touchdown says what it came down on. A change of skin where you stand does not,
+          // and has no ground to strike.
+          if (to === 'human' && 'surface' in d) {
+            graph.foot.land(SURFACES[d.surface] ? d.surface : S.surface, 0.65 + 0.35 * clamp01(num(d.speed, 0) / 20), now);
+          } else graph.foot.transform(to, now);
           graph.score.ornament(to === 'human' ? 'down' : 'up', now);
           break;
         }
@@ -486,39 +494,36 @@ export function createAudio(options = {}) {
     graph.mute.fade(muted ? 0 : 1, ctx.currentTime, 0.06);
   }
 
-  function setPaused(p) {
-    p = !!p;
-    if (p === paused) return;
-    paused = p;
+  function applyPause() {
     if (!graph) return;
     const now = ctx.currentTime;
     if (suspendTimer) { clearTimeout(suspendTimer); suspendTimer = null; }
-    if (paused) {
-      const hidden = typeof document !== 'undefined' && document.hidden;
-      hiddenPause = !!hidden;
-      if (hidden) {
-        graph.pause.fade(0, now, 0.2);
-        if (own) {
-          suspendTimer = setTimeout(() => {
-            suspendTimer = null;
-            if (paused && ctx.state === 'running') ctx.suspend().catch(() => {});
-          }, 350);
-        }
-      } else {
-        // photo mode: the world holds its breath, softly
-        graph.pause.fade(0.3, now, 0.45);
-        graph.pauseLp.fade(1100, now, 0.45);
+    if (hiddenPause) {
+      graph.pause.fade(0, now, 0.2);
+      if (own) {
+        suspendTimer = setTimeout(() => {
+          suspendTimer = null;
+          if (ctx.state === 'running') ctx.suspend().then(() => {
+            // The player may already have returned while suspension was in flight.
+            if (!disposed && !hiddenPause) return ctx.resume();
+          }).catch(() => {});
+        }, 350);
       }
     } else {
-      hiddenPause = false;
-      const resume = () => {
-        const t = ctx.currentTime;
-        graph.pause.fade(1, t, 0.6);
-        graph.pauseLp.fade(20000, t, 0.6);
-      };
-      if (own && ctx.state === 'suspended') ctx.resume().then(resume, resume);
-      else resume();
+      // Photo mode and the journal keep a quiet, muffled world underneath.
+      graph.pause.fade(paused ? 0.3 : 1, now, paused ? 0.45 : 0.6);
+      graph.pauseLp.fade(paused ? 1100 : 20000, now, paused ? 0.45 : 0.6);
+      if (own && ctx.state === 'suspended') ctx.resume().catch(() => {});
     }
+  }
+
+  function setPaused(p) {
+    const hidden = Boolean(typeof document !== 'undefined' && document.hidden);
+    const next = !!p || hidden;
+    if (next === paused && hidden === hiddenPause) return;
+    paused = next;
+    hiddenPause = hidden;
+    applyPause();
   }
 
   function dispose() {
@@ -557,6 +562,7 @@ export function createAudio(options = {}) {
         started: true,
         time: ctx.currentTime,
         contextState: ctx.state,
+        pauseGain: graph.pause.v,
         voices: graph.voices.list.length,
         transientNodes: graph.voices.nodes,
         persistentNodes: graph.persistentLists.reduce((a, l) => a + l.length, 0),

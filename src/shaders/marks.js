@@ -1,13 +1,38 @@
 // Figures carved into the land, too large to read from the ground: pale cuts a couple of
 // strides wide, drawn across a few hundred metres of hillside. The mystery chooses where.
-export const MARKS_GLSL = `
-uniform vec4 uMarks[4];       // x, z, turn, shape + 1 (0: nothing carved there)
-uniform vec4 uMarkSize[4];    // radius, understood
-
+export const HERD_GLYPH_GLSL = `
+#ifndef FERNWEH_HERD_GLYPH
+#define FERNWEH_HERD_GLYPH
 float cutLine(vec2 p, vec2 a, vec2 b) {
   vec2 pa = p - a, ba = b - a;
   return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
 }
+float carvedHerd(vec2 q) {
+  float r = length(q), a = atan(q.y, q.x);
+  // The coil thins to nothing at its outer end rather than being sliced off.
+  float d = r < 0.41 && r > 0.04 ? abs(fract(r * 5.2 - a / 6.2831853) - 0.5) / 5.2 + smoothstep(0.372, 0.405, r) * 0.1 : 1.0;
+  float sector = floor((a + 3.1415927) / 0.7853982);
+  float mid = (sector + 0.5) * 0.7853982 - 3.1415927;
+  vec2 out_ = vec2(cos(mid), sin(mid));
+  vec2 l = vec2(dot(q, out_) - 0.7, dot(q, vec2(-out_.y, out_.x)));
+  // One beast: spine, four legs, a neck reaching for the centre, horns.
+  d = min(d, cutLine(l, vec2(-0.08, 0.0), vec2(0.12, 0.0)));
+  d = min(d, cutLine(l, vec2(-0.06, 0.0), vec2(-0.09, 0.11)));
+  d = min(d, cutLine(l, vec2(-0.02, 0.0), vec2(-0.015, 0.11)));
+  d = min(d, cutLine(l, vec2(0.08, 0.0), vec2(0.075, 0.11)));
+  d = min(d, cutLine(l, vec2(0.12, 0.0), vec2(0.15, 0.1)));
+  d = min(d, cutLine(l, vec2(-0.08, 0.0), vec2(-0.16, -0.07)));
+  d = min(d, cutLine(l, vec2(-0.16, -0.07), vec2(-0.22, -0.045)));
+  return min(d, cutLine(l, vec2(-0.16, -0.07), vec2(-0.2, -0.15)));
+}
+#endif
+`;
+
+export const MARKS_GLSL = `
+${HERD_GLYPH_GLSL}
+uniform vec4 uMarks[4];       // x, z, turn, shape + 1 (0: nothing carved there)
+uniform vec4 uMarkSize[4];    // radius, understood
+
 // A lens w wide and h tall (half sizes), signed.
 float cutLens(vec2 p, float w, float h) {
   float r = (w * w + h * h) / (2.0 * h), o = r - h;
@@ -36,24 +61,6 @@ float carvedOne(vec2 q) {
   vec2 e = q - vec2(0.0, -0.5);
   d = min(d, abs(cutLens(e, 0.34, 0.15)));
   return min(d, max(length(e) - 0.05, 0.0));
-}
-float carvedHerd(vec2 q) {
-  float r = length(q), a = atan(q.y, q.x);
-  // The coil thins to nothing at its outer end rather than being sliced off.
-  float d = r < 0.41 && r > 0.04 ? abs(fract(r * 5.2 - a / 6.2831853) - 0.5) / 5.2 + smoothstep(0.372, 0.405, r) * 0.1 : 1.0;
-  float sector = floor((a + 3.1415927) / 0.7853982);
-  float mid = (sector + 0.5) * 0.7853982 - 3.1415927;
-  vec2 out_ = vec2(cos(mid), sin(mid));
-  vec2 l = vec2(dot(q, out_) - 0.7, dot(q, vec2(-out_.y, out_.x)));
-  // One beast: spine, four legs, a neck reaching for the centre, horns.
-  d = min(d, cutLine(l, vec2(-0.08, 0.0), vec2(0.12, 0.0)));
-  d = min(d, cutLine(l, vec2(-0.06, 0.0), vec2(-0.09, 0.11)));
-  d = min(d, cutLine(l, vec2(-0.02, 0.0), vec2(-0.015, 0.11)));
-  d = min(d, cutLine(l, vec2(0.08, 0.0), vec2(0.075, 0.11)));
-  d = min(d, cutLine(l, vec2(0.12, 0.0), vec2(0.15, 0.1)));
-  d = min(d, cutLine(l, vec2(-0.08, 0.0), vec2(-0.16, -0.07)));
-  d = min(d, cutLine(l, vec2(-0.16, -0.07), vec2(-0.22, -0.045)));
-  return min(d, cutLine(l, vec2(-0.16, -0.07), vec2(-0.2, -0.15)));
 }
 float carvedTall(vec2 q) {
   vec2 b = q - vec2(-0.05, -0.45);

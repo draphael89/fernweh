@@ -128,6 +128,8 @@ export class TerrainMap {
     this.gen = program(gl, 'terrain-gen', null, TERRAIN_GEN_FS);
     this.bake = program(gl, 'terrain-shade', null, SHADE_FS);
     this.height = texture(gl, { w: SIZE, h: SIZE, d: LEVELS, array: true, format: 'rgba32f' });
+    this.nextHeight = texture(gl, { w: SIZE, h: SIZE, format: 'rgba32f', filter: 'nearest' });
+    this.nextHeightTarget = target(gl, [this.nextHeight]);
     this.shade = texture(gl, { w: SIZE, h: SIZE, d: LEVELS, array: true, format: 'rg32f' });
     this.heightTargets = [];
     this.shadeTargets = [];
@@ -151,6 +153,40 @@ export class TerrainMap {
     bindTarget(gl, dest);
     this.gen.use({ uSeed: this.seed, uMode: 0, uOrigin: origin, uTexel: texel, uPoints: this.points });
     fullscreen(gl);
+  }
+
+  // Recentring by one snap exposes a 64-texel strip in a 1024-texel layer. The rest
+  // contains exactly the same world samples. Assemble the new layer offscreen so nobody
+  // reads an atlas with half its texels in the old coordinate system.
+  moveHeight(level, cx, cz, origin, texel) {
+    const { gl } = this;
+    const previous = this.centers[level];
+    const dx = previous ? Math.round((cx - previous[0]) / texel) : SIZE;
+    const dz = previous ? Math.round((cz - previous[1]) / texel) : SIZE;
+    const w = SIZE - Math.abs(dx), h = SIZE - Math.abs(dz);
+    const dest = this.heightTargets[level];
+    if (w * h < SIZE * SIZE / 2 || w <= 0 || h <= 0) {
+      this.generate(dest, origin, texel);
+      return;
+    }
+    const x = Math.max(-dx, 0), z = Math.max(-dz, 0);
+    bindTarget(gl, dest);
+    gl.bindTexture(gl.TEXTURE_2D, this.nextHeight.tex);
+    gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x, z, Math.max(dx, 0), Math.max(dz, 0), w, h);
+    bindTarget(gl, this.nextHeightTarget);
+    this.gen.use({ uSeed: this.seed, uMode: 0, uOrigin: origin, uTexel: texel, uPoints: this.points });
+    gl.enable(gl.SCISSOR_TEST);
+    if (dx) {
+      gl.scissor(dx > 0 ? w : 0, 0, Math.abs(dx), SIZE);
+      fullscreen(gl);
+    }
+    if (dz) {
+      gl.scissor(x, dz > 0 ? h : 0, w, Math.abs(dz));
+      fullscreen(gl);
+    }
+    gl.disable(gl.SCISSOR_TEST);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.height.tex);
+    gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, level, 0, 0, SIZE, SIZE);
   }
 
   // Synchronous height queries, for placing things. Returns [{h, ridge, temp, moist}].
@@ -196,7 +232,7 @@ export class TerrainMap {
       const cx = Math.round(x / snap) * snap;
       const cz = Math.round(z / snap) * snap;
       const origin = [cx - (SIZE / 2 + 0.5) * texel, cz - (SIZE / 2 + 0.5) * texel];
-      this.generate(this.heightTargets[l], origin, texel);
+      this.moveHeight(l, cx, cz, origin, texel);
       this.clip.set([origin[0], origin[1], 1 / (SIZE * texel), texel], l * 4);
       this.centers[l] = [cx, cz];
       this.shadeDir[l] = null;

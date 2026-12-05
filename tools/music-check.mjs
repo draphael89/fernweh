@@ -75,11 +75,46 @@ async function drive(options, seconds, plan) {
   return { seen, rms: Math.sqrt(e / (x.length >> 1)) };
 }
 
+// The journal and photo modes both hush the world. The background tab must go quiet even
+// if it was already hushed; returning to an open sheet must wake the same soft sound.
+async function visibility(createAudio) {
+  const audio = createAudio({ music: 'off', seed: 7 });
+  let hidden = false;
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  async function state(want) {
+    for (let i = 0; i < 30 && audio._debug().contextState !== want; i++) await new Promise(r => setTimeout(r, 50));
+    return [audio._debug().contextState, audio._debug().pauseGain];
+  }
+  try {
+    await audio.start();
+    audio.setPaused(true);
+    const open = await state('running');
+    hidden = true;
+    audio.setPaused(true);
+    const away = await state('suspended');
+    hidden = false;
+    audio.setPaused(true);
+    const back = await state('running');
+    audio.setPaused(false);
+    const flying = await state('running');
+    return [open, away, back, flying];
+  } finally {
+    delete document.hidden;
+    audio.dispose();
+  }
+}
+
 const server = await startServer({ quiet: true });
 try {
   await withPage({ width: 320, height: 200 }, async ({ send, evaluate, waitFor, logs }) => {
     await send('Page.navigate', { url: `${server.url}assets/music/manifest.json` });
     await waitFor('document.readyState === "complete"', 'page');
+    await evaluate("import('/src/audio/audio.js').then(m => { window.testAudio = m.createAudio; })");
+    const v = await send('Runtime.evaluate', { expression: `(${visibility})(window.testAudio)`, userGesture: true, awaitPromise: true, returnByValue: true });
+    if (v.exceptionDetails) throw new Error(v.exceptionDetails.exception?.description || v.exceptionDetails.text);
+    const modes = v.result.value;
+    const expected = [['running', 0.3], ['suspended', 0], ['running', 0.3], ['running', 1]];
+    claim('a hidden journal suspends; returning restores its quiet before full flight', JSON.stringify(modes) === JSON.stringify(expected), false, JSON.stringify(modes));
     const run = (options, seconds, plan) => evaluate(`(${drive})(${JSON.stringify(options)}, ${seconds}, ${JSON.stringify(plan.toString())})`);
     const piece = (r, id) => r.seen.filter((s) => s.piece === id);
     const still = () => ({});

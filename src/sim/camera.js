@@ -199,14 +199,17 @@ export function createCamera(land) {
       aim(saddle, V.add(saddle, dir), c.roll);
       c.fov = damp(c.fov, 1.08 + quick * 0.2 + more * 0.34, 4, dt);
     } else {
-      const far = c.mode === 'wide' ? 15 : 5.7;
-      c.dist = damp(c.dist > 22 ? far : c.dist, far + quick * 2.1 - more * 1.5 + aside * 0.7, 3.2, dt);
-      const shoulder = c.mode === 'wide' ? 0 : 0.72 * (1 - quick * 0.7) + aside * 1.5;
+      const wide = c.mode === 'wide';
+      const far = wide ? 15 : 4.9;
+      c.dist = damp(c.dist > 22 ? far : c.dist, far + quick * (wide ? 2.1 : 1.55) - more * 1.5 + aside * 0.7, 3.2, dt);
+      // Keep an angle on the neck, barrel and far legs at every gait. The line the
+      // horse is running along remains in view to its right.
+      const shoulder = wide ? 0 : 2.05 + quick * 0.60 + aside * 0.65;
       const anchor = V.add(head, V.scale(right, shoulder));
       // Never under the grass.
       const eye = place(dt, head, V.add(V.mad(anchor, dir, -c.dist), [0, 0.28 + (c.mode === 'wide' ? 2 : 0) - quick * 0.22 - more * 0.3, 0]), solids, 0.6);
       c.pos = eye;
-      let at = V.add(V.mad(anchor, dir, 12), [0, 0.1 - quick * 0.5, 0]);
+      let at = V.add(V.mad(V.mad(head, right, shoulder * 0.28), dir, wide ? 12 : 7), [0, 0.1 - quick * 0.5, 0]);
       if (aside > 0.01 && focus) at = V.lerp(at, [focus.x, (focus.y ?? who.y) + 1.5, focus.z], aside * 0.34);
       aim(eye, at, c.roll);
       c.fov = damp(c.fov, 0.98 + quick * 0.27 + more * 0.36, 3.2, dt);

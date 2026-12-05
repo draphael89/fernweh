@@ -352,6 +352,7 @@ void main() {
 export const BIRD_VS = `
 ${VERT}
 uniform float uRadius, uTall;
+uniform vec3 uGull; // a ridge bird carries its world position, heading and bank from flight
 out float vBeat;
 void main() {
   int i = gl_InstanceID;
@@ -362,11 +363,13 @@ void main() {
   float level = (float(i) + h.z * 2.0) / 31.0;
   float y = uBase.y + level * uTall + sin(uTime * 0.23 + g.x * 9.0) * 11.0;
   vec3 p = vec3(uBase.x + cos(a) * r, y, uBase.z + sin(a) * r);
+  if (uGull.x > 0.5) p = uBase;
   vec3 rel = p - uCamPos;
   float d = length(rel);
   // Seen from far off they stay big enough to be birds.
   float half_ = max(3.2 + 1.6 * g.y, pixelAt(d) * (2.5 + 1.1 * g.y));
   vec3 heading = vec3(-sin(a), 0.0, cos(a));
+  if (uGull.x > 0.5) heading = vec3(sin(uGull.y), 0.0, -cos(uGull.y));
   float side = abs(dot(heading, uCamRight));
   float span = half_ * (1.0 - 0.35 * side);
   // Mostly gliding, now and then a few beats; banked into the turn.
@@ -374,6 +377,10 @@ void main() {
   vBeat = 0.22 + sin(uTime * (6.5 + g.w * 2.0) + g.x * 30.0) * 0.55 * beating;
   vec2 c = corner();
   float roll = 0.28 * dot(heading, uCamFwd) + 0.12 * sin(uTime * 0.9 + g.w * 20.0);
+  if (uGull.x > 0.5) {
+    vBeat = 0.5;
+    roll = uGull.z * dot(heading, uCamFwd);
+  }
   vec2 q = vec2(c.x * span, c.y * half_ * 0.75);
   q = vec2(cos(roll) * q.x - sin(roll) * q.y, sin(roll) * q.x + cos(roll) * q.y);
   vRel = rel + uCamRight * q.x + uCamUp * q.y;

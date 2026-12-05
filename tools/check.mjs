@@ -43,6 +43,32 @@ try {
   });
   claim('boots and flies without page errors', errors.length === 0, thrown.errors.length === 0, errors.slice(0, 3).join(' | ') || 'none (a deliberate throw was caught)');
 
+  const streamed = await session(SEED, async ({ evaluate }) => evaluate(`(() => {
+    const land = __fernweh.debug.land, gl = land.gl, level = 0;
+    const dest = land.heightTargets[level], size = dest.w, texel = land.clip[3];
+    const actual = new Float32Array(size * size * 4), full = new Float32Array(actual.length);
+    const read = (buf) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dest.fb);
+      gl.readPixels(0, 0, size, size, gl.RGBA, gl.FLOAT, buf);
+    };
+    let different = 0, varied = false;
+    for (const [dx, dz] of [[64, 0], [-64, 64], [0, -64], [64, 64], [-64, -64]]) {
+      const [cx, cz] = land.centers[level];
+      const x = cx + dx * texel, z = cz + dz * texel;
+      const origin = [x - (size / 2 + 0.5) * texel, z - (size / 2 + 0.5) * texel];
+      land.moveHeight(level, x, z, origin, texel);
+      read(actual);
+      land.generate(dest, origin, texel);
+      read(full);
+      for (let i = 0; i < full.length; i++) if (actual[i] !== full[i]) different++;
+      varied ||= full[0] !== full[(size - 1) * 4];
+      land.centers[level] = [x, z];
+    }
+    return {different, varied, error: gl.getError()};
+  })()`));
+  claim('streamed terrain matches a full bake', streamed.out.different === 0 && streamed.out.error === 0,
+    !streamed.out.varied, `${streamed.out.different} differing channels across five clipmap moves, GL ${streamed.out.error}`);
+
   // Real time, not stepped: the paths that read back from the GPU a few frames late.
   const live = await withPage({ width: 960, height: 540 }, async ({ send, evaluate, waitFor, sleep, logs }) => {
     await send('Page.navigate', { url: `${server.url}index.html?seed=${SEED}&mode=fly&quality=1` });

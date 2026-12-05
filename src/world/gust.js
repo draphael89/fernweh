@@ -52,6 +52,22 @@ export function windAt(x, y, z, t, height) {
   return { gust: gust * (1 - shelter), shelter, strength: calm ? 0 : (0.35 + 1.1 * gust) * (1 - 0.85 * shelter) };
 }
 
+// Rising air on the windward face and just upstream of a steep wall, in metres/second.
+// The bird and the things that reveal the current use this same field.
+export function ridgeLiftAt(x, y, z, height, air) {
+  if (!air.strength) return 0;
+  const here = height(x, z), agl = y - here;
+  const along = (d) => height(x + BREEZE[0] * d, z + BREEZE[1] * d);
+  const slope = (along(55) - along(-55)) / 110;
+  const onSlope = 15 * smooth(0.1, 0.85, slope) * smooth(380, 30, agl);
+  let wall = 0;
+  for (const d of [80, 160]) {
+    const top = along(d);
+    wall = Math.max(wall, smooth(0.15, 0.8, (top - here) / d) * smooth(top + 170, top - 20, y));
+  }
+  return air.strength * Math.max(onSlope, 20 * wall * smooth(12, 40, agl));
+}
+
 // For shaders that already have COMMON and WORLD_GLSL. Pass the frame's uTime.
 export const GUST_GLSL = `
 const vec2 BREEZE = vec2(${BREEZE[0]}, ${BREEZE[1]});

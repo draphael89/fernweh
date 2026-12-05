@@ -15,7 +15,7 @@ const RIVAL = 1e9 + 1;     // the rival's name to the juice (feel.js): no creatu
 const NEAR = 120;          // metres from you within which the ground is known finely
 const FALL = 4;            // seconds a beaten rival is seen falling
 
-export function createDuel({ w, land, traveller, flight, feel, ui, say }) {
+export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say }) {
   const wizard = (id, wings, seat) => ({
     id, flight: wings, hp: TUNE.hp, seat, source: SEATS[seat](0), cmd: idle(), phase: null, shown: id === 0,
     // Where it was before this tick's move and where it is after, the way it faced, and how it is moving.
@@ -23,7 +23,13 @@ export function createDuel({ w, land, traveller, flight, feel, ui, say }) {
     // Seconds: a swing still open, until it may swing again, until it can be hit again, since its last roll began.
     swing: 0, rest: 0, grace: 0, rolled: 9,
   });
-  const both = [wizard(0, flight, 'hands'), wizard(1, createFlight(land), 'bot')];
+  // The 2 m collision map follows the player. Outside it the 48 m map can miss an entire
+  // crest. The animals' 12 m survey spans the duel, so a distant rival can see it coming.
+  const rivalLand = {
+    surfaceAt: (x, z) => Math.max(land.surfaceAt(x, z), habitat.height(x, z) - land.cutAt(x, z)),
+    heightAt: (x, z) => land.heightAt(x, z),
+  };
+  const both = [wizard(0, flight, 'hands'), wizard(1, createFlight(rivalLand), 'bot')];
   const [you, rival] = both;
   const events = [];
   let on = true, state = 'waiting', live = false, tick = 0, rounds = 0, met = false, fall = 0, bars = '', marked = false;
@@ -36,7 +42,7 @@ export function createDuel({ w, land, traveller, flight, feel, ui, say }) {
     const p = traveller.body(), a = p.yaw + TUNE.spawn.bearing;
     const x = p.pos[0] + Math.sin(a) * far, z = p.pos[2] - Math.cos(a) * far;
     const yaw = bearing(x, z, p.pos[0], p.pos[2]);
-    rival.flight.place({ x, y: Math.max(p.pos[1], land.surfaceAt(x, z)) + above, z, yaw });
+    rival.flight.place({ x, y: Math.max(p.pos[1], rivalLand.surfaceAt(x, z)) + above, z, yaw });
     rival.flight.lifts = flight.lifts;
     const s = rival.flight.state;
     Object.assign(rival, { shown: true, from: [...s.pos], at: [...s.pos], vel: V.scale(forwardOf(yaw, 0), s.speed) });
@@ -57,9 +63,10 @@ export function createDuel({ w, land, traveller, flight, feel, ui, say }) {
   // the land is known only coarsely, and a ridge can stand between two points looked at far apart.
   function ground(s) {
     let top = -Infinity;
+    const terrain = s === rival.flight.state ? rivalLand : land;
     for (const off of [-0.3, 0, 0.3]) {
       const x = Math.sin(s.yaw + off) * s.speed, z = -Math.cos(s.yaw + off) * s.speed;
-      for (let t = 0; t <= 2; t += 0.4) top = Math.max(top, land.surfaceAt(s.pos[0] + x * t, s.pos[2] + z * t));
+      for (let t = 0; t <= 2; t += 0.4) top = Math.max(top, terrain.surfaceAt(s.pos[0] + x * t, s.pos[2] + z * t));
     }
     return top;
   }

@@ -70,6 +70,9 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     w.beast = null;
     traveller.look.yaw = b.heading ?? b.yaw;
     traveller.takeWing();
+    // The push-off draws the horse springing from under the wings. A worn shape is not that
+    // horse, so its wings open at once, as they did before the push-off.
+    traveller.launch = null;
   };
   traveller.body = () => (w.beast ? w.beast.body(traveller.look) : raw.body());
   traveller.dive = (at) => {
@@ -153,7 +156,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
   };
 
   // ?duel=1: the other wizard (duel.js), which is only here when asked for.
-  const duel = createDuel?.({ w, land, traveller, flight, feel, ui, say });
+  const duel = createDuel?.({ w, land, habitat: living.habitat, traveller, flight, feel, ui, say });
 
   // What the rules say happened, for the ears, the eyes and the few words.
   function told(type, d) {

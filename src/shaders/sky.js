@@ -145,7 +145,7 @@ vec3 theTall(vec3 d, vec3 base) {
 
 // An eye that has no business being that large.
 vec3 theEye(vec3 d, vec3 base) {
-  if (uOmenSky.w <= 0.001) return base;
+  if (uOmenSky.w <= 0.001 && uVoid < 0.26) return base;
   vec3 e = normalize(uOmenSky.xyz);
   float facing = dot(d, e);
   if (facing < 0.7) return base;
@@ -153,13 +153,25 @@ vec3 theEye(vec3 d, vec3 base) {
   vec3 u = cross(e, r);
   vec2 q = vec2(dot(d, r), dot(d, u)) / facing / 0.23;
   float open = uOmenSky.w;
+  if (abs(q.x) > 2.3 || abs(q.y) > 1.55) return base;
+  // Thin banks of vapour gather before the lid opens. The broken ends and drifting
+  // filaments extend into the sky around it; the local sky supplies their colour.
+  float vapour = gnoise(q * vec2(3.7, 8.0) + uWind * 0.0016)
+               + 0.4 * gnoise(q * vec2(9.0, 20.0) + uWind * 0.002);
   float reach = max(1.0 - q.x * q.x, 0.0);
-  float stir = gnoise(vec2(q.x * 3.0, uTime * 0.07)) * 0.025;
+  float stir = gnoise(vec2(q.x * 3.0, uTime * 0.07)) * 0.034 + vapour * 0.023;
   float upper = pow(reach, 0.86) * (0.58 - 0.07 * q.x) * open + stir;
   float lower = -pow(reach, 1.15) * (0.44 + 0.04 * q.x) * open + stir * 0.6;
-  float inside = smoothstep(-0.012, 0.012, upper - q.y) * smoothstep(-0.012, 0.012, q.y - lower) * step(abs(q.x), 1.0);
+  float thinning = (1.0 - smoothstep(0.72, 2.15, abs(q.x))) * smoothstep(0.26, 0.68, uVoid);
+  float fold = exp(-abs(q.y - upper - 0.075 - vapour * 0.1) * 4.8);
+  float hem = exp(-abs(q.y - lower + 0.09 + vapour * 0.085) * 8.0);
+  vec3 haze = base * vec3(1.13, 1.11, 1.05) + vec3(0.009, 0.017, 0.024);
+  base *= 1.0 - thinning * fold * (0.34 + vapour * 0.13);
+  base = mix(base, haze, thinning * hem * (0.28 + 0.18 * vapour));
+  if (open < 0.002 || abs(q.x) > 1.20 || q.y > upper + 0.36 || q.y < lower - 0.30) return base;
+  float inside = smoothstep(-0.035, 0.028, upper - q.y) * smoothstep(-0.043, 0.038, q.y - lower) * (1.0 - smoothstep(0.92, 1.035, abs(q.x)));
   // The dark it makes round itself.
-  base *= 1.0 - 0.85 * open * exp(-dot(q * vec2(0.6, 1.05), q * vec2(0.6, 1.05)));
+  base *= 1.0 - 0.56 * min(open, 1.0) * inside;
   // It looks about, slowly, with small quick starts.
   vec2 gaze = vec2(sin(uTime * 0.21) * 0.05 + sin(uTime * 1.7) * 0.004, cos(uTime * 0.17) * 0.022 - 0.012);
   vec2 iq = q - gaze;
@@ -188,15 +200,17 @@ vec3 theEye(vec3 d, vec3 base) {
   ball += vec3(0.2, 0.34, 0.36) * exp(-pow((q.y - lower - 0.022) * 75.0, 2.0)) * reach * 0.3;
   vec2 g1 = (q - vec2(0.15, 0.13)) * vec2(1.0, 1.7), g2 = q - vec2(-0.19, -0.11);
   ball += vec3(0.8, 0.92, 1.0) * (exp(-dot(g1, g1) * 800.0) * 1.5 + exp(-dot(g2, g2) * 3200.0) * 0.6 + exp(-dot(g1, g1) * 40.0) * 0.045);
-  vec3 eye = ball * 0.27;
+  // The cloud gauze crosses the outer corners and the top of the iris.
+  float gauze = (0.45 + 0.55 * smoothstep(-0.19, 0.52, vapour)) * (0.012 + 0.056 * smoothstep(0.44, 1.0, abs(q.x)) + 0.038 * fold);
+  vec3 eye = mix(ball * 0.23, haze, gauze);
   // Lids like folds drawn in the sky, edged with cold light, and a breath of it all round.
-  float lidU = exp(-pow((q.y - upper - 0.05) * 17.0, 2.0));
+  float lidU = exp(-pow((q.y - upper - 0.024) * 13.0, 2.0));
   float lidL = exp(-pow((q.y - lower + 0.038) * 23.0, 2.0));
   float held = smoothstep(0.0, 0.2, reach) * open * step(abs(q.x), 1.0);
-  base = mix(base, base * 0.28 + vec3(0.0015, 0.003, 0.0045), max(lidU, lidL * 0.75) * held);
+  base = mix(base, base * 0.16 + vec3(0.0015, 0.003, 0.0045), max(lidU, lidL * 0.75) * min(held, 1.0));
   float rim = (exp(-abs(q.y - upper) * 38.0) + exp(-abs(q.y - lower) * 44.0) * 0.75) * held;
   float crease = exp(-abs(q.y - upper - 0.13 - 0.02 * stir) * 40.0) * held * reach;
-  float halo = exp(-abs(length(q * vec2(0.74, 1.3)) - 0.98) * 5.5) * open;
+  float halo = (fold + 0.45 * hem) * thinning * open;
   float rays = 0.45 + 0.55 * gnoise(vec2(atan(q.y, q.x) * 15.0, uTime * 0.25 + ri));
   vec3 glow = vec3(0.22, 0.82, 0.62) * (rim * 0.024 + crease * 0.007 + halo * rays * 0.0055);
   glow += vec3(1.0, 0.6, 0.14) * exp(-ri * ri * 6.0) * open * 0.0035;
@@ -233,7 +247,7 @@ vec3 skyColor(vec3 d, bool discs) {
     col += auroraLight(d) * uNight;
     if (discs) col += moonDisc(d) * uNight;
   }
-  col = theEye(d, col);
+  if (discs) col = theEye(d, col);
   col = theTall(d, col);
   if (discs) {
     float cosS = dot(d, uSunDir);

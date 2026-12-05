@@ -42,6 +42,14 @@ export class Clouds {
   // Cloud density at a point, read back a few frames late (or at once when stepping).
   measure(frame, point, immediate) {
     const { gl } = this;
+    // cloudDensity is exactly zero outside this layer. Ground travel and ordinary low
+    // flight can return that answer without a framebuffer switch, readback or fence.
+    if (point[1] <= frame.uCloud[1] || point[1] >= frame.uCloud[2]) {
+      if (this.pending) gl.deleteSync(this.pending);
+      this.pending = null;
+      this.inside = 0;
+      return 0;
+    }
     const out = new Float32Array(4);
     if (this.pending) {
       const s = gl.clientWaitSync(this.pending, 0, 0);

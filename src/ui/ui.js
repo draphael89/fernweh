@@ -1,4 +1,5 @@
 // The thin layer of words over the world: title, compass, discoveries, journal, photographs.
+import { drawChart } from './chart.js';
 import { drawDiveChart, drawDiveProfile } from './dive-chart.js';
 import { SHAPES, STARS, NEED, BEGINS, WHOLE } from '../world/constellations.js';
 
@@ -276,8 +277,8 @@ export function createUi() {
       soundings.querySelector('p').textContent = detail.caption;
       chart.setAttribute('aria-label', drawDiveChart(chart, journalPage, TINT));
     } else {
-      chart.setAttribute('aria-label', 'World chart, north up. Radius 15 kilometres.');
-      drawChart(journalPage);
+      chart.setAttribute('aria-label', 'World chart, north up: surveyed coastline, your route, and discovered landmarks.');
+      drawChart(chart, journalPage);
     }
   }
   for (const button of selector.children) {
@@ -295,52 +296,6 @@ export function createUi() {
       other.focus({ preventScroll: true });
     }
   });
-
-  function drawChart(data) {
-    const g = chart.getContext('2d');
-    const s = chart.width, mid = s / 2;
-    const reach = data.reach;
-    g.clearRect(0, 0, s, s);
-    g.strokeStyle = 'rgba(246,239,226,0.14)';
-    for (const r of [0.33, 0.66, 0.97]) {
-      g.beginPath();
-      g.arc(mid, mid, mid * r, 0, Math.PI * 2);
-      g.stroke();
-    }
-    g.fillStyle = 'rgba(246,239,226,0.55)';
-    g.font = '24px "Iowan Old Style", Palatino, serif';
-    g.textAlign = 'center';
-    g.fillText('N', mid, 34);
-    const at = (x, z) => [mid + ((x - data.pos[0]) / reach) * mid, mid + ((z - data.pos[2]) / reach) * mid];
-    for (const [x, z] of data.track) {
-      const [px, py] = at(x, z);
-      g.fillStyle = 'rgba(246,239,226,0.32)';
-      g.fillRect(px - 1.5, py - 1.5, 3, 3);
-    }
-    for (const m of data.marks) {
-      const [px, py] = at(m.x, m.z);
-      if (Math.hypot(px - mid, py - mid) > mid - 12) continue;
-      g.fillStyle = TINT[m.kind];
-      g.beginPath();
-      g.arc(px, py, m.found ? 8 : 5, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = 'rgba(246,239,226,0.85)';
-      g.font = 'italic 21px "Iowan Old Style", Palatino, serif';
-      g.fillText(m.found ? m.name : '?', px, py - 15);
-    }
-    g.save();
-    g.translate(mid, mid);
-    g.rotate(data.yaw);
-    g.fillStyle = '#fff6e6';
-    g.beginPath();
-    g.moveTo(0, -16);
-    g.lineTo(11, 11);
-    g.lineTo(0, 4);
-    g.lineTo(-11, 11);
-    g.closePath();
-    g.fill();
-    g.restore();
-  }
 
   return {
     // What the places and their signs did (src/world/calls.js).

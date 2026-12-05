@@ -27,6 +27,9 @@ import { createFlight } from './sim/flight.js';
 import { createCamera } from './sim/camera.js';
 import { createInput } from './core/input.js';
 import { createLoop, STEP } from './core/loop.js';
+import { decide } from './core/pace.js';
+import { createSurvey } from './world/survey.js';
+import { FIGURES } from './mystery/lore.js';
 import { createUi } from './ui/ui.js';
 import { createAudio } from './audio/audio.js';
 import { createCalls } from './world/calls.js';
@@ -64,18 +67,21 @@ async function boot() {
   ui.loading('Finding a place to wake');
   await breathe();
   const first = clock.state();
-  land.update(0, 0, first.key, { all: true, immediate: true });
   let spawn = findSpawn(land, first.sun);
   if (params.get('at')) {
     const [x, y, z, yaw = 0] = params.get('at').split(',').map(Number);
     spawn = { x, y, z, yaw };
   }
-  land.update(spawn.x, spawn.z, first.key, { all: true, immediate: true });
 
   ui.loading('Scattering wonders');
   await breathe();
+  const wonders = new Wonders(land, seed, spawn, { persist: !stepped });
+  // Survey the lands around the waking place now, so nothing stalls the first flight.
+  for (let i = 0; i < 25; i++) wonders.explore(spawn.x, spawn.z);
+  const departure = params.has('at') || params.has('zoo') ? spawn : wonders.departure;
+  land.update(departure.x, departure.z, first.key, { all: true, immediate: true });
   const flight = createFlight(land);
-  flight.place(spawn);
+  flight.place(departure);
   const camera = createCamera(land);
   const input = createInput(canvas);
   const audio = createAudio({ seed, music: params.get('music') });
@@ -84,16 +90,13 @@ async function boot() {
   renderer.dolphinWake = new DolphinWake(gl, seed);
   const effects = new Effects(gl, bird, land, seed);
   const plants = new Vegetation(gl, land);
-  const wonders = new Wonders(land, seed, spawn, { persist: !stepped });
-  // Survey the lands around the waking place now, so nothing stalls the first flight.
-  for (let i = 0; i < 25; i++) wonders.explore(spawn.x, spawn.z);
   const wonderView = new WonderView(gl, wonders, land, seed);
   const creatureView = new CreatureView(gl);
   renderer.solids.push(plants, wonderView, creatureView, bird, horse);
   const zoo = params.has('zoo') ? makeZoo(spawn, (x, z) => land.surfaceAt(x, z)) : null;
   renderer.veils.push(wonderView.veil());
   renderer.overlays.push(effects, new Elements(gl));
-  wonderView.stream([spawn.x, spawn.y, spawn.z], true);
+  wonderView.stream(flight.state.pos, true);
 
   ui.loading('Waking the creatures');
   await breathe();
@@ -127,6 +130,9 @@ async function boot() {
     ],
   });
   mystery.attach(sleeper);
+  // Seeded home sites use the original survey. At departure the journal and local animals
+  // need the habitat under the bird, including when the player opens the book immediately.
+  living.habitat.update(departure.x, departure.z, true);
   const giantView = new SleeperView(gl, land, seed);
   renderer.solids.push(giantView);
   renderer.veils.unshift(giantView.veil());
@@ -169,26 +175,29 @@ async function boot() {
 
   let mode = params.get('mode') || (stepped ? 'fly' : 'title');
   let sheet = null;               // 'journal' | 'help'
-  let simTime = 0;
+  let journalFrames = 0, restorePointer = false;
+  let simTime = 0, titleTime = 0;
   let fade = stepped ? 1 : 0;
   let flash = 0;
   let quality = Number(params.get('quality') ?? 1);
   let autoQuality = !params.has('quality');
   let drifting = false;
   const frameTimes = [];
-  const pace = { steady: 0, ceiling: 1, since: 0, climbed: false, resizes: 0 };
+  const pace = { steady: 0, meadowSteady: 0, ceiling: 1, since: 0, climbed: false, resizes: 0 };
   const trail = [];
   const wake = new Float32Array(24 * 4);
   let wakeTimer = 0;
 
   // What the journal remembers about this flight.
   const log = { flown: 0, walked: 0, swum: 0, deepest: 0, track: [], lands: [], trackTimer: 0 };
+  const survey = createSurvey(living.habitat, stepped ? null : `fernweh:${seed}:coast`);
   const region = { biome: null, name: '', candidate: null, held: 0, timer: 0 };
   let seaSites = [], soundingAt = -Infinity, seaZone = '', seaLayer = 0;
   let nearestVent = null, lastSeaEcho = null;
   const gates = { count: 0, since: 99 };
 
   function resize() {
+    journalFrames = 0;
     const w = Math.max(innerWidth, 16), h = Math.max(innerHeight, 16);
     const budget = 2560 * 1440 * 0.9;
     const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(budget / (w * h))) * quality;
@@ -309,7 +318,7 @@ async function boot() {
     }
     if (name === 'discover') {
       flash = Math.max(flash, 0.2);
-      if (mode !== 'title') ui.discover(data);
+      ui.discover(data);
     }
     audio.event(name, data);
   }
@@ -498,9 +507,15 @@ async function boot() {
   }
 
   function update(dt) {
-    if (mode === 'photo') return;
-    if (sheet === 'journal' && traveller.form === 'dolphin') {
-      input.sample(dt); // Consume key presses made while studying the chart.
+    if (mode === 'photo' || sheet === 'journal') return;
+    if (mode === 'title') {
+      titleTime += dt;
+      fade = Math.min(1, fade + dt / 2.6);
+      camera.update(dt, flight.pose(1), flight.state, { title: true, sunYaw: Math.atan2(first.sun[0], -first.sun[2]) });
+      // A pad chooses on the title too. Reading it here also spends anything pressed on the
+      // title, so none of it is left for the flight.
+      const { titleAction } = input.sample(dt, { title: true });
+      if (titleAction) ui.navigateTitle(titleAction);
       return;
     }
     if (hunt?.frozen(dt)) return;
@@ -517,7 +532,7 @@ async function boot() {
       cmd = { ...cmd, x: 0, y: 0, flap: false, dive: false, jump: false, run: false, transform: false, rollRight: false, sing: false, lookX: 0, lookY: 0, glance: null };
       look = [0, 0];
     }
-    const drift = !walking && traveller.form === 'bird' && (mode === 'title' || sheet !== null || (!stepped && input.idle > 45));
+    const drift = !walking && traveller.form === 'bird' && (sheet !== null || (!stepped && input.idle > 45));
     if (drift && !drifting && mode === 'fly' && !sheet) ui.toast('The wind takes you');
     drifting = drift;
     if (drift) cmd = { ...flight.autopilot(simTime), hurry: cmd.hurry, transform: cmd.transform };
@@ -545,23 +560,20 @@ async function boot() {
     clock.advance(dt, { hurry: cmd.hurry, climate });
     const sky = clock.state();
     const moved = V.dist(previous, me.pos);
-    if (mode !== 'title') {
-      if (swimming) {
-        exploreSea(me, climate);
-        wonders.moveWhale(dt);
-      } else {
-        wonders.update(dt, me, previous);
-        watchRegion(dt, climate);
-      }
-      if (moved < 20) log[swimming ? 'swum' : human ? 'walked' : 'flown'] += moved;
-      log.trackTimer -= dt;
-      if (log.trackTimer <= 0) {
-        log.trackTimer = 2.5;
-        log.track.push([me.pos[0], me.pos[2], me.form]);
-        if (log.track.length > 900) log.track.shift();
-      }
-    } else {
+    if (swimming) {
+      exploreSea(me, climate);
       wonders.moveWhale(dt);
+    } else {
+      wonders.update(dt, me, previous);
+      watchRegion(dt, climate);
+    }
+    if (moved < 20) log[swimming ? 'swum' : human ? 'walked' : 'flown'] += moved;
+    log.trackTimer -= dt;
+    if (log.trackTimer <= 0) {
+      log.trackTimer = 2.5;
+      survey.visit(me.pos, me.agl);
+      log.track.push([me.pos[0], me.pos[2], me.form]);
+      if (log.track.length > 900) log.track.shift();
     }
     if (swimming || soundings.pulse || was.form === 'dolphin') {
       soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding, wonders.found);
@@ -599,7 +611,7 @@ async function boot() {
     for (const [name, data] of [...flight.drain(), ...wonders.drain()]) handle(name, data);
     for (const [name, data] of traveller.drain()) travel(name, data);
     for (const [name, data] of mystery.drain()) mysterious(name, data);
-    if (mode !== 'title' && !swimming) calls.update(dt, traveller.body(), simTime);
+    if (!swimming) calls.update(dt, traveller.body(), simTime);
     for (const [name, data] of calls.drain()) called(name, data);
     // Tailwind: built from how the body moves and what just happened; the wings read it next tick.
     const body = traveller.body();
@@ -620,7 +632,20 @@ async function boot() {
     }
   }
 
+  // What the world last sounded like. Under the journal the world holds still, so its sound is
+  // held at this, but the music must still be fed: a piece is only queued a few seconds ahead.
+  let heard = null;
+  function listen(dt) {
+    if (heard && !loop.paused && !stepped) audio.update(heard, dt);
+  }
+
   function draw(alpha, dt, immediate = loop.paused) {
+    if (sheet === 'journal') {
+      // Let temporal antialiasing settle, then keep the last presented canvas behind the page.
+      if (!immediate && journalFrames >= 8) return listen(dt);
+      journalFrames++;
+      alpha = 1;
+    }
     const me = traveller.body();
     if (sheet === 'journal' && me.form === 'dolphin') alpha = 1;
     const walking = traveller.form === 'human';
@@ -636,12 +661,17 @@ async function boot() {
     const mount = camera.mode === 'eyes' ? null : traveller.figure(alpha, living.life.wind);
     const wanderer = shown ? shown.wanderer : null;
     const feet = walking ? [traveller.walker.state.x, traveller.walker.state.y, traveller.walker.state.z] : null;
+    const pose = traveller.pose(mode === 'photo' ? 1 : alpha);
+    if (mode === 'title') {
+      pose.flapPhase = titleTime * 1.4;
+      pose.flapAmp = 0.14;
+    }
     const picture = {
       camera: eye, submerged, calm, silverOar: submerged ? silverOar(simTime, land, me.x, me.z) : null, echo: submerged ? soundings.pulse : null,
-      pose: traveller.pose(mode === 'photo' ? 1 : alpha),
+      pose,
       bird: walking || submerged ? me : flight.state,
       sky,
-      time: simTime,
+      time: mode === 'title' ? titleTime : simTime,
       wake,
       immediate,
       fade: smoothstep(0, 1, fade),
@@ -656,7 +686,7 @@ async function boot() {
       wanderer,
       mount,
       heightAt: (x, z) => land.heightAt(x, z),
-      hideBird: walking || submerged,
+      hideBird: walking || submerged || Boolean(mount?.launching),
       playerPos: feet,
       ground: alive.ground,
       elements: alive.elements,
@@ -665,6 +695,7 @@ async function boot() {
       stones: submerged ? null : mystery.stonesNear(eye.pos[0], eye.pos[2]),
       caught: traveller.dark(),
       signs: submerged ? null : calls.signs(eye.pos),
+      windwardBank: !submerged && calls.enabled ? calls.windwardBank : null,
       stars: submerged ? null : calls.stars(),
       flow: flow.value,
       sleeper: submerged ? null : { skeleton: sleeper.skeleton(), state: sleeper.state, enabled: sleeper.enabled },
@@ -672,21 +703,23 @@ async function boot() {
     if (!submerged) hunt?.view(picture, alpha);
     renderer.render(picture);
     if (immediate || loop.paused || stepped) return;
-    const heard = submerged ? { rain: 0, storm: 0, fire: 0 } : living.sounds(me);
+    if (sheet === 'journal') return listen(dt);
+    const weather = submerged ? { rain: 0, storm: 0, fire: 0 } : living.sounds(me);
     let ventDistance = 1000, ventPan = 0;
     if (submerged && nearestVent) {
       const dx = nearestVent.x - me.x, dy = nearestVent.y - me.y, dz = nearestVent.z - me.z;
       ventDistance = Math.hypot(dx, dy, dz);
       ventPan = (dx * eye.right[0] + dy * eye.right[1] + dz * eye.right[2]) / Math.max(ventDistance, 1);
     }
-    audio.update({
+    heard = {
       speed: me.speed, dive: me.tuck, flapping: me.flapEffort, agl: me.agl, height: me.pos[1],
       overWater: land.heightAt(me.pos[0], me.pos[2]) < 0, skim: me.skim, cloud: clamp((renderer.insideCloud || 0) * 1.6),
       bank: me.roll, timeOfDay: clock.hours, sunElevation: Math.asin(clamp(sky.sun[1], -1, 1)),
       biome: submerged ? 'lagoon' : region.biome || 'verdant', title: mode === 'title',
       form: me.form, surface: me.surface, flow: flow.value, ventDistance, ventPan,
-      gust: submerged ? 0 : Math.min(1, windAt(me.pos[0], me.pos[1], me.pos[2], simTime, (x, z) => land.surfaceAt(x, z)).strength / 1.3), rain: heard.rain, storm: heard.storm, fire: heard.fire, dread: submerged ? 0 : strange.dread, hush: submerged ? 0 : mystery.hush,
-    }, dt);
+      gust: submerged ? 0 : Math.min(1, windAt(me.pos[0], me.pos[1], me.pos[2], simTime, (x, z) => land.surfaceAt(x, z)).strength / 1.3), rain: weather.rain, storm: weather.storm, fire: weather.fire, dread: submerged ? 0 : strange.dread, hush: submerged ? 0 : mystery.hush,
+    };
+    audio.update(heard, dt);
     if (mode === 'fly') hud();
     adapt(dt);
   }
@@ -723,23 +756,16 @@ async function boot() {
     frameTimes.push(dt);
     if (frameTimes.length < 80) return;
     const sorted = frameTimes.splice(0).sort((a, b) => a - b);
-    const typical = sorted[40];
     if (!autoQuality || document.hidden) return;
-    // Each change rebuilds the picture, so drop quickly and climb back only after a steady spell.
-    let next = quality;
-    if (++pace.since > 45) pace.ceiling = 1;
-    if (typical > 0.0215) {
-      if (pace.climbed) pace.ceiling = quality * 0.96;
-      next = Math.max(0.5, quality * 0.85);
-      pace.steady = 0;
-    } else if (typical < 0.0172 && ++pace.steady >= 5) {
-      next = Math.min(pace.ceiling, quality * 1.16);
-      pace.steady = 0;
-    } else if (typical >= 0.0172) pace.steady = 0;
-    if (Math.abs(next - quality) > 0.04) {
-      pace.climbed = next > quality;
-      if (!pace.climbed) pace.since = 0;
-      quality = next;
+    // What to give up and when to take it back is decided in core/pace.js, where it can be
+    // judged without a page. Here the window is measured and the answer applied.
+    const { quality: scale, grassTarget, ...kept } = decide({ ...pace, quality, grassTarget: plants.grassTarget }, {
+      typical: sorted[40], late: sorted[Math.floor(sorted.length * 0.95)], grass: plants.stats.grass,
+    });
+    Object.assign(pace, kept);
+    plants.grassTarget = grassTarget;
+    if (scale !== quality) {
+      quality = scale;
       pace.resizes++;
       resize();
     }
@@ -773,9 +799,12 @@ async function boot() {
     } else ui.clue();
     living.life.mercy = living.life.time + 60;
     input.wake();
-    input.script.releaseAll();
+    // The title never samples the keys, so whatever was pressed there is still waiting. None of
+    // it was meant for the bird: a tap of F would set it down three ticks into the flight.
+    input.clear();
     camera.snap();
     traveller.aim(STEP);
+    renderer.resetHistory();
     lockPointer();
   }
 
@@ -788,10 +817,13 @@ async function boot() {
     return d < 950 ? `(${Math.round(d / 10) * 10} m ${point} of here.)` : `(${(d / 1000).toFixed(1)} km ${point} of here.)`;
   }
 
-  let returnToMouseLook = false;
-  function openSheet(next, restoreMouse = true) {
-    if (next && !sheet) returnToMouseLook = document.pointerLockElement === canvas;
+  function openSheet(next, resumePointer = true) {
+    if (!sheet && next) restorePointer = document.pointerLockElement === canvas;
+    if (sheet === 'journal' || next === 'journal') input.clear();
     sheet = next;
+    journalFrames = 0;
+    audio.setPaused(document.hidden || mode === 'photo' || sheet === 'journal');
+    if (next === 'journal') survey.visit(traveller.body().pos, traveller.body().agl);
     ui.help(next === 'help');
     if (next === 'journal') {
       const body = traveller.body();
@@ -799,11 +831,20 @@ async function boot() {
         .filter(([id]) => id.startsWith('sea-'))
         .map(([id, entry]) => ({ ...entry, id, found: true }));
       ui.journal({
-        pos: [...body.pos], yaw: body.yaw, clearance: body.agl, reach: 15000, track: log.track.slice(),
+        pos: [...body.pos], yaw: body.yaw, clearance: body.agl, survey, track: log.track.slice(),
         flown: log.flown, swum: log.swum, deepest: log.deepest, lands: log.lands,
         stories: living.stories.slice(0, 30).map((s) => (s.x === undefined ? s : { ...s, text: `${s.text} ${whereFrom(s)}` })),
         signs: mystery.journal(), entries: Object.values(wonders.found).sort((a, b) => a.at - b.at),
-        stars: calls.stars(), marks: marks(false).filter((m) => m.found || m.distance < 12000).concat(diveMarks),
+        stars: calls.stars(),
+        marks: [
+          ...Object.values(wonders.found),
+          ...mystery.sites.stones.filter((s) => mystery.read.includes(s.id)).map((s) => ({
+            x: s.x, z: s.z, kind: 'stone', name: s.id === mystery.read[0] ? 'The first stone' : 'Standing stone',
+          })),
+          ...mystery.sites.figures.filter((f) => f.understood || mystery.understood.some((u) => u.id === f.id)).map((f) => ({
+            x: f.x, z: f.z, kind: 'figure', name: FIGURES[f.type]?.title || 'Hill carving',
+          })),
+        ],
         seabed: body.form === 'dolphin' ? land.surveySeabed(body.x, body.z, body.yaw) : null,
         diveMarks, lastEcho: lastSeaEcho && simTime - lastSeaEcho.heardAt < 90 ? lastSeaEcho : null,
       });
@@ -812,8 +853,8 @@ async function boot() {
     }
     if (next) document.exitPointerLock?.();
     else {
-      if (returnToMouseLook && restoreMouse) lockPointer();
-      returnToMouseLook = false;
+      if (restorePointer && resumePointer && mode === 'fly') lockPointer();
+      restorePointer = false;
     }
     input.wake();
   }
@@ -825,8 +866,8 @@ async function boot() {
   }
   function setPhoto(on) {
     if (on) {
-      openSheet(null, false);
       mode = 'photo';
+      openSheet(null, false);
       const me = traveller.body();
       orbit.yaw = me.yaw;
       orbit.pitch = clamp(me.pitch - 0.12, -1.2, 1.2);
@@ -840,7 +881,7 @@ async function boot() {
     }
     ui.hideAll(on);
     ui.photo(on);
-    audio.setPaused(on);
+    audio.setPaused(on || document.hidden);
     input.wake();
   }
   function shutter() {
@@ -875,6 +916,7 @@ async function boot() {
     else if (code === 'KeyJ' || code === 'Tab') openSheet(sheet === 'journal' ? null : 'journal');
     else if (code === 'KeyH') openSheet(sheet === 'help' ? null : 'help');
     else if (code === 'Escape') openSheet(null, false);
+    else if (sheet === 'journal') return;
     else if (code === 'KeyV') ui.toast({ chase: 'Following', eyes: 'Through your own eyes', wide: 'From afar' }[camera.cycle()]);
     else if (code === 'KeyN') {
       needle = !needle;
@@ -886,6 +928,7 @@ async function boot() {
     } else if (code === 'KeyI') ui.toast(input.toggleInvert() ? 'Pitch inverted' : 'Pitch restored');
     else if (code === 'Minus' || code === 'Equal') {
       autoQuality = false;
+      plants.grassTarget = 1;
       quality = clamp(quality * (code === 'Minus' ? 0.85 : 1.18), 0.4, 1.4);
       resize();
       ui.toast(`Picture ${Math.round(quality * 100)}%`);
@@ -926,7 +969,11 @@ async function boot() {
     resize();
     if (loop.paused) draw(1, STEP);
   });
-  document.addEventListener('visibilitychange', () => audio.setPaused(document.hidden || mode === 'photo'));
+  addEventListener('pagehide', survey.save);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) survey.save();
+    audio.setPaused(document.hidden || mode === 'photo' || sheet === 'journal');
+  });
 
   resize();
   camera.update(STEP, flight.pose(1), flight.state, { title: mode === 'title', sunYaw: Math.atan2(clock.state().sun[0], -clock.state().sun[2]) });

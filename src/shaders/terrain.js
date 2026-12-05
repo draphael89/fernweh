@@ -39,6 +39,18 @@ void main() {
 
 // Ground colours, shared with grass so blades grow out of matching earth.
 export const GROUND_GLSL = `
+// Broad stands of grass bend with the contours. The planted blades and distant terrain use
+// the same field, so dry seed heads grow out of a dry patch all the way down the hillside.
+float meadowStand(vec2 p, float h, float variation) {
+  vec2 along = vec2(dot(p, vec2(0.83, 0.56)) / 91.0, dot(p, vec2(-0.56, 0.83)) / 27.0);
+  return smoothstep(-0.36, 0.46, gnoise(along + vec2(variation * 0.4, h * 0.019 + variation * 0.85)));
+}
+vec3 standColor(vec3 c, float stand, Biome b) {
+  float open = (1.0 - b.desert) * (1.0 - b.frost) * (1.0 - 0.58 * b.blossom);
+  vec3 fresh = c * vec3(0.72, 0.91, 1.13) + vec3(0.008, 0.011, 0.014);
+  vec3 ripe = c * vec3(1.19, 0.98, 0.82) + vec3(0.040, 0.022, 0.010);
+  return mix(c, mix(fresh, ripe, stand), open);
+}
 vec3 meadowColor(Biome b, float n1, float n2) {
   vec3 c = mix(vec3(0.055, 0.128, 0.020), vec3(0.168, 0.232, 0.034), smoothstep(-0.45, 0.5, n1 + n2 * 0.4));
   c = mix(c, vec3(0.245, 0.192, 0.050), smoothstep(0.2, 0.55, n2 - n1 * 0.5) * 0.66);
@@ -196,7 +208,8 @@ void main() {
   }
 
   // Soil and what grows on it. The edge between turf and stone follows the shape of the rock.
-  vec3 meadow = meadowColor(b, n1, n2);
+  float stand = mix(0.5, meadowStand(p, t.x, n2), 1.0 - smoothstep(1100.0, 3300.0, dist));
+  vec3 meadow = standColor(meadowColor(b, n1, n2), stand, b);
   meadow *= 1.0 + n3 * 0.24 + d8.x * 0.18 * near + d2.x * 0.2 * close;
   // The grain of the sward: tufts and straw close to, drifts of darker and drier grass farther.
   float swardKeep = (1.0 - smoothstep(300.0, 1100.0, dist)) * (1.0 - buried);
@@ -217,8 +230,9 @@ void main() {
     meadow = mix(meadow, meadow * vec3(0.66, 0.9, 0.8), smoothstep(0.44, 0.2, g3.w * 0.6 + g1.w * 0.4) * 0.8 * swardKeep);
     swardTilt = vec3(g1.x * 0.44 * closeKeep + g2.x * 0.42 * swardKeep, 0.0, g1.y * 0.44 * closeKeep + g2.y * 0.42 * swardKeep) * lush;
   }
-  float tufts = mid > 0.0 ? gnoise(p / 3.1 + 5.0) * (1.0 - smoothstep(250.0, 900.0, dist)) : 0.0;
-  meadow *= 1.0 + tufts * 0.16 * (1.0 - b.desert * 0.7) * (1.0 - close * 0.6);
+  // From across the valley the hay catches light in long pale stands. Preserve their
+  // gradual boundaries at the distance where individual tufts have disappeared.
+  meadow *= 1.0 + (stand - 0.5) * (0.12 + 0.15 * smoothstep(22.0, 104.0, dist)) * (1.0 - b.desert);
   float soil = 1.0 - smoothstep(0.27, 0.355, slant + (crag - 0.52) * 0.2 * rockKeep);
   // High meadows thin to tundra before the snow.
   float alpine = smoothstep(treeLine(clim.x) - 60.0, treeLine(clim.x) + 340.0, h + n1 * 90.0) * (1.0 - b.desert);
