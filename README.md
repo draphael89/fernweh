@@ -38,7 +38,7 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | T (hold) | Hurry the sun |
 | F | Set down as a horse, from any height: from high up the bird swoops down (A and D steer, F again pulls out). Hold W to run on with your speed, Shift to gallop in, S to halt; F on hooves takes wing |
 | On hooves | W runs where you look, and the run never stops gathering: the faster you go, the faster you gain, with no top speed. Shift spurs it on, and held alone keeps the pace you have; S pulls up; A and D steer. Space leaps, C creeps, E reads a stone, R (hold) calls. At a run you go through what gives (animals, and any tree once you are fast enough for its girth) and are stopped by what does not (rock and cliffs), harder the faster you were going. Well past a gallop the run takes fire, and the picture bends round where you are heading |
-| In the water | Dive as a bird, press F over open water, or wade in as a horse to become a dolphin. A/D turn, S dives, W or Space rises, and Shift accelerates. Release to coast, or roll with Q/E or the controller bumpers. Hold C and move the mouse or steering keys to look around while coasting, or hold down and tilt the right stick. Point the dolphin’s nose and press R to sound for a canyon wall, a formation or the moving oarfish. A wall gives a quick double return, a fossil vault a scatter of echoes, and the soft seafloor a single low click. A nearby wild pod may whistle back and swim alongside. Press F to surface and take wing. Beneath pack ice, the dolphin seeks an open lead. Swim onto a beach to stand on hooves. |
+| In the water | Dive as a bird, press F over open water, or wade in as a horse to become a dolphin. A/D turn, S dives, W or Space rises, and Shift accelerates. Release to coast, or roll with Q/E or the controller bumpers. Hold C and move the mouse or steering keys to look around while coasting, or hold down and tilt the right stick. Point the dolphin’s nose and press R to sound for a canyon wall, a formation or a moving school or the oarfish. A wall gives a quick double return, a fossil vault a scatter of echoes, and the soft seafloor a single low click. A nearby wild pod may whistle back and swim alongside. Press F to surface and take wing. Beneath pack ice, the dolphin seeks an open lead. Swim onto a beach to stand on hooves. |
 | N | Hide the compass (or open with `?compass=0`) |
 | V | Following, through your own eyes, or from afar |
 | P | Photo mode: drag, scroll, `[` `]` for time, Enter saves a PNG |
@@ -82,7 +82,7 @@ At sea, follow the bannerfish through the home arch. Silver jacks wheel over the
 Hatchetfish part around the dolphin as they descend through the ribs. Smaller schools gather along steep offshore slopes.
 Moon jellies drift beside the fossil vault, and a moving echo can lead you to a solitary
 oarfish. Follow a wild pod down from the air and you can hear its feeding calls and watch it
-herd fish. A feeding frenzy can draw the sea serpent up beneath it. A lanternfish shoal rises from the canyon after dusk. On warmer coasts, look for
+herd fish. A feeding frenzy can draw the sea serpent up beneath it. At dusk, firebrow lanternfish rise from the canyon in successive schools. Follow their lights into open water or point your nose at a school and press R. The front ranks answer before the rear, and the last sounding stays on the dive chart for fifteen seconds. On warmer coasts, look for
 a dark blue circle in the pale shelf water. The limestone collar opens into a shaft deep
 enough for daylight to shrink to a disc above you. Farther north, gaps between the floes
 let shafts of light through to amber kelp and glacial stones.
@@ -94,6 +94,8 @@ Fly well and the wind comes with you: skimming low, threading arches, near misse
 build a tailwind that makes you faster, brightens your wingtips and plays a rising scale.
 Golden rings give a gust of speed. Leave the controls alone for 45 seconds and the wind
 carries you.
+
+[Watch the dusk migration](docs/ocean/lantern-layer.mp4) · [Study the firebrow in Blender](docs/ocean/firebrow-study.jpg) · [Compare the dolphin’s iris in three light levels](docs/ocean/dolphin-iris.jpg)
 
 ## A living world
 

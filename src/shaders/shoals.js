@@ -1,7 +1,9 @@
 import { COMMON } from './common.js';
 import { BED, LIGHT } from './undersea.js';
+import { LANTERN_DEPTH_GLSL } from '../world/lantern-layer.js';
 
 export const SHOAL_VS = `${BED}
+${LANTERN_DEPTH_GLSL}
 uniform int uKind;
 uniform float uTime,uNight;
 uniform vec3 uSwimmer;
@@ -23,7 +25,7 @@ void main(){
   float speed=ribbon?0.047:(uKind==5?0.14:0.19);
   float t=uTime*speed+course;
   vec3 centre=aPlace.xyz;
-  if(migrating)centre.y=mix(centre.y,-7.0-11.0*variant,uNight);
+  if(migrating)centre.y=lanternDepth(centre.y,variant,uNight);
   vec3 vel;
   // Figure-eight migrating shoals and hovering browsers cross their own wake.
   float width=ribbon?10.0:(uKind==5?4.8:8.4), breadth=width*(1.25+variant);

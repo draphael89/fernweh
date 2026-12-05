@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
 import hero_io
+import dolphin_iris
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--out", default=str(HERE.parents[1] / "assets" / "dolphin.hero"))
@@ -221,6 +222,7 @@ def body_weights(z):
     return {"flukes": 1.}
 
 
+iris_fields = {}
 vertices, colors, weights, faces, material_ids = [], [], [], [], []
 
 
@@ -409,13 +411,13 @@ def eye(side):
     # A single domed cornea over a painted, radially striated iris. The upper lid hangs
     # over its top edge and a fleshy ridge closes to a point at either corner.
     z0,y0 = -1.383, .074 + side*.003
-    angles = np.arange(80)*math.tau/80
+    angles = np.arange(112)*math.tau/112
     def surface(u,v,lift):
         z = z0 + u*.069
         y = y0 + .037*v*(1-.35*min(1.,abs(u))**1.7) + .005*u -.003*u*u
         return side*(skin_x(z,y,side)+lift),y,z
     rings = []
-    for r in np.r_[.0001,np.linspace(.04,1,27)]:
+    for r in np.r_[.0001,np.linspace(.025,1,38)]:
         ring = []
         for a in angles:
             u,v = r*math.cos(a), r*math.sin(a)
@@ -425,11 +427,11 @@ def eye(side):
             ir = math.hypot(ix,iy)
             phi = math.atan2(iy,ix)
             ray = .5+.5*math.sin(33*phi+2.7*math.sin(19*phi)+ir*7)
-            amber = mix([.038,.026,.023],[.311,.155,.055],.18+.49*ray+.28*bump(ir,.60,.21))
-            # The iris partly disappears under the upper lid; the pupil has broad
-            # curved shoulders so it remains readable in a three-quarter view.
-            pupil = math.hypot(ix/.73,(iy-.42*ix*ix+.08)/.48)
-            iris = mix([.005,.010,.017],amber,smooth(.88,1.10,pupil))
+            fibre = .21+.46*ray+.29*bump(ir,.60,.21)
+            threshold = dolphin_iris.opening(ix, iy)
+            clear = smooth(-.032,.032,threshold-dolphin_iris.MID)
+            pupil = np.asarray([.005,.010,.017])
+            iris = pupil + np.asarray(dolphin_iris.PIGMENT)*fibre*clear
             col = mix(iris,[.015,.024,.031],smooth(.74,.92,ir))
             rim = bump(r,.94,.052)
             col = mix(col,[.050,.047,.046],.27*rim)
@@ -441,7 +443,13 @@ def eye(side):
             # The tiny warm inner corner and cool waterline survive a side view.
             col = mix(col,[.205,.113,.087],.74*bump(u,-.94,.13)*bump(v,0,.38))
             lift = .0014 + .011*(1-r*r)
-            ring.append(vertex(surface(u,v,lift),col,{"body":1.}))
+            index = vertex(surface(u,v,lift),col,{"body":1.})
+            ring.append(index)
+            # Only the pigment behind the cornea moves. Preserve the lid shadow,
+            # orbital rim, and the tear reflection in both material states.
+            fibre *= (1-smooth(.74,.92,ir)) * (1-.27*rim) * (.74+.26*smooth(.84,.22,v))
+            fibre *= (1-.72*meniscus) * (1-.74*bump(u,-.94,.13)*bump(v,0,.38))
+            iris_fields[index] = (threshold, .60+.35*fibre, clear*fibre)
         rings.append(ring)
     n = len(faces)
     sheet(rings,side)
@@ -498,8 +506,16 @@ for channel, (field, _) in enumerate(film_fields):
     row = pixels[j, i, channel] * (1 - du) + pixels[j, right, channel] * du
     other = pixels[above, i, channel] * (1 - du) + pixels[above, right, channel] * du
     values = row * (1 - dv) + other * dv
+    # Eye vertices share the skin's two byte slots. Their material ID selects
+    # aperture and pigment in place of wet-film coverage and roughness.
+    for index, ocular_fields in iris_fields.items():
+        values[index] = ocular_fields[channel]
     mesh.attributes.new(field, "FLOAT", "POINT").data.foreach_set("value", values.astype(np.float32))
 bpy.data.images.remove(atlas)
+backing = np.zeros(len(vertices),np.float32)
+for index, (_,_,painted) in iris_fields.items():
+    backing[index] = painted
+mesh.attributes.new("PaintedIris", "FLOAT", "POINT").data.foreach_set("value",backing)
 for name, rough in [("Countershaded skin", .32), ("Eye", .13)]:
     mat = bpy.data.materials.new(name)
     if bpy.app.version < (5, 0, 0):
@@ -522,6 +538,8 @@ for name, rough in [("Countershaded skin", .32), ("Eye", .13)]:
             attribute = nodes.new("ShaderNodeAttribute")
             attribute.attribute_name = field
             mat.node_tree.links.new(attribute.outputs["Fac"], bsdf.inputs[socket])
+    else:
+        dolphin_iris.material(mat, col.outputs["Color"], bsdf)
     bsdf.inputs["Coat Roughness"].default_value = rough*.6
     mesh.materials.append(mat)
 mesh.polygons.foreach_set("material_index", np.array(material_ids, np.int32))
@@ -670,6 +688,7 @@ if args.blend:
     breach_camera = camera("Surface · whole breach",(-8.3,2.5,4.2),43)
     breach_camera.rotation_euler = (Vector((0.,0.,-.48)) - breach_camera.location).to_track_quat("-Z","Y").to_euler()
     scene.camera = camera("Portrait · face and flank",(-6.9,-3.1,1.6),47)
+    dolphin_iris.detail_camera(scene)
     world = scene.world
     if bpy.app.version < (5,0,0):
         world.use_nodes = True

@@ -2,12 +2,14 @@ import { program, stageProgram, texture, target, mesh, bindTarget, fullscreen } 
 import { V, boxVisible, frustumPlanes, smoothstep } from '../core/math.js';
 import { createRng, hashInts } from '../core/rng.js';
 import { nearbySeaSites } from '../world/sea-sites.js';
+import { nearbyLanternSchools } from '../world/lantern-layer.js';
 import { JELLY_FS } from '../shaders/jelly.js';
 import { SURFACE_SKY_FS } from '../shaders/clouds.js';
 import { SHOAL_VS, SHOAL_FS } from '../shaders/shoals.js';
 import { FEEDING_VS, MINERAL_VS, MINERAL_FS } from '../shaders/vent-current.js';
 import { distantSchools, pelagicKinds, plantShoal, updateSchools } from './shoals.js';
 import { updateMantas } from './manta.js';
+import { Lanternfish } from './lanternfish.js';
 import { GiantKelp, stageKelpPasses } from './giant-kelp.js';
 import { FossilVault } from './fossil-vault.js';
 import { SilverDescent } from './silver-descent.js';
@@ -177,6 +179,7 @@ export class Undersea {
     this.vault = new FossilVault(gl, land);
     this.silverDescent = new SilverDescent(gl, seed, land);
     this.salps = new SalpChains(gl, seed, land);
+    this.lanternfish = new Lanternfish(gl);
     this.schoolGroups = [];
     for (const [batch, kind] of BATCHES) {
       const geometry = pending?.geometry.get(batch) ?? reefBuffers(kind, batch !== kind),
@@ -460,22 +463,9 @@ export class Undersea {
             plantShoal(this, kind, x, y, z, rng.range(0.55, 1.02), course, rng, count, { milling });
           }
         }
-    // These lanternfish spend the day below the shelf break. At dusk the same
-    // schools climb toward the surface; the sun controls both their draw and their bounds.
-    if (cy > -295) {
-      const span = 98;
-      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
-        const a = Math.round(cx / span) + i, b = Math.round(cz / span) + j;
-        const rng = createRng(hashInts(this.seed, a, b, 0x0d1e1));
-        if (rng() > 0.55) continue;
-        const x = (a + rng.range(-0.28, 0.28)) * span;
-        const z = (b + rng.range(-0.28, 0.28)) * span;
-        if (Math.hypot(cx - x, cz - z) > 150) continue;
-        const bed = this.land.heightAt(x, z);
-        if (bed > -72) continue;
-        const depth = Math.max(bed + 12, rng.range(-170,-100));
-        plantShoal(this, 'lanternfish', x, depth, z, rng.range(0.85,1.32), rng()*TAU, rng, 18+rng.int(17), { migrates:true });
-      }
+    if (cy > -480) for (const school of nearbyLanternSchools(this.seed, cx, cz, this.land)) {
+      const { x, y, z, scale, course, id, count, tint } = school;
+      plantShoal(this, 'lanternfish', x, y, z, scale, course, createRng(id), count, { migrates: true, variant: tint, schoolId: id });
     }
     if (Math.hypot(cx, cz) < 145 && cy > -85) {
       this.plant('ray', -26, -5.2, -8, 1.36, 0, 2.5, 0.31);
@@ -486,8 +476,6 @@ export class Undersea {
     }
     if (Math.hypot(cx + 29, cz + 135) < 220 && cy > -235) {
       this.plant('oarfish', -29, -103, -139, 1.43, -1, 1.6, 1);
-      const rng = createRng(this.seed ^ 0x2016);
-      plantShoal(this, 'lanternfish', -18, -96, -93, 1.08, 0.36, rng, 33, { migrates: true });
     }
   }
   updateSurfaceSky(frame, skyTables) {
@@ -561,6 +549,7 @@ export class Undersea {
       boxVisible(this.viewPlanes, min[0] - x, min[1] - y, min[2] - z, max[0] - x, max[1] - y, max[2] - z)
     );
     updateSchools(this, frame, patchChanged, view.pose);
+    this.lanternfish.update(frame, this);
     gl.disable(gl.CULL_FACE);
     // Reflect vent light onto the rock around the nearest active field. A distant
     // plume is still drawn from its own chimney, even while its light is out of reach.
@@ -589,10 +578,14 @@ export class Undersea {
       if (count && kind !== 'jelly') {
         if (kind === 'fossilReef' && this.vault.draw(frame, this.ventUniforms)) continue;
         g.paint.use(frame, this.ventUniforms, this.shoalUniforms, { uKind: g.kindId });
-        g.model.draw(count);
+        g.model.draw(count, gl.TRIANGLES, g.opaqueCount);
       }
     }
     for (const current of this.visibleCurrents) {
+      if (this.lanternfish.active) {
+        this.lanternfish.drawFeeding(frame, this, current);
+        continue;
+      }
       this.feedingPaint ??= program(gl, 'vent-feeding-school', FEEDING_VS, SHOAL_FS);
       this.feedingPaint.use(frame, this.shoalUniforms, this.ventUniforms, { uCurrent: current.knots, uKind: 21 });
       this.groups.lanternfishFar.model.draw(56);
@@ -634,6 +627,7 @@ export class Undersea {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.ventClouds.draw(frame, this.viewPlanes, post.world);
     this.silverDescent.drawFins(frame, post.world, this.ventUniforms);
+    this.lanternfish.drawFins(frame, this, post.world);
     const jellies = this.groups.jelly;
     if (jellies.n) {
       this.jellyPaint.use(frame, this.echoUniforms, {

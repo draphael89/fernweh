@@ -1,10 +1,11 @@
 // The first click picks up the nearest landmark. A swimmer can turn and sound
 // again to separate neighboring returns, even when one is already on the chart.
+import { soundLanternSchool } from './shoal-echo.js';
 import { forwardOf } from './flight.js';
 
 const REACH = 240, SPEED = 105;
 const bearings = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
-const voices = { reefArch: 'A hollow arch', ventField: 'A cluster of chimneys', choirPillars: 'Tall pillars', fossilReef: 'A vault of ribs', oarfish: 'A long, moving echo', blueHole: 'A deep open shaft' };
+const voices = { reefArch: 'A hollow arch', ventField: 'A cluster of chimneys', choirPillars: 'Tall pillars', fossilReef: 'A vault of ribs', oarfish: 'A long, moving echo', lanternfish: 'A shoal in midwater', blueHole: 'A deep open shaft' };
 
 function chooseContact(body, sites, charted, sounded, land) {
   const nose = forwardOf(body.yaw, body.pitch);
@@ -41,11 +42,11 @@ function chooseContact(body, sites, charted, sounded, land) {
   return fresh || nearest;
 }
 
-export function createEcholocation(land) {
+export function createEcholocation(land, seed) {
   let pulse = null, held = false, sounded = false;
   return {
     get pulse() { return pulse; },
-    update(dt, call, body, sites, right, emit, charted) {
+    update(dt, call, body, sites, right, emit, charted, time, night) {
       if (body.form !== 'dolphin') {
         pulse = null;
         held = false;
@@ -54,10 +55,21 @@ export function createEcholocation(land) {
       }
       if (call && !held && (!pulse || pulse.returned && pulse.age > 1)) {
         let target = null, range = REACH;
-        const site = chooseContact(body, sites, charted, sounded, land);
+        let site = chooseContact(body, sites, charted, sounded, land);
+        if (seed !== undefined && time !== undefined && body.swimming !== false) {
+          const nose = forwardOf(body.yaw, body.pitch);
+          const shoal = soundLanternSchool(seed, body, nose, time, night, land, SPEED);
+          if (shoal) {
+            const dx = site ? site.x-body.x : 0, dy = site ? site.y-body.y : 0, dz = site ? site.z-body.z : 0;
+            const distance = Math.hypot(dx,dy,dz);
+            const aimed = dx*nose[0]+dy*nose[1]+dz*nose[2] > .955*distance;
+            if (!site || !aimed || Math.hypot(shoal.x-body.x,shoal.y-body.y,shoal.z-body.z) < distance) site = shoal;
+          }
+        }
         if (site) {
           const { id, kind, x, y, z } = site;
           target = { id, kind, x, y, z };
+          if (site.taps) target.taps = site.taps;
           range = Math.hypot(x - body.x, y - body.y, z - body.z);
         } else if (body.agl <= REACH) {
           range = body.agl;
@@ -91,6 +103,7 @@ export function createEcholocation(land) {
         }
         const echo = { text, kind: target.kind, pan: (dx * right[0] + dz * right[2]) / Math.max(1,flat), range: pulse.range };
         if (target.id) echo.target = target;
+        if (target.taps) echo.taps = target.taps;
         emit('echo', echo);
         pulse.returned = true;
       }

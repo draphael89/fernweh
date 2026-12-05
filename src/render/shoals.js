@@ -1,5 +1,7 @@
 import { boxVisible, clamp, smoothstep } from '../core/math.js';
 import { buildOarfish } from './oarfish.js';
+import { rankPosition } from '../world/shoal-formation.js';
+import { lanternCenter, lanternRankPhase } from '../world/lantern-layer.js';
 
 // The same cell produces the same animals when the dolphin returns to it.
 // Each shoal shares a course. Individual fins, ranks, and escape turns have their own phase.
@@ -10,43 +12,20 @@ export const distantSchools = {
   lanternfish: 'lanternfishFar',
 };
 const TAU = Math.PI * 2;
-const fract = n => n - Math.floor(n);
 
 function path(school, time, night) {
+  if (school.migrates) return lanternCenter(school, time, night);
   const banner = school.kind === 'bannerfish', width = banner ? 4.8 : 8.4;
   const variant = Math.abs(school.tint), breadth = width * (1.25 + variant);
   const t = time * (banner ? 0.14 : 0.19) + school.course;
-  const baseY = school.migrates ? school.y + (-7 - 11 * variant - school.y) * night : school.y;
   return {
     x: school.x + width * Math.sin(t),
-    y: baseY + 1.4 * Math.sin(1.72 * t + variant),
+    y: school.y + 1.4 * Math.sin(1.72 * t + variant),
     z: school.z + breadth * Math.sin(2 * t) * 0.48,
     vx: width * Math.cos(t),
     vz: breadth * Math.cos(2 * t) * 0.96,
     t, time,
   };
-}
-
-// Match the undisturbed formation in SHOAL_VS at the predicted crossing. Each
-// fish chooses its side just once, before the nose reaches its rank.
-function rankPosition(school, course, i) {
-  const rank = fract((i + 0.5) * 0.618034);
-  const theta = i * 2.4 + school.course + school.shape[4 * i + 1];
-  if (school.tint < 0) {
-    const h = 2 * fract((i + 0.5) * 0.414214) - 1;
-    const radius = (3.3 + 3.3 * rank) * Math.sqrt(1 - h * h);
-    const angle = theta + course.time * 0.48;
-    return [course.x + radius * Math.cos(angle), course.y + h * 3.9, course.z + radius * Math.sin(angle)];
-  }
-  const banner = school.kind === 'bannerfish', along = (2 * rank - 1) * (banner ? 4.3 : 8.8);
-  const width = (0.62 + Math.sin(rank * Math.PI)) * (banner ? 2.6 : 3.4)
-    * Math.sqrt(0.09 + 0.91 * fract(i * 0.754878 + Math.abs(school.tint)));
-  const sideways = Math.cos(theta + course.t * 0.8) * width, length = Math.hypot(course.vx, course.vz) || 1;
-  return [
-    course.x + (course.vx * along + course.vz * sideways) / length,
-    course.y + Math.sin(theta + course.t) * width * 0.74,
-    course.z + (course.vz * along - course.vx * sideways) / length,
-  ];
 }
 
 function encounter(sea, school, center, frame, swimmer, forward, side, up) {
@@ -60,7 +39,7 @@ function encounter(sea, school, center, frame, swimmer, forward, side, up) {
   const course = path(school, crossing, frame.uNight);
   let strokes = null, until = now + 0.14;
   for (let i = 0; i < school.count; i++) {
-    const [fx, fy, fz] = rankPosition(school, course, i);
+    const [fx, fy, fz] = rankPosition(school, course, i, school.shape[i * 4 + 1]);
     const rx = fx - x, ry = clamp(fy, Math.min(-1.45, sea.land.heightAt(fx, fz) + 1), -0.7) - y, rz = fz - z;
     const lead = (rx * forward[0] + ry * forward[1] + rz * forward[2]) / speed;
     if (lead < -0.26) continue;
@@ -96,14 +75,15 @@ export function plantShoal(
   course,
   rng,
   count,
-  { milling = false, migrates = false } = {},
+  { milling = false, migrates = false, variant, schoolId } = {},
 ) {
-  const tint = (milling ? -1 : 1) * rng.range(0.12, 0.94);
+  const tint = (milling ? -1 : 1) * (variant ?? rng.range(0.12, 0.94));
   const place = new Float32Array(count * 4),
     shape = new Float32Array(count * 4);
   for (let i = 0; i < count; i++) {
     place.set([x, y, z, scale * rng.range(0.79, 1.16)], i * 4);
-    shape.set([migrates ? -i - 1 : i, rng() * TAU, course, tint], i * 4);
+    const phase = schoolId === undefined ? rng() * TAU : lanternRankPhase(schoolId, i);
+    shape.set([migrates ? -i - 1 : i, phase, course, tint], i * 4);
   }
   const key = [x, y, z].join(',');
   sea.schools.push({

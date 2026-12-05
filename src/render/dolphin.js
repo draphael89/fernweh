@@ -15,6 +15,7 @@ ${SKIN_GLSL}
 uniform vec3 uOffset;
 out vec3 vRel, vNormal, vColor, vRest;
 out vec4 vSurface;
+out float vPaintedIris;
 flat out int vEye;
 void main() {
   mat4 skin = skinMatrix();
@@ -24,6 +25,7 @@ void main() {
   vRest = aPos;
   vSurface = vec4(aExtra.y, aColor.a, aExtra.zw);
   vEye = int(aExtra.x * 255. + .5);
+  vPaintedIris = smoothstep(.438,.502,aExtra.z)*clamp((aExtra.w-.60)/.35,0.,1.);
   gl_Position = project(vRel);
 }`;
 
@@ -38,6 +40,7 @@ uniform float uTime, uNight, uSeaSparkle;
 ${VENT_LIGHT}
 in vec3 vRel, vNormal, vColor, vRest;
 in vec4 vSurface; // base roughness, occlusion, wet-film coverage and roughness
+in float vPaintedIris;
 flat in int vEye;
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out float oDist;
@@ -65,6 +68,17 @@ void main() {
   float facing = clamp(dot(n,eye), 0., 1.);
   float rough = clamp(vSurface.x, .1, .56);
   vec3 base = vColor;
+  // The curved operculum leaves two small apertures in full sun. The opening
+  // grows through a U into a dark oval on descent. vColor holds the painted
+  // medium-light eye for offline viewers; only iris pigment changes here.
+  if (vEye == 1 && vSurface.w >= .59) {
+    float dark = mix(.94,.055,smoothstep(.08,.91,daylight));
+    float threshold = vSurface.z;
+    float width = clamp(fwidth(threshold)*.5,.032,.12);
+    float opened = smoothstep(-width,width,threshold-dark);
+    float fibre = clamp((vSurface.w-.60)/.35,0.,1.);
+    base = max(vec3(.002),base+vec3(.30,.158,.055)*(fibre*opened-vPaintedIris));
+  }
 
   // Local pigment and skin grain stay attached through the stroke. Fade the finest
   // frequencies when their wavelength gets smaller than a pixel.
@@ -161,11 +175,11 @@ void main() {
   if (uVent.w > .0) {
     vec3 toMouth = normalize(hearth()-world+vec3(.0,.01,.0));
     float diffuseHot = max(0.,dot(n,toMouth));
-    float spread = mix(12.,42.,1.-vSurface.w);
+    float spread = vEye==1 ? 40. : mix(12.,42.,1.-vSurface.w);
     float reflectedHot = pow(max(dot(ray,toMouth),0.),spread);
     float warm = ventGlow(world);
     col += warm * vec3(1.65,.52,.16) * (base*(.12+1.85*diffuseHot)
-           + reflectedHot*(.25+vSurface.z*.92));
+           + reflectedHot*(.25+(vEye==1 ? 1. : vSurface.z)*.92));
   }
   // The wet coat reflects the same atmosphere as the bird and the ocean as
   // each piece of the animal clears the surface. The sheltered flanks retain

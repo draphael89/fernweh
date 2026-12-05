@@ -137,7 +137,7 @@ async function boot() {
   camera.calm = calm;
   const juice = createJuice({ calm });
   const flow = createFlow();
-  const soundings = createEcholocation(land);
+  const soundings = createEcholocation(land, seed);
   const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped, clues: sleeper.clues });
   const signs = new Signs(gl, land, seed);
   // The hunt (docs/wear-what-you-eat.md): a mode, loaded only when asked for. There is one way in, used
@@ -570,7 +570,7 @@ async function boot() {
       wonders.moveWhale(dt);
     }
     if (swimming || soundings.pulse || was.form === 'dolphin') {
-      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding, wonders.found);
+      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding, wonders.found, simTime, sky.night);
     }
     const present = mode === 'fly' && !traveller.caught;
     const active = present && !swimming;
@@ -819,7 +819,7 @@ async function boot() {
         signs: mystery.journal(), entries: Object.values(wonders.found).sort((a, b) => a.at - b.at),
         stars: calls.stars(), marks: marks(false).filter((m) => m.found || m.distance < 12000).concat(diveMarks),
         seabed: body.form === 'dolphin' ? land.surveySeabed(body.x, body.z, body.yaw) : null,
-        diveMarks, lastEcho: lastSeaEcho && simTime - lastSeaEcho.heardAt < 90 ? lastSeaEcho : null,
+        diveMarks, lastEcho: lastSeaEcho && simTime - lastSeaEcho.heardAt < (lastSeaEcho.kind === 'lanternfish' ? 15 : 90) ? lastSeaEcho : null,
       });
     } else {
       ui.journal(null);

@@ -18,6 +18,7 @@ export const FEEDING_VS = `
 ${BED}
 ${PATH}
 uniform float uTime;
+uniform int uFirstFish;
 uniform vec3 uSwimmer;
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec4 aPaint;
@@ -25,7 +26,8 @@ layout(location=4) in vec3 aNormal;
 out vec3 vWorld, vNormal, vLocal;
 out vec4 vPaint;
 void main() {
-  int row=gl_InstanceID/14, member=gl_InstanceID%14;
+  int id=uFirstFish+gl_InstanceID;
+  int row=id/14, member=id%14;
   vec4 h=hash42(ivec2(row,member),542u);
   float t=fract(1.0 + float(row)*0.25 + h.x*0.082 - uTime*0.014);
   vec3 down=normalize(currentAt(t+0.01)-currentAt(t-0.01));

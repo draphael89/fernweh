@@ -39,6 +39,7 @@ const reflections = {
   fossilReef: { taps: [0, .028, .058, .091, .129, .173], high: 1570, low: 430, tail: .028 },
   ventField: { taps: [0, .041, .104], high: 1230, low: 305, tail: .045 },
   blueHole: { taps: [0, .146], high: 1060, low: 315, tail: .057 },
+  lanternfish: { high: 2180, low: 780, tail: .019 },
   oarfish: { taps: [0, .018, .044], high: 2660, low: 1120, tail: .021 },
 };
 const usualReturn = { taps: [0, .039, .095], high: 1430, low: 450, tail: .042 };
@@ -227,19 +228,20 @@ export function createSfx(ctx, buses, noise, rng, voices) {
   }
 
   // A short broadband click train, followed by a softer, lower return in stereo.
-  function dolphinClick(now, returning = false, direction = 0, range = 0, kind) {
+  function dolphinClick(now, returning = false, direction = 0, range = 0, kind, scatter) {
     if (voices.count('dolphin') >= 3) return;
     const panner = pan(direction);
     panner.connect(returning ? buses.near : buses.ui);
     const nodes = [panner];
     const profile = returning ? reflections[kind] ?? usualReturn : outgoingClick;
     let end = now;
-    for (const offset of profile.taps) {
+    for (const offset of (kind === 'lanternfish' ? scatter ?? [0] : profile.taps)) {
       const at = now + .006 + offset;
       const osc = ctx.createOscillator(), gain = ctx.createGain();
       osc.frequency.setValueAtTime(profile.high, at);
       osc.frequency.exponentialRampToValueAtTime(profile.low, at + .014);
-      const strength = returning ? .28 * Math.exp(-5 * offset) / (1 + range / 130) : .14;
+      const amplitude = kind === 'lanternfish' ? .10 : .28;
+      const strength = returning ? amplitude * Math.exp(-5 * offset) / (1 + range / 130) : .14;
       gain.gain.setValueAtTime(.00001, at);
       gain.gain.exponentialRampToValueAtTime(strength, at + .0015);
       gain.gain.exponentialRampToValueAtTime(.00001, at + profile.tail);

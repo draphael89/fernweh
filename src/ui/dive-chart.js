@@ -115,7 +115,7 @@ export function drawDiveChart(canvas, data, tints) {
   const echo = data.lastEcho;
   const marks = saved.map((m) => ({ ...m, label: m.name }));
   if (echo && !saved.some((m) => m.id === echo.id && Math.hypot(m.x - echo.x, m.z - echo.z) < 24)) {
-    marks.push({ ...echo, echo: true, label: echo.kind === 'oarfish' ? 'Moving echo' : 'Echo' });
+    marks.push({ ...echo, echo: true, label: echo.kind === 'lanternfish' ? 'Moving shoal' : echo.kind === 'oarfish' ? 'Moving echo' : 'Echo' });
   }
   const visible = marks
     .map((m) => ({ ...m, px: xAt(m.x), pz: zAt(m.z) }))

@@ -375,7 +375,7 @@ export function createAudio(options = {}) {
           graph.sfx.dolphinClick(now);
           break;
         case 'dolphinEcho':
-          graph.sfx.dolphinClick(now, true, num(d.pan, 0), num(d.range, 0), d.kind);
+          graph.sfx.dolphinClick(now, true, num(d.pan, 0), num(d.range, 0), d.kind, d.taps);
           break;
         case 'splash':
           graph.sfx.splash(clamp01(num(d.strength, 0.6)), now, d.kind);
