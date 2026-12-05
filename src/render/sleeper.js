@@ -683,8 +683,8 @@ const PUFFS = 1100;
 const BREATH = 0, DUST = 1, SPRAY = 2, SMOKE = 3;
 
 export class SleeperView {
-  constructor(gl, land, seed) {
-    Object.assign(this, { gl, land, seed });
+  constructor(gl, land, seed, device = null) {
+    Object.assign(this, { gl, land, seed, device });
     this.visible = true;
     this.skip = {};          // parts left out, for measuring
     this.ready = false;
@@ -717,7 +717,7 @@ export class SleeperView {
     const t0 = performance.now();
     const rest = restSkeleton(sk);
     const shape = sculpt(rest);
-    const skin = meshShape(shape);
+    const skin = meshShape(shape, this.device?.sleeperStep ?? 4.4);
     skin.kinds = skin.meta.map((m) => m[0].kind);
     skin.bind = skin.verts.map((p, i) => weigh(shape, p, skin.kinds[i]));
     this.rest = poseOf(rest);
@@ -763,7 +763,7 @@ export class SleeperView {
       return vnoise(p[0] / 74 + 5, p[1] / 74, p[2] / 74) > -0.2 || rng() < 0.05;
     };
     // Small beside it, as trees should be: many, and of every age.
-    const picks = strew(skin, rng, up, 8.6, 1500);
+    const picks = strew(skin, rng, up, 8.6, this.device?.sleeperTrees ?? 1500);
     const groups = [[], [], []];
     for (const i of picks) {
       const p = skin.verts[i];

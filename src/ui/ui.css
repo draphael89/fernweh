@@ -305,11 +305,10 @@ html, body {
   place-items: center;
   padding: 0;
   color: #f6efe2;
-  background: rgba(13, 20, 33, 0.42);
-  border: 1px solid rgba(255, 244, 224, 0.28);
+  background: rgba(13, 20, 33, 0.56);
+  border: 1px solid rgba(255, 244, 224, 0.3);
   border-radius: 50%;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 244, 224, 0.1);
   pointer-events: auto;
   touch-action: none;
   cursor: pointer;
@@ -431,9 +430,7 @@ html, body {
   height: 112px;
   transform: translate(-50%, -50%);
   border-radius: 50%;
-  background: rgba(13, 20, 33, 0.28);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: rgba(13, 20, 33, 0.34);
   pointer-events: none;
 }
 #t-stick-ring .t-ring-marks { width: 100%; height: 100%; fill: none; stroke: rgba(246, 239, 226, 0.48); stroke-width: 1; }
@@ -486,12 +483,10 @@ html, body {
   font-style: italic;
   letter-spacing: 0.04em;
   color: #ffe2a8;
-  background: rgba(13, 20, 33, 0.62);
+  background: rgba(13, 20, 33, 0.72);
   border: 1px solid rgba(255, 226, 168, 0.72);
   border-radius: 999px;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 244, 224, 0.14);
   pointer-events: auto;
   touch-action: none;
   cursor: pointer;
@@ -528,12 +523,10 @@ html, body {
   font: inherit;
   font-style: italic;
   color: #f6efe2;
-  background: rgba(13, 20, 33, 0.44);
-  border: 1px solid rgba(255, 244, 224, 0.34);
+  background: rgba(13, 20, 33, 0.56);
+  border: 1px solid rgba(255, 244, 224, 0.36);
   border-radius: 50%;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 244, 224, 0.12);
   pointer-events: auto;
   touch-action: none;
   cursor: pointer;
@@ -595,11 +588,10 @@ html, body {
   font-size: 12px;
   font-style: italic;
   color: #f6efe2;
-  background: rgba(13, 20, 33, 0.48);
-  border: 1px solid rgba(255, 244, 224, 0.34);
+  background: rgba(13, 20, 33, 0.58);
+  border: 1px solid rgba(255, 244, 224, 0.36);
   border-radius: 999px;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 244, 224, 0.1);
   pointer-events: auto;
   touch-action: none;
   cursor: pointer;

@@ -226,11 +226,20 @@ export class Vegetation {
       for (const r of mine) counts[r.kind]++;
       const data = counts.map((c) => (c ? new Float32Array(c * stride) : null));
       const at = ring.kinds.map(() => 0);
+      const R0 = this.read[0], R1 = this.read[1], R2 = this.read[2], R3 = this.read[3];
       for (let k = t * per; k < (t + 1) * per; k++) {
-        if (A[k * 4 + 3] <= 0) continue;
+        const k4 = k * 4;
+        if (A[k4 + 3] <= 0) continue;
         const s = kindOf(k);
-        for (let a = 0; a < attachments; a++) data[s].set(this.read[a].subarray(k * 4, k * 4 + 4), at[s] + a * 4);
-        at[s] += stride;
+        const dst = data[s];
+        const o = at[s];
+        dst[o] = R0[k4]; dst[o + 1] = R0[k4 + 1]; dst[o + 2] = R0[k4 + 2]; dst[o + 3] = R0[k4 + 3];
+        dst[o + 4] = R1[k4]; dst[o + 5] = R1[k4 + 1]; dst[o + 6] = R1[k4 + 2]; dst[o + 7] = R1[k4 + 3];
+        dst[o + 8] = R2[k4]; dst[o + 9] = R2[k4 + 1]; dst[o + 10] = R2[k4 + 2]; dst[o + 11] = R2[k4 + 3];
+        if (attachments === 4) {
+          dst[o + 12] = R3[k4]; dst[o + 13] = R3[k4 + 1]; dst[o + 14] = R3[k4 + 2]; dst[o + 15] = R3[k4 + 3];
+        }
+        at[s] = o + stride;
       }
       for (const r of mine) {
         data[r.kind].set(r.record, at[r.kind]);
@@ -404,13 +413,17 @@ export class Vegetation {
               inClose = d >= cut - 0.05;
             }
             if (inNear && view.count < kind.capacity) {
-              const o = view.count * stride;
-              for (let j = 0; j < stride; j++) nearRec[o + j] = records[k + j];
+              const o = view.count * 12;
+              nearRec[o] = records[k]; nearRec[o + 1] = records[k + 1]; nearRec[o + 2] = records[k + 2]; nearRec[o + 3] = records[k + 3];
+              nearRec[o + 4] = records[k + 4]; nearRec[o + 5] = records[k + 5]; nearRec[o + 6] = records[k + 6]; nearRec[o + 7] = records[k + 7];
+              nearRec[o + 8] = records[k + 8]; nearRec[o + 9] = records[k + 9]; nearRec[o + 10] = records[k + 10]; nearRec[o + 11] = records[k + 11];
               view.count++;
             }
             if (inClose && view.altCount < kind.altCapacity) {
-              const o = view.altCount * stride;
-              for (let j = 0; j < stride; j++) closeRec[o + j] = records[k + j];
+              const o = view.altCount * 12;
+              closeRec[o] = records[k]; closeRec[o + 1] = records[k + 1]; closeRec[o + 2] = records[k + 2]; closeRec[o + 3] = records[k + 3];
+              closeRec[o + 4] = records[k + 4]; closeRec[o + 5] = records[k + 5]; closeRec[o + 6] = records[k + 6]; closeRec[o + 7] = records[k + 7];
+              closeRec[o + 8] = records[k + 8]; closeRec[o + 9] = records[k + 9]; closeRec[o + 10] = records[k + 10]; closeRec[o + 11] = records[k + 11];
               view.altCount++;
             }
           }

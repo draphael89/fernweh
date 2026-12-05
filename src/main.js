@@ -147,7 +147,7 @@ async function boot() {
     ],
   });
   mystery.attach(sleeper);
-  const giantView = new SleeperView(gl, land, seed);
+  const giantView = new SleeperView(gl, land, seed, device);
   renderer.solids.push(giantView);
   renderer.veils.unshift(giantView.veil());
   renderer.solids.push(new StonesView(gl));

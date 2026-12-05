@@ -45,7 +45,9 @@ export function detectDevice(gl, params = new URLSearchParams(location.search)) 
       grassFineCap: 8192,
       grassCoarseCap: 20480,
       farTreeCap: 24576,
-      smoothPlant: true,
+      smoothPlant: false,
+      sleeperStep: 7.4,
+      sleeperTrees: 900,
     });
   }
 
@@ -70,6 +72,8 @@ export function detectDevice(gl, params = new URLSearchParams(location.search)) 
     grassCoarseCap: 56000,
     farTreeCap: 40000,
     smoothPlant: false,
+    sleeperStep: 4.4,
+    sleeperTrees: 1500,
   });
 }
 
