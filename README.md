@@ -136,6 +136,13 @@ system asks for reduced motion) · `?music=sand` play one piece wherever you are
   generator also accepts `-- --blend dolphin.blend` to save the editable rig and lighting scene.
   `dolphin_pod.py` bakes two lighter meshes from that same sculpt for wild pod members.
   `tools/blender/dolphin.mtlx` contains the OpenPBR skin and cornea for interchange.
+  The [portrait USDZ](docs/ocean/dolphin-portrait.usdz) holds the dolphin at frame 11 with the original pigment,
+  portrait lights, cameras and two skin variants. In Maya's USD Layer Editor choose **Create → Stage from File**.
+  On `/Portrait`, switch `wetFilm` between `authored` and `mapped`. Use `PortraitCamera` for the full animal
+  or `ShoulderCamera` for the eye and shoulder. The mapped variant uses the two packed Substance-filtered textures.
+  The [matched Cycles and Storm renders](docs/ocean/dolphin-portrait-renderers.jpg) use the same AgX display transform.
+  The [portrait exporter](tools/blender/dolphin_portrait_usdz.py) rebuilds that scene from the wet-film Blender study.
+  The [animated USD exporter](tools/blender/dolphin_usd.py) exports the full swim cycle from the base Blender rig.
   A second MaterialX graph varies the wet film and adds fine transverse ridges for close portraits.
   Its Metal bake and Cycles comparison can be reproduced in Blender 5.2 on macOS.
   [Matched material study](docs/ocean/dolphin-epidermis-study.jpg) · [Graph](tools/blender/dolphin_epidermis.mtlx) · [Render script](tools/blender/dolphin_epidermis.py)
