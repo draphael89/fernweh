@@ -51,6 +51,35 @@ try {
     assert.deepEqual(logs.filter(l => /^(error|exception)/.test(l)), []);
     console.log('Pass: 60 seconds on the title preserves the departure, Take wing frames the arch, the journal suspends flight and ecology, and both ridge birds ride above ground.');
   });
+  // The fixed-quality journey intentionally skips adaptation. Feed slow presentation times
+  // to the live loop and verify it uses both meadow settings before the canvas resizes.
+  await withPage({ width: 640, height: 360 }, async ({ send, evaluate, waitFor }) => {
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+      const pending = [];
+      let time = 5000;
+      window.requestAnimationFrame = (callback) => pending.push(callback);
+      window.nextFrame = (delta) => {
+        time += delta;
+        for (const callback of pending.splice(0)) callback(time);
+      };
+    ` });
+    await send('Page.navigate', { url: server.url + '?seed=42&mode=fly' });
+    await waitFor('window.__fernweh?.ready', 'live meadow');
+    const windows = await evaluate(`(() => {
+      const f = __fernweh, windows = [];
+      f.walk({ x: 174, z: 5683, heading: 1.26 });
+      f.capture(5); f.pause(false);
+      for (let i = 0; i < 240; i++) {
+        nextFrame(26);
+        if (i % 80 === 79) windows.push([f.debug.plants.grassTarget, f.info().quality]);
+      }
+      return windows;
+    })()`);
+    assert.ok(windows[0][0] < 1 && windows[0][1] === 1);
+    assert.ok(windows[1][0] < windows[0][0] && windows[1][1] === 1);
+    assert.ok(windows[2][1] < 1);
+    console.log('Pass: slow meadow frames reduce middle-distance grass twice before canvas resolution.');
+  });
 } finally {
   await server.close();
 }
