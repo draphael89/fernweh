@@ -463,7 +463,16 @@ async function boot() {
   }
 
   function update(dt) {
-    if (mode === 'photo' || sheet === 'journal') return;
+    // An open sheet holds the world still. Under the help sheet the keys are still read and
+    // let go, as they were when the world went on beneath it, so none waits for it to close;
+    // and the sound is held down as the journal holds it, until a sheet is opened or closed.
+    if (mode === 'photo' || sheet) {
+      if (sheet === 'help') {
+        input.sample(dt);
+        audio.setPaused(true);
+      }
+      return;
+    }
     if (mode === 'title') {
       titleTime += dt;
       fade = Math.min(1, fade + dt / 2.6);

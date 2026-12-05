@@ -186,6 +186,46 @@ async function droplets() {
   return { named, steady: served === again, same: served === before, control: served === wet, bytes: served.length };
 }
 
+// Runs in the page. How far the world gets in 120 ticks under the help sheet, and in 120 with
+// it shut: the bird, the clock, and every animal (a sum over where they all stand, so not in
+// metres). F is pressed while the sheet is open, to see that the press is not kept for when it
+// closes. And what the game last told the sound (true holds it down, quiet and muffled) under
+// the help sheet, once it is shut, and under the journal.
+function underHelp() {
+  const F = __fernweh, D = F.debug, t = D.traveller;
+  const world = () => {
+    const b = t.body();
+    let herd = 0;
+    for (const c of D.living.life.creatures) herd += c.x * 3 + c.z * 7;
+    return { pos: [...b.pos], yaw: b.yaw, hours: D.clock.hours, herd };
+  };
+  const moved = (a, b) => ({ bird: Math.hypot(a.pos[0] - b.pos[0], a.pos[1] - b.pos[1], a.pos[2] - b.pos[2]), minutes: (b.hours - a.hours) * 60, herd: Math.abs(b.herd - a.herd) });
+  const told = [], tell = D.audio.setPaused;
+  D.audio.setPaused = (p) => { told.push(!!p); return tell(p); };
+  const held = () => (told.length ? told[told.length - 1] : null);
+  F.tick(60);
+  F.openSheet('help');
+  const open = !document.getElementById('keys').hidden;
+  const a = world();
+  F.input.tap('transform');
+  F.tick(120);
+  const b = world();
+  const sound = { help: held() };
+  F.openSheet(null);
+  F.tick(1);
+  sound.shut = held();
+  const kept = t.form !== 'bird' || !!t.swoop;
+  const c = world();
+  F.tick(120);
+  const shut = moved(c, world());
+  F.openSheet('journal');
+  F.tick(1);
+  sound.journal = held();
+  F.openSheet(null);
+  D.audio.setPaused = tell;
+  return { open, still: moved(a, b), kept, shut, sound };
+}
+
 try {
   // ---- 1. The eye, and a bird that is doing what it asks.
   // At 0.17 a second a flying bird at 0.5 is taken in under three seconds; the way down from
@@ -282,6 +322,18 @@ try {
     drops.named === 0 && drops.steady && drops.same,
     drops.control,
     `uDroplets is named in ${drops.named} of the 2 post sources (bar 0); the frame with it declared again, as it was, is ${drops.same ? 'the same' : 'different'} pixel for pixel (drawn twice as served: ${drops.steady ? 'the same' : 'different'}); control: a final pass that reads it gives ${drops.control ? 'the same' : 'a different'} frame`);
+
+  // ---- 7. The help sheet holds the world still and the sound down, as the journal does.
+  const help = await session(({ evaluate }) => evaluate(inPage(underHelp)));
+  const went = (m) => `the bird ${m.bird.toFixed(2)} m, the clock ${m.minutes.toFixed(3)} min, the animals ${m.herd.toFixed(2)}`;
+  const says = (v) => (v === null ? 'told nothing' : v ? 'held down' : 'let go');
+  row('with the help sheet open, 120 ticks move nothing, and the sound is held as under the journal',
+    help.open && help.still.bird === 0 && help.still.minutes === 0 && help.still.herd === 0 && !help.kept
+      && help.sound.help === true && help.sound.journal === true && help.sound.shut === false,
+    help.shut.bird === 0 || help.shut.minutes === 0 || help.sound.shut !== false,
+    `under the sheet: ${went(help.still)} (bar 0 each); an F pressed under it ${help.kept ? 'set the bird down when it closed' : 'was not kept for when it closed'}; `
+      + `the sound under it is ${says(help.sound.help)}, under the journal ${says(help.sound.journal)} (bar: held down under both); `
+      + `control: the next 120 ticks with it shut, ${went(help.shut)}, and the sound ${says(help.sound.shut)}`);
 } finally {
   await server.close();
 }
