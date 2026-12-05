@@ -9,7 +9,8 @@
 // with the lean switched off (camera.framing = false). The fight is the same fight tick for tick
 // (row 5 says so), so the angle between the two views on a tick is the lean as the screen has it.
 // Nothing here asks the camera how far it leans. On a build from before the lean the switch does
-// nothing and the two runs are one: rows 1, 2, 7 and 9 fail there on what they measure.
+// nothing and the two runs are one: rows 1, 2, 7 and 9 fail there on what they measure, and rows 5
+// and 8 fail because neither will pass with no lean there to be judged.
 //
 // A control breaks one thing and runs only the rows that must then fail; it exits 0 only if they do.
 //   nolean  the lean is off in both runs                                         rows 1, 2, 7, 9
