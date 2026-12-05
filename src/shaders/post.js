@@ -94,15 +94,38 @@ void main() {
 }`;
 
 export const BLOOM_UP_FS = `
-uniform sampler2D uSource;
+uniform sampler2D uLow;
+uniform sampler2D uHigh;
 in vec2 vUv;
 out vec4 oColor;
 void main() {
-  vec2 t = 1.0 / vec2(textureSize(uSource, 0));
-  vec3 s = texture(uSource, vUv).rgb * 4.0;
-  s += (texture(uSource, vUv + vec2(t.x, 0.0)).rgb + texture(uSource, vUv - vec2(t.x, 0.0)).rgb + texture(uSource, vUv + vec2(0.0, t.y)).rgb + texture(uSource, vUv - vec2(0.0, t.y)).rgb) * 2.0;
-  s += texture(uSource, vUv + t).rgb + texture(uSource, vUv - t).rgb + texture(uSource, vUv + vec2(t.x, -t.y)).rgb + texture(uSource, vUv + vec2(-t.x, t.y)).rgb;
-  oColor = vec4(s / 16.0, 1.0);
+  vec2 t = 1.0 / vec2(textureSize(uLow, 0));
+  vec3 s = texture(uLow, vUv).rgb * 4.0;
+  s += (texture(uLow, vUv + vec2(t.x, 0.0)).rgb + texture(uLow, vUv - vec2(t.x, 0.0)).rgb + texture(uLow, vUv + vec2(0.0, t.y)).rgb + texture(uLow, vUv - vec2(0.0, t.y)).rgb) * 2.0;
+  s += texture(uLow, vUv + t).rgb + texture(uLow, vUv - t).rgb + texture(uLow, vUv + vec2(t.x, -t.y)).rgb + texture(uLow, vUv + vec2(-t.x, t.y)).rgb;
+  vec3 high = texture(uHigh, vUv).rgb;
+  oColor = vec4((s / 16.0 + high) * 0.5, 1.0);
+}`;
+
+// Tiny 1x1 temporally-smoothed auto-exposure pass (replaces 15-tap log() per full-res pixel).
+export const EXPOSURE_FS = `
+uniform sampler2D uGlance;
+uniform sampler2D uPrevAdapt;
+uniform float uExposure;
+uniform float uNight;
+uniform float uReset;
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+  float seen = 0.0;
+  for (int j = 0; j < 3; j++) for (int i = 0; i < 5; i++) {
+    vec3 s = texture(uGlance, (vec2(float(i), float(j)) + 0.5) / vec2(5.0, 3.0)).rgb;
+    seen += log(max(dot(s, vec3(0.2126, 0.7152, 0.0722)), 0.0) + 0.002);
+  }
+  float target = clamp(pow(0.2 / max(exp(seen / 15.0) * uExposure, 0.001), 0.42), 0.78, mix(1.9, 1.15, uNight));
+  float prev = texelFetch(uPrevAdapt, ivec2(0, 0), 0).r;
+  float adapt = (uReset > 0.5 || prev <= 0.001) ? target : mix(prev, target, 0.08);
+  oColor = vec4(adapt, 0.0, 0.0, 1.0);
 }`;
 
 export const SHAFT_MASK_FS = `
@@ -146,7 +169,7 @@ uniform sampler2D uColor;
 uniform sampler2D uBloom;
 uniform sampler2D uShafts;
 uniform float uExposure;
-uniform sampler2D uGlance;
+uniform sampler2D uAdapt;
 uniform float uShaftAmount;
 uniform float uRush;        // 0..1 sense of speed
 uniform float uFade;        // 0 black, 1 clear
@@ -236,12 +259,7 @@ void main() {
   vec3 bloom = texture(uBloom, uv).rgb;
   col = mix(col, bloom, 0.045);
   col += texture(uShafts, uv).rgb * uShaftAmount;
-  float seen = 0.0;
-  for (int j = 0; j < 3; j++) for (int i = 0; i < 5; i++) {
-    vec3 s = texture(uGlance, (vec2(float(i), float(j)) + 0.5) / vec2(5.0, 3.0)).rgb;
-    seen += log(dot(s, vec3(0.2126, 0.7152, 0.0722)) + 0.002);
-  }
-  float adapt = clamp(pow(0.2 / max(exp(seen / 15.0) * uExposure, 0.001), 0.42), 0.78, mix(1.9, 1.15, uNight));
+  float adapt = texelFetch(uAdapt, ivec2(0, 0), 0).r;
   col *= uExposure * adapt;
   col *= 1.0 - edge * mix(0.34, 0.75, max(uRush, uWarp * 0.8));
   vec3 out_ = display(col);

@@ -54,10 +54,11 @@ export function intent(s) {
   const reach = smoothstep(5, 2.2, s.agl) * smoothstep(36, 19, s.speed) * (1 - flare) * (1 - launch);
   return {
     tuck: smoothstep(0, 1, tuck), power, flare, launch, reach,
+    strike: clamp(s.strike || 0),
     slow: smoothstep(36, 21, s.speed),
     fast: smoothstep(56, 112, s.speed),
     sprint: (s.sprint || 0) * power,
-    quiet: (1 - power) * (1 - tuck),
+    quiet: (1 - power) * (1 - tuck) * (1 - clamp(s.strike || 0)),
   };
 }
 
@@ -130,6 +131,24 @@ function wingAngles(s, w, side) {
     a.td += w.flare * 0.27;
     a.spread = lerp(a.spread, 0.55, w.flare);
     a.lift += w.flare * 0.08;
+  }
+
+  // Aerial strike: raptor stoop-slash tuck with primaries raking outward for bite.
+  if (w.strike > 0) {
+    const K = w.strike;
+    a.eh += K * 0.16;
+    a.ef += K * 0.06;
+    a.ed -= K * 0.24;
+    a.sh += K * 0.44;
+    a.sf -= K * 0.34;
+    a.sd += K * 0.52;
+    a.th += K * 0.12;
+    a.tf += K * 0.14;
+    a.td += K * 0.18;
+    a.spread = lerp(a.spread, 0.78, K * 0.7);
+    a.lift += K * 0.08;
+    a.bendP += K * 0.12;
+    a.alula = Math.max(a.alula, K * 0.85);
   }
 
   // The dive: elbows back, wrists forward, hands laid along the body.
@@ -228,11 +247,11 @@ function poseNeck(rig, s, w, motion, out) {
   // The neck takes up the heave of the body, so the head rides level.
   const steady = -motion.heave * 0.50 - motion.pitch * 0.5;
   const n1 = rig.rest.neck1, n2 = rig.rest.neck2, hd = rig.rest.head;
-  const r1 = chain(rz(counter * 0.22), ry(-turn * 0.3 - gaze * 0.03), rx(steady + rear * 0.30 - w.sprint * 0.030 - w.tuck * 0.075 - w.flare * s.pitch * 0.18));
+  const r1 = chain(rz(counter * 0.22), ry(-turn * 0.3 - gaze * 0.03), rx(steady + rear * 0.30 - w.sprint * 0.030 - w.tuck * 0.075 - w.flare * s.pitch * 0.18 - w.strike * 0.22));
   const p2 = add(n1.head, mv(r1, sub(n2.head, n1.head)));
-  const r2 = chain(rz(counter * 0.62), ry(-turn * 0.65 - gaze * 0.085), rx(steady * 1.25 + rear * 0.08 - w.sprint * 0.045 - w.tuck * 0.050 - rear * s.pitch * 0.45 + nod * 0.02));
+  const r2 = chain(rz(counter * 0.62), ry(-turn * 0.65 - gaze * 0.085), rx(steady * 1.25 + rear * 0.08 - w.sprint * 0.045 - w.tuck * 0.050 - rear * s.pitch * 0.45 + nod * 0.02 + w.strike * 0.10));
   const p3 = add(p2, mv(r2, sub(hd.head, n2.head)));
-  const r3 = chain(rz(counter), ry(-turn - gaze * 0.17), rx(-motion.pitch * 0.9 - rear * 0.20 - rear * s.pitch * 0.74 + w.tuck * 0.02 + nod * 0.05 + w.sprint * 0.02));
+  const r3 = chain(rz(counter), ry(-turn - gaze * 0.17), rx(-motion.pitch * 0.9 - rear * 0.20 - rear * s.pitch * 0.74 + w.tuck * 0.02 + nod * 0.05 + w.sprint * 0.02 + w.strike * 0.18));
   out[rig.index.neck1] = about(r1, n1.head, n1.head);
   out[rig.index.neck2] = about(r2, n2.head, p2);
   out[rig.index.head] = about(r3, hd.head, p3);
@@ -240,9 +259,9 @@ function poseNeck(rig, s, w, motion, out) {
 
 function poseTail(rig, s, w, motion, out) {
   const roll = clamp(s.trim, -1.3, 1.3);
-  const spread = clamp(-0.10 + Math.max(w.slow * 0.65, w.flare * 1.35, w.launch * 0.8, w.reach * 0.6) + Math.abs(roll) * 0.34
+  const spread = clamp(-0.10 + Math.max(w.slow * 0.65, w.flare * 1.35, w.launch * 0.8, w.reach * 0.6, w.strike * 1.15) + Math.abs(roll) * 0.34
     + clamp(Math.abs(s.pitchRate) * 0.3) - w.tuck * 0.05 - w.sprint * 0.22 - w.fast * 0.16 * (1 - w.tuck), -0.4, 1.35);
-  const lower = 0.015 + w.flare * 0.50 + w.launch * 0.22 + w.slow * 0.07 + w.reach * 0.1 + clamp(s.pitchRate * 0.16, -0.15, 0.24)
+  const lower = 0.015 + w.flare * 0.50 + w.launch * 0.22 + w.slow * 0.07 + w.reach * 0.1 + w.strike * 0.32 + clamp(s.pitchRate * 0.16, -0.15, 0.24)
     - motion.beat * 0.085 + w.quiet * wander(s.time, 1.9, 41) * 0.045 + w.tuck * 0.13;
   const twist = roll * 0.27 + clamp(s.rollRate * 0.07, -0.3, 0.3) + w.quiet * wander(s.time, 1.35, 43) * 0.085;
   const hips = rig.rest.hips, tail = rig.rest.tail;
@@ -296,20 +315,21 @@ function poseStreamers(rig, s, w, motion, tail, down, out) {
 
 function poseLegs(rig, s, w, out) {
   const down = clamp(w.flare * 1.15);
-  const swing = Math.max(down * 2.02, w.launch * 1.10, w.reach * 1.55);
-  const toes = Math.max(down * 2.80, w.launch * 0.75, w.reach * 2.35);
-  const open = clamp(Math.max(w.flare * 1.4, w.reach, w.launch * 0.5));
+  const strike = w.strike;
+  const swing = Math.max(down * 2.02, w.launch * 1.10, w.reach * 1.55, strike * 2.48);
+  const toes = Math.max(down * 2.80, w.launch * 0.75, w.reach * 2.35, strike * 2.98);
+  const open = clamp(Math.max(w.flare * 1.4, w.reach, w.launch * 0.5, strike * 1.25));
   const run = w.launch * wander(s.time, 13, 51) * 0.22;
   for (const side of [1, -1]) {
     const n = side > 0 ? 'R' : 'L';
     const leg = rig.rest[`leg.${n}`], foot = rig.rest[`foot.${n}`];
     const hip = apply(out[rig.index.hips], leg.head);
-    const Rl = chain(ry(side * open * 0.10), rx(swing + run * side));
+    const Rl = chain(ry(side * (open * 0.10 + strike * 0.16)), rx(swing + run * side));
     const ankle = add(hip, mv(Rl, sub(foot.head, leg.head)));
     out[rig.index[`leg.${n}`]] = about(Rl, leg.head, hip);
-    // Narrow while trailing, spread wide to meet the ground.
-    const narrow = [lerp(0.42, 1.08, open), 0, 0, 0, 1, 0, 0, 0, 1];
-    out[rig.index[`foot.${n}`]] = about(chain(ry(side * open * 0.12), rx(toes + run * side * 1.6), narrow), foot.head, ankle);
+    // Narrow while trailing, spread wide to meet the ground or rake in an aerial strike.
+    const narrow = [lerp(0.42, 1.08 + strike * 0.22, open), 0, 0, 0, 1, 0, 0, 0, 1];
+    out[rig.index[`foot.${n}`]] = about(chain(ry(side * (open * 0.12 + strike * 0.14)), rx(toes + run * side * 1.6), narrow), foot.head, ankle);
   }
 }
 
@@ -333,7 +353,7 @@ export function poseBird(rig, s, wingsOnly = false) {
   // The body rides up on each downstroke and settles on each upstroke.
   const motion = {
     heave: A * (0.105 + 0.05 * w.sprint + 0.04 * w.launch) * -Math.cos(TAU * (c - 0.07)),
-    pitch: A * 0.034 * Math.sin(TAU * c) * (1 + w.launch) + w.quiet * wander(s.time, 1.15, 57) * 0.006,
+    pitch: A * 0.034 * Math.sin(TAU * c) * (1 + w.launch) + w.quiet * wander(s.time, 1.15, 57) * 0.006 - w.strike * 0.16,
     beat: A * Math.sin(TAU * (c - 0.28)),
     amp: A, phase: TAU * c, tailDip: 0,
   };

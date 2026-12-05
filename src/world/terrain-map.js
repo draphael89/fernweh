@@ -14,6 +14,16 @@ const TEXEL0 = 2;
 const SNAP = 64;
 const QUERY_MAX = 1024;
 
+const SHIFT_SHADE_FS = `
+uniform sampler2DArray uShade;
+uniform int uLevel;
+uniform ivec2 uShift;
+out vec2 oShade;
+void main() {
+  ivec2 q = clamp(ivec2(gl_FragCoord.xy) + uShift, ivec2(0), ivec2(${SIZE - 1}));
+  oShade = texelFetch(uShade, ivec3(q, uLevel), 0).rg;
+}`;
+
 const SHADE_FS = `
 ${COMMON}
 ${BIOME_GLSL}
@@ -127,10 +137,13 @@ export class TerrainMap {
     this.carved = this.seed === 42;     // off only to judge what the cut does
     this.gen = program(gl, 'terrain-gen', null, TERRAIN_GEN_FS);
     this.bake = program(gl, 'terrain-shade', null, SHADE_FS);
+    this.shift = program(gl, 'terrain-shade-shift', null, SHIFT_SHADE_FS);
     this.height = texture(gl, { w: SIZE, h: SIZE, d: LEVELS, array: true, format: 'rgba32f' });
     this.nextHeight = texture(gl, { w: SIZE, h: SIZE, format: 'rgba32f', filter: 'nearest' });
     this.nextHeightTarget = target(gl, [this.nextHeight]);
     this.shade = texture(gl, { w: SIZE, h: SIZE, d: LEVELS, array: true, format: 'rg32f' });
+    this.nextShade = texture(gl, { w: SIZE, h: SIZE, format: 'rg32f', filter: 'nearest' });
+    this.nextShadeTarget = target(gl, [this.nextShade]);
     this.heightTargets = [];
     this.shadeTargets = [];
     for (let l = 0; l < LEVELS; l++) {
@@ -140,12 +153,17 @@ export class TerrainMap {
     this.clip = new Float32Array(LEVELS * 4);
     this.centers = Array(LEVELS).fill(null);
     this.shadeDir = Array(LEVELS).fill(null);
+    this.shadeQueue = Array(LEVELS).fill(null);
+    this.shadeWait = Array(LEVELS).fill(0);
     this.points = texture(gl, { w: QUERY_MAX, h: 1, format: 'rg32f', filter: 'nearest' });
     this.queryTex = texture(gl, { w: QUERY_MAX, h: 1, format: 'rgba32f', filter: 'nearest' });
     this.queryTarget = target(gl, [this.queryTex]);
     this.fine = new Probe(gl, this, 128, 2);
     this.wide = new Probe(gl, this, 192, 48);
     this.shadeCursor = 0;
+    this.bedPatchCache = new Map();
+    this.bedPbo = null;
+    this.bedPending = null;
   }
 
   generate(dest, origin, texel) {
@@ -167,7 +185,7 @@ export class TerrainMap {
     const dest = this.heightTargets[level];
     if (w * h < SIZE * SIZE / 2 || w <= 0 || h <= 0) {
       this.generate(dest, origin, texel);
-      return;
+      return { full: true, dx, dz, x: 0, z: 0, w: SIZE, h: SIZE };
     }
     const x = Math.max(-dx, 0), z = Math.max(-dz, 0);
     bindTarget(gl, dest);
@@ -187,6 +205,40 @@ export class TerrainMap {
     gl.disable(gl.SCISSOR_TEST);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.height.tex);
     gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, level, 0, 0, SIZE, SIZE);
+    return { full: false, dx, dz, x, z, w, h };
+  }
+
+  // Shifts existing shade texels by (dx, dz) so deferring SHADE_FS to the next frame causes zero shadow pop.
+  shiftShade(level, dx, dz) {
+    const { gl } = this;
+    bindTarget(gl, this.nextShadeTarget);
+    this.shift.use({ uShade: this.shade, uLevel: level, uShift: [dx, dz] });
+    fullscreen(gl);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.nextShadeTarget.fb);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.shadeTargets[level].fb);
+    gl.blitFramebuffer(0, 0, SIZE, SIZE, 0, 0, SIZE, SIZE, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+  }
+
+  bakeShade(level, keyDir, strip = null) {
+    const { gl } = this;
+    bindTarget(gl, this.shadeTargets[level]);
+    this.bake.use({ uSeed: this.seed, uHeight: this.height, uClip: this.clip, uLevel: level, uKeyDir: keyDir });
+    if (strip && !strip.full) {
+      gl.enable(gl.SCISSOR_TEST);
+      if (strip.dx) {
+        gl.scissor(strip.dx > 0 ? strip.w : 0, 0, Math.abs(strip.dx), SIZE);
+        fullscreen(gl);
+      }
+      if (strip.dz) {
+        gl.scissor(strip.x, strip.dz > 0 ? strip.h : 0, strip.w, Math.abs(strip.dz));
+        fullscreen(gl);
+      }
+      gl.disable(gl.SCISSOR_TEST);
+    } else {
+      fullscreen(gl);
+      this.shadeDir[level] = [...keyDir];
+    }
   }
 
   // Synchronous height queries, for placing things. Returns [{h, ridge, temp, moist}].
@@ -232,27 +284,63 @@ export class TerrainMap {
       const cx = Math.round(x / snap) * snap;
       const cz = Math.round(z / snap) * snap;
       const origin = [cx - (SIZE / 2 + 0.5) * texel, cz - (SIZE / 2 + 0.5) * texel];
-      this.moveHeight(l, cx, cz, origin, texel);
+      const shift = this.moveHeight(l, cx, cz, origin, texel);
       this.clip.set([origin[0], origin[1], 1 / (SIZE * texel), texel], l * 4);
       this.centers[l] = [cx, cz];
-      this.shadeDir[l] = null;
+      if (all || first || immediate) {
+        this.shadeDir[l] = null;
+        this.shadeQueue[l] = 'full';
+      } else if (!shift.full && this.shadeDir[l]) {
+        this.shiftShade(l, shift.dx, shift.dz);
+        this.shadeQueue[l] = this.shadeQueue[l] ? 'full' : shift;
+      } else {
+        this.shadeDir[l] = null;
+        this.shadeQueue[l] = 'full';
+      }
+      this.shadeWait[l] = 0;
     }
 
-    // Shadows: rebuilt where the land changed, and refreshed one level at a time as the light moves.
-    const dirty = [];
-    for (let l = LEVELS - 1; l >= 0; l--) if (!this.shadeDir[l]) dirty.push(l);
-    if (!dirty.length) {
-      const l = this.shadeCursor++ % LEVELS;
-      const d = this.shadeDir[l];
-      if (d[0] * keyDir[0] + d[1] * keyDir[1] + d[2] * keyDir[2] < 0.99998) dirty.push(l);
-    }
-    for (const l of dirty) {
-      bindTarget(gl, this.shadeTargets[l]);
-      this.bake.use({ uSeed: this.seed, uHeight: this.height, uClip: this.clip, uLevel: l, uKeyDir: keyDir });
-      fullscreen(gl);
-      this.shadeDir[l] = [...keyDir];
+    // Shadows: on boot/teleport/stepped bake everything immediately; during live play split
+    // SHADE_FS off moveHeight frames (deferring by 1+ frame) so they never collide!
+    if (all || first || immediate) {
+      for (let l = LEVELS - 1; l >= 0; l--) {
+        if (!this.shadeDir[l] || this.shadeQueue[l]) {
+          this.bakeShade(l, keyDir, null);
+          this.shadeQueue[l] = null;
+          this.shadeWait[l] = 0;
+        }
+      }
+    } else {
+      let oldest = -1, oldestWait = 0;
+      for (let l = 0; l < LEVELS; l++) {
+        if (this.shadeQueue[l] || !this.shadeDir[l]) {
+          this.shadeWait[l]++;
+          if (this.shadeWait[l] > oldestWait) { oldestWait = this.shadeWait[l]; oldest = l; }
+        }
+      }
+      // Run at most one SHADE_FS pass on frames without moveHeight (or if a level waited >= 3 frames).
+      if (doing.length === 0 || oldestWait >= 3) {
+        let pick = -1;
+        for (let l = 0; l < LEVELS; l++) {
+          if (this.shadeQueue[l] || !this.shadeDir[l]) { pick = l; break; }
+        }
+        if (pick < 0 && doing.length === 0) {
+          const l = this.shadeCursor++ % LEVELS;
+          const d = this.shadeDir[l];
+          if (!d || d[0] * keyDir[0] + d[1] * keyDir[1] + d[2] * keyDir[2] < 0.99998) pick = l;
+        }
+        if (pick >= 0) {
+          const job = this.shadeQueue[pick];
+          const d = this.shadeDir[pick];
+          const sunStable = d && d[0] * keyDir[0] + d[1] * keyDir[1] + d[2] * keyDir[2] >= 0.9995;
+          this.bakeShade(pick, keyDir, job && job !== 'full' && sunStable ? job : null);
+          this.shadeQueue[pick] = null;
+          this.shadeWait[pick] = 0;
+        }
+      }
     }
 
+    this.pollBedPatch(immediate);
     this.fine.update(x, z, immediate);
     this.wide.update(x, z, immediate);
     return doing.length;
@@ -352,13 +440,97 @@ export class TerrainMap {
     return bed < 0 && this.iceDraftAt(x, z, sample) ? 0 : bed;
   }
 
+  patchSampler(x0, z0, size, texel, data) {
+    return (px, pz) => {
+      const fx = Math.max(0, Math.min(size - 1.0001, (px - x0) / texel));
+      const fz = Math.max(0, Math.min(size - 1.0001, (pz - z0) / texel));
+      const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
+      const a = (j * size + i) * 4, b = a + size * 4;
+      return (data[a] * (1 - u) + data[a + 4] * u) * (1 - v) +
+        (data[b] * (1 - u) + data[b + 4] * u) * v - this.cutAt(px, pz);
+    };
+  }
+
+  cacheBedPatch(key, x0, z0, size, texel, pixels) {
+    const copy = new Float32Array(pixels);
+    this.bedPatchCache.set(key, { x0, z0, size, texel, data: copy });
+    if (this.bedPatchCache.size > 12) this.bedPatchCache.delete(this.bedPatchCache.keys().next().value);
+    return copy;
+  }
+
+  // Poll any in-flight async PBO bed-patch readback without stalling the GPU.
+  pollBedPatch(wait = false) {
+    if (!this.bedPending) return false;
+    const { gl } = this;
+    const p = this.bedPending;
+    const s = gl.clientWaitSync(p.sync, 0, 0);
+    if (!wait && s !== gl.ALREADY_SIGNALED && s !== gl.CONDITION_SATISFIED) return false;
+    const data = new Float32Array(p.size * p.size * 4);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.bedPbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, data);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.deleteSync(p.sync);
+    this.bedPending = null;
+    this.bedPatchCache.set(p.key, { x0: p.x0, z0: p.z0, size: p.size, texel: p.texel, data });
+    if (this.bedPatchCache.size > 12) this.bedPatchCache.delete(this.bedPatchCache.keys().next().value);
+    return true;
+  }
+
+  // Non-blocking async PBO path: returns a cached sampler if ready, otherwise starts an
+  // orphaned-PBO GPU readback and returns null until complete.
+  readBedPatchAsync(x, z) {
+    const { gl, fine } = this, size = fine.size, texel = fine.texel;
+    const x0 = (Math.round(x / texel) - size / 2) * texel;
+    const z0 = (Math.round(z / texel) - size / 2) * texel;
+    const key = `${x0},${z0}`;
+    this.pollBedPatch(false);
+    const hit = this.bedPatchCache.get(key);
+    if (hit) return this.patchSampler(hit.x0, hit.z0, hit.size, hit.texel, hit.data);
+    if (this.bedPending) return null;
+    const ix = Math.round((x0 - this.clip[0]) / texel - 0.5);
+    const iz = Math.round((z0 - this.clip[1]) / texel - 0.5);
+    const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    const bytes = size * size * 16;
+    this.bedPbo ||= gl.createBuffer();
+    if (this.centers[0] && ix >= 0 && iz >= 0 && ix + size <= SIZE && iz + size <= SIZE) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.heightTargets[0].fb);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.bedPbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes, gl.STREAM_READ);
+      gl.readPixels(ix, iz, size, size, gl.RGBA, gl.FLOAT, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    } else {
+      const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), viewport = gl.getParameter(gl.VIEWPORT);
+      this.generate(fine.target, [x0 - texel / 2, z0 - texel / 2], texel);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fine.target.fb);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.bedPbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes, gl.STREAM_READ);
+      gl.readPixels(0, 0, size, size, gl.RGBA, gl.FLOAT, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
+      gl.viewport(...viewport);
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+    this.bedPending = { key, x0, z0, size, texel, sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) };
+    gl.flush();
+    return null;
+  }
+
   // A landmark can first be seen beyond the CPU's 128 m fine probe. Read the
   // actual 2 m terrain texels once when choosing a foundation, so the choice is
-  // independent of the swimmer's approach. Consume the sampler before the next read.
+  // independent of the swimmer's approach. Consults async PBO cache first.
   readBedPatch(x, z) {
     const { gl, fine } = this, size = fine.size, texel = fine.texel;
     const x0 = (Math.round(x / texel) - size / 2) * texel;
     const z0 = (Math.round(z / texel) - size / 2) * texel;
+    const key = `${x0},${z0}`;
+    this.pollBedPatch(false);
+    const hit = this.bedPatchCache.get(key);
+    if (hit) return this.patchSampler(hit.x0, hit.z0, hit.size, hit.texel, hit.data);
+    if (this.bedPending && this.bedPending.key === key) {
+      this.pollBedPatch(true);
+      const ready = this.bedPatchCache.get(key);
+      if (ready) return this.patchSampler(ready.x0, ready.z0, ready.size, ready.texel, ready.data);
+    }
     const ix = Math.round((x0 - this.clip[0]) / texel - 0.5);
     const iz = Math.round((z0 - this.clip[1]) / texel - 0.5);
     const data = this.footingPixels ??= new Float32Array(size * size * 4);
@@ -375,13 +547,8 @@ export class TerrainMap {
       gl.viewport(...viewport);
     }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
-    return (px, pz) => {
-      const fx = (px - x0) / texel, fz = (pz - z0) / texel;
-      const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
-      const a = (j * size + i) * 4, b = a + size * 4;
-      return (data[a] * (1 - u) + data[a + 4] * u) * (1 - v) +
-        (data[b] * (1 - u) + data[b + 4] * u) * v - this.cutAt(px, pz);
-    };
+    const cached = this.cacheBedPatch(key, x0, z0, size, texel, data);
+    return this.patchSampler(x0, z0, size, texel, cached);
   }
 
   // How deep the carved trench is under a point (src/world/carving.js).

@@ -547,7 +547,7 @@ function strands(sk, M, ctx, memory) {
   memory.owed = Math.min(memory.owed + dt, 0.2);
   let steps = Math.floor(memory.owed / H + 1e-6);
   memory.owed -= steps * H;
-  if (fresh) steps = 110;                       // settle into the wind before anyone sees
+  if (fresh) steps = 14;                        // settle into the wind without a first-frame stall
   const caps = sk.caps.map(([bone, a, b]) => [apply(M[bone], a), apply(M[bone], b)]);
   const floor = (ctx.heightAt(mount.x, mount.z) || mount.y) - mount.y;
   const low = Math.abs(floor) < 3 ? floor + 0.02 : 0.02;
@@ -651,6 +651,7 @@ export function poseHorse(mount, heightAt, rig, memory) {
     memory.legs = {};
     memory.hold = null;
     memory.beats = null;
+    memory.rider = null;
     memory.life = mount.t || 0;
     memory.ground = null;
     memory.air = 0;
@@ -887,5 +888,50 @@ export function poseHorse(mount, heightAt, rig, memory) {
     hooves[leg] = sole;
     memory.legs[leg].last = sole;
   }
-  return { matrices, hooves, short: fell };
+
+  // Saddle anchor and damped rider posture driven by mount.anim and pace.
+  const isRead = posture === 'read';
+  const isSing = posture === 'sing';
+  const fireRun = clamp((speed - 19) / 35);
+  const fastGallop = posture === 'gallop' || (moving && speed > 11);
+  const riderWant = {
+    brace: isRead ? 0.36
+      : isSing ? -0.15
+      : posture === 'jump' ? 0.40 + clamp((mount.vy || 0) / 8, -0.22, 0.25)
+      : posture === 'swim' ? 0.58
+      : posture === 'hurt' ? 0.28
+      : posture === 'creep' ? 0.32
+      : fastGallop ? 0.42 + 0.30 * fireRun + (mount.gather || 0) * 0.14
+      : posture === 'canter' ? 0.25
+      : posture === 'trot' ? 0.13
+      : posture === 'walk' ? 0.06
+      : posture === 'graze' ? 0.18 : 0.03,
+    headPitch: isRead ? 0.34
+      : isSing ? -0.45
+      : fastGallop ? -0.32 - 0.18 * fireRun
+      : posture === 'jump' ? -0.22
+      : posture === 'swim' ? -0.38 : 0.04,
+    headYaw: isRead ? 0.16 + 0.14 * Math.sin(memory.life * 0.55)
+      : isSing ? 0.06 * Math.sin(memory.life * 0.6)
+      : moving ? clamp((mount.turn || 0) * 0.14, -0.32, 0.32)
+      : 0.22 * Math.sin(memory.life * 0.24) * Math.sin(memory.life * 0.13 + 0.8),
+    sideLean: isRead ? 0.14 : clamp((mount.lean || 0) * 0.35, -0.26, 0.26),
+    sing: isSing ? 0.72 + 0.28 * Math.sin(memory.life * 1.4) : 0,
+    read: isRead ? 1 : 0,
+    armLift: isSing ? 0.85 : isRead ? 0.52 : 0,
+  };
+  if (!memory.rider || reset) memory.rider = { ...riderWant };
+  else {
+    const k = toward(7.5, dt);
+    for (const key in riderWant) memory.rider[key] += (riderWant[key] - memory.rider[key]) * k;
+  }
+  const S = M[sk.at['spine.2']];
+  const P = M[sk.at['pelvis']];
+  const saddle = {
+    pos: apply(S, [0, 1.535, 0.02]),
+    basis: S.slice(0, 9),
+    croup: apply(P, [0, 1.61, 0.46]),
+    rider: { ...memory.rider, bob: pulse.bob, speed, fireRun, life: memory.life, anim: mount.anim },
+  };
+  return { matrices, hooves, short: fell, saddle };
 }

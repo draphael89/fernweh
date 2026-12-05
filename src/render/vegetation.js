@@ -51,7 +51,7 @@ export class Vegetation {
       if (spec.grass) kinds = [this.kind(grassClump(spec.fine), spec.fine ? 12000 : 24000, 16)];
       else if (spec.clutter) kinds = CLUTTER.map((f) => this.kind(f(), 6000, 12));
       else kinds = SPECIES.map((s) => this.kind(s[spec.detail](), spec.detail === 'far' ? 60000 : 16000, 12, spec.alt ? s[spec.alt]() : null));
-      return { ...spec, index, kinds, cache: new Map() };
+      return { ...spec, index, kinds, cache: new Map(), gathered: {} };
     });
     this.clutterRing = this.rings.findIndex((r) => r.clutter);
     // The journey's grove: trees, undergrowth and roots set by hand.
@@ -224,6 +224,7 @@ export class Vegetation {
       tile.data = data;
       tile.lo = lo;
       tile.hi = hi;
+      tile.ver = (tile.ver || 0) + 1;
       if (!ring.grass && !ring.clutter) for (const [x, z] of this.felled) if (x >= tile.x && x < tile.x + tile.size && z >= tile.z && z < tile.z + tile.size) this.clear(tile, x, z);
     });
   }
@@ -296,10 +297,17 @@ export class Vegetation {
   }
 
   clear(tile, x, z) {
+    let changed = false;
     tile.data.forEach((rec, s) => {
       if (!rec || !TRUNK_RADIUS[s] || s === 4) return;
-      for (let k = 0; k < rec.length; k += 12) if (Math.abs(rec[k] - x) < 0.6 && Math.abs(rec[k + 2] - z) < 0.6) rec[k + 3] = 0;
+      for (let k = 0; k < rec.length; k += 12) {
+        if (Math.abs(rec[k] - x) < 0.6 && Math.abs(rec[k + 2] - z) < 0.6 && rec[k + 3] !== 0) {
+          rec[k + 3] = 0;
+          changed = true;
+        }
+      }
     });
+    if (changed) tile.ver = (tile.ver || 0) + 1;
   }
 
   // Once a frame, before anything is drawn: take in and plant what is near.
@@ -342,17 +350,30 @@ export class Vegetation {
   }
 
   // Gathers the records of one ring that fall inside the planes into one set of buffers.
-  gather(ring, tiles, cam, planes, viewOf) {
+  // Caches the visible tile set & versions per view key so static/unchanged rings skip copies & GPU uploads.
+  gather(ring, tiles, cam, planes, viewOf, cacheKey) {
     const top = ring.grass ? 2 : ring.clutter ? 8 : 30;
     const pad = ring.grass ? 1.7 : 9;
     const outer = ring.grass && !ring.fine ? ring.outer * this.grassReach : ring.outer;
     const views = ring.kinds.map(viewOf);
-    for (const v of views) v.count = 0;
+    const picked = [];
     for (const t of tiles) {
       if (!t.data || t.hi < t.lo) continue;
       // Keep the extra tiles planted ahead of the player, but don't submit their blades yet.
       if (ring.grass && t.near > outer) continue;
       if (!boxVisible(planes, t.x - cam[0] - pad, t.lo - 4 - cam[1], t.z - cam[2] - pad, t.x + t.size - cam[0] + pad, t.hi + top - cam[1], t.z + t.size - cam[2] + pad)) continue;
+      picked.push(t);
+    }
+    const prev = cacheKey ? ring.gathered[cacheKey] : null;
+    if (prev && prev.tiles.length === picked.length) {
+      let same = true;
+      for (let i = 0; i < picked.length; i++) {
+        if (picked[i] !== prev.tiles[i] || picked[i].ver !== prev.vers[i]) { same = false; break; }
+      }
+      if (same) return views;
+    }
+    for (const v of views) v.count = 0;
+    for (const t of picked) {
       t.data.forEach((records, s) => {
         if (!records) return;
         const kind = ring.kinds[s], view = views[s];
@@ -363,6 +384,7 @@ export class Vegetation {
       });
     }
     views.forEach((v, s) => this.upload(v, v.count, ring.kinds[s].stride));
+    if (cacheKey) ring.gathered[cacheKey] = { tiles: picked, vers: picked.map((t) => t.ver) };
     return views;
   }
 
@@ -403,7 +425,7 @@ export class Vegetation {
     const rings = cascade < 2 ? [0, this.clutterRing] : [0];
     for (const i of rings) {
       const ring = this.rings[i];
-      const views = this.gather(ring, this.visible[i], cam, planes, (k) => (k.shadow[cascade] ||= this.view(k)));
+      const views = this.gather(ring, this.visible[i], cam, planes, (k) => (k.shadow[cascade] ||= this.view(k)), `s${cascade}`);
       ring.kinds.forEach((kind, s) => {
         const v = views[s];
         if (!v.count) return;
@@ -433,7 +455,7 @@ export class Vegetation {
     if (!this.visible) this.makeReady(frame, view);
     this.stats.trees = this.stats.grass = this.stats.clutter = 0;
     this.rings.forEach((ring, i) => {
-      const views = this.gather(ring, this.visible[i], cam, planes, (k) => k.main);
+      const views = this.gather(ring, this.visible[i], cam, planes, (k) => k.main, 'main');
       ring.kinds.forEach((kind, s) => {
         const v = views[s];
         if (!v.count) return;

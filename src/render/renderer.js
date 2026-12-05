@@ -28,6 +28,7 @@ const halton = (i, b) => {
 };
 
 const NO_HOOVES = new Float32Array(16);
+const MAX_ECO_FOAM = 12;
 
 export class Renderer {
   constructor(gl, seed) {
@@ -53,6 +54,7 @@ export class Renderer {
     this.height = 0;
     this.stats = { nodes: 0 };
     this.skip = {};       // passes left out, for measuring
+    this.ecoFoam = new Float32Array(MAX_ECO_FOAM * 4);
   }
 
   resize(w, h) {
@@ -75,8 +77,9 @@ export class Renderer {
     const jitter = [((halton(k, 2) - 0.5) * 2) / this.width, ((halton(k, 3) - 0.5) * 2) / this.height];
     const rot = M.viewRotation(cam.right, cam.up, cam.forward);
     // Underwater sight is short, and a steep wall can cross the eye plane just
-    // centimetres away. Let hardware clip those triangles in perspective.
-    const proj = M.perspective(cam.fov, aspect, view.submerged ? 0.025 : NEAR, view.submerged ? 2000 : FAR);
+    // centimetres away. Saddle view keeps the horse's neck/mane clean without near-clip.
+    const near = view.submerged ? 0.025 : view.saddleView ? 0.25 : NEAR;
+    const proj = M.perspective(cam.fov, aspect, near, view.submerged ? 2000 : FAR);
     const steady = M.mul(proj, rot);
     const jittered = new Float32Array(proj);
     jittered[8] = -jitter[0];
@@ -94,7 +97,7 @@ export class Renderer {
       uLogDepth: view.submerged ? 0 : 2 / Math.log2(FAR + 1),
       uSunDir: sky.sun, uMoonDir: sky.moon, uSunE: sky.sunE,
       uMoonLight: sky.moonLight, uNightAmbient: sky.nightAmbient,
-      uNight: sky.night, uAurora: sky.aurora, uStarRot: sky.starRot,
+      uNight: sky.night, uAurora: sky.aurora, uConvergence: clamp(view.convergence ?? view.omen?.convergence ?? 0), uStarRot: sky.starRot,
       uMie: sky.mie, uMist: sky.mist, uAirScale: sky.airScale,
       uHeight: this.land.height, uShade: this.land.shade, uClip: this.land.clip,
       uWeather: this.noise.weather,
@@ -156,8 +159,26 @@ export class Renderer {
     for (const s of this.solids) s.drawGlow?.(frame, view);
     gl.disable(gl.DEPTH_TEST);
 
+    const eco = (view.ecoVfx ?? view.life?.ecoVfx)?.foam;
+    this.ecoFoam.fill(0);
+    if (eco?.length) {
+      let k = 0;
+      for (let i = 0; i < eco.length && k < MAX_ECO_FOAM; i++) {
+        const f = eco[i];
+        if (!f || !(f.strength > 0)) continue;
+        const o = k++ * 4;
+        this.ecoFoam[o] = f.x; this.ecoFoam[o + 1] = f.z; this.ecoFoam[o + 2] = clamp(f.strength); this.ecoFoam[o + 3] = f.radius || 18;
+      }
+    }
+    let hasWake = 0;
+    const wk = view.wake;
+    if (wk) {
+      for (let i = 3; i < wk.length; i += 4) {
+        if (wk[i] > 0) { hasWake = 1; break; }
+      }
+    }
     bindTarget(gl, post.world.target);
-    this.composite.use(frame, { uColor: post.opaque.tex, uDist: post.opaque.dist, uWake: view.wake, uWindwardBank: view.windwardBank || [0, 0, 0, 0] });
+    this.composite.use(frame, { uColor: post.opaque.tex, uDist: post.opaque.dist, uWake: view.wake, uHasWake: hasWake, uEcoFoam: this.ecoFoam, uWindwardBank: view.windwardBank || [0, 0, 0, 0] });
     if (!this.skip.composite) fullscreen(gl);
 
     if (!this.skip.clouds) this.clouds.render(frame, view, post);
@@ -247,6 +268,7 @@ export class Renderer {
       rush: view.rush ?? 0, fade: view.fade ?? 1, flash: view.flash ?? 0,
       night: view.sky.night, frame: this.frameCount % 1024, time: view.time,
       dread: view.omen?.dread || 0, caught: view.caught || 0,
+      immediate: !!view.immediate,
     });
 
     this.prevViewProj = this.steadyViewProj;

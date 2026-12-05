@@ -2,6 +2,7 @@
 export const SKY_GLSL = `
 uniform float uNight;     // 0 in daylight, 1 deep night
 uniform float uAurora;
+uniform float uConvergence;
 uniform float uTime;
 uniform mat3 uStarRot;
 
@@ -40,7 +41,8 @@ vec3 milkyWay(vec3 d) {
 }
 
 vec3 auroraLight(vec3 d) {
-  if (uAurora < 0.01 || d.y < 0.02) return vec3(0.0);
+  float strength = max(uAurora, uConvergence * 0.52);
+  if (strength < 0.01 || d.y < 0.02) return vec3(0.0);
   vec3 sum = vec3(0.0);
   float jitter = fract(sin(dot(d.xz, vec2(127.1, 311.7))) * 43758.5) * 0.03;
   for (int i = 0; i < 28; i++) {
@@ -56,9 +58,13 @@ vec3 auroraLight(vec3 d) {
     float rays = 0.55 + 0.45 * gnoise(vec2((p.x + sway) * 9.0, uTime * 0.16)) + 0.3 * gnoise(vec2((p.y + sway2) * 11.0, uTime * 0.13 + 4.0));
     float pulse = 0.65 + 0.35 * gnoise(p * 0.38 + vec2(t * 1.6, 0.0));
     vec3 col = mix(vec3(0.08, 1.0, 0.45), vec3(0.45, 0.14, 0.92), smoothstep(0.12, 0.8, k));
+    if (uConvergence > 0.001) {
+      vec3 warm = mix(vec3(1.0, 0.78, 0.36), vec3(0.95, 0.56, 0.40), smoothstep(0.15, 0.85, k));
+      col = mix(col, warm, uConvergence * 0.62);
+    }
     sum += col * curtain * max(rays, 0.0) * pulse * exp(-k * 2.3);
   }
-  return sum * uAurora * smoothstep(0.02, 0.16, d.y) * (1.0 - smoothstep(0.75, 0.98, d.y)) * 0.027;
+  return sum * strength * smoothstep(0.02, 0.16, d.y) * (1.0 - smoothstep(0.75, 0.98, d.y)) * 0.027;
 }
 
 uniform float uMeteor;
@@ -96,7 +102,8 @@ float tallLimb(vec2 p, vec2 a, vec2 b) {
 // Past the furthest mountains, something on legs like river reeds takes a step. It is
 // drawn the way haze draws a far thing: no edge quite holds still, and its feet are lost.
 vec3 theTall(vec3 d, vec3 base) {
-  if (uWalker.y <= 0.002 || d.y > 0.5) return base;
+  if (uWalker.y <= 0.001 || d.y > 0.5) return base;
+  float vis = uWalker.y * smoothstep(0.001, 0.025, uWalker.y);
   float az = atan(d.x, -d.z) - uWalker.x;
   az = atan(sin(az), cos(az));
   if (abs(az) > 0.27) return base;
@@ -108,16 +115,15 @@ vec3 theTall(vec3 d, vec3 base) {
   float f = (length((w - hip - vec2(-0.018, 0.02)) / vec2(0.034, 0.027)) - 1.0) * 0.027;
   f = min(f, (length((w - hip - vec2(0.019, 0.012)) / vec2(0.037, 0.016)) - 1.0) * 0.016);
   f += gnoise(w * 190.0) * 0.0021;
-  for (int i = 0; i < 5; i++) {
+  for (int i = 0; i < 4; i++) {
     float fi = float(i);
-    float ph = (t + fi * 0.213) * 6.2831853;
-    float side = (fi - 2.0) * 0.027 + (i == 4 ? 0.014 : 0.0);
+    float ph = (t + fi * 0.25) * 6.2831853;
+    float side = (fi - 1.5) * 0.030;
     vec2 foot = vec2(side * 2.25 + sin(ph) * 0.022, -0.016 + max(cos(ph), 0.0) * 0.02);
     vec2 from = hip + vec2(side * 0.72, 0.012);
     vec2 knee = mix(from, foot, 0.36 + 0.09 * fract(fi * 0.618)) + vec2(side * 0.95, 0.034 - 0.012 * fract(fi * 0.37));
-    float thin = i == 4 ? 0.65 : 1.0;
-    f = min(f, tallLimb(w, from, knee) - 0.0031 * thin);
-    f = min(f, tallLimb(w, knee, foot) - mix(0.0011, 0.0023, clamp(w.y / 0.2, 0.0, 1.0)) * thin);
+    f = min(f, tallLimb(w, from, knee) - 0.0031);
+    f = min(f, tallLimb(w, knee, foot) - mix(0.0011, 0.0023, clamp(w.y / 0.2, 0.0, 1.0)));
   }
   // The neck rises, arches over, and hangs the long head down to look at the ground.
   vec2 n0 = hip + vec2(0.032, 0.026), n1 = hip + vec2(0.056, 0.074), n2 = hip + vec2(0.089, 0.08);
@@ -136,11 +142,11 @@ vec3 theTall(vec3 d, vec3 base) {
     }
   }
   float sunk = smoothstep(-0.015, 0.15, q.y);
-  float body = (1.0 - smoothstep(-0.0024, 0.0026, f)) * uWalker.y * mix(0.4, 1.0, sunk);
+  float body = (1.0 - smoothstep(-0.0024, 0.0026, f)) * vis * mix(0.4, 1.0, sunk);
   vec3 dark = base * mix(0.68, 0.3, sunk) + vec3(0.003, 0.006, 0.008) * uNight;
   vec3 col = mix(base, dark, body * 0.94);
   vec2 face = q - head - vec2(0.003, -0.008);
-  return col + vec3(0.5, 0.96, 0.8) * (exp(-dot(face, face) * 190000.0) * (0.035 + 0.08 * uNight) + exp(-abs(f) * 520.0) * (0.0011 + 0.0028 * uNight)) * uWalker.y;
+  return col + vec3(0.5, 0.96, 0.8) * (exp(-dot(face, face) * 190000.0) * (0.035 + 0.08 * uNight) + exp(-abs(f) * 520.0) * (0.0011 + 0.0028 * uNight)) * vis;
 }
 
 // An eye that has no business being that large.
@@ -244,9 +250,19 @@ vec3 skyColor(vec3 d, bool discs) {
     float swallowed = 1.0 - uVoid * smoothstep(0.55, 0.93, dot(d, normalize(uOmenSky.xyz + vec3(1e-4))));
     col += (base + (starField(s) * 0.075 + milkyWay(s) * 0.019) * clear * swallowed) * uNight;
     if (discs) col += meteors(d) * 0.09 * uNight;
-    col += auroraLight(d) * uNight;
     if (discs) col += moonDisc(d) * uNight;
   }
+  float auroraVis = max(uNight, uConvergence * 0.42);
+  if (auroraVis > 0.001) {
+    if (discs) col += auroraLight(d) * auroraVis;
+    else {
+      // Soft reflected aurora wash on water without running a 28-step curtain raymarch per pixel.
+      float glow = smoothstep(0.02, 0.25, d.y) * (1.0 - smoothstep(0.6, 0.98, d.y)) * max(uAurora, uConvergence * 0.52);
+      vec3 wash = mix(vec3(0.08, 0.42, 0.26), vec3(0.45, 0.34, 0.16), uConvergence * 0.65);
+      col += wash * glow * auroraVis * 0.16;
+    }
+  }
+  if (uConvergence > 0.001) col += vec3(0.055, 0.036, 0.014) * exp(-up * 4.5) * uConvergence * (1.0 - 0.5 * uNight);
   if (discs) col = theEye(d, col);
   col = theTall(d, col);
   if (discs) {

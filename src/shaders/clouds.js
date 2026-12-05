@@ -8,7 +8,8 @@ export const DENSITY_GLSL = `
 uniform sampler3D uCloudBody;
 uniform sampler3D uCloudDetail;
 
-float cloudDensity(vec3 p, float lod, bool fine) {
+float cloudSample(vec3 p, float lod, bool fine, out float margin) {
+  margin = -1.0;
   float h = (p.y - uCloud.y) / (uCloud.z - uCloud.y);
   if (h <= 0.0 || h >= 1.0) return 0.0;
   float cov = coverageAt(p.xz);
@@ -21,6 +22,7 @@ float cloudDensity(vec3 p, float lod, bool fine) {
   vec4 n = textureLod(uCloudBody, (p + drift) / 4700.0, lod);
   float shape = n.r * 0.72 + (n.g * 0.55 + n.b * 0.3 + n.a * 0.15) * 0.48;
   float d = (shape * mix(0.62, 1.0, profile) - (1.0 - cov * 0.62 - 0.07)) / 0.34;
+  margin = d;
   d *= profile;
   if (d <= 0.0) return 0.0;
   if (fine) {
@@ -31,6 +33,11 @@ float cloudDensity(vec3 p, float lod, bool fine) {
     d = (d - erode * 0.42) / (1.0 - erode * 0.42);
   }
   return clamp(d, 0.0, 1.0) * mix(0.55, 1.0, smoothstep(0.0, 0.5, h));
+}
+
+float cloudDensity(vec3 p, float lod, bool fine) {
+  float m;
+  return cloudSample(p, lod, fine, m);
 }
 `;
 
@@ -56,8 +63,10 @@ vec4 cloudLight(vec3 rd, float scene, float jitter, out float mean) {
   }
   t1 = min(min(t1, scene), 46000.0);
 
-  vec3 key = uSunDir.y > -0.06 ? uSunDir : uMoonDir;
-  vec3 keyLight = uSunDir.y > -0.06 ? sunLight(2600.0) : uMoonLight * 1.5;
+  vec3 key = keyDir();
+  vec3 keyLight = uSunDir.y > -0.04
+    ? sunLight(2600.0) * smoothstep(-0.04, -0.015, uSunDir.y)
+    : uMoonLight * 1.5 * smoothstep(-0.04, -0.065, uSunDir.y);
   float nu = dot(rd, key);
   float phase = mix(hg(nu, 0.62), hg(nu, -0.18), 0.32) + hg(nu, 0.9) * 0.07;
   vec3 skyUp = skyLight(vec3(0.0, 1.0, 0.0)) / PI;
@@ -67,13 +76,29 @@ vec4 cloudLight(vec3 rd, float scene, float jitter, out float mean) {
     float t = t0;
     float dt = max(34.0, t * 0.0135);
     t += dt * jitter;
+    float prevT = t0;
+    bool inCloud = false;
     for (int i = 0; i < 128; i++) {
       if (t >= t1 || through < 0.012) break;
       vec3 p = uCamPos + rd * t;
       float lod = clamp(log2(max(t, 1.0) / 2600.0), 0.0, 4.0);
-      float d = cloudDensity(p, lod, t < 13000.0);
+      float margin;
+      float d = cloudSample(p, lod, t < 13000.0, margin);
       dt = max(34.0, t * 0.0135);
       if (d > 0.0005) {
+        // Refine first entry after an empty step so cumulus boundaries do not slice or checkerboard.
+        if (!inCloud && i > 0) {
+          float midT = 0.5 * (prevT + t);
+          vec3 midP = uCamPos + rd * midT;
+          float midD = cloudDensity(midP, lod, midT < 13000.0);
+          if (midD > 0.0005) {
+            dt = max(t - midT, 20.0);
+            t = midT;
+            p = midP;
+            d = midD;
+          }
+        }
+        inCloud = true;
         float tau = 0.0;
         float reach = 38.0, at = 0.0;
         for (int k = 0; k < 6; k++) {
@@ -94,8 +119,11 @@ vec4 cloudLight(vec3 rd, float scene, float jitter, out float mean) {
         weighted += through * (1.0 - step_) * t;
         through *= step_;
       } else {
-        dt *= 1.65;
+        // Slow down near cloud density boundaries; keep full stride in deep clear sky.
+        dt *= inCloud ? 1.15 : (margin > -0.24 ? 1.24 : 1.65);
+        inCloud = false;
       }
+      prevT = t;
       t += dt;
     }
   }
@@ -195,13 +223,24 @@ void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   vec4 cur = texelFetch(uRaw, px, 0);
   vec2 dist = texelFetch(uRawDist, px, 0).rg;
-  vec4 lo = cur, hi = cur, avg = vec4(0.0);
+  float invC = 1.0 / max(min(dist.y, 50000.0), 1.0);
+  vec4 m1 = vec4(0.0), m2 = vec4(0.0);
+  float wSum = 0.0;
   ivec2 edge = textureSize(uRaw, 0) - 1;
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    vec4 s = texelFetch(uRaw, clamp(px + ivec2(i, j), ivec2(0), edge), 0);
-    lo = min(lo, s); hi = max(hi, s); avg += s;
+    ivec2 q = clamp(px + ivec2(i, j), ivec2(0), edge);
+    vec4 s = texelFetch(uRaw, q, 0);
+    float dN = min(texelFetch(uRawDist, q, 0).g, 50000.0);
+    float dd = (dN - min(dist.y, 50000.0)) * invC;
+    float dw = 1.0 / (1.0 + dd * dd * 18.0);
+    float sw = (i == 0 && j == 0) ? 2.0 : (abs(i) + abs(j) == 1 ? 1.0 : 0.5);
+    float w = dw * sw;
+    m1 += s * w;
+    m2 += s * s * w;
+    wSum += w;
   }
-  avg /= 9.0;
+  vec4 mean = m1 / max(wSum, 1e-4);
+  vec4 sigma = sqrt(max(m2 / max(wSum, 1e-4) - mean * mean, vec4(0.0)));
   vec2 ndc = vUv * 2.0 - 1.0 - uJitter;
   vec3 rd = normalize(uCamFwd + uCamRight * ndc.x * uTan.x + uCamUp * ndc.y * uTan.y);
   vec3 rel = rd * dist.x + uCamDelta;
@@ -209,14 +248,16 @@ void main() {
   vec2 prev = vUv + (clip.xy / clip.w * 0.5 + 0.5) - (vUv - uJitter * 0.5);
   oDist = dist;
   if (uReset > 0.5 || clip.w <= 0.0 || any(lessThan(prev, vec2(0.0))) || any(greaterThan(prev, vec2(1.0)))) {
-    oColor = mix(cur, avg, 0.5);
+    oColor = mix(cur, mean, 0.65);
     return;
   }
   vec4 past = texture(uPast, prev);
-  vec4 pad = (hi - lo) * 0.3 + vec4(vec3(0.01), 0.015);
-  past = clamp(past, lo - pad, hi + pad);
+  vec4 extent = sigma * 1.35 + vec4(vec3(0.005), 0.008);
+  past = clamp(past, mean - extent, mean + extent);
+  float edgeDither = clamp(sigma.a * 4.0, 0.0, 1.0);
+  vec4 cleanCur = mix(cur, mean, 0.38 * edgeDither);
   float near = 1.0 - clamp((dist.x - 120.0) / 1500.0, 0.0, 1.0);
-  oColor = mix(past, cur, mix(0.09, 0.28, near * step(cur.a, 0.995)));
+  oColor = mix(past, cleanCur, mix(0.09, 0.28, near * step(cleanCur.a, 0.995)));
 }`;
 
 export const CLOUD_JOIN_FS = `

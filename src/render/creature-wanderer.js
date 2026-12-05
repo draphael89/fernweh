@@ -200,6 +200,7 @@ ${WORLD_GLSL}
 ${WEATHER_GLSL}
 ${LIGHT_GLSL}
 uniform float uNight;
+uniform float uFrame;
 uniform float uAppear;
 uniform float uSing;
 in vec3 vRel;
@@ -221,12 +222,14 @@ void main() {
   if (dot(nn, view) > 0.0) nn = -nn;
   vec3 wp = uCamPos + vRel;
   vec4 land = terrainAt(wp.xz, finestLod(wp.xz));
-  float shadow = horizonLight(wp.y, max(land.x, 0.0), shadeAt(wp.xz).r) * cloudShadow(wp);
+  float near = keyShadow(wp, nn, 0.04, ign(gl_FragCoord.xy, uFrame) * TAU);
+  float shadow = horizonLight(wp.y, max(land.x, 0.0), shadeAt(wp.xz).r) * cloudShadow(wp) * near;
   vec3 albedo = vColor;
   float weave = gnoise(vLocal.xy * 90.0) * 0.06 + gnoise(vLocal.zy * 37.0) * 0.05;
   albedo *= 1.0 + weave;
   vec3 col = litSurface(albedo, nn, wp.y, shadow, 1.0);
-  vec3 sun = sunLight(wp.y) * shadow;
+  float day = sunDayMix();
+  vec3 sun = sunLight(wp.y) * mix(1.0, shadow, day) * day;
   float behind = max(-dot(nn, uSunDir), 0.0);
   // Cloth glows a little where the sun comes through it.
   col += albedo * vec3(1.0, 0.55, 0.3) * sun * behind * 0.12 * pow(max(dot(view, uSunDir), 0.0), 2.0);

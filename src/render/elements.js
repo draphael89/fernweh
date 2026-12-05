@@ -1,11 +1,11 @@
 // Weather and fire made visible: rain, lightning, flames and their smoke.
-import { program, mesh } from '../gl/gl.js';
+import { program, mesh, texture, target, destroyTarget, bindTarget, fullscreen } from '../gl/gl.js';
 import { COMMON } from '../shaders/common.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
 import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL } from '../shaders/world.js';
 import { createRng } from '../core/rng.js';
-import { V, clamp } from '../core/math.js';
+import { V, clamp, boxVisible } from '../core/math.js';
 import { FIRE_CELL, FIRE_SIZE } from '../life/fire.js';
 
 const QUAD = `
@@ -22,19 +22,27 @@ ${WORLD_GLSL}
 ${WEATHER_GLSL}
 ${LIGHT_GLSL}
 uniform sampler2D uSceneDist;
+uniform vec2 uDistScale;
 uniform float uTime;
 void hideBehind(vec3 rel) {
-  if (length(rel) > abs(texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r)) discard;
+  ivec2 maxPx = textureSize(uSceneDist, 0) - 1;
+  ivec2 px = clamp(ivec2(gl_FragCoord.xy * uDistScale), ivec2(0), maxPx);
+  if (length(rel) > abs(texelFetch(uSceneDist, px, 0).r)) discard;
 }`;
 
 const RAIN_VS = `
 ${COMMON}
+${ATMOS_GLSL}
+${ATMOS_LOOKUP_GLSL}
+${WEATHER_GLSL}
+${LIGHT_GLSL}
 ${PROJECT_GLSL}
 ${QUAD}
-uniform vec3 uCamPos, uCamRight, uSlant;
+uniform vec3 uCamRight, uSlant;
 uniform float uTime;
 out vec3 vRel;
 out vec2 vUv;
+out vec3 vLit;
 void main() {
   vec4 h = hash42(ivec2(gl_InstanceID, 41), 97u);
   const float BOX = 46.0;
@@ -45,6 +53,7 @@ void main() {
   vec3 dir = normalize(fall);
   vRel = rel + dir * (c.y - 0.5) * (0.5 + h.w * 0.55) + uCamRight * c.x * 0.0085;
   vUv = c;
+  vLit = (skyLight(vec3(0.0, 1.0, 0.0)) * 0.5 + sunLight(400.0) * (0.06 + 0.5 * pow(max(dot(normalize(rel + 1e-4), uSunDir), 0.0), 8.0))) / PI * 2.0 + uMoonLight * 0.4;
   gl_Position = project(vRel);
 }`;
 const RAIN_FS = `
@@ -52,13 +61,13 @@ ${BASE}
 uniform float uAmount;
 in vec3 vRel;
 in vec2 vUv;
+in vec3 vLit;
 out vec4 oColor;
 void main() {
   hideBehind(vRel);
   float d = length(vRel);
   float a = uAmount * 0.34 * (1.0 - vUv.x * vUv.x) * sin(vUv.y * 3.14159) * smoothstep(1.0, 3.5, d) * (1.0 - smoothstep(15.0, 23.0, d));
-  vec3 c = (skyLight(vec3(0.0, 1.0, 0.0)) * 0.5 + sunLight(400.0) * (0.06 + 0.5 * pow(max(dot(normalize(vRel), uSunDir), 0.0), 8.0))) / PI * 2.0 + uMoonLight * 0.4;
-  oColor = vec4(c * a, a * 0.7);
+  oColor = vec4(vLit * a, a * 0.7);
 }`;
 
 const BOLT_VS = `
@@ -102,8 +111,8 @@ void main() {
   vec4 h = hash42(ivec2(int(aCell.w * 4096.0), k), 131u);
   vec2 wp = aCell.xy + (h.xy - 0.5) * ${FIRE_CELL.toFixed(1)} * 1.25;
   float ground = terrainAt(wp, finestLod(wp)).x;
-  float tall = (2.2 + h.z * 4.6) * (0.35 + aCell.z * 0.65) * (0.75 + 0.35 * sin(uTime * (5.0 + h.w * 4.0) + h.z * 30.0));
-  float wide = tall * 0.42;
+  float tall = (2.4 + h.z * 4.8) * (0.35 + aCell.z * 0.65) * (0.75 + 0.35 * sin(uTime * (5.0 + h.w * 4.0) + h.z * 30.0));
+  float wide = tall * 0.48;
   vec2 c = corner();
   vec3 base = vec3(wp.x, ground - 0.3, wp.y) - uCamPos;
   vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), base));
@@ -132,14 +141,20 @@ void main() {
 const SMOKE_VS = `
 ${COMMON}
 ${BIOME_GLSL}
+${ATMOS_GLSL}
+${ATMOS_LOOKUP_GLSL}
 ${WORLD_GLSL}
+${WEATHER_GLSL}
+${LIGHT_GLSL}
 ${PROJECT_GLSL}
-uniform vec3 uCamPos, uCamRight, uCamUp;
+uniform vec3 uCamRight, uCamUp;
 uniform float uTime;
 layout(location = 0) in vec4 aCell;
 out vec3 vRel;
 out vec2 vUv;
 out vec3 vInfo;
+out vec3 vSun;
+out vec3 vAmb;
 void main() {
   int k = gl_VertexID / 6;
   vec4 h = hash42(ivec2(int(aCell.w * 4096.0), k + 11), 137u);
@@ -147,14 +162,23 @@ void main() {
   float ground = terrainAt(aCell.xy, finestLod(aCell.xy)).x;
   vec3 at = vec3(aCell.x, ground + 3.0 + life * life * 40.0 + life * 85.0, aCell.y);
   at.xz += vec2(0.83, 0.56) * life * life * 120.0 + (h.zw - 0.5) * (6.0 + life * 30.0);
+  float camDist = length(at - uCamPos);
+  if (camDist < 7.5) {
+    vRel = vec3(0.0); vUv = vec2(0.0); vInfo = vec3(0.0); vSun = vec3(0.0); vAmb = vec3(0.0);
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
   const vec2 q[6] = vec2[6](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0));
   vec2 c = q[gl_VertexID % 6];
-  float size = 3.5 + life * 26.0;
+  float size = min(3.5 + life * 24.0, max(camDist * 0.44, 5.0));
   float turn = h.z * 6.28 + life * 2.0;
   vec2 r = vec2(cos(turn) * c.x - sin(turn) * c.y, sin(turn) * c.x + cos(turn) * c.y);
   vRel = at - uCamPos + (uCamRight * r.x + uCamUp * r.y) * size;
   vUv = c;
   vInfo = vec3(life, aCell.z, h.w);
+  float shade = mix(0.09, 0.26, life) / PI;
+  vSun = sunLight(at.y) * shade;
+  vAmb = (skyLight(vec3(0.0, 1.0, 0.0)) + uMoonLight) * shade;
   gl_Position = project(vRel);
 }`;
 const SMOKE_FS = `
@@ -162,19 +186,32 @@ ${BASE}
 in vec3 vRel;
 in vec2 vUv;
 in vec3 vInfo;
+in vec3 vSun;
+in vec3 vAmb;
 out vec4 oColor;
 void main() {
   hideBehind(vRel);
   float r = length(vUv);
+  if (r > 1.38) discard;
   float n = gnoise(vUv * 2.2 + vInfo.z * 30.0 + vec2(0.0, -uTime * 0.25)) + gnoise(vUv * 5.0 + vInfo.z * 11.0) * 0.5;
-  float a = smoothstep(1.0, 0.15, r + n * 0.35) * smoothstep(0.0, 0.07, vInfo.x) * (1.0 - smoothstep(0.55, 1.0, vInfo.x)) * 0.42 * vInfo.y * smoothstep(8.0, 30.0, length(vRel));
+  float a = smoothstep(1.0, 0.15, r + n * 0.35) * smoothstep(0.0, 0.07, vInfo.x) * (1.0 - smoothstep(0.55, 1.0, vInfo.x)) * 0.50 * vInfo.y * smoothstep(8.0, 30.0, length(vRel));
   if (a < 0.004) discard;
-  vec3 lit = (sunLight(uCamPos.y + vRel.y) * (0.25 + 0.2 * vUv.y) + skyLight(vec3(0.0, 1.0, 0.0)) + uMoonLight) / PI * mix(0.09, 0.26, vInfo.x);
+  vec3 lit = vSun * (0.25 + 0.2 * vUv.y) + vAmb;
   lit += vec3(1.0, 0.27, 0.04) * (1.0 - smoothstep(0.0, 0.3, vInfo.x)) * 0.55;
   oColor = vec4(lit * a, a);
 }`;
 
-const MAX_FLAMES = 420;
+const FIRE_JOIN_FS = `
+uniform sampler2D uFireTex;
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+  vec4 c = texture(uFireTex, vUv);
+  if (max(c.a, max(c.r, max(c.g, c.b))) < 0.002) discard;
+  oColor = c;
+}`;
+
+const MAX_FLAMES = 280;
 const BOLT_VERTS = 6 * 620;
 
 export class Elements {
@@ -185,7 +222,9 @@ export class Elements {
       bolt: program(gl, 'bolt', BOLT_VS, BOLT_FS),
       flame: program(gl, 'flame', FLAME_VS, FLAME_FS),
       smoke: program(gl, 'smoke', SMOKE_VS, SMOKE_FS),
+      join: program(gl, 'fire-join', null, FIRE_JOIN_FS),
     };
+    this.fireTarget = null;
     this.empty = gl.createVertexArray();
     this.cells = new Float32Array(MAX_FLAMES * 4);
     this.flames = mesh(gl, [{ loc: 0, data: this.cells, size: 4, divisor: 1, dynamic: true }]);
@@ -194,18 +233,34 @@ export class Elements {
     this.bolts = mesh(gl, [{ loc: 0, data: this.boltPoints, size: 4, dynamic: true }, { loc: 1, data: this.boltSides, size: 1, dynamic: true }]);
   }
 
-  gather(cam, fire) {
+  ensureFireTarget(w, h) {
+    const hw = Math.max(1, Math.ceil(w / 2)), hh = Math.max(1, Math.ceil(h / 2));
+    if (this.fireTarget && this.fireTarget.w === hw && this.fireTarget.h === hh) return this.fireTarget;
+    const { gl } = this;
+    if (this.fireTarget) {
+      destroyTarget(gl, this.fireTarget.target);
+      gl.deleteTexture(this.fireTarget.tex.tex);
+    }
+    const tex = texture(gl, { w: hw, h: hh, format: 'rgba16f', filter: 'linear' });
+    this.fireTarget = { w: hw, h: hh, tex, target: target(gl, [tex]) };
+    return this.fireTarget;
+  }
+
+  gather(cam, fire, planes) {
     if (!fire?.burning.length) return 0;
     const list = [];
     for (const k of fire.burning) {
       const x = fire.origin[0] + ((k % FIRE_SIZE) + 0.5) * FIRE_CELL, z = fire.origin[1] + (Math.floor(k / FIRE_SIZE) + 0.5) * FIRE_CELL;
-      const d = (x - cam[0]) ** 2 + (z - cam[2]) ** 2;
-      if (d < 2600 * 2600) list.push([d, x, z, clamp(fire.left[k] / 8, 0.15, 1), (k % 4093) / 4093]);
+      const dx = x - cam[0], dz = z - cam[2];
+      const d = dx * dx + dz * dz;
+      if (d >= 2600 * 2600) continue;
+      if (planes && !boxVisible(planes, dx - 38, -2200, dz - 38, dx + 38, 2600, dz + 38)) continue;
+      list.push([d, x, z, clamp(fire.left[k] / 8, 0.15, 1), (k % 4093) / 4093]);
     }
     list.sort((a, b) => b[0] - a[0]);
     const take = list.slice(-MAX_FLAMES);
     take.forEach((c, i) => this.cells.set([c[1], c[2], c[3], c[4]], i * 4));
-    this.flames.update(0, this.cells);
+    if (take.length) this.flames.update(0, this.cells.subarray(0, take.length * 4));
     return take.length;
   }
 
@@ -261,21 +316,32 @@ export class Elements {
   }
 
   // Drawn after the temporal filter, over the finished scene.
-  draw(frame, view, distTex) {
+  draw(frame, view, distTex, planes) {
     const { gl, programs } = this;
     const e = view.elements;
     if (!e) return;
     const cam = view.camera.pos;
-    const common = { uSceneDist: distTex };
+    const common = { uSceneDist: distTex, uDistScale: [1, 1] };
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    const n = this.gather(cam, e.fire);
+    const n = this.gather(cam, e.fire, planes);
     if (n) {
+      // Render high-overdraw wildfire smoke & flames at half resolution, then composite premultiplied.
+      const wasFb = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+      const vp = gl.getParameter(gl.VIEWPORT);
+      const slot = this.ensureFireTarget(vp[2], vp[3]);
+      bindTarget(gl, slot.target);
+      gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
+      const halfCommon = { uSceneDist: distTex, uDistScale: [vp[2] / slot.w, vp[3] / slot.h] };
       gl.bindVertexArray(this.flames.vao);
-      programs.smoke.use(frame, common);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6 * 3, n);
-      programs.flame.use(frame, common);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6 * 3, n);
+      programs.smoke.use(frame, halfCommon);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6 * 2, n);
+      programs.flame.use(frame, halfCommon);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6 * 2, n);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, wasFb);
+      gl.viewport(vp[0], vp[1], vp[2], vp[3]);
+      programs.join.use({ uFireTex: slot.tex });
+      fullscreen(gl);
     }
     if (e.bolts?.length) {
       const verts = this.buildBolts(cam, e.bolts, e.ground);

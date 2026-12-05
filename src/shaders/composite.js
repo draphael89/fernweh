@@ -17,18 +17,27 @@ vec3 aerial(vec3 surface, vec3 rd, float dist, float jitter) {
   float len = min(dist, 70000.0) * 0.001;
   float nu = dot(rd, uSunDir);
   float pr = phaseR(nu), pm = phaseM(nu, 0.76);
-  float moonNu = dot(rd, uMoonDir);
+  float day = sunDayMix();
+  float mpr = 0.0, mpm = 0.0;
+  if (day < 0.999) {
+    float moonNu = dot(rd, uMoonDir);
+    mpr = phaseR(moonNu);
+    mpm = phaseM(moonNu, 0.7);
+  }
   vec3 lum = vec3(0.0), moonLum = vec3(0.0), through = vec3(1.0);
   float prev = 0.0;
-  const int N = 9;
-  float day = step(-0.04, uSunDir.y);
-  for (int i = 0; i < N; i++) {
-    float k = float(i + 1) / float(N);
-    float t1 = pow(k, 1.7) * len;
+  // Adaptive step count: short rays span < 1 heightmap cell with optical depth < 0.004,
+  // so 1-5 steps match 9 steps while eliminating redundant foreground texture fetches.
+  int steps = dist < 240.0 ? 1 : dist < 1400.0 ? 3 : dist < 6500.0 ? 5 : 9;
+  float invN = 1.0 / float(steps);
+  for (int i = 0; i < 9; i++) {
+    if (i >= steps) break;
+    float k = float(i + 1) * invN;
+    float t1 = steps == 1 ? len : pow(k, 1.7) * len;
     float dt = t1 - prev;
     float t = prev + dt * jitter;
     prev = t1;
-    vec3 wp = uCamPos + rd * t * 1000.0;
+    vec3 wp = uCamPos + rd * (t * 1000.0);
     float r = RG + max(wp.y, 0.0) * 0.001 + 0.12;
     vec3 sr, ext; float sm;
     medium(r, sr, sm, ext);
@@ -36,17 +45,21 @@ vec3 aerial(vec3 surface, vec3 rd, float dist, float jitter) {
     // Mountains shade the air behind them, which draws shafts through the haze.
     float vis = 1.0;
     if (wp.y < 2600.0) {
-      float ground = textureLod(uHeight, vec3((wp.xz - uClip[4].xy) * uClip[4].z, 4.0), 0.0).x;
-      vis = horizonLight(wp.y, ground, shadeAt(wp.xz).r + 25.0);
-      if (clipEdge((wp.xz - uClip[4].xy) * uClip[4].z) > 0.48) vis = 1.0;
+      vec2 cu = (wp.xz - uClip[4].xy) * uClip[4].z;
+      if (clipEdge(cu) <= 0.48) {
+        float ground = textureLod(uHeight, vec3(cu, 4.0), 0.0).x;
+        vis = horizonLight(wp.y, ground, shadeAt(wp.xz).r + 25.0);
+      }
     }
     float sunVis = mix(1.0, mix(0.16, 1.0, vis), day);
     vec3 s = lightTransmittance(r, uSunDir.y) * (sr * pr + sm * pm) * sunVis + multiScatter(r, uSunDir.y) * (sr + sm);
     vec3 step_ = exp(-ext * dt);
     vec3 inv = 1.0 / max(ext, vec3(1e-7));
     lum += through * (s - s * step_) * inv;
-    vec3 ms = (sr * phaseR(moonNu) + sm * phaseM(moonNu, 0.7));
-    moonLum += through * (ms - ms * step_) * inv;
+    if (day < 0.999) {
+      vec3 ms = sr * mpr + sm * mpm;
+      moonLum += through * (ms - ms * step_) * inv;
+    }
     through *= step_;
   }
   return surface * through + lum * uSunE + moonLum * uMoonLight;
@@ -94,6 +107,8 @@ uniform vec2 uJitter;
 uniform float uPixelAngle;
 uniform float uFrame;
 uniform vec4 uWake[24];     // x, z, age, strength of the bird's trail on the water
+uniform float uHasWake;
+uniform vec4 uEcoFoam[12];  // x, z, strength, radius of dolphin frenzies & rising serpents
 uniform vec4 uWindwardBank; // windward wall endpoints, or zero outside the home gorge
 uniform float uCalm;        // water that has stopped moving
 uniform vec4 uDeep;         // something vast under the sea: x, z, heading, presence
@@ -135,7 +150,7 @@ vec4 reflectedLand(vec3 p, vec3 r, float footprint, float jitter) {
   if (r.y > 0.55) return vec4(0.0);
   float t = 5.0 + jitter * 8.0;
   float prev = 0.0;
-  for (int i = 0; i < 22; i++) {
+  for (int i = 0; i < 17; i++) {
     vec3 q = p + r * t;
     if (q.y > 2700.0 || t > 26000.0) break;
     float lod = clamp(log2(max(t * 0.012, 2.0) / 2.0), 0.0, 6.0);
@@ -143,7 +158,7 @@ vec4 reflectedLand(vec3 p, vec3 r, float footprint, float jitter) {
     float canopy = 6.0 * smoothstep(3.0, 14.0, s.x) * (1.0 - smoothstep(700.0, 1000.0, s.x));
     if (q.y < s.x + canopy) {
       float lo = prev, hi = t;
-      for (int j = 0; j < 4; j++) {
+      for (int j = 0; j < 3; j++) {
         float mid = 0.5 * (lo + hi);
         vec3 m = p + r * mid;
         if (m.y < terrainAt(m.xz, lod).x + canopy) hi = mid; else lo = mid;
@@ -164,7 +179,7 @@ vec4 reflectedLand(vec3 p, vec3 r, float footprint, float jitter) {
       return vec4(col, 1.0);
     }
     prev = t;
-    t += max(9.0, t * 0.29);
+    t += max(11.0, t * 0.37);
   }
   return vec4(0.0);
 }
@@ -291,16 +306,29 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   // Looked down into, ruffled water is plainly darker; along it, only a little.
   col = mix(col, col * vec3(0.4, 0.57, 0.76), paw * mix(0.5, 0.9, smoothstep(0.14, 0.55, -rd.y)));
 
-  // The glitter path.
-  vec3 key = uSunDir.y > -0.02 ? uSunDir : uMoonDir;
-  vec3 keyLight = uSunDir.y > -0.02 ? sunLight(0.0) : uMoonLight * 2.2;
-  vec3 hv = normalize(key - rd);
-  float ndh = max(dot(n, hv), 0.0);
+  // The glitter path: unified twilight crossfade centered at uSunDir.y = -0.04.
+  float day = sunDayMix();
   float a2 = max(roughness * roughness * roughness, 0.00018);
-  float dd = ndh * ndh * (a2 - 1.0) + 1.0;
-  float D = a2 / (PI * dd * dd);
-  float Fh = 0.02 + 0.98 * pow(1.0 - max(dot(hv, -rd), 0.0), 5.0);
-  col += keyLight * min(D * Fh / (4.0 * max(ndv, 0.12)), 38.0) * shadow * (1.0 - mirrored.a);
+  vec3 glitter = vec3(0.0);
+  if (day > 0.001) {
+    vec3 hv = normalize(uSunDir - rd);
+    float ndh = max(dot(n, hv), 0.0);
+    float dd = ndh * ndh * (a2 - 1.0) + 1.0;
+    float D = a2 / (PI * dd * dd);
+    float Fh = 0.02 + 0.98 * pow(1.0 - max(dot(hv, -rd), 0.0), 5.0);
+    glitter += sunLight(0.0) * min(D * Fh / (4.0 * max(ndv, 0.12)), 38.0) * day;
+  }
+  if (day < 0.999) {
+    vec3 hv = normalize(uMoonDir - rd);
+    float ndh = max(dot(n, hv), 0.0);
+    float dd = ndh * ndh * (a2 - 1.0) + 1.0;
+    float D = a2 / (PI * dd * dd);
+    float Fh = 0.02 + 0.98 * pow(1.0 - max(dot(hv, -rd), 0.0), 5.0);
+    glitter += uMoonLight * 2.2 * min(D * Fh / (4.0 * max(ndv, 0.12)), 38.0) * (1.0 - day);
+  }
+  col += glitter * shadow * (1.0 - mirrored.a);
+  vec3 key = keyDir();
+  vec3 keyLight = mix(uMoonLight * 2.2, sunLight(0.0), day);
   // Single facets flashing, scattered about the sun's road across the water.
   float road = max(dot(normalize(vec3(rd.x, 0.0, rd.z)), normalize(vec3(key.x, 0.0, key.z) + 1e-5)), 0.0);
   if (road > 0.2 && tw < 1500.0 && uSunDir.y > 0.02) {
@@ -323,16 +351,42 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
     foam = edge * (bands * 0.75 + (1.0 - smoothstep(0.0, 0.9, bedDepth + wob * 0.4))) * mix(0.65, lace, 1.0 - smoothstep(1500.0, 4000.0, tw));
   }
   float wake = 0.0;
-  for (int i = 0; i < 24; i++) {
-    vec4 w = uWake[i];
-    if (w.w <= 0.0) continue;
-    float spread = 1.6 + w.z * 7.5;
-    float d = length(p.xz - w.xy);
-    if (d > spread * 2.0) continue;
-    float ring = exp(-pow((d - spread * 0.65) / (spread * 0.28), 2.0)) + 0.55 * exp(-d * d / (spread * 0.7));
-    wake = max(wake, ring * w.w * exp(-w.z * 0.85));
+  if (uHasWake > 0.5 && tw < 1800.0) {
+    for (int i = 0; i < 24; i++) {
+      vec4 w = uWake[i];
+      if (w.w <= 0.0) continue;
+      float spread = 1.6 + w.z * 7.5;
+      float d = length(p.xz - w.xy);
+      if (d > spread * 2.0) continue;
+      float ring = exp(-pow((d - spread * 0.65) / (spread * 0.28), 2.0)) + 0.55 * exp(-d * d / (spread * 0.7));
+      wake = max(wake, ring * w.w * exp(-w.z * 0.85));
+    }
+    if (wake > 0.001) wake *= smoothstep(-0.45, 0.35, gnoise(p.xz / 1.15) + gnoise(p.xz / 3.7) * 0.7);
   }
-  if (wake > 0.001) wake *= smoothstep(-0.45, 0.35, gnoise(p.xz / 1.15) + gnoise(p.xz / 3.7) * 0.7);
+  // Sky-legible whitewater foam rings over dolphin frenzies and rising serpents (visible from 1.5 km up).
+  float ecoFoam = 0.0;
+  if (tw < 4500.0) {
+    for (int i = 0; i < 12; i++) {
+      vec4 ef = uEcoFoam[i];
+      if (ef.z <= 0.001) break;
+      float d = length(p.xz - ef.xy);
+      float reach = max(ef.w, 16.0);
+      if (d > reach * 2.6) continue;
+      float pulse1 = fract(uTime * 0.42 + float(i) * 0.37);
+      float pulse2 = fract(pulse1 + 0.5);
+      float r1 = reach * (0.28 + pulse1 * 1.9);
+      float r2 = reach * (0.28 + pulse2 * 1.9);
+      float bw = reach * 0.22 + tw * 0.004;
+      float ring1 = exp(-pow((d - r1) / bw, 2.0)) * (1.0 - pulse1) * smoothstep(0.0, 0.12, pulse1);
+      float ring2 = exp(-pow((d - r2) / bw, 2.0)) * (1.0 - pulse2) * smoothstep(0.0, 0.12, pulse2);
+      float boil = exp(-d * d / (reach * reach * 0.55)) * 0.85;
+      ecoFoam = max(ecoFoam, (max(ring1, ring2) * 1.15 + boil) * ef.z);
+    }
+    if (ecoFoam > 0.001) {
+      float chop = smoothstep(-0.38, 0.38, gnoise(p.xz * 0.24 + vec2(uTime * 0.35, -uTime * 0.22)) + gnoise(p.xz * 0.65) * 0.5);
+      ecoFoam *= mix(0.65, 1.0, chop);
+    }
+  }
   // Over the sill the water breaks white round the stones and fusses in the shallowest runs.
   if (ford > 0.001) {
     foam *= 1.0 - ford * 0.85;
@@ -344,11 +398,11 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
       foam = max(foam, max(run * 0.8, fordFoam(p.xz, uTime)) * (1.0 - smoothstep(250.0, 420.0, tw)));
     }
   }
-  foam = clamp(foam + wake * 1.35, 0.0, 1.0);
+  foam = clamp(foam + wake * 1.35 + ecoFoam * 1.15, 0.0, 1.0);
   vec3 foamLit = litSurface(vec3(0.82), vec3(0.0, 1.0, 0.0), 0.0, shadow, 1.0);
   col = mix(col, foamLit, foam * 0.88);
   // On summer nights disturbed water glows.
-  col += vec3(0.04, 0.62, 0.72) * (wake * 0.65 + foam * 0.05) * uNight * (1.0 - b.frost);
+  col += vec3(0.04, 0.62, 0.72) * (wake * 0.65 + ecoFoam * 0.45 + foam * 0.05) * uNight * (1.0 - b.frost);
 
   if (uDeep.w > 0.001 && bedDepth > 6.0) {
     vec2 q = p.xz - uDeep.xy;
@@ -377,10 +431,20 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
       col += vec3(0.25, 1.0, 0.72) * exp(-dot(q - at, q - at) / 46.0) * uDeep.w * blink * 0.55 * (0.12 + uNight);
     }
   }
-  if (b.frost > 0.02) {
-    float ice = seaIce(p.xz, bedDepth, b.frost, tw).x;
-    vec3 iceCol = litSurface(vec3(0.70, 0.80, 0.90), vec3(0.0, 1.0, 0.0), 0.0, shadow, 1.0);
-    col = mix(col, iceCol, ice);
+  // seaIce() yields 0 when b.frost <= 0.35 and skips floe detail past 5.5 km.
+  if (b.frost > 0.35) {
+    float ice;
+    if (tw >= 5500.0) {
+      float cold = smoothstep(0.35, 0.8, b.frost);
+      float field = smoothstep(0.02, 0.42, gnoise(p.xz / 640.0) + (b.frost - 0.55) * 0.9 + 0.25 * (1.0 - smoothstep(0.0, 30.0, bedDepth)));
+      ice = field * 0.75 * cold;
+    } else {
+      ice = seaIce(p.xz, bedDepth, b.frost, tw).x;
+    }
+    if (ice > 0.001) {
+      vec3 iceCol = litSurface(vec3(0.70, 0.80, 0.90), vec3(0.0, 1.0, 0.0), 0.0, shadow, 1.0);
+      col = mix(col, iceCol, ice);
+    }
   }
   return col;
 }

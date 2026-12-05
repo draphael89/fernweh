@@ -7,7 +7,7 @@ import { program, mesh, fullscreen } from '../gl/gl.js';
 import { COMMON } from '../shaders/common.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
 import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL } from '../shaders/world.js';
-import { clamp, smoothstep, damp, V } from '../core/math.js';
+import { clamp, smoothstep, damp, V, Q } from '../core/math.js';
 import { createRng } from '../core/rng.js';
 import { biomeWeights } from '../world/biomes.js';
 
@@ -140,7 +140,7 @@ ${COMMON}
 ${PROJECT_GLSL}
 ${QUAD}
 uniform vec3 uCamPos, uCamRight, uCamUp;
-uniform float uTime, uBox, uSize, uSwirl, uFlat;
+uniform float uTime, uBox, uSize, uSwirl, uFlat, uAmount;
 uniform vec3 uDrift;
 out vec3 vRel;
 out vec2 vUv;
@@ -148,6 +148,10 @@ out float vFade;
 out float vSeed;
 void main() {
   vec4 h = hash42(ivec2(gl_InstanceID, 3), 17u);
+  if (h.w > uAmount) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
   vec3 p = h.xyz * uBox + uDrift * uTime * (0.7 + 0.6 * h.w)
          + vec3(sin(uTime * 0.7 + h.y * 31.0), cos(uTime * 0.93 + h.z * 19.0) * 0.6, sin(uTime * 0.61 + h.x * 43.0)) * uSwirl;
   vec3 rel = mod(p - uCamPos, uBox) - uBox * 0.5;
@@ -165,14 +169,13 @@ void main() {
 const MOTE_FS = `
 ${LIT}
 uniform vec3 uColor;
-uniform float uGlow, uAmount, uTime, uFlat;
+uniform float uGlow, uTime, uFlat;
 in vec3 vRel;
 in vec2 vUv;
 in float vFade;
 in float vSeed;
 out vec4 oColor;
 void main() {
-  if (vSeed > uAmount) discard;
   hideBehind(vRel);
   float r = length(vUv * vec2(1.0, mix(1.0, 1.7, uFlat)));
   float a = (uFlat > 0.5 ? smoothstep(1.0, 0.75, r) : exp(-r * r * 3.5)) * vFade;
@@ -550,10 +553,8 @@ export class Effects {
     this.tint = new Float32Array(SPRAY_MAX * 4);
     this.parts = Array.from({ length: SPRAY_MAX }, () => null);
     this.cursor = 0;
-    this.sprayMesh = mesh(gl, [
-      { loc: 0, data: this.place, size: 4, divisor: 1, dynamic: true },
-      { loc: 1, data: this.tint, size: 4, divisor: 1, dynamic: true },
-    ]);
+    this.live = 0;
+    this.sprayMesh = sprayInstances(gl, this.place.byteLength, this.tint.byteLength);
     this.empty = gl.createVertexArray();
     this.mood = { color: [0.9, 0.8, 0.6], size: 0.035, swirl: 1, flat: 0, glow: 0, amount: 0.4, drift: [1.5, 0.1, 0.8] };
     this.time = 0;
@@ -582,13 +583,23 @@ export class Effects {
     this.rings = Array.from({ length: RINGS }, () => ({ live: false }));
     this.ringsMade = 0;
     this.own = null;
+    this.lastPlayerSwing = 0;
+    this.shiftCarry = 0;
+    this.shiftUpdated = false;
+    this.lastShiftTime = null;
+    this.ecoCarry = 0;
+    this.lastEcoTime = null;
   }
 
   clear() {
     this.trails = [[], []];
     this.parts.fill(null);
+    this.live = 0;
     this.threads = [[], []];
     for (const r of this.rings) r.live = false;
+    this.lastPlayerSwing = 0;
+    this.shiftCarry = 0;
+    this.ecoCarry = 0;
     this.hush();
   }
 
@@ -753,11 +764,17 @@ export class Effects {
     switch (name) {
       case 'takeoff':
         if (y - land.ground < 6) thrown(24);
-        feathers(14, 3.2, 0.9);
+        feathers(16, 3.4, 0.9);
+        sparks(18, GOLD, 3.2, 2.0, 0.09, 0.85, 3.0);
         break;
       case 'landing':
         thrown(30);
-        feathers(10, 2.4, 0.3);
+        feathers(14, 2.8, 0.3);
+        sparks(18, GOLD, 2.8, 1.8, 0.085, 0.85, 3.0);
+        break;
+      case 'transform':
+        feathers(18, 3.0, 0.6);
+        sparks(22, GOLD, 3.0, 2.2, 0.095, 0.9, 3.2);
         break;
       case 'land':
         thrown(Math.round(6 + s * 18));
@@ -1098,17 +1115,20 @@ export class Effects {
         }
       }
     }
+    // Shape-shift shimmer: sunlit feathers and warm ember sparks while appear < 1.
+    this.shiftUpdated = false;
+    if (this.juicy && flight.appear !== undefined && flight.appear < 0.995) {
+      this.shiftUpdated = true;
+      this.emitShapeShift(dt, flight.pos, flight.yaw, flight.speed, flight.appear);
+    }
+
     let n = 0;
     for (let i = 0; i < SPRAY_MAX; i++) {
       const q = this.parts[i];
-      if (!q) {
-        this.tint[i * 4 + 3] = 0;
-        continue;
-      }
+      if (!q) continue;
       q.age += dt;
       if (q.age > q.life) {
         this.parts[i] = null;
-        this.tint[i * 4 + 3] = 0;
         continue;
       }
       const drag = Math.exp(-dt * 1.9);
@@ -1117,8 +1137,9 @@ export class Effects {
       q.v[1] = q.v[1] * drag - (q.grow ? 9 : 3.4) * dt;
       for (let k = 0; k < 3; k++) q.p[k] += q.v[k] * dt;
       const t = q.age / q.life;
-      this.place.set([q.p[0], q.p[1], q.p[2], q.size * (1 + q.grow * t)], i * 4);
-      this.tint.set([q.color[0], q.color[1], q.color[2], (1 - t * t) * (q.grow ? 0.55 : 0.95) * Math.min(1, q.age * 14)], i * 4);
+      const o = n * 4;
+      this.place[o] = q.p[0]; this.place[o + 1] = q.p[1]; this.place[o + 2] = q.p[2]; this.place[o + 3] = q.size * (1 + q.grow * t);
+      this.tint[o] = q.color[0]; this.tint[o + 1] = q.color[1]; this.tint[o + 2] = q.color[2]; this.tint[o + 3] = (1 - t * t) * (q.grow ? 0.55 : 0.95) * Math.min(1, q.age * 14);
       n++;
     }
     this.live = n;
@@ -1369,17 +1390,130 @@ export class Effects {
     }
   }
 
+  // Sunlit feathers & warm ember sparks swirling around the rider/horse during shape-shift.
+  emitShapeShift(dt, pos, yaw, speed, appear) {
+    if (dt <= 0) return;
+    const intensity = clamp((1 - appear) * 1.6, 0.15, 1);
+    this.shiftCarry += (38 + 52 * intensity) * dt;
+    const r = this.fx;
+    const fx = Math.sin(yaw || 0), fz = -Math.cos(yaw || 0);
+    const carry = Math.min(speed || 0, 35) * 0.55;
+    while (this.shiftCarry >= 1) {
+      this.shiftCarry -= 1;
+      const a = r() * 6.2831853, rad = 0.45 + r() * 1.15;
+      const ox = Math.cos(a) * rad, oz = Math.sin(a) * rad, oy = (r() - 0.3) * 1.35;
+      const swirlX = -Math.sin(a) * (1.2 + r() * 1.8) + fx * carry;
+      const swirlZ = Math.cos(a) * (1.2 + r() * 1.8) + fz * carry;
+      if (r() < 0.48) {
+        // Sunlit ivory-gold feather drifting off the transforming silhouette.
+        const col = r() < 0.55 ? [1.0, 0.92, 0.74] : [0.95, 0.95, 0.98];
+        this.bit(FEATHER, pos[0] + ox, pos[1] + oy, pos[2] + oz, swirlX, 0.9 + r() * 1.9, swirlZ,
+          0.075 + r() * 0.055, 0.95 + r() * 0.9, col, 0.95, 0.65, 1.3, 0, 0.22);
+      } else {
+        // Warm vermilion-gold ember spark rising from the cloak & hooves.
+        const col = r() < 0.55 ? [1.0, 0.68, 0.24] : [1.0, 0.42, 0.16];
+        this.bit(SPARK, pos[0] + ox * 0.85, pos[1] + oy, pos[2] + oz * 0.85, swirlX * 1.1, 1.5 + r() * 2.8, swirlZ * 1.1,
+          0.065 + r() * 0.065, 0.55 + r() * 0.6, col, 1, 0.45, -0.35, 0, 3.4);
+      }
+    }
+  }
+
+  // Crisp silver-gold aerial strike swing arc ring + talon sparks when player swings in Air-Fight.
+  checkPlayerSwing(view) {
+    const swing = view.playerSwing ?? view.duel?.playerSwing ?? 0;
+    if (swing > 0.05 && (this.lastPlayerSwing <= 0.05 || swing > this.lastPlayerSwing + 0.35) && view.pose) {
+      const pose = view.pose;
+      const face = pose.quat
+        ? Q.rotate(pose.quat, [0, 0, -1])
+        : [Math.sin(pose.yaw) * Math.cos(pose.pitch || 0), Math.sin(pose.pitch || 0), -Math.cos(pose.yaw) * Math.cos(pose.pitch || 0)];
+      const at = V.mad(pose.pos, face, 2.3);
+      const vel = V.scale(face, (view.bird?.speed || 42) * 0.92);
+      // Outer silver-gold slashing arc ring + tight inner white-silver crescent.
+      this.ring('playerSwing', at, face, vel, { from: 1.4, to: 6.2, life: 0.24, band: 0.26, colour: [1.0, 0.88, 0.56], power: 1.65, heat: 2.35, sudden: true });
+      this.ring('playerSwing', at, face, vel, { from: 0.95, to: 4.4, life: 0.19, band: 0.18, colour: [0.92, 0.96, 1.0], power: 1.2, heat: 1.9, sudden: true });
+      if (this.juicy) {
+        this.scatter(14, SPARK, at[0], at[1] - 0.2, at[2], { spread: 5.5, up: 1.4, cx: vel[0], cz: vel[2], size: 0.095, vary: 0.7, life: 0.36, colour: [1.0, 0.90, 0.62], alpha: 1, drag: 0.5, fall: 0, glow: 3.4, radius: 1.4 });
+      }
+    }
+    this.lastPlayerSwing = swing;
+  }
+
+  // Sky-legible ecological VFX: billowing dust plumes over stampeding herds (visible from 1.5 km up)
+  // and 3D spray flecks over nearby dolphin frenzies.
+  emitEcoVfx(view) {
+    const eco = view.ecoVfx ?? view.life?.ecoVfx;
+    if (!eco || !this.juicy) return;
+    const now = view.time ?? this.time;
+    const dt = this.lastEcoTime === null ? 0.05 : clamp(now - this.lastEcoTime, 0, 0.12);
+    this.lastEcoTime = now;
+    if (dt <= 0) return;
+    this.ecoCarry += dt;
+    if (this.ecoCarry < 0.085) return;
+    const step = this.ecoCarry;
+    this.ecoCarry = 0;
+    const cam = view.camera.pos, r = this.fx;
+    if (eco.dust?.length) {
+      const cap = Math.min(eco.dust.length, 16);
+      for (let i = 0; i < cap; i++) {
+        const d = eco.dust[i];
+        if (!d || !(d.strength > 0.04)) continue;
+        const dx = d.x - cam[0], dz = d.z - cam[2];
+        if (dx * dx + dz * dz > 2400 * 2400) continue;
+        const s = clamp(d.strength);
+        const puffs = Math.max(1, Math.round(step * (6 + 10 * s)));
+        const baseCol = this.under(d.x, d.z).colour;
+        const col = [baseCol[0] * 0.55 + 0.34, baseCol[1] * 0.55 + 0.28, baseCol[2] * 0.55 + 0.18];
+        for (let k = 0; k < puffs; k++) {
+          const a = r() * 6.2831853, rad = (2 + r() * 9) * (0.6 + 0.7 * s);
+          this.bit(DUST, d.x + Math.cos(a) * rad, (d.y ?? this.land.surfaceAt(d.x, d.z)) + 1.2 + r() * 2.5, d.z + Math.sin(a) * rad,
+            1.6 + (r() - 0.5) * 2.8, 1.4 + r() * 2.4 * s, 1.1 + (r() - 0.5) * 2.8,
+            (2.8 + s * 4.8) * (0.75 + 0.5 * r()), 2.6 + r() * 1.9, col,
+            clamp(0.18 + 0.22 * s, 0.14, 0.40), 0.55, -0.35, 2.5, 0);
+        }
+      }
+    }
+    if (eco.foam?.length) {
+      const cap = Math.min(eco.foam.length, 10);
+      for (let i = 0; i < cap; i++) {
+        const f = eco.foam[i];
+        if (!f || !(f.strength > 0.05)) continue;
+        const dx = f.x - cam[0], dz = f.z - cam[2];
+        if (dx * dx + dz * dz > 950 * 950) continue;
+        const s = clamp(f.strength);
+        const drops = Math.max(1, Math.round(step * (10 + 18 * s)));
+        for (let k = 0; k < drops; k++) {
+          const a = r() * 6.2831853, rad = r() * (f.radius || 12) * 0.75;
+          this.bit(DROP, f.x + Math.cos(a) * rad, 0.25, f.z + Math.sin(a) * rad,
+            Math.cos(a) * (1.2 + r() * 3.2), 2.4 + r() * 4.8 * s, Math.sin(a) * (1.2 + r() * 3.2),
+            0.09 + r() * 0.14, 0.8 + r() * 0.7, [0.84, 0.91, 0.97], 0.82, 0.5, 9.5, 0.5, 0);
+        }
+      }
+    }
+  }
+
   draw(frame, view, distTex) {
     const { gl, programs } = this;
     const common = { uSceneDist: distTex };
     const flow = this.juicy ? view.flow ?? 0 : 0;
+    // Fallback shape-shift emitter when appear < 1 arrives on view.mount rather than flight.
+    if (this.juicy && !this.shiftUpdated && view.mount && (view.mount.appear ?? 1) < 0.995) {
+      const now = view.time ?? this.time;
+      const dt = this.lastShiftTime === null ? 1 / 60 : clamp(now - this.lastShiftTime, 0, 0.1);
+      this.lastShiftTime = now;
+      const m = view.mount;
+      this.emitShapeShift(dt, [m.x, m.y + 1.25, m.z], m.heading, m.speed, m.appear);
+    } else if (!view.mount || (view.mount.appear ?? 1) >= 0.995) {
+      this.lastShiftTime = null;
+    }
+    this.checkPlayerSwing(view);
+    this.emitEcoVfx(view);
     // The horse is drawn between two ticks and these things were left at the later one. At a
     // run that gap is metres, so all of it is drawn back by as much, to stay with the horse.
     const hero = view.hideBird && view.playerPos && view.pose ? view.pose.pos : null;
     this.lag = hero ? [hero[0] - view.playerPos[0], hero[1] - 1.4 - view.playerPos[1], hero[2] - view.playerPos[2]] : ZERO;
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    if ((!view.hideBird || view.bird.run > 0.02) && view.camera.mode !== 'eyes') {
+    if ((!view.hideBird || view.bird.run > 0.02) && (view.photoMode || view.camera.mode !== 'eyes')) {
       const n = this.buildRibbons(view.camera.pos, flow);
       if (n) {
         // The horse's run right under the eye: its ribbons are let much nearer than the bird's.
@@ -1387,12 +1521,14 @@ export class Effects {
         this.ribbon.draw(null, gl.TRIANGLES, n);
       }
     }
-    if (this.live) {
-      this.sprayMesh.update(0, this.place);
-      this.sprayMesh.update(1, this.tint);
+    if (this.live > 0) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.sprayMesh.placeBuf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.place, 0, this.live * 4);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.sprayMesh.tintBuf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.tint, 0, this.live * 4);
       programs.spray.use(frame, common, { uClean: this.juicy ? 1 : 0, uClose: this.juicy && view.hideBird ? 1 : 0 });
       gl.bindVertexArray(this.sprayMesh.vao);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, SPRAY_MAX);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.live);
     }
     const m = this.mood;
     if (m.amount > 0.01) {
@@ -1437,4 +1573,23 @@ function instances(gl, bytes) {
   }
   gl.bindVertexArray(null);
   return { vao, buffer };
+}
+
+function sprayInstances(gl, placeBytes, tintBytes) {
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const placeBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, placeBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, placeBytes, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+  gl.vertexAttribDivisor(0, 1);
+  const tintBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, tintBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, tintBytes, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
+  gl.vertexAttribDivisor(1, 1);
+  gl.bindVertexArray(null);
+  return { vao, placeBuf, tintBuf };
 }

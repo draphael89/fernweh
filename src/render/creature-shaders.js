@@ -4,6 +4,7 @@ import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
 import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL } from '../shaders/world.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
 import { LIGHT as WATER_LIGHT } from '../shaders/undersea.js';
+import { CUT_GLSL } from '../world/carving.js';
 
 // Per-species skeleton uniforms (uSk):
 //  0 hip F (xyz) + upper F    1 hip H (xyz) + upper H    2 neck base (xyz) + torso centre y
@@ -22,6 +23,7 @@ ${LIGHT_GLSL}
 
 export const CREATURE_VS = `
 ${SHARED}
+${CUT_GLSL}
 ${PROJECT_GLSL}
 uniform float uTime;
 uniform float uPixelAngle;
@@ -70,16 +72,23 @@ void rotZ(inout vec3 p, inout vec3 n, vec3 pivot, float a) {
   p = q + pivot;
 }
 
-// Two-segment leg: q is the vertex relative to its hip with the leg hanging straight down.
+// Two-segment leg with smooth 2-bone joint weight blending at knees and elbows.
 void leg(inout vec3 p, inout vec3 n, float s, float upper, float thigh, float shin) {
-  if (s <= upper) {
-    p.yz = rotYZ(p.yz, thigh); n.yz = rotYZ(n.yz, thigh);
-  } else {
-    vec3 q = p - vec3(0.0, -upper, 0.0);
-    q.yz = rotYZ(q.yz, shin); n.yz = rotYZ(n.yz, shin);
-    vec2 knee = rotYZ(vec2(-upper, 0.0), thigh);
-    p = q + vec3(0.0, knee.x, knee.y);
-  }
+  float band = max(upper * 0.18, 0.02);
+  float w = smoothstep(upper - band, upper + band, s);
+  vec3 p0 = p, n0 = n;
+  p0.yz = rotYZ(p0.yz, thigh);
+  n0.yz = rotYZ(n0.yz, thigh);
+  if (w <= 0.0001) { p = p0; n = n0; return; }
+  vec3 q = p - vec3(0.0, -upper, 0.0);
+  vec3 n1 = n;
+  q.yz = rotYZ(q.yz, shin);
+  n1.yz = rotYZ(n1.yz, shin);
+  vec2 knee = rotYZ(vec2(-upper, 0.0), thigh);
+  vec3 p1 = q + vec3(0.0, knee.x, knee.y);
+  if (w >= 0.9999) { p = p1; n = n1; return; }
+  p = mix(p0, p1, w);
+  n = normalize(mix(n0, n1, w));
 }
 
 // The torso transform; mirrors torsoPoint() in creature-pose.js.
@@ -172,7 +181,7 @@ void main() {
       float bendU = kind == 1 ? aBone.y : 1.0;
       // The flamingo's neck curls in two bends; others pitch as one.
       if (uSk[6].w > 0.5) {
-        rotX(p, n, base, -i5.x * smoothstep(0.0, 0.5, aBone.y) * (kind == 1 ? 1.0 : 1.0));
+        rotX(p, n, base, -i5.x * smoothstep(0.0, 0.5, bendU));
         rotX(p, n, base + vec3(0.0, 0.3, 0.1), i5.x * 0.35 * smoothstep(0.5, 1.0, bendU));
       } else rotX(p, n, base, -i5.x * bendU);
       rotY(p, n, base, i5.y * bendU);
@@ -237,7 +246,7 @@ void main() {
   bool planted = i7.x > 0.5;
   #endif
   float lod = finestLod(origin.xz);
-  float hc = planted ? terrainAt(origin.xz, lod).x : origin.y;
+  float hc = planted ? terrainAt(origin.xz, lod).x - cutDrop(origin.xz) : origin.y;
   float dist = distance(vec3(origin.x, planted ? hc : origin.y, origin.z), uCamPos);
   // Far away, never smaller than a few pixels, so herds still read from the air.
   float grow = max(1.0, uLodMin * uPixelAngle * dist / (L * scale));
@@ -247,10 +256,12 @@ void main() {
   if (planted) {
     // Planted on the land: height under the body, pitched to the slope between front and back.
     float reach = 0.35 * L * s;
-    float hf = terrainAt(origin.xz + fwd.xz * reach, lod).x;
-    float hb = terrainAt(origin.xz - fwd.xz * reach, lod).x;
-    float hr = terrainAt(origin.xz + right.xz * reach * 0.5, lod).x;
-    float hl = terrainAt(origin.xz - right.xz * reach * 0.5, lod).x;
+    vec2 pf = origin.xz + fwd.xz * reach, pb = origin.xz - fwd.xz * reach;
+    vec2 pr = origin.xz + right.xz * reach * 0.5, pl = origin.xz - right.xz * reach * 0.5;
+    float hf = terrainAt(pf, lod).x - cutDrop(pf);
+    float hb = terrainAt(pb, lod).x - cutDrop(pb);
+    float hr = terrainAt(pr, lod).x - cutDrop(pr);
+    float hl = terrainAt(pl, lod).x - cutDrop(pl);
     float slope = atan((hf - hb) / (2.0 * reach));
     float bank = atan((hr - hl) / reach) * 0.5;
     origin.y = max(min(hc, (hf + hb) * 0.5 + 0.05), -2.5);
@@ -399,6 +410,7 @@ void main() {
 // away from the sun. One grid per creature, its vertices set down on the terrain.
 export const SHADOW_VS = `
 ${SHARED}
+${CUT_GLSL}
 ${PROJECT_GLSL}
 uniform float uPixelAngle;
 uniform float uLodMin;
@@ -409,7 +421,7 @@ out vec2 vUv;
 out vec2 vCast;
 out float vStrength;
 void main() {
-  vec3 key = uSunDir.y > -0.04 ? uSunDir : uMoonDir;
+  vec3 key = keyDir();
   float heading = s0.z;
   vec2 fwd = vec2(sin(heading), -cos(heading));
   vec2 right = vec2(cos(heading), sin(heading));
@@ -426,7 +438,7 @@ void main() {
   float strength = s1.z;
   if (s1.w < 1e4) {
     // Off the ground: the whole shadow slides away from the light and fades with height.
-    float height = max(s1.w - terrainAt(c, finestLod(c)).x, 0.0);
+    float height = max(s1.w - (terrainAt(c, finestLod(c)).x - cutDrop(c)), 0.0);
     c += away * min(height / elev, 300.0);
     strength *= 1.0 - smoothstep(4.0, 70.0, height);
     len *= 1.0 + height * 0.02; wid *= 1.0 + height * 0.02;
@@ -435,7 +447,7 @@ void main() {
   vec2 across = vec2(-away.y, away.x);
   vec2 wp = c + away * mix(-r0, reach + r0, aGrid.x * 0.5 + 0.5) + across * aGrid.y * r0;
   float lod = finestLod(wp);
-  float h = terrainAt(wp, lod).x;
+  float h = terrainAt(wp, lod).x - cutDrop(wp);
   float under = s1.w < 1e4 ? s1.w : h;
   vec3 world = vec3(wp.x, max(h, -0.05) + 0.03, wp.y);
   // Body space of the creature, for the contact patch.

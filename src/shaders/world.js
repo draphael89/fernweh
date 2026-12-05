@@ -165,12 +165,16 @@ float shadowCascade(mat4 m, float k, vec3 rel, vec3 n, vec3 key, float lift, flo
   }
   return s / 5.0;
 }
+// Unified sun->moon twilight crossfade centered at uSunDir.y = -0.04 (matches Shadows & clock).
+vec3 keyDir() { return uSunDir.y > -0.04 ? uSunDir : uMoonDir; }
+float sunDayMix() { return smoothstep(-0.06, -0.02, uSunDir.y); }
+
 // For fragment shaders: soft edges, the maps blended where they meet. spin turns the samples
 // from pixel to pixel and frame to frame, and the temporal filter averages them.
 float sunShadowSoft(vec3 wp, vec3 n, float lift, float spin) {
   if (uSunReach.w <= 0.001) return 1.0;
   vec3 rel = wp - uCamPos;
-  vec3 key = uSunDir.y > -0.04 ? uSunDir : uMoonDir;
+  vec3 key = keyDir();
   float edge;
   float s = shadowCascade(uSunMat0, 0.0, rel, n, key, lift, spin, edge);
   float held = 1.0 - smoothstep(0.83, 0.97, edge);
@@ -194,7 +198,7 @@ uniform vec3 uBirdPos;
 uniform float uBirdShade;     // 1 for the high-flying bird's soft mark; 0 once the maps draw it
 float birdMark(vec3 wp) {
   if (uBirdShade < 0.5) return 1.0;
-  vec3 key = uSunDir.y > -0.04 ? uSunDir : uMoonDir;
+  vec3 key = keyDir();
   vec3 d = uBirdPos - wp;
   float t = dot(d, key);
   if (t < 1.6 || t > 420.0) return 1.0;
@@ -241,7 +245,7 @@ vec3 skyLight(vec3 n) {
   return irr * uSunE * 1.35 + uNightAmbient * (0.65 + 0.35 * n.y);
 }
 float cloudShadow(vec3 wp) {
-  vec3 key = uSunDir.y > -0.04 ? uSunDir : uMoonDir;
+  vec3 key = keyDir();
   float rise = uCloud.y + 480.0 - wp.y;
   if (rise < 0.0) return 1.0;
   float c = coverageAt(wp.xz + key.xz * rise / max(key.y, 0.14));
@@ -249,7 +253,7 @@ float cloudShadow(vec3 wp) {
 }
 // shadow applies to whichever body is the key light; the shadow map follows it.
 vec3 litSurface(vec3 albedo, vec3 n, float y, float shadow, float ao) {
-  float day = step(-0.04, uSunDir.y);
+  float day = sunDayMix();
   vec3 sun = sunLight(y) * max(dot(n, uSunDir), 0.0) * mix(1.0, shadow, day);
   vec3 moon = uMoonLight * max(dot(n, uMoonDir), 0.0) * mix(shadow, 1.0, day);
   return albedo * (sun + moon + skyLight(n) * ao) / PI;

@@ -81,6 +81,8 @@ ${LIGHT_GLSL}
 ${BIOME_GLSL}
 ${WORLD_GLSL}
 uniform float uNight;
+uniform float uFrame;
+uniform float uConvergence;
 in vec3 vRel;
 in vec3 vNormal;
 in vec3 vColor;
@@ -159,13 +161,12 @@ void main() {
   }
 
   vec3 wp = uCamPos + vRel;
-  vec3 key = uSunDir.y > -0.04 ? uSunDir : uMoonDir;
   vec4 land = terrainAt(wp.xz, finestLod(wp.xz));
   // Looked up a little off the surface, toward the light, so close layers do not speckle themselves.
   // Its own shadows are softened: white plumage throws a good deal of light back into them.
-  float near = mix(0.22, 1.0, birdShadow(wp + n * 0.030 + key * 0.055));
+  float near = mix(0.22, 1.0, keyShadow(wp, n, 0.045, ign(gl_FragCoord.xy, uFrame) * TAU));
   float shadow = horizonLight(wp.y, max(land.x, 0.0), shadeAt(wp.xz).r) * cloudShadow(wp) * near;
-  float day = step(-0.04, uSunDir.y);
+  float day = sunDayMix();
   vec3 sun = sunLight(wp.y) * mix(1.0, shadow, day) * day;
   vec3 col = litSurface(albedo * mix(1.0, ao, 0.30), n, wp.y, shadow, ao);
   // Pale undersides over open country pick up the whole sky round the horizon, not only the ground.
@@ -203,6 +204,15 @@ void main() {
   float rim = pow(1.0 - max(-dot(view, n), 0.0), 3.0);
   col += rim * (sun * pow(toSun, 2.0) * 0.045 + skyLight(vec3(0.0, 1.0, 0.0)) * 0.030) * (0.10 + albedo * 1.15) * ao;
   col += vColor * vec3(0.020, 0.036, 0.064) * uNight * (1.0 + rim * 5.0);
+  if (uConvergence > 0.001) {
+    float edgeVane = smoothstep(0.45, 0.98, abs(vFeather.y - 0.5) * 2.0);
+    float plume = vKind == 7 ? (0.35 + 0.65 * smoothstep(0.05, 0.85, vFeather.x))
+                : (vKind == 1 || vKind == 9) ? smoothstep(0.42, 0.98, vFeather.x) * (0.45 + 0.55 * edgeVane)
+                : 0.0;
+    vec3 gilded = vec3(1.0, 0.78, 0.34);
+    col = mix(col, col * vec3(1.12, 1.04, 0.86) + gilded * 0.28, plume * uConvergence * 0.65);
+    col += gilded * (plume * (0.38 + 0.62 * rim) + rim * 0.14) * uConvergence * (0.55 + 0.45 * (1.0 - uNight));
+  }
   oColor = vec4(col, 1.0);
   oDist = -length(vRel);
 }`;
@@ -242,11 +252,12 @@ export class Bird {
     this.tipsFor = null;
   }
 
-  state(pose, slow, rates) {
+  state(pose, slow, rates, strike = 0) {
     const roll = pose.roll;
     const agility = 0.5 + 21 / Math.max(slow.speed, 32);
     return {
       time: slow.time, phase: pose.flapPhase, amp: pose.flapAmp, tuck: pose.tuck, sprint: pose.sprint || 0,
+      strike,
       roll, trim: slow.trim, pitch: pose.pitch, speed: slow.speed, agl: slow.agl,
       rollRate: rates.roll, pitchRate: rates.pitch, yawRate: slow.trim * agility * 0.96,
       down: Q.rotate([-pose.quat[0], -pose.quat[1], -pose.quat[2], pose.quat[3]], [0, -1, 0]),
@@ -266,7 +277,7 @@ export class Bird {
     else if (dt > 0) this.rates = { roll: damp(this.rates.roll, turning.roll, 14, dt), pitch: damp(this.rates.pitch, turning.pitch, 8, dt) };
     if (jumped || dt > 0) this.last = { time: view.time, pos: [...pose.pos] };
     this.slow = { time: view.time, trim: bird.roll || 0, speed: bird.speed, agl: bird.agl ?? 100 };
-    this.posed = poseBird(this.rig, this.state(pose, this.slow, this.rates));
+    this.posed = poseBird(this.rig, this.state(pose, this.slow, this.rates, clamp(view.playerSwing ?? view.duel?.playerSwing ?? view.strike ?? 0)));
 
     // From the body's axes to the world's.
     const x = Q.rotate(pose.quat, [1, 0, 0]), y = Q.rotate(pose.quat, [0, 1, 0]), z = Q.rotate(pose.quat, [0, 0, 1]);
@@ -293,13 +304,14 @@ export class Bird {
   }
 
   draw(frame, view) {
-    if (!view.pose || view.camera.mode === 'eyes' || view.hideBird) return;
+    if (!view.pose || (!view.photoMode && view.camera.mode === 'eyes') || view.hideBird) return;
     this.prepare(view);
     // The soft mark under a high bird is for the ground; on its own back only the maps count.
     this.render(this.program, frame, view, { uBirdShade: 0 });
   }
 
-  drawShadow(frame, view) {
+  drawShadow(frame, view, planes, cascade) {
+    if (cascade > 0) return;
     if (!view.pose || view.hideBird) return;
     this.prepare(view);
     this.render(this.depth, frame, view, {});
@@ -334,7 +346,7 @@ export class OtherBird extends Bird {
   }
 
   render(shader, frame, view, extra) {
-    super.render(shader, frame, view, { ...extra, uCoat: view.coat.body, uCoatTip: view.coat.tip });
+    super.render(shader, frame, view, { ...extra, uCoat: view.coat.body, uCoatTip: view.coat.tip, uConvergence: 0 });
   }
 
   draw(frame, view) {
@@ -343,7 +355,8 @@ export class OtherBird extends Bird {
     this.render(this.program, frame, view.rival, { uBirdShade: 0 });
   }
 
-  drawShadow(frame, view) {
+  drawShadow(frame, view, planes, cascade) {
+    if (cascade > 0) return;
     if (!view.rival) return;
     this.prepare(view.rival);
     this.render(this.depth, frame, view.rival, {});

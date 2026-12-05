@@ -169,7 +169,15 @@ export class CreatureView {
     }
     gl.bindVertexArray(null);
     this.shadowVao = vao;
-    this.wanderer = new Wanderer(gl);
+    // Lazy-init standalone Wanderer only when view.wanderer is active (Hunt / ?zoo=1).
+    this.wanderer = null;
+    this.walker = null;
+    this.stats = { drawn: 0, near: 0, shadows: 0 };
+  }
+
+  ensureWanderer() {
+    if (this.wanderer) return this.wanderer;
+    this.wanderer = new Wanderer(this.gl);
     // Keep count of the figure's mesh as it is built, so the sun can draw it again.
     const build = this.wanderer.build.bind(this.wanderer);
     this.wanderer.build = (a, B) => {
@@ -177,7 +185,7 @@ export class CreatureView {
       this.walker = { n: Math.min(n, this.wanderer.capacity), sing: a.sing };
       return n;
     };
-    this.stats = { drawn: 0, near: 0, shadows: 0 };
+    return this.wanderer;
   }
 
   // Once a frame, before anything is drawn: pose whatever will be seen, and whatever is near
@@ -281,7 +289,7 @@ export class CreatureView {
       }
     }
     const w = view.wanderer;
-    if (w && this.walker && cascade < 2 && view.camera.mode !== 'eyes' && (w.appear ?? 1) > 0.3) {
+    if (w && this.wanderer && this.walker && cascade < 2 && (view.photoMode || view.camera.mode !== 'eyes') && (w.appear ?? 1) > 0.3) {
       const cam = view.camera.pos;
       const fwd = [Math.sin(w.heading), 0, -Math.cos(w.heading)], right = [Math.cos(w.heading), 0, Math.sin(w.heading)];
       this.wanderer.program.use(frame, {
@@ -322,7 +330,7 @@ export class CreatureView {
     }
 
     this.drawBodies(frame, this.program, { uLodMin: 6 });
-    if (view.wanderer && cam.mode !== 'eyes') this.wanderer.draw(frame, view, dt, time);
+    if (view.wanderer && (view.photoMode || cam.mode !== 'eyes')) this.ensureWanderer().draw(frame, view, dt, time);
   }
 
   drawUnderwater(frame, view, planes, water) {

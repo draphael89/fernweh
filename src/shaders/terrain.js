@@ -119,8 +119,16 @@ vec4 rockFaces(vec3 wp, vec3 w, vec3 dx, vec3 dy, float size, out vec3 tilt) {
 
 void main() {
   vec3 rel = vWorld - uCamPos;
-  vec3 wdx = dFdx(vWorld), wdy = dFdy(vWorld);
   float dist = length(rel);
+  float h = vWorld.y;
+  // Deep seabed below -35 m is completely extinguished by ocean absorption in composite.js.
+  if (h < -35.0) {
+    vec3 deepBed = vec3(0.025, 0.038, 0.042) * (skyLight(vec3(0.0, 1.0, 0.0)) + uMoonLight) / PI;
+    oColor = vec4(deepBed, 1.0);
+    oDist = dist;
+    return;
+  }
+  vec3 wdx = dFdx(vWorld), wdy = dFdy(vWorld);
   vec3 view = rel / dist;
   vec2 p = vWorld.xz;
   float lod = clamp(log2(max(dist * uPixelAngle * 1.5, 2.0) / 2.0), 0.0, 6.0);
@@ -128,7 +136,6 @@ void main() {
   vec4 t = terrainAt(p, lod);
   vec3 n = terrainNormal(p, lod);
   vec3 face = n;
-  float h = vWorld.y;
   float steep = 1.0 - n.y;
   float ridge = t.y;
   vec2 clim = t.zw;
@@ -431,7 +438,7 @@ void main() {
   float open_ = horizonLight(h, h, sh.r) * cloud;
   // Where the ground leans away from the sun a single tree would stripe a whole hillside; those
   // slopes get little direct light anyway. Level ground keeps its long evening shadows.
-  vec3 key = uSunDir.y > -0.04 ? uSunDir : uMoonDir;
+  vec3 key = keyDir();
   float square = dot(face, key);
   float heeding = smoothstep(0.015, 0.09, square) * smoothstep(0.2, 0.72, square / max(key.y, 0.06));
   float mapped = open_ * heeding > 0.01 ? keyShadow(vWorld, vec3(0.0), 0.0, ign(gl_FragCoord.xy, uFrame) * TAU) : 1.0;
@@ -441,8 +448,12 @@ void main() {
   ao *= 1.0 - 0.18 * groveShade;
   shadow *= dressCut(albedo, n, gloss, ao, unmarked, p, dist, dist * uPixelAngle);
   vec3 col = litSurface(albedo, n, h, shadow, ao);
-  // Light thrown back off the sunlit land round about warms the shade, more on faces turned aside.
-  col += albedo * vec3(0.74, 0.66, 0.42) * sunLight(h) * max(uSunDir.y, 0.0) * (0.018 + 0.03 * (1.0 - n.y)) * ao * (1.0 - 0.6 * shadow) * (0.35 + 0.65 * cloud);
+  // Light thrown back off the sunlit land round about tints the shade by biome.
+  vec3 bounce = vec3(0.74, 0.66, 0.42);
+  bounce = mix(bounce, vec3(0.92, 0.56, 0.28), b.desert);
+  bounce = mix(bounce, vec3(0.56, 0.72, 0.50), clamp(b.karst * 0.4 + b.lagoon * 0.3, 0.0, 1.0));
+  bounce = mix(bounce, vec3(0.46, 0.58, 0.78), clamp(snow + b.frost * 0.65, 0.0, 1.0));
+  col += albedo * bounce * sunLight(h) * max(uSunDir.y, 0.0) * (0.018 + 0.03 * (1.0 - n.y)) * ao * (1.0 - 0.6 * shadow) * (0.35 + 0.65 * cloud);
   if (gloss > 0.001) {
     vec3 rv = reflect(view, n);
     float fres = 0.04 + 0.96 * pow(1.0 - max(-dot(view, n), 0.0), 5.0);
