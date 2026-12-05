@@ -450,6 +450,9 @@ async function boot() {
     if (strange) return ui.prompt(strange);
     if (traveller.form === 'human') {
       if (hunted) return ui.prompt('F — take wing');
+      // After any danger: the one thing the Sleeper, stirring, asks of hooves by its head.
+      const asked = sleeper.prompt(me);
+      if (asked) return ui.prompt(asked);
       return ui.prompt(simTime - changedAt < 10 && changes < 4 ? 'F take wing  ·  W run, ever faster  ·  Shift spur  ·  S pull up  ·  Space leap  ·  C creep  ·  R call' : null);
     }
     if (traveller.form === 'bird' && changes < 2 && !drifting && me.agl < 100 && land.heightAt(me.x, me.z) < -4) {

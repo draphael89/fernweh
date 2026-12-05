@@ -69,6 +69,32 @@ function descend({ hill, agl, eye, a0, press, pullAt = -1 }) {
   return r;
 }
 
+// Runs in the page. On hooves by the Sleeper's head, where a call is heard: what the game
+// shows asleep, stirring, stirring with the eye on a walking horse, and stirring from too far off.
+function byTheSleeper() {
+  const F = __fernweh, D = F.debug, s = D.sleeper, m = D.mystery, t = D.traveller;
+  const [x, z] = s.survey.call;
+  const stand = (east) => {
+    F.walk({ x: x + east, z });
+    F.tick(2);
+    const b = t.body();
+    return { shown: document.getElementById('prompt').dataset.text || '', own: s.prompt(b), form: b.form, phase: s.state.phase, off: Math.hypot(b.x - x, b.z - z) };
+  };
+  const asleep = stand(0);
+  s.force('stirring');
+  const stirring = stand(0);
+  const far = stand(90);
+  stand(0);
+  F.visit('watching');
+  m.t = 5;
+  m.attention = 0.3;
+  F.input.hold('up');
+  F.tick(60);
+  const watched = { shown: document.getElementById('prompt').dataset.text || '', own: s.prompt(t.body()), speed: t.body().speed };
+  F.input.releaseAll();
+  return { asleep, stirring, far, watched };
+}
+
 try {
   // ---- 1. The eye, and a bird that is doing what it asks.
   // At 0.17 a second a flying bird at 0.5 is taken in under three seconds; the way down from
@@ -95,6 +121,16 @@ try {
     pulled.trace.length === PULL + 1 && held === 0 && after > 0.001,
     stayed > 0.001,
     `held for ${PULL - 1} ticks coming down (rose ${held.toFixed(4)}, bar 0), then F: attention rose ${after.toFixed(4)} in that tick (0.17 a second is 0.0014); control: the tick before, still coming down, it rose ${stayed.toFixed(4)}`);
+
+  // ---- 2. The Sleeper's own line, where a call would wake it.
+  const CALL = 'R (hold) — call';
+  const giant = await session(({ evaluate }) => evaluate(inPage(byTheSleeper)));
+  const { asleep, stirring, far, watched } = giant;
+  row('the Sleeper, stirring, asks hooves by its head to call',
+    stirring.form === 'human' && stirring.phase === 'stirring' && stirring.off < 60 && stirring.own === CALL && stirring.shown === CALL
+      && watched.own === CALL && watched.shown === 'Be still',
+    asleep.shown === CALL || far.shown === CALL,
+    `stirring, ${stirring.off.toFixed(0)} m from the place (bar 60): shown "${stirring.shown}" (bar "${CALL}"); with the eye on a horse walking there at ${watched.speed.toFixed(1)} m/s, danger first: "${watched.shown}"; control: asleep "${asleep.shown}", stirring but ${far.off.toFixed(0)} m off "${far.shown}"`);
 } finally {
   await server.close();
 }
