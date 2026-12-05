@@ -63,7 +63,7 @@ export function createCamera(land) {
     };
   }
 
-  let walking = false, underwater = false;
+  let walking = false, underwater = false, leaping = false;
   let mix = null;     // easing from one way of seeing to another
 
   function ease(dt) {
@@ -279,24 +279,24 @@ export function createCamera(land) {
     return smoothstep(82, 175, speed) * 0.0052 + bird.skim * 0.0016;
   }
 
-  function wetPoint(from, arm, fraction) {
+  function wetPoint(from, arm, fraction, throughSurface = leaping) {
     const p = V.mad(from, arm, fraction);
     const ice = p[1] > -2.5 ? land.iceDraftAt?.(p[0], p[2]) || 0 : 0;
-    p[1] = Math.min(p[1], -ice - 0.16);
+    if (ice || !throughSurface) p[1] = Math.min(p[1], -ice - 0.16);
     return p;
   }
 
-  function wetLimit(from, arm) {
+  function wetLimit(from, arm, throughSurface = leaping) {
     const open = p => land.heightAt(p[0], p[2]) + 0.24 <= p[1] && !seaObstacleAt(land.seed, ...p, land);
     let lo = 0;
     // A swimmer grazing a shaft can leave and re-enter open water before
     // the first metre. Include two short probes close to its shoulder.
     for (const fraction of SWIM_PROBES) {
-      if (open(wetPoint(from, arm, fraction))) { lo = fraction; continue; }
+      if (open(wetPoint(from, arm, fraction, throughSurface))) { lo = fraction; continue; }
       let hi = fraction;
       for (let k = 0; k < 5; k++) {
         const mid = (lo + hi) / 2;
-        if (open(wetPoint(from, arm, mid))) lo = mid;
+        if (open(wetPoint(from, arm, mid, throughSurface))) lo = mid;
         else hi = mid;
       }
       return lo;
@@ -304,15 +304,15 @@ export function createCamera(land) {
     return 1;
   }
 
-  function wetEye(from, wanted) {
+  function wetEye(from, wanted, throughSurface = leaping) {
     const arm = V.sub(wanted, from);
-    return wetPoint(from, arm, wetLimit(from, arm));
+    return wetPoint(from, arm, wetLimit(from, arm, throughSurface), throughSurface);
   }
 
   // When a cliff folds the chase arm onto the dolphin, swing around its side.
   // Check the swept arm as it moves, including while returning to the open sea.
   let swimReach = 1, swivel = 0, detour = 0, nextProbe = 0, closeUntil = 0;
-  let glanceYaw = 0, glancePitch = 0;
+  let glanceYaw = 0, glancePitch = 0, breachFraming = 0;
   function swimEye(from, wanted, dt) {
     const arm = V.sub(wanted, from);
     const turned = angle => {
@@ -378,10 +378,12 @@ export function createCamera(land) {
 
   function swim(dt, pose, look = [0, 0]) {
     walking = false;
+    leaping = !!pose.airborne;
     if (!underwater || !c.ready) {
       swimReach = 1;
       swivel = detour = nextProbe = closeUntil = 0;
       glanceYaw = glancePitch = 0;
+      breachFraming = 0;
     } else if (pose.speed > 42 && subject) {
       // On a sprint into a wall the swimmer slides before the trailing eye
       // reaches it. Draw in during those few metres to shorten the correction.
@@ -410,6 +412,10 @@ export function createCamera(land) {
     glancePitch += dy * k;
     const yaw = c.yaw + glanceYaw, pitch = clamp(c.pitch + glancePitch, -1.4, 1.4);
     const dir = forwardOf(yaw, pitch), right = [Math.cos(yaw), 0, Math.sin(yaw)];
+    // Open a three-quarter view before the last stroke so the entire animal,
+    // including the trailing flukes, stays in view against the horizon.
+    const approach = pose.surfacing ? smoothstep(34, 3, pose.depth) : 0;
+    breachFraming = damp(breachFraming, approach, 7, dt);
     if (c.mode === 'eyes') {
       const nose = Q.rotate(pose.quat, [0, 0.2, -1.7]);
       c.pos = wetEye(subject, V.add(subject, nose));
@@ -422,10 +428,15 @@ export function createCamera(land) {
       const glance = smoothstep(.10, .70, Math.hypot(glanceYaw, glancePitch));
       const descent = smoothstep(.26, .94, -c.pitch) * (1 - glance);
       const distance = wide ? 19 + rush * 4 : 4.9 + rush * 3.5 + descent * 1.45;
-      const shoulder = (wide ? 4.2 : 5.9 - rush * 2.4) * (1 - .77 * descent);
+      const breach = breachFraming * (1 - glance);
+      const shoulder = (wide ? 4.2 : 5.9 - rush * 2.4) * (1 - .77 * descent) + 4.8 * breach;
       const anchor = V.mad(subject, right, shoulder);
       const lift = wide ? 4.3 : 2.05;
       const wanted = V.add(V.mad(anchor, dir, -distance), [0, lift, 0]);
+      // Draw even with the rostrum. From directly behind a near-vertical
+      // swimmer the back and dorsal fin would hide the face.
+      wanted[0] += Math.sin(yaw) * distance * .63 * breach;
+      wanted[2] -= Math.cos(yaw) * distance * .63 * breach;
       if (pose.surfacing) {
         // Before the leap, the chasing eye draws level with the dorsal fin so
         // both cross the waterline together.
@@ -433,23 +444,25 @@ export function createCamera(land) {
         wanted[1] += (subject[1] + lift - wanted[1]) * nearAir;
       }
       c.pos = swimEye(subject, wanted, dt);
-      aim(c.pos, V.add(V.mad(subject, dir, wide ? 8 : 2.6 + rush + 1.85 * descent), [0, 0.1, 0]), c.roll);
+      const lead = (wide ? 8 : 2.6 + rush + 1.85 * descent) * (1 - .90 * breach);
+      aim(c.pos, V.add(V.mad(subject, dir, lead), [0, 0.1 - .45 * breach, 0]), c.roll);
     }
     c.fov = damp(c.fov, 0.94 + rush * (c.calm ? 0.12 : 0.27), 2.8, dt);
+    const crossing = !!mix?.crossing || leaping;
     if (mix) {
       ease(dt);
-      c.pos = wetEye(subject, c.pos);
+      c.pos = wetEye(subject, c.pos, crossing);
     }
     // The two shoulder views can sit on opposite sides of a narrow pillar.
     // A straight interpolation between them would put one render frame in the rock.
     const continuous = held !== null;
     steady(dt);
-    if (before && before.pos[1] > -0.16) before.pos = wetEye(subject, before.pos);
+    if (!crossing && before && before.pos[1] > -0.16) before.pos = wetEye(subject, before.pos);
     prev = continuous && before ? before : snap();
   }
 
   function leaveWater(before) {
-    if (!mix?.fromWater) return;
+    if (!mix?.fromWater || mix.crossing) return;
     c.pos[1] = Math.max(c.pos[1], land.surfaceAt(c.pos[0], c.pos[2]) + 0.22);
     if (before) before.pos[1] = Math.max(before.pos[1], 0.08);
   }
@@ -472,8 +485,8 @@ export function createCamera(land) {
   c.swim = swim;
   c.sample = sample;
   // A passage from the view as it is now to whatever comes next: a movement, not a cut.
-  c.blend = (seconds) => {
-    mix = { from: snap(), fromWater: underwater, rel: null, t: 0, seconds };
+  c.blend = (seconds, crossing = false) => {
+    mix = { from: snap(), fromWater: underwater, crossing, rel: null, t: 0, seconds };
     cut = false;
   };
   c.cycle = () => {

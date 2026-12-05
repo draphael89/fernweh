@@ -600,10 +600,49 @@ if args.blend:
             local_axis = bone.bone.matrix_local.to_quaternion().inverted() @ Vector(axis)
             bone.rotation_quaternion = Quaternion(local_axis, angle)
             bone.keyframe_insert(data_path="rotation_quaternion", frame=frame, group=name)
-    arm.animation_data.action.name = "Swimming · cruise"
+    cruise = arm.animation_data.action
+    cruise.name = "Swimming · cruise"
+
+    # An in-place breach study. The spine unloads from the last downstroke
+    # before the pectorals fan out. Keep the whole leap in the portrait frame.
+    breach = bpy.data.actions.new("Surface · last stroke and breach")
+    breach.use_fake_user = True
+    arm.animation_data.action = breach
+    for frame in range(1, 36):
+        t = (frame - 1) / scene.render.fps
+        emerged = smooth(.73, .96, t)
+        effort = 1.0 - .96 * smooth(.65, 1.1, t)
+        phase = 6.2*t + .7
+        back = (-1, 0, 0)
+        def stroke(lag):
+            return effort * (math.sin(phase-lag) + .09*math.sin(2*(phase-lag)-.5))
+        angles = {
+            "body": [(back, -.042*stroke(-.8) + .42*smooth(.1, .78, t) - .055*emerged)],
+            "loin": [(back, .205*stroke(-.12) + .12*emerged)],
+            "peduncle": [(back, .345*stroke(.62) + .24*emerged)],
+            "flukes": [(back, -.39*effort*math.cos(phase-.43) - .19*emerged)],
+        }
+        for side, tag in [(1, "R"), (-1, "L")]:
+            angles["flipper."+tag] = [((0,1,0), side*(.06*stroke(.68) - .10 + .34*emerged)),
+                                      ((0,0,1), -side*(.32 - .32*emerged))]
+            angles["hand."+tag] = [(back, .12), ((0,1,0), side*(.08*(1.-effort) - .09))]
+            load = effort*math.cos(phase-.89)
+            angles["fluke."+tag] = [((0,1,0), side*(.12*load-.021))]
+            angles["tip."+tag] = [((0,1,0), side*(.20*load-.024))]
+        for name, rotations in angles.items():
+            bone = arm.pose.bones[name]
+            inverse = bone.bone.matrix_local.to_quaternion().inverted()
+            pose = Quaternion()
+            for axis, angle in rotations:
+                pose @= Quaternion(inverse @ Vector(axis), angle)
+            bone.rotation_quaternion = pose
+            bone.keyframe_insert(data_path="rotation_quaternion", frame=frame, group=name)
+    for name, frame in [("Last downstroke", 10), ("Melon clears the surface", 23), ("Flukes clear", 30)]:
+        breach.pose_markers.new(name).frame = frame
+    arm.animation_data.action = cruise
     scene.frame_set(11)
 
-    # The viewport opens on the editable skinned mesh. Two named cameras and broad
+    # The viewport opens on the editable skinned mesh. Named cameras and broad
     # area lights provide renderable portraits of the same rig with no external files.
     studio = bpy.data.collections.new("Portrait lighting")
     scene.collection.children.link(studio)
@@ -628,6 +667,8 @@ if args.blend:
         eye.lens = lens
         return place(eye,position)
     camera("Portrait · tail quarter",(4.9,4.8,2.25),50)
+    breach_camera = camera("Surface · whole breach",(-8.3,2.5,4.2),43)
+    breach_camera.rotation_euler = (Vector((0.,0.,-.48)) - breach_camera.location).to_track_quat("-Z","Y").to_euler()
     scene.camera = camera("Portrait · face and flank",(-6.9,-3.1,1.6),47)
     world = scene.world
     if bpy.app.version < (5,0,0):

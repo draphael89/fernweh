@@ -1,6 +1,7 @@
 // The common dolphin built by tools/blender/dolphin.py. Each stroke travels from the
 // loin down the peduncle; the flukes pitch against the stroke to push water aft.
 import { program } from '../gl/gl.js';
+import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
 import { COMMON } from '../shaders/common.js';
 import { PROJECT_GLSL } from '../shaders/world.js';
 import { VENT_LIGHT } from '../shaders/undersea.js';
@@ -28,7 +29,11 @@ void main() {
 
 const FS = `
 ${COMMON}
-uniform vec3 uSunDir, uMoonDir, uCamPos;
+${ATMOS_GLSL}
+${ATMOS_LOOKUP_GLSL}
+uniform sampler2D uAmbient;
+uniform float uSunE;
+uniform vec3 uMoonDir, uNightAmbient, uMoonLight;
 uniform float uTime, uNight, uSeaSparkle;
 ${VENT_LIGHT}
 in vec3 vRel, vNormal, vColor, vRest;
@@ -162,6 +167,32 @@ void main() {
     col += warm * vec3(1.65,.52,.16) * (base*(.12+1.85*diffuseHot)
            + reflectedHot*(.25+vSurface.z*.92));
   }
+  // The wet coat reflects the same atmosphere as the bird and the ocean as
+  // each piece of the animal clears the surface. The sheltered flanks retain
+  // blue bounce from the water, and the eye keeps a dark refracted centre.
+  if (world.y > -.12) {
+    float outOfWater=smoothstep(-.12,.16,world.y);
+    vec3 solar=uSunE*lightTransmittance(RG+.12,uSunDir.y);
+    vec3 ambient=texelFetch(uAmbient,ivec2(0,0),0).rgb*uSunE+uNightAmbient;
+    vec3 sky=skyRadiance(normalize(vec3(ray.x,max(.018,ray.y),ray.z)))*uSunE+uNightAmbient*.5;
+    vec3 sea=vec3(.023,.074,.083)*(1.-uNight*.85)+.06*ambient;
+    vec3 environment=mix(sea,sky,smoothstep(-.18,.18,ray.y));
+    vec3 sunKey=uSunDir.y>-.03 ? uSunDir : uMoonDir;
+    vec3 direct=solar*max(0.,dot(n,uSunDir))+uMoonLight*max(0.,dot(n,uMoonDir));
+    float coat=vEye==1 ? 1. : vSurface.z;
+    float filmRough=vEye==1 ? .065 : mix(rough, vSurface.w, coat);
+    // Broad, rougher patches pick up the colour of the whole sky. On the
+    // smooth melon the reflection resolves into a narrow highlight.
+    environment=mix(environment,ambient*.45,filmRough*filmRough);
+    float reflectance=(.022+.75*pow(1.-facing,4.))*(.42+.58*coat);
+    vec3 air=base*(ambient*(.27+.70*up)+direct)/PI*vSurface.y;
+    air=mix(air,environment,reflectance);
+    float h=max(0.,dot(n,normalize(sunKey+eye)));
+    vec3 keyLight=uSunDir.y>-.03 ? solar : uMoonLight;
+    float gloss=clamp(2./max(.008,filmRough*filmRough)-2.,12.,220.);
+    air+=keyLight*(.016*pow(h,17.)+(.07+.26*coat)*min(1.6,gloss/90.)*pow(h,gloss));
+    col=mix(col,air,outOfWater);
+  }
   oColor = vec4(col,1.);
   oDist = -length(vRel);
 }`;
@@ -192,6 +223,9 @@ export class Dolphin {
     // Releasing a sprint folds the hands and feathers the tail before slowing.
     const effort = pose.effort ?? .4;
     const coast = 1 - effort;
+    // As the flukes clear the water the back arches and the pectorals open
+    // into the air. The waterline passes along the body over several frames.
+    const emergence = pose.airborne ? smoothstep(-0.5, 3.4, pose.pos[1]) : 0;
     const drive = .13 + .93 * effort;
     const bank = pose.bank ?? pose.roll ?? 0;
     const turn = clamp(bank, -.9, .9);
@@ -204,14 +238,14 @@ export class Dolphin {
     const beat = (lag) => Math.sin(phase - lag) + .09 * Math.sin(2 * (phase - lag) - .5);
     const joints = {
       body: Q.mul(Q.axis(ACROSS, -.042 * drive * beat(-.8)), Q.axis(BACK, .016 * Math.sin(phase*.48))),
-      loin: Q.mul(Q.axis(UP, .21 * turn), Q.axis(ACROSS, .205 * drive * beat(-.12))),
-      peduncle: Q.mul(Q.axis(UP, .16 * turn), Q.axis(ACROSS, .345 * drive * beat(.62))),
-      flukes: Q.axis(ACROSS, -.39 * drive * Math.cos(phase - .43) - .055 * pitch),
+      loin: Q.mul(Q.axis(UP, .21 * turn), Q.axis(ACROSS, .205 * drive * beat(-.12) + .12 * emergence)),
+      peduncle: Q.mul(Q.axis(UP, .16 * turn), Q.axis(ACROSS, .345 * drive * beat(.62) + .24 * emergence)),
+      flukes: Q.axis(ACROSS, -.39 * drive * Math.cos(phase - .43) - .055 * pitch - .19 * emergence),
     };
     for (const [side, hand] of [[1, 'R'], [-1, 'L']]) {
       const inside = Math.max(0, side * turn);
-      const lift = .29 * turn + side * (.060 * beat(.68) * drive + .09 * coast - .15 * pitch - .14 * tuck);
-      const sweep = side * (.06 + .26 * rush + .19 * inside - .12 * coast + .61 * tuck) + .19 * exchange;
+      const lift = .29 * turn + side * (.060 * beat(.68) * drive + .09 * coast - .15 * pitch - .14 * tuck + .34 * emergence);
+      const sweep = side * (.06 + .26 * rush + .19 * inside - .12 * coast + .61 * tuck - .32 * emergence) + .19 * exchange;
       joints['flipper.' + hand] = Q.mul(Q.axis(BACK, lift), Q.axis(UP, -sweep));
       joints['hand.' + hand] = Q.mul(Q.axis(ACROSS, .14 * pitch - .10 * inside + .19 * tuck + side * .12 * exchange),
         Q.axis(BACK, side * (.08 * coast - .09 * rush) + turn * .09));

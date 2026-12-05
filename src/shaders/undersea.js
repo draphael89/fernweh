@@ -1,3 +1,4 @@
+import { CROSSING_WAVES } from './crossing-waves.js';
 import { COMMON } from './common.js';
 import { PROJECT_GLSL, WORLD_GLSL } from './world.js';
 import { SEA_ICE_GLSL } from './sea-ice.js';
@@ -320,6 +321,7 @@ vec3 echoLight(vec3 relativePoint, float widthScale) {
 
 export const WATER_COLUMN_FS = `
 ${COMMON}
+${CROSSING_WAVES}
 ${BIOME_GLSL}
 ${WORLD_GLSL}
 ${SEA_ICE_GLSL}
@@ -330,6 +332,8 @@ uniform vec2 uTan,uJitter;
 uniform float uTime,uNight;
 ${VENT_LIGHT}
 uniform sampler2D uColor,uDist,uSurfaceSky;
+uniform sampler2D uDryView,uDryDist;
+uniform vec3 uSplit;
 uniform sampler2DArrayShadow uReefShadow;
 uniform mat4 uReefLight;
 in vec2 vUv;
@@ -507,6 +511,7 @@ void main(){
   float depth=max(0.05,-uCamPos.y), deep=smoothstep(38.0,210.0,depth);
   float signedDist=texture(uDist,vUv).r, dist=abs(signedDist);
   float ceiling=rd.y>0.003?depth/rd.y:1e7;
+  ceiling=crossingHit(uCamPos,rd,ceiling);
   bool opaqueHit=dist<ceiling;
   bool reefReturn = signedDist > 0.0 && dist < ceiling && dist < 1000.0;
   float up=smoothstep(-0.7,0.8,rd.y);
@@ -592,6 +597,8 @@ void main(){
     vec3 swell=noised(p*0.094+wind*0.21), chop=noised(p*0.66-wind*0.72);
     float wrinkle=1.0-smoothstep(0.11,0.83,footprint);
     vec2 slope=vec2(a*0.033+b*0.023,b*0.042+c*0.021)+swell.yz*0.046+chop.yz*(0.039*wrinkle);
+    vec3 impact=uCrossingCount>0?crossingWaves(p,footprint):vec3(0.);
+    slope+=impact.xy;
     vec3 normal=normalize(vec3(slope.x,1.0,slope.y));
     vec3 upward=vec3(p.x,0,p.y);
     float incidence=clamp(dot(rd,normal),0.0,1.0);
@@ -612,6 +619,8 @@ void main(){
     float blur=log2(1.0+0.30*scatteredPath);
     vec3 outside=through>0.0001?skyWindow(airRay,p,incidence,blur):vec3(0.0);
     lit=mix(mirror,outside,through*(1.0-fresnel));
+    // Tiny air pockets in the patch scatter daylight through the wave train.
+    lit=mix(lit,vec3(.54,.84,.84)*(1.-.92*uNight),clamp(impact.z*.81,0.,.82));
     vec3 top=ceiling<900.0?iceAt(p,ceiling):vec3(0.0);
     if(top.z>0.02) {
       // A lead has a blue vertical lip. Beneath the adjoining floe the eye
@@ -694,6 +703,22 @@ void main(){
     float across=length(toVent-rd*nearest);
     float halo=exp(-across/(8.4*uVent.w))*smoothstep(-8.0,9.0,along)*exp(-nearest/124.0);
     result+=vec3(0.15,0.051,0.013)*halo;
+  }
+  if(uSplit.x>0.) {
+    // At contact an oblique crest crosses the field of view. An exposed
+    // dolphin tip continues in the actual air image while its tail is still
+    // seen through water. Both depths remain usable for spray and bubbles.
+    vec2 nearWater=uCamPos.xz+rd.xz*.62;
+    float wave=.036*sin(dot(nearWater,vec2(1.13,.72))+uTime*.93)
+              +.024*sin(dot(nearWater,vec2(-.40,1.36))-uTime*1.16)+crossingHeight(nearWater);
+    float offset=uSplit.y*mix(.38,1.,smoothstep(.18,.60,abs(uSplit.y)));
+    float line=offset+rd.y*.62-wave;
+    float dry=smoothstep(-.057,.057,line);
+    float dryDist=texture(uDryDist,vUv).r;
+    float exposed=1.-smoothstep(.08,.60,-uSplit.y);
+    if(dryDist<0. && !opaqueHit) dry=max(dry,exposed);
+    result=mix(result,texture(uDryView,vUv).rgb*uSplit.z,dry);
+    if(dry>.5) signedDist=dryDist;
   }
   oColor=vec4(result,1);oDist=signedDist;
 }`;

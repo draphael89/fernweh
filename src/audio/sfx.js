@@ -174,18 +174,19 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     rush(now, 0.2, 0.95, -0.85 * side, 0.85 * side, 380, 2200);
   }
 
-  function splash(strength, now) {
+  function splash(strength, now, kind) {
     if (voices.count('splash') >= 3) return;
+    const breach = kind === 'breach';
     const s = clamp(strength, 0.05, 1);
     const t = now + 0.005;
     const dur = 0.35 + 0.6 * s;
     const n = src(noise.white, 1);
     const hp = filt('highpass', 900, 0.6);
-    hp.frequency.setValueAtTime(700, t);
-    hp.frequency.exponentialRampToValueAtTime(2400, t + dur);
+    hp.frequency.setValueAtTime(breach ? 950 : 1550, t);
+    hp.frequency.exponentialRampToValueAtTime(breach ? 3600 : 450, t + dur);
     const g = ctx.createGain();
     g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(0.28 * s, t + 0.012);
+    g.gain.linearRampToValueAtTime((breach ? 0.19 : 0.28) * s, t + 0.012);
     g.gain.setTargetAtTime(0, t + 0.012, dur / 4);
     n.connect(hp).connect(g).connect(buses.near);
     // plunge
@@ -194,7 +195,7 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     o.frequency.setValueAtTime(140, t);
     o.frequency.exponentialRampToValueAtTime(48, t + 0.22);
     og.gain.setValueAtTime(0, t);
-    og.gain.linearRampToValueAtTime(0.14 * s, t + 0.015);
+    og.gain.linearRampToValueAtTime((breach ? 0.035 : 0.14) * s, t + 0.015);
     og.gain.setTargetAtTime(0, t + 0.015, 0.06);
     o.connect(og).connect(buses.near);
     // droplets: one oscillator, many tiny rising blips
@@ -203,9 +204,9 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     const dp = pan((rng() * 2 - 1) * 0.4);
     dg.gain.value = 0;
     const drops = 5 + Math.floor(9 * s);
-    let tt = t + 0.04;
+    let tt = t + (breach ? 0.18 : 0.04);
     for (let k = 0; k < drops; k++) {
-      const f0 = 900 + rng() * 2200;
+      const f0 = breach ? 1400 + rng() * 1700 : 390 + 750 * k / drops + rng() * 340;
       const len = 0.025 + rng() * 0.035;
       d.frequency.setValueAtTime(f0, tt);
       d.frequency.exponentialRampToValueAtTime(f0 * 1.6, tt + len);

@@ -25,10 +25,14 @@ precision highp sampler2DArray;
 precision highp sampler2DArrayShadow;
 `;
 
-function compile(gl, type, source, name) {
+function compile(gl, type, source) {
   const sh = gl.createShader(type);
   gl.shaderSource(sh, source);
   gl.compileShader(sh);
+  return sh;
+}
+
+function checkShader(gl, sh, source, name) {
   if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
     const log = gl.getShaderInfoLog(sh) || '';
     const lines = source.split('\n');
@@ -37,7 +41,6 @@ function compile(gl, type, source, name) {
     const excerpt = lines.slice(Math.max(0, at - 4), at + 2).map((l, i) => `${Math.max(0, at - 4) + i + 1}| ${l}`);
     throw new Error(`Shader ${name} failed:\n${log}\n${excerpt.join('\n')}`);
   }
-  return sh;
 }
 
 const FULLSCREEN_VS = `
@@ -48,13 +51,37 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-export function program(gl, name, vs, fs) {
+// Submit compilation/linking together. A scene that knows its next shaders can
+// let the driver build them while play continues, then obtain the normal wrapper
+// on first use. WebGL status and reflection queries would otherwise block here.
+export function stageProgram(gl, name, vs, fs) {
+  const vertex = HEADER + (vs || FULLSCREEN_VS), fragment = HEADER + fs;
+  const vert = compile(gl, gl.VERTEX_SHADER, vertex), frag = compile(gl, gl.FRAGMENT_SHADER, fragment);
   const p = gl.createProgram();
-  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, HEADER + (vs || FULLSCREEN_VS), name + '.vs'));
-  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, HEADER + fs, name + '.fs'));
+  gl.attachShader(p, vert);
+  gl.attachShader(p, frag);
   gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`Program ${name}: ${gl.getProgramInfoLog(p)}`);
+  let result;
+  return () => {
+    if (!result) {
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        checkShader(gl, vert, vertex, name + '.vs');
+        checkShader(gl, frag, fragment, name + '.fs');
+        throw new Error(`Program ${name}: ${gl.getProgramInfoLog(p)}`);
+      }
+      result = bindProgram(gl, p, name);
+      gl.deleteShader(vert);
+      gl.deleteShader(frag);
+    }
+    return result;
+  };
+}
 
+export function program(gl, name, vs, fs) {
+  return stageProgram(gl, name, vs, fs)();
+}
+
+function bindProgram(gl, p, name) {
   const uniforms = new Map();
   let unit = 0;
   gl.useProgram(p);

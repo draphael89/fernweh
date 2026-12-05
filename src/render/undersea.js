@@ -85,7 +85,7 @@ function oceanFloor(gl) {
 }
 
 export class Undersea {
-  constructor(gl, seed, land) {
+  constructor(gl, seed, land, waterColumn) {
     this.gl = gl;
     this.seed = seed;
     this.land = land;
@@ -95,7 +95,7 @@ export class Undersea {
     this.shoalPaint = program(gl, 'shoals', SHOAL_VS, SHOAL_FS);
     this.shoalUniforms = { uSwimmer: [0, 0, 0], uRibbon: new Float32Array(4), uRibbonPitch: 0 };
     this.lifePaint = program(gl, 'reef-life', REEF_VS, REEF_FS);
-    this.water = program(gl, 'water-column', null, WATER_COLUMN_FS);
+    this.water = waterColumn?.() ?? program(gl, 'water-column', null, WATER_COLUMN_FS);
     this.surfaceSky = texture(gl, { w: 256, h: 256, format: 'rgba16f', mips: true });
     this.skyTarget = target(gl, [this.surfaceSky]);
     this.skyPaint = program(gl, 'surface-sky', null, SURFACE_SKY_FS);

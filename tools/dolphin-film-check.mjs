@@ -65,11 +65,22 @@ try {
     await send('Page.navigate', { url: server.url + '?seed=42&mode=title&paused=1&quality=1&time=14' });
     await waitFor('window.__fernweh?.ready', 'title');
     await evaluate("document.getElementById('sea').click(); __fernweh.step(140); true");
-    const { changed, error } = await evaluate('(' + measureFilm.toString() + ')()');
-    assert.equal(error, 0);
-    for (const count of changed) assert.ok(count > 50, 'a film input did not affect the dolphin: ' + changed);
+    async function checkFilm(label) {
+      const { changed, error } = await evaluate('(' + measureFilm.toString() + ')()');
+      assert.equal(error, 0);
+      for (const count of changed) assert.ok(count > 50, label + ' film input did not affect the dolphin: ' + changed);
+      console.log(label + ' wet-film coverage and roughness changed ' + changed.join(' and ') + ' dolphin pixels in the chase view.');
+    }
+    await checkFilm('Reef');
+    const inAir = await evaluate(`(() => {
+      const game=__fernweh, { traveller, camera }=game.debug;
+      game.input.tap('transform',1);
+      for (let i=0; i<600 && traveller.body().y<5; i++) game.tick(1);
+      return traveller.form==='dolphin' && traveller.body().y>=5 && camera.sample(1).pos[1]>0;
+    })()`);
+    assert.ok(inAir, 'sample the airborne dolphin from the air side of the interface');
+    await checkFilm('Breach');
     assert.deepEqual(logs.filter(line => /^(error|exception):/.test(line)), []);
-    console.log('Wet-film coverage and roughness changed ' + changed.join(' and ') + ' dolphin pixels in the chase view.');
   });
 } finally {
   await server.close();

@@ -141,6 +141,9 @@ system asks for reduced motion) · `?music=sand` play one piece wherever you are
   with the floes seen from the air. The Blender scripts in `tools/blender/` build the rigged
   dolphin, oarfish, manta, branching elkhorn coral and three growth forms of giant kelp. The dolphin
   generator also accepts `-- --blend dolphin.blend` to save the editable rig and lighting scene.
+  Its “Surface · last stroke and breach” action follows the flukes out of the water.
+  The [water sheet](art/blender/crossing-sheet.blend) has separate plunge and breach animations.
+  [Compare both motions in Blender](docs/ocean/crossing-sheet.jpg) or [watch the crossing in play](docs/ocean/tide-crossing.mp4).
   `dolphin_pod.py` bakes two lighter meshes from that same sculpt for wild pod members.
   The [dolphin rig](art/blender/dolphin.blend), [marine hatchetfish](art/blender/hatchetfish.blend) and [kelp forest scene](art/blender/giant-kelp.blend)
   open directly in Blender. The [sculpt comparison](docs/ocean/dolphin-sculpt.jpg) shows the flipper roots,
@@ -189,6 +192,7 @@ midnight zone, checks the journal, returns to flight and re-enters the water.
 `node tools/silver-descent-check.mjs` follows the school from the reef and checks that fish clear the dolphin and the ribs.
 `node tools/dolphin-film-check.mjs` measures the two wet-film channels independently in the chase camera.
 `node tools/fossil-vault-check.mjs` reaches the vents from the gate and tests the posed dolphin's beak against the Blender mesh.
+`node tools/tide-crossing-check.mjs` follows the player, camera and sound from flight through the waterline and back.
 `node tools/vent-cloud-check.mjs` checks that solid surfaces hide the mineral cloud and that vent light reaches the dolphin.
 `node tools/marine-life-check.mjs` follows the oarfish and dives into a charted blue hole.
 `node tools/polar-ice-check.mjs` tests a floe and its open lead, and `node tools/sea-sites-check.mjs`
