@@ -157,8 +157,17 @@ export function createScore(ctx, out, rng, voices, noise) {
   let lastEmerge = -100;
   let lastDiscover = -100;
   let title = false;
-  let tune = null;       // the key of the recorded piece being heard
-  let holding = false;   // pads and phrases rest for it
+  let tune = null;            // the key of the recorded piece being heard
+  let holding = false;        // pads and phrases rest for it
+  let songHasPulse = false;   // whether the active Suno piece brings its own pulse stem
+  let aquatic = false;        // true while submerged / dolphin
+  let depthBand = 0;          // 0 sunlit, 1 twilight, 2 trench
+  let seaZoneName = '';
+  let actLevel = 1;
+  let convergedAmt = 0;
+  let lastHorsePhase = -1;
+  let synthPhase = 0;
+  let lastBeatSlot = -1;
   const activePads = [];
   // Pads play into a "group" gain. To clear the stage (a discovery, a new
   // land) the whole group fades with one setTargetAtTime and a fresh group
@@ -190,10 +199,22 @@ export function createScore(ctx, out, rng, voices, noise) {
     return best;
   }
 
+  function aquaticKeyFor(depth, zone, b, conv) {
+    if (zone === 'Polar Shelf' || b === 'frost') return makeKey(60, 'lydian');
+    if (depth >= 185) return makeKey(50, conv > 0.5 ? 'dorian' : 'aeolian');
+    if (depth >= 55) return makeKey(57, conv > 0.5 ? 'lydian' : 'dorian');
+    return makeKey(62, 'lydian');
+  }
+
   function keyFor(b, phase) {
     if (tune) return makeKey(tune.tonic, tune.mode);
+    if (aquatic) return aquaticKeyFor(depthBand === 2 ? 220 : depthBand === 1 ? 100 : 15, seaZoneName, b, convergedAmt);
     const B = BIOMES[b] || BIOMES.verdant;
     const pent = B.day.endsWith('Pent');
+    // Post-Convergence serene harmonic warmth lifts dusk/night softly back toward radiant modes.
+    if (convergedAmt > 0.5 && (phase === 'dusk' || phase === 'night')) {
+      return pent ? makeKey(B.root, 'majPent') : makeKey(B.root, 'lydian');
+    }
     if (phase === 'day') return makeKey(B.root, B.day);
     if (phase === 'dawn') return makeKey(B.root, B.dawn);
     if (phase === 'dusk') return pent ? makeKey(B.root + 2, 'susPent') : makeKey(B.root + 2, 'dorian');
@@ -362,7 +383,91 @@ export function createScore(ctx, out, rng, voices, noise) {
       o1.start(t); o2.start(t); o1.stop(end); o2.stop(end);
       track('note', end + 0.05, [o1, o2, g2, g, p]);
     },
+    // Soft low-passed aquatic harp harmonic: warm plucked bloom for the Living Ocean.
+    harp(t, midi, vel, dest, pan) {
+      const f = mtof(midi);
+      const o1 = ctx.createOscillator();
+      const o2 = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
+      const g2 = ctx.createGain();
+      const g = ctx.createGain();
+      const p = panned(dest, pan);
+      o1.setPeriodicWave(waves.airy);
+      o2.type = 'sine';
+      o1.frequency.value = f;
+      o2.frequency.value = f * 2;
+      g2.gain.value = 0.18;
+      lp.type = 'lowpass';
+      lp.Q.value = 0.6;
+      lp.frequency.setValueAtTime(Math.min(4400, f * 3.8 + 600 * vel), t);
+      lp.frequency.setTargetAtTime(Math.max(240, f * 1.45), t + 0.02, 0.45);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.095 * vel, t + 0.012);
+      g.gain.setTargetAtTime(0, t + 0.015, 0.85);
+      o1.connect(lp);
+      o2.connect(g2).connect(lp);
+      lp.connect(g).connect(p);
+      const end = t + 5.2;
+      o1.start(t); o2.start(t); o1.stop(end); o2.stop(end);
+      track('note', end + 0.05, [o1, o2, lp, g2, g, p]);
+    },
   };
+
+  // Tactile felt frame-drum + muted wooden kalimba pulse for horseback galloping & fjord momentum.
+  // Always strictly tonic or fifth so it never clashes against moving Suno chord progressions.
+  function playPulseHit(t, strength, accent, melodic) {
+    if (voices.count('pulse') >= 8) return;
+    const nodes = [];
+    const s = clamp(strength, 0.05, 1);
+    const p = panned(near, (rng() * 2 - 1) * 0.22);
+    nodes.push(p);
+    // Warm soft felt percussion thump
+    const o = ctx.createOscillator();
+    const og = ctx.createGain();
+    const f0 = accent ? 92 : 118;
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f0 * 0.56, t + 0.09);
+    og.gain.setValueAtTime(0, t);
+    og.gain.linearRampToValueAtTime((accent ? 0.075 : 0.042) * s, t + 0.005);
+    og.gain.setTargetAtTime(0, t + 0.006, accent ? 0.042 : 0.026);
+    o.connect(og).connect(p);
+    o.start(t); o.stop(t + 0.24);
+    nodes.push(o, og);
+    // Soft muted wooden brush
+    const n = ctx.createBufferSource();
+    n.buffer = noise.pink;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = accent ? 540 : 880;
+    bp.Q.value = 1.4;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0, t);
+    ng.gain.linearRampToValueAtTime((accent ? 0.04 : 0.024) * s, t + 0.004);
+    ng.gain.setTargetAtTime(0, t + 0.004, 0.024);
+    n.connect(bp).connect(ng).connect(p);
+    n.start(t, rng() * 3); n.stop(t + 0.16);
+    nodes.push(n, bp, ng);
+    // Subtle muted kalimba harmonic tap on tonic / open fifth (never clashes with Suno chords)
+    if (melodic) {
+      const m = key.tonic + (accent ? 0 : 7) + (key.tonic < 58 ? 12 : 0);
+      const km = ctx.createOscillator();
+      const klp = ctx.createBiquadFilter();
+      const kg = ctx.createGain();
+      km.type = 'sine';
+      km.frequency.setValueAtTime(mtof(m) * 1.005, t);
+      km.frequency.setTargetAtTime(mtof(m), t, 0.01);
+      klp.type = 'lowpass';
+      klp.frequency.value = 1350;
+      kg.gain.setValueAtTime(0, t);
+      kg.gain.linearRampToValueAtTime((accent ? 0.048 : 0.032) * s, t + 0.003);
+      kg.gain.setTargetAtTime(0, t + 0.004, 0.11);
+      km.connect(klp).connect(kg).connect(p);
+      km.start(t); km.stop(t + 0.65);
+      nodes.push(km, klp, kg);
+    }
+    voices.add('pulse', t + 0.7, nodes);
+  }
 
   function note(inst, t, midi, vel, dest, pan) {
     if (voices.count('note') >= 28) return;
@@ -387,22 +492,32 @@ export function createScore(ctx, out, rng, voices, noise) {
     for (let i = activePads.length - 1; i >= 0; i--) {
       if (activePads[i].end <= ctx.currentTime) activePads.splice(i, 1);
     }
-    const sparse = phaseName === 'night';
+    const sparse = phaseName === 'night' || (aquatic && depthBand === 2);
     const notes = chordMidis(key, d, sparse);
-    const release = 6;
-    const hold = Math.max(0.5, len - attack + 1.5);
-    const lvl = phaseName === 'night' ? 0.03 : 0.036;
+    const release = aquatic ? 7.2 : 6;
+    const atk = aquatic ? Math.max(attack, 4.0) : attack;
+    const hold = Math.max(0.5, len - atk + 1.5);
+    const lvl = aquatic
+      ? (depthBand === 2 ? 0.028 : 0.034)
+      : (phaseName === 'night' ? 0.03 : 0.036);
+    const wave = aquatic ? waves.airy : waves.warm;
     for (let i = 0; i < notes.length; i++) {
-      if (i > 0 && rng() < 0.15) continue; // drop a voice now and then
+      if (i > 0 && rng() < (aquatic ? 0.22 : 0.15)) continue; // drop a voice now and then
       const bass = i === 0 && !sparse;
-      const a = attack * (0.8 + rng() * 0.5);
+      const a = atk * (0.8 + rng() * 0.5);
       padVoice(t + rng() * 0.6, notes[i], bass ? lvl * 0.9 : lvl * (0.75 + rng() * 0.4),
-        a, hold, release, padIn, waves.warm, 3 + rng() * 5);
+        a, hold, release, padIn, wave, (aquatic ? 5 : 3) + rng() * 5);
     }
-    if (shimmerAmt > 0.08 && voices.count('pad') < 30) {
-      const top = [midiOf(key, d + key.N * 1), midiOf(key, d + key.N + (key.N === 7 ? 4 : 3)), midiOf(key, d + key.N * 2 - (key.N === 7 ? 6 : 4))];
+    // Act 2/3 & Convergence harmonic richness + aquatic sunlit harmonic sheen
+    const shimmerOpen = shimmerAmt + (actLevel >= 3 ? 0.14 : actLevel === 2 ? 0.06 : 0) + convergedAmt * 0.22 + (aquatic && depthBand === 0 ? 0.14 : 0);
+    if (shimmerOpen > 0.08 && voices.count('pad') < 30) {
+      const top = [
+        midiOf(key, d + key.N * 1),
+        midiOf(key, d + key.N + (key.N === 7 ? 4 : 3)),
+        midiOf(key, d + key.N * 2 - (key.N === 7 ? 6 : 4)),
+      ];
       for (const m of top) {
-        padVoice(t + 1 + rng(), m, 0.016, attack * 1.4, hold, release + 2, shimmerIn, waves.airy, 6);
+        padVoice(t + 1 + rng(), m, 0.015 + 0.005 * convergedAmt, atk * 1.4, hold, release + 2, shimmerIn, waves.airy, 6);
       }
     }
   }
@@ -445,8 +560,12 @@ export function createScore(ctx, out, rng, voices, noise) {
   }
 
   function instFor(S) {
+    if (aquatic) {
+      if (depthBand === 2) return weighted(rng, [['glass', 0.65], ['harp', 0.35]]);
+      return weighted(rng, [['harp', 0.58], ['glass', 0.42]]);
+    }
     if (phaseName === 'night') return weighted(rng, [['glass', 0.6], ['bell', 0.3], ['piano', 0.1]]);
-    if (phaseName === 'dusk') return weighted(rng, [['piano', 0.5], ['bell', 0.25], ['kalimba', 0.25]]);
+    if (phaseName === 'dusk') return weighted(rng, [['piano', 0.45], ['bell', 0.25], ['kalimba', 0.2], ['glass', 0.1 * actLevel]]);
     const inst = (BIOMES[biome] || BIOMES.verdant).inst;
     return weighted(rng, Object.entries(inst));
   }
@@ -454,11 +573,11 @@ export function createScore(ctx, out, rng, voices, noise) {
   function gesture(t, S) {
     const P = PHASE[phaseName];
     const N = key.N;
-    const lift = (BIOMES[biome] || BIOMES.verdant).lift;
+    const lift = aquatic ? (depthBand === 2 ? -5 : 0) : (BIOMES[biome] || BIOMES.verdant).lift;
     const lo = P.lo;
     const hi = N * P.hiOct + P.hiExtra;
     const inst = instFor(S);
-    const n = 1 + Math.floor(rng() * P.nMax);
+    const n = aquatic ? 1 + Math.floor(rng() * (depthBand === 2 ? 2 : 3)) : 1 + Math.floor(rng() * P.nMax);
     const chordTones = N === 7 ? [0, 2, 4] : [0, 2, 3];
     const toChord = (i) => {
       let best = i, bd = 99;
@@ -473,9 +592,9 @@ export function createScore(ctx, out, rng, voices, noise) {
     };
     let i = toChord(clamp(melodyIdx, lo, hi));
     const longing = n >= 2 && rng() < 0.4;
-    const dest = rng() < P.far ? far : near;
-    const step = inst === 'kalimba' ? [0.2, 0.38] : [0.38, 0.85];
-    const level = P.level * (0.75 + 0.35 * swellV);
+    const dest = aquatic ? (rng() < 0.72 ? far : near) : (rng() < P.far ? far : near);
+    const step = inst === 'kalimba' ? [0.2, 0.38] : inst === 'harp' ? [0.42, 0.95] : [0.38, 0.85];
+    const level = P.level * (0.75 + 0.35 * swellV) * (aquatic && depthBand === 2 ? 0.82 : 1);
     let tt = t;
     for (let k = 0; k < n; k++) {
       const accent = k === 0 ? 1 : 0.8;
@@ -494,7 +613,8 @@ export function createScore(ctx, out, rng, voices, noise) {
       if (k === n - 2) i = toChord(i);
     }
     melodyIdx = i;
-    nextGestureAt = tt + lerp(P.gap[0], P.gap[1], rng()) * (title ? 0.8 : 1) * lerp(1.1, 0.75, swellV) * (1 - 0.35 * flowV);
+    const aquaticSpace = aquatic ? (depthBand === 2 ? 1.55 : depthBand === 1 ? 1.25 : 1.05) : 1;
+    nextGestureAt = tt + lerp(P.gap[0], P.gap[1], rng()) * aquaticSpace * (title ? 0.8 : 1) * lerp(1.1, 0.75, swellV) * (1 - 0.35 * flowV);
   }
 
   // ------------------------------------------------------- one-shots
@@ -524,6 +644,8 @@ export function createScore(ctx, out, rng, voices, noise) {
     track('fx', t + dur + 1.1, [src, bp, g]);
   }
 
+  const SEA_KINDS = { reefArch: 1, ventField: 1, choirPillars: 1, fossilReef: 1, oarfish: 1, blueHole: 1, deepEye: 1 };
+
   function discover(kind, now, S) {
     const t = now + 0.05;
     const soon = now - lastDiscover < 10;
@@ -543,12 +665,59 @@ export function createScore(ctx, out, rng, voices, noise) {
     else if (kind === 'isles') { inst = 'kalimba'; speed = 1.6; }
     else if (kind === 'arch') { inst = 'piano'; }
     else if (kind === 'whale') { base -= 12; inst = 'glass'; }
-    if (phaseName === 'night' && kind !== 'whale') inst = 'glass';
+    else if (kind === 'reefArch') { inst = 'harp'; speed = 1.15; }
+    else if (kind === 'ventField') { base -= 12; inst = 'bell'; }
+    else if (kind === 'choirPillars') { inst = 'glass'; speed = 0.88; }
+    else if (kind === 'fossilReef') { inst = 'harp'; speed = 0.85; }
+    else if (kind === 'oarfish') { base += 12; inst = 'glass'; speed = 1.5; }
+    else if (kind === 'blueHole') { base -= 12; inst = 'harp'; speed = 0.75; }
+    if (phaseName === 'night' && kind !== 'whale' && !SEA_KINDS[kind]) inst = 'glass';
+
+    // When Suno recorded stems are active, suppress 15-17s static tonic pads that clash with
+    // moving Suno chords: use crisp single-note / open-interval chime & kalimba accents instead!
+    if (tune) {
+      inhale(t, 0.7, 0.06);
+      const accentInst = kind === 'tree' || kind === 'isles' ? 'kalimba' : (kind === 'whale' || phaseName === 'night' ? 'glass' : 'bell');
+      const root = base < 54 ? base + 12 : base;
+      note(accentInst, t + 0.08, root, 0.78, near, -0.18);
+      note('kalimba', t + 0.24, root + 7, 0.56, near, 0.22);
+      note('glass', t + 0.42, root + 12, 0.48, far, 0);
+      return;
+    }
 
     if (soon) {
       motif(t, k, base, inst, 0.6, near, speed);
       return;
     }
+
+    // Bespoke underwater discovery voices (aquatic glass/harp harmonic swells)
+    if (aquatic || SEA_KINDS[kind]) {
+      fadePads(now, 3.2);
+      inhale(t, 1.1, 0.08);
+      const t1 = t + 0.1;
+      const fifth = k.N === 7 ? 4 : 3;
+      const chord = kind === 'choirPillars'
+        ? [midiOf(k, 0) - 12, midiOf(k, fifth) - 12, midiOf(k, k.N), midiOf(k, k.N + fifth), midiOf(k, 2 * k.N)]
+        : [midiOf(k, 0) - 24, midiOf(k, 0) - 12, midiOf(k, fifth) - 12, midiOf(k, k.N)];
+      chord.forEach((m, i) => padVoice(t1 + i * 0.14, m, i === 0 ? 0.036 : 0.03, 1.8, 5.5, 6.5, padIn, waves.airy, 5 + rng() * 4));
+      if (kind === 'oarfish') {
+        for (let j = 0; j < 6; j++) note(j % 2 ? 'glass' : 'harp', t1 + 0.4 + j * 0.22, midiOf(k, k.N + j), 0.55 - j * 0.03, far, -0.6 + j * 0.24);
+      } else if (kind === 'blueHole') {
+        note('bell', t1 + 0.25, k.tonic - 12, 0.72, far, 0);
+        for (let j = 0; j < 4; j++) note('glass', t1 + 0.9 + j * 0.48, midiOf(k, k.N + 3 - j), 0.5, far, (j - 1.5) * 0.3);
+      } else {
+        motif(t1 + 0.65, k, base, inst, 0.78, near, speed);
+        note('glass', t1 + 2.4, snap(k, 12) + base - k.tonic, 0.48, far, 0.4);
+      }
+      holdNotesUntil = t1 + 7.5;
+      chordDeg = 0;
+      phraseEnd = Infinity;
+      chordsLeft = 2;
+      nextChordAt = t1 + 11;
+      nextGestureAt = t1 + 8.5;
+      return;
+    }
+
     // The bloom rises while the old pads are still fading, so the music
     // swells immediately instead of dipping first.
     fadePads(now, 4);
@@ -594,6 +763,12 @@ export function createScore(ctx, out, rng, voices, noise) {
     key = keyFor(biome, phaseName);
     const k = key;
     const inst = phaseName === 'night' ? 'glass' : (b === 'steppe' || b === 'blossom' ? 'piano' : 'kalimba');
+    // Under active Suno stems, never layer static region pads over moving recorded chords.
+    if (tune) {
+      note(inst === 'piano' ? 'kalimba' : inst, t + 0.15, k.tonic, 0.52, near, -0.2);
+      note('glass', t + 0.55, k.tonic + 7, 0.38, far, 0.25);
+      return;
+    }
     padVoice(t + 0.6, k.tonic - 12, 0.03, 1.8, 3, 5, padIn, waves.warm, 5);
     padVoice(t + 0.7, snap(k, 7) - 12, 0.026, 1.8, 3, 5, padIn, waves.warm, 5);
     const tender = [0, 7, 9, 4];
@@ -633,7 +808,7 @@ export function createScore(ctx, out, rng, voices, noise) {
   }
 
   // Small key-aware musical moments for the living world.
-  const ORN_GAP = { glyph: 0.8, figure: 3, meteor: 2, up: 1, down: 1, wake: 4, constellation: 8 };
+  const ORN_GAP = { glyph: 0.8, figure: 3, meteor: 2, up: 1, down: 1, wake: 4, constellation: 8, spireLight: 2, treeBless: 2, whaleDuet: 4, convergence: 10 };
   const lastOrn = Object.create(null);
   function ornament(kind, now, data) {
     // rate-limit each kind so a burst of events cannot pile up voices
@@ -652,20 +827,30 @@ export function createScore(ctx, out, rng, voices, noise) {
       note('bell', t + 0.35, midiOf(k, d0 + third), 0.5, near, 0);
       note('bell', t + 0.7, midiOf(k, d0 + fifth), 0.6, near, 0.3);
       note('glass', t + 1.2, midiOf(k, d0 + N), 0.45, far, 0);
-      padVoice(t + 0.2, midiOf(k, 0) - 12, 0.025, 1.2, 1.5, 4, padIn, waves.warm, 5);
+      if (!tune) padVoice(t + 0.2, midiOf(k, 0) - 12, 0.025, 1.2, 1.5, 4, padIn, waves.warm, 5);
       holdNotesUntil = Math.max(holdNotesUntil, t + 4);
     } else if (kind === 'figure') {
       // a figure understood from the air: a wide, open arpeggio
       const ds = [0, fifth, N, N + third, N + fifth, 2 * N];
       ds.forEach((d, j) => note(j < 3 ? 'piano' : 'glass', t + j * 0.28, midiOf(k, d), 0.55 + j * 0.03, j < 3 ? near : far, (j / 5) * 1.4 - 0.7));
-      for (const m of [midiOf(k, 0) - 12, midiOf(k, fifth) - 12, midiOf(k, N + third) - 12]) {
-        padVoice(t + 0.3, m, 0.03, 1.5, 3, 6, padIn, waves.warm, 5);
+      if (!tune) {
+        for (const m of [midiOf(k, 0) - 12, midiOf(k, fifth) - 12, midiOf(k, N + third) - 12]) {
+          padVoice(t + 0.3, m, 0.03, 1.5, 3, 6, padIn, waves.warm, 5);
+        }
       }
       brightBoost = Math.max(brightBoost, 0.7);
       holdNotesUntil = Math.max(holdNotesUntil, t + 6);
     } else if (kind === 'constellation') {
-      // Seven stars made one thing: a wide chord that opens slowly, and seven notes down
-      // out of the height, one for each.
+      // Seven stars made one thing: under Suno, crisp crystalline star chimes without static pads.
+      if (tune) {
+        inhale(t, 0.9, 0.06);
+        const stars = [0, fifth, N, N + fifth, 2 * N, N + fifth, N];
+        for (let j = 0; j < 7; j++) {
+          note(j % 2 ? 'glass' : 'bell', t + 0.2 + j * 0.32, midiOf(k, stars[j]), 0.52 - j * 0.02, j < 3 ? near : far, (j / 6) * 1.2 - 0.6);
+        }
+        brightBoost = 1;
+        return;
+      }
       fadePads(now, 3);
       inhale(t, 1.8, 0.09);
       const chord = [midiOf(k, 0) - 24, midiOf(k, 0) - 12, midiOf(k, fifth) - 12, midiOf(k, N + third) - 12, midiOf(k, N + 1) - 12, midiOf(k, N + fifth) - 12];
@@ -679,6 +864,65 @@ export function createScore(ctx, out, rng, voices, noise) {
       phraseEnd = Infinity;
       chordsLeft = 2;
       nextChordAt = t + 13;
+    } else if (kind === 'spireLight') {
+      // Warm rising hearth bloom: open tonic-fifth harmonic glow
+      note('bell', t + 0.15, k.tonic, 0.62, near, -0.2);
+      note('bell', t + 0.5, k.tonic + 7, 0.55, far, 0.25);
+      note('glass', t + 0.9, k.tonic + 12, 0.48, far, 0);
+      if (!tune) {
+        padVoice(t + 0.2, k.tonic - 12, 0.03, 1.4, 2.5, 4.5, padIn, waves.warm, 5);
+        padVoice(t + 0.35, k.tonic - 5, 0.025, 1.6, 2.5, 4.5, padIn, waves.warm, 5);
+      }
+      brightBoost = Math.max(brightBoost, 0.65);
+    } else if (kind === 'treeBless') {
+      // Shimmering leaf-kalimba chord cascade
+      const notes = [0, third, fifth, N, N + 1, N + fifth];
+      notes.forEach((d, j) => {
+        note(j < 4 ? 'kalimba' : 'glass', t + j * 0.14, midiOf(k, d), 0.62 - j * 0.04, j < 3 ? near : far, (j / 5) * 1.1 - 0.55);
+      });
+      brightBoost = Math.max(brightBoost, 0.6);
+    } else if (kind === 'whaleDuet') {
+      // Luminous open fifth-and-ninth glass answer above the whale's modal reply
+      note('glass', t + 0.5, k.tonic + 7, 0.52, far, -0.35);
+      note('glass', t + 1.4, k.tonic + 14, 0.48, far, 0.35);
+      note('harp', t + 2.2, k.tonic + 12, 0.55, far, 0);
+      if (!tune) {
+        padVoice(t + 0.4, k.tonic - 12, 0.032, 2.2, 4, 6, padIn, waves.airy, 6);
+        padVoice(t + 0.7, k.tonic - 5, 0.026, 2.4, 4, 6, padIn, waves.airy, 6);
+      }
+    } else if (kind === 'convergence') {
+      // 14-second transcendent Act III harmonic resolution across four octaves
+      fadePads(now, 2.4);
+      inhale(t, 2.2, 0.11);
+      const radKey = makeKey(k.tonic, 'lydian');
+      const rN = radKey.N;
+      const chord = [
+        midiOf(radKey, 0) - 24, midiOf(radKey, 0) - 12, midiOf(radKey, 4) - 12,
+        midiOf(radKey, 7) - 12, midiOf(radKey, 9) - 12, midiOf(radKey, 11) - 12,
+        midiOf(radKey, rN), midiOf(radKey, rN + 4),
+      ];
+      chord.forEach((m, j) => {
+        padVoice(t + 0.5 + j * 0.22, m, j === 0 ? 0.042 : 0.032, 2.8, 5.2, 5.6, padIn, waves.warm, 4 + rng() * 4);
+      });
+      for (const m of [midiOf(radKey, 2 * rN), midiOf(radKey, 2 * rN + 2), midiOf(radKey, 2 * rN + 4)]) {
+        padVoice(t + 2.2, m, 0.02, 3.4, 4.5, 5.8, shimmerIn, waves.airy, 7);
+      }
+      // Full Fernweh motif rising in piano & bell, echoed in shimmering glass
+      motif(t + 3.0, radKey, radKey.tonic, 'piano', 0.85, near, 0.82);
+      motif(t + 3.08, radKey, radKey.tonic + 12, 'bell', 0.52, far, 0.82);
+      // Radiant upper resolution cadence at 8.5..12.5s
+      const cadence = [[8.4, 0], [9.1, 4], [9.8, 7], [10.6, 14], [11.5, 12]];
+      cadence.forEach(([dtNote, semi], j) => {
+        note(j % 2 ? 'glass' : 'harp', t + dtNote, snap(radKey, semi) + 12, 0.58 - j * 0.04, far, (j - 2) * 0.28);
+      });
+      boost = 1;
+      brightBoost = 1;
+      holdNotesUntil = t + 14;
+      chordDeg = 0;
+      phraseEnd = Infinity;
+      chordsLeft = 2;
+      nextChordAt = t + 15.5;
+      nextGestureAt = t + 14.5;
     } else if (kind === 'meteor') {
       inhale(t, 1.2, 0.07);
       for (let j = 0; j < 7; j++) {
@@ -690,8 +934,10 @@ export function createScore(ctx, out, rng, voices, noise) {
       for (let j = 0; j < 3; j++) note('kalimba', t + 0.2 + j * 0.22, midiOf(k, N + fifth - j * third), 0.45, near, 0.3 - j * 0.3);
     } else if (kind === 'wake') {
       // relief: a warm chord, slowly
-      for (const m of [midiOf(k, 0) - 12, midiOf(k, fifth) - 12, midiOf(k, N + third) - 12, midiOf(k, N + 1) - 12]) {
-        padVoice(t + 1 + rng() * 0.8, m, 0.03, 3, 3, 7, padIn, waves.warm, 5);
+      if (!tune) {
+        for (const m of [midiOf(k, 0) - 12, midiOf(k, fifth) - 12, midiOf(k, N + third) - 12, midiOf(k, N + 1) - 12]) {
+          padVoice(t + 1 + rng() * 0.8, m, 0.03, 3, 3, 7, padIn, waves.warm, 5);
+        }
       }
       note('piano', t + 3.2, midiOf(k, N + third), 0.45, near, 0.1);
       note('piano', t + 4.0, midiOf(k, N + 1), 0.4, near, -0.1);
@@ -703,9 +949,10 @@ export function createScore(ctx, out, rng, voices, noise) {
   function num0(v) { return typeof v === 'number' && Number.isFinite(v) ? v : 0; }
 
   // Told every tick what the recordings are doing.
-  function setSong(t, hold, now) {
+  function setSong(t, hold, now, hasPulse = false) {
     if (hold && !holding) fadePads(now, 5);
     holding = hold;
+    songHasPulse = Boolean(hasPulse);
     if (t !== tune) {
       tune = t;
       key = keyFor(biome, phaseName);
@@ -719,33 +966,116 @@ export function createScore(ctx, out, rng, voices, noise) {
     title = S.title;
     if (S.biome !== biome) pendingBiome = S.biome;
 
+    // Track aquatic depth transitions & Act / Convergence harmonic color
+    const nextAquatic = Boolean(S.submerged) || S.form === 'dolphin';
+    const depth = nextAquatic ? Math.max(0, Number.isFinite(S.depth) ? S.depth : -S.height) : 0;
+    const nextBand = depth >= 185 ? 2 : depth >= 55 ? 1 : 0;
+    const nextZone = typeof S.seaZone === 'string' ? S.seaZone : '';
+    const nextAct = clamp(Math.round(S.act || 1), 1, 3);
+    const nextConv = clamp01(S.converged || 0);
+    const aquaticChanged = nextAquatic !== aquatic;
+    const bandChanged = nextAquatic && (nextBand !== depthBand || nextZone !== seaZoneName);
+    const convChanged = Math.abs(nextConv - convergedAmt) > 0.25;
+    aquatic = nextAquatic;
+    depthBand = nextBand;
+    seaZoneName = nextZone;
+    actLevel = nextAct;
+    convergedAmt = nextConv;
+    if (aquaticChanged || bandChanged || convChanged) {
+      key = keyFor(biome, phaseName);
+      if (aquaticChanged) {
+        fadePads(now, 3.0);
+        phraseEnd = 0;
+        nextChordAt = Math.min(nextChordAt, now + 1.6);
+        nextGestureAt = Math.min(nextGestureAt, now + 2.4);
+      }
+    }
+
     const alt = smoothstep(150, 3000, S.height);
     const spd = smoothstep(45, 140, S.speed);
     const above = smoothstep(900, 2200, S.height) * (1 - S.cloud);
     boost = Math.max(0, boost - dt / 22);
     brightBoost = Math.max(0, brightBoost - dt / 12);
     flowV += ((title ? 0 : clamp01(S.flow || 0)) - flowV) * (1 - Math.exp(-dt / 1.8));
-    const target = title ? 0.45 : clamp01(0.15 + 0.4 * alt + 0.25 * spd + 0.3 * above + 0.35 * boost + 0.4 * flowV);
-    // The held chord of the tailwind: tonic, fifth and ninth of whatever key it is now.
+    const target = title ? 0.45 : aquatic
+      ? clamp01(0.32 + 0.35 * (1 - smoothstep(30, 260, depth)) + 0.35 * boost + 0.35 * flowV)
+      : clamp01(0.15 + 0.4 * alt + 0.25 * spd + 0.3 * above + 0.35 * boost + 0.4 * flowV + 0.06 * (actLevel - 1) + 0.12 * convergedAmt);
+    // The held chord of the tailwind (and underwater slipstream): tonic, fifth and ninth of key.
     c.lift.set(0.03 * flowV * flowV * (1 - clamp01(S.musicDuck || 0)), now, 0.9);
     const root = key.tonic + (key.tonic < 58 ? 24 : 12);
     c.liftF.forEach((f, i) => f.set(mtof(root + [0, 7, 14][i]), now, 1.4));
     swellV += (target - swellV) * (1 - Math.exp(-dt / 3.5));
-    shimmerAmt += ((title ? 0.2 : above) - shimmerAmt) * (1 - Math.exp(-dt / 4));
+    const shimmerTarget = title ? 0.2 : aquatic
+      ? (depthBand === 0 ? 0.22 : 0.08) + 0.2 * convergedAmt
+      : clamp01(above + (actLevel === 3 ? 0.14 : actLevel === 2 ? 0.05 : 0) + 0.24 * convergedAmt);
+    shimmerAmt += (shimmerTarget - shimmerAmt) * (1 - Math.exp(-dt / 4));
 
     if (S.cloud > 0.45) lastDense = now;
-    if (!title && S.cloud < 0.08 && now - lastDense < 3 && S.height > 500 && now - lastEmerge > 40) emerge(now);
+    if (!title && !aquatic && S.cloud < 0.08 && now - lastDense < 3 && S.height > 500 && now - lastEmerge > 40) emerge(now);
 
     const pNow = phaseOf(S);
     const P = PHASE[pNow];
     const duck = clamp01(S.musicDuck || 0);
-    const lvl = (title ? 0.95 : P.level) * (0.72 + 0.4 * swellV) * (1 - duck);
-    c.dry.set(lvl * 0.75, now, 0.5);
-    c.wet.set(lvl * (0.72 + 0.3 * S.cloud), now, 0.5);
-    c.tone.set(lerp(18000, 2600, S.cloud), now, 0.4);
-    const bright = pNow === 'night' ? 0.7 : pNow === 'dusk' ? 0.85 : 1;
-    c.pad.set((650 + 1700 * swellV + 1500 * brightBoost + 1100 * flowV) * bright, now, 0.6);
+    const lvl = (title ? 0.95 : aquatic ? 0.92 : P.level) * (0.72 + 0.4 * swellV) * (1 - duck);
+    c.dry.set(lvl * (aquatic ? 0.68 : 0.75), now, 0.5);
+    c.wet.set(lvl * (aquatic ? 0.92 + 0.18 * smoothstep(20, 220, depth) : 0.72 + 0.3 * S.cloud + 0.08 * convergedAmt), now, 0.5);
+    // Living Ocean applies its own musical depth-reactive tone curve (bypassing harsh 650 Hz waterLp).
+    const toneFreq = aquatic
+      ? lerp(5200, 1650, smoothstep(10, 260, depth))
+      : lerp(18000, 2600, S.cloud);
+    c.tone.set(toneFreq, now, 0.45);
+    const bright = (pNow === 'night' ? lerp(0.7, 0.92, convergedAmt) : pNow === 'dusk' ? lerp(0.85, 0.96, convergedAmt) : 1) * (1 + 0.08 * (actLevel - 1) + 0.14 * convergedAmt);
+    const padCutoff = aquatic
+      ? lerp(1650, 440, smoothstep(12, 260, depth)) + 450 * brightBoost + 400 * flowV
+      : (650 + 1700 * swellV + 1500 * brightBoost + 1100 * flowV) * bright;
+    c.pad.set(padCutoff, now, 0.6);
     c.shimmer.set(clamp01(shimmerAmt * 1.2 + 0.5 * boost + 0.45 * flowV), now, 0.8);
+
+    // Tactile horseback gallop & fjord rhythmic pulse (never fires during post-song quiet rest)
+    const restQuiet = holding && !tune;
+    if (!paused && !title && !aquatic && !restQuiet && duck < 0.7) {
+      const horse = S.form === 'human';
+      const gaitFast = S.gait === 'canter' || S.gait === 'gallop';
+      const horseDrive = horse ? Math.max(gaitFast ? 0.55 : 0, smoothstep(6.5, 17, S.speed)) : 0;
+      // Fjord recorded piece has no 'pulse' stem: lend gentle felt-kalimba energy on gallop or flowing flight!
+      const fjordAir = !horse && tune && !songHasPulse && (S.biome === 'verdant' || S.biome === 'blossom')
+        ? smoothstep(0.28, 0.92, Math.max(flowV, smoothstep(72, 145, S.speed))) * 0.58
+        : 0;
+      const pulseDrive = Math.max(horseDrive * (songHasPulse ? 0.42 : 0.95), fjordAir);
+      if (pulseDrive > 0.08) {
+        let slot = -1;
+        let isFast = horse && (S.gait === 'gallop' || S.speed > 13.5);
+        if (horse && typeof S.horsePhase === 'number' && S.horsePhase >= 0) {
+          const ph = ((S.horsePhase % 1) + 1) % 1;
+          const divisions = isFast ? 4 : 2;
+          const curSlot = Math.floor(ph * divisions);
+          if (lastHorsePhase >= 0 && curSlot !== lastBeatSlot) slot = curSlot;
+          lastHorsePhase = ph;
+          lastBeatSlot = curSlot;
+        } else {
+          lastHorsePhase = -1;
+          const hz = horse ? lerp(1.8, 2.85, smoothstep(7, 22, S.speed)) : 1.65;
+          const divisions = isFast ? 4 : 2;
+          synthPhase = (synthPhase + dt * hz) % 1;
+          const curSlot = Math.floor(synthPhase * divisions);
+          if (curSlot !== lastBeatSlot) {
+            slot = curSlot;
+            lastBeatSlot = curSlot;
+          }
+        }
+        if (slot >= 0) {
+          const accent = slot === 0;
+          const melodic = accent || slot === 2 || (!isFast && slot === 1);
+          playPulseHit(now + 0.015, pulseDrive * (1 - duck), accent, melodic);
+        }
+      } else {
+        lastHorsePhase = -1;
+        lastBeatSlot = -1;
+      }
+    } else {
+      lastHorsePhase = -1;
+      lastBeatSlot = -1;
+    }
 
     if (paused || holding) {
       // keep time anchors fresh so nothing bursts out on resume

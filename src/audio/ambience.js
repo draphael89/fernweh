@@ -21,14 +21,26 @@ export function createAmbience(ctx, dest, noise, rng, voices) {
   insLp.type = 'lowpass';
   insLp.frequency.value = 9000;
   insG.connect(insLp).connect(dest);
-  for (const rate of [1.0, 0.93]) {
-    const s = keep(ctx.createBufferSource());
-    s.buffer = noise.crickets;
-    s.loop = true;
-    s.playbackRate.value = rate;
-    s.start(ctx.currentTime, rng() * noise.crickets.duration);
-    s.connect(insG);
+  let cricketLoops = [];
+  function setCrickets(buf) {
+    if (!buf) return;
+    for (const s of cricketLoops) {
+      try { s.stop(); } catch { /* ignore */ }
+      try { s.disconnect(); } catch { /* ignore */ }
+    }
+    cricketLoops = [];
+    const now = ctx.currentTime;
+    for (const rate of [1.0, 0.93]) {
+      const s = keep(ctx.createBufferSource());
+      s.buffer = buf;
+      s.loop = true;
+      s.playbackRate.value = rate;
+      s.connect(insG);
+      s.start(now, rng() * buf.duration);
+      cricketLoops.push(s);
+    }
   }
+  if (noise.crickets) setCrickets(noise.crickets);
   const cIns = new Ctl(insG.gain, 0);
   const cInsLp = new Ctl(insLp.frequency, 9000);
 
@@ -122,5 +134,5 @@ export function createAmbience(ctx, dest, noise, rng, voices) {
     }
   }
 
-  return { update, nodes: persistent };
+  return { update, setCrickets, nodes: persistent };
 }

@@ -14,7 +14,7 @@
 
 import {
   Ctl, Voices, clamp, clamp01, num, makeRng,
-  makeNoiseBuffer, makeCrackleBuffer, makeImpulse, makeCricketBuffer, softClipCurve,
+  makeNoiseBuffer, makeCrackleBuffer, makeReefBuffer, makeImpulse, makeCricketBuffer, softClipCurve,
 } from './util.js';
 import { createWind, createSurface } from './wind.js';
 import { createAmbience } from './ambience.js';
@@ -45,6 +45,8 @@ export function createAudio(options = {}) {
   let paused = false;
   let hiddenPause = false;
   let suspendTimer = null;
+  let bakeTimers = [];
+  let bakePromise = Promise.resolve();
   let lastTick = -1;
 
   // Sanitised copy of the latest state (no per-frame allocation).
@@ -55,6 +57,9 @@ export function createAudio(options = {}) {
     form: 'bird', storm: 0, fire: 0, dread: 0, hush: 0, surface: 'grass',
     gust: -1, ventDistance: 1000, ventPan: 0,
     flow: 0,
+    submerged: false, depth: 0, seaZone: '',
+    gait: 'stand', horsePhase: -1,
+    act: 1, converged: 0,
     musicDuck: 0, // internal
   };
   // The tailwind's strength: from the state if it says, otherwise from what flow last told.
@@ -91,6 +96,13 @@ export function createAudio(options = {}) {
     S.dread = clamp01(num(s.dread, S.dread));
     S.hush = clamp01(num(s.hush, S.hush));
     if (typeof s.surface === 'string' && SURFACES[s.surface]) S.surface = s.surface;
+    S.submerged = s.submerged !== undefined ? !!s.submerged : S.form === 'dolphin';
+    S.depth = clamp(num(s.depth, S.submerged ? Math.max(0, -S.height) : 0), 0, 5000);
+    if (typeof s.seaZone === 'string') S.seaZone = s.seaZone;
+    if (typeof s.gait === 'string') S.gait = s.gait;
+    S.horsePhase = typeof s.horsePhase === 'number' && Number.isFinite(s.horsePhase) ? s.horsePhase : -1;
+    S.act = clamp(Math.round(num(s.act, S.act)), 1, 3);
+    S.converged = clamp01(typeof s.converged === 'boolean' ? (s.converged ? 1 : 0) : num(s.converged, S.converged));
   }
 
   function build() {
@@ -98,15 +110,25 @@ export function createAudio(options = {}) {
     const keep = (n) => (persistent.push(n), n);
     const G = (v) => { const g = keep(ctx.createGain()); g.gain.value = v; return g; };
 
+    // OfflineAudioContext needs all buffers immediately; live AudioContext defers heavy
+    // non-essential synthesis (crackle, crickets, reef shrimp, reverb tail) off frame 0 so
+    // clicking "Take wing" has zero audio bake hitch!
+    const offline = !own || (typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext);
+
     const noise = {
-      white: makeNoiseBuffer(ctx, rng, 6, 'white'),
-      pink: makeNoiseBuffer(ctx, rng, 7, 'pink'),
-      brown: makeNoiseBuffer(ctx, rng, 6.5, 'brown'),
-      crackle: makeCrackleBuffer(ctx, rng, 3.3),
-      crickets: makeCricketBuffer(ctx, rng, 5.3),
+      white: makeNoiseBuffer(ctx, rng, offline ? 6 : 4, 'white'),
+      pink: makeNoiseBuffer(ctx, rng, offline ? 7 : 5, 'pink'),
+      brown: makeNoiseBuffer(ctx, rng, offline ? 6.5 : 4.5, 'brown'),
+      crackle: offline ? makeCrackleBuffer(ctx, rng, 3.3) : null,
+      crickets: offline ? makeCricketBuffer(ctx, rng, 5.3) : null,
+      reef: offline ? makeReefBuffer(ctx) : null,
     };
 
-    // ---- master chain: pre -> pause -> mute -> fade -> comp -> trim -> softclip
+    // ---- master chain:
+    // worldPre -> waterLp -> pre -> pauseLp -> pauseG -> mix -> muteG -> fadeG -> comp -> trim -> clip
+    // Echoes (dolphinEcho/swimRoll) and musicDry join at `pre` so they bypass the harsh 650 Hz
+    // depth waterLp while still respecting mute, pause, fade, compression, and ducking.
+    const worldPre = G(1);
     const pre = G(1);
     const pauseLp = keep(ctx.createBiquadFilter());
     pauseLp.type = 'lowpass';
@@ -131,7 +153,8 @@ export function createAudio(options = {}) {
     const waterLp = keep(ctx.createBiquadFilter());
     waterLp.type = 'lowpass';
     waterLp.Q.value = 0.45;
-    pre.connect(waterLp).connect(pauseLp).connect(pauseG).connect(mix);
+    worldPre.connect(waterLp).connect(pre);
+    pre.connect(pauseLp).connect(pauseG).connect(mix);
     ui.connect(mix);
     mix.connect(muteG).connect(fadeG).connect(comp).connect(trim).connect(clip).connect(ctx.destination);
 
@@ -140,19 +163,29 @@ export function createAudio(options = {}) {
     const preDelay = keep(ctx.createDelay(0.2));
     preDelay.delayTime.value = 0.035;
     const conv = keep(ctx.createConvolver());
-    conv.buffer = makeImpulse(ctx, rng, 4.6);
-    const revOut = G(0.9);
-    reverbIn.connect(preDelay).connect(conv).connect(revOut).connect(pre);
+    const revOut = G(offline ? 0.9 : 0);
+    if (offline) {
+      conv.buffer = makeImpulse(ctx, rng, 4.6);
+    } else {
+      // Lightweight placeholder impulse until deferred 4.6s hall finishes baking (~150 ms).
+      const stub = ctx.createBuffer(2, Math.max(64, Math.floor(ctx.sampleRate * 0.02)), ctx.sampleRate);
+      stub.getChannelData(0)[0] = 0.001;
+      stub.getChannelData(1)[0] = 0.001;
+      conv.buffer = stub;
+    }
+    reverbIn.connect(preDelay).connect(conv).connect(revOut).connect(worldPre);
 
     // The world (everything but the unearthly) passes a duck stage that
     // 'caught', 'arrival' and 'answer' pull down.
     const duckDry = G(1);
     const duckWet = G(1);
-    duckDry.connect(pre);
+    const musicDuckDry = G(1);
+    duckDry.connect(worldPre);
     duckWet.connect(reverbIn);
+    musicDuckDry.connect(pre);
     function send(dry, wet, ducked = true) {
       const b = G(1);
-      b.connect(G(dry)).connect(ducked ? duckDry : pre);
+      b.connect(G(dry)).connect(ducked ? duckDry : worldPre);
       b.connect(G(wet)).connect(ducked ? duckWet : reverbIn);
       return b;
     }
@@ -160,10 +193,14 @@ export function createAudio(options = {}) {
     const worldFar = send(0.45, 0.6);
     const sfxNear = send(1, 0.16);
     const sfxFar = send(0.3, 0.8);
+    // Dedicated underwater echo bus bypassing 650 Hz waterLp to preserve 1120-2660 Hz sonar signatures.
+    const sfxEcho = G(1);
+    sfxEcho.connect(G(1)).connect(pre);
+    sfxEcho.connect(G(0.14)).connect(duckWet);
     const whaleBus = send(0.14, 1.1);
     const musicDry = G(1);
     const musicWet = G(1);
-    musicDry.connect(duckDry);
+    musicDry.connect(musicDuckDry);
     musicWet.connect(duckWet);
     const lifeNear = send(1, 0.2);
     const lifeFar = send(0.35, 0.9);
@@ -176,7 +213,7 @@ export function createAudio(options = {}) {
     const solo = options && options.solo;
     if (solo) {
       const groups = {
-        env: [world, worldFar], music: [musicDry, musicWet], sfx: [sfxNear, sfxFar, whaleBus, ui],
+        env: [world, worldFar], music: [musicDry, musicWet], sfx: [sfxNear, sfxFar, sfxEcho, whaleBus, ui],
         life: [lifeNear, lifeFar], mystery: [mysNear, mysFar, mysDeep, mysVoice],
       };
       for (const [name, nodes] of Object.entries(groups)) {
@@ -191,7 +228,7 @@ export function createAudio(options = {}) {
     const score = createScore(ctx, { dry: musicDry, wet: musicWet }, rng, voices, noise);
     const songs = options.music === 'off' ? null
       : createSongs(ctx, { dry: musicDry, wet: musicWet }, rng, { only: options.music, base: options.musicBase });
-    const sfx = createSfx(ctx, { near: sfxNear, far: sfxFar, whale: whaleBus, ui }, noise, rng, voices);
+    const sfx = createSfx(ctx, { near: sfxNear, far: sfxFar, echo: sfxEcho, whale: whaleBus, ui }, noise, rng, voices);
     const creatures = createCreatures(ctx, { near: lifeNear, far: lifeFar }, noise, rng, voices);
     const weather = createWeather(ctx, world, noise, rng);
     const foot = createFoot(ctx, { near: sfxNear, env: world }, noise, rng, voices);
@@ -205,12 +242,13 @@ export function createAudio(options = {}) {
     graph = {
       // what the giant's voice is built from (giant.js)
       ctx, noise, buses: { near: mysNear, far: mysFar, deep: mysDeep },
-      // live arrays: modules may add persistent nodes later (the song voice)
+      // live arrays: modules may add persistent nodes later (the song voice, deferred loops)
       persistentLists: [persistent, wind.nodes, surface.nodes, ambience.nodes, score.nodes,
         weather.nodes, foot.nodes, mystery.nodes, songs ? songs.nodes : []],
       voices, wind, surface, ambience, score, songs, sfx, creatures, weather, foot, mystery,
       duckDry: new Ctl(duckDry.gain, 1),
       duckWet: new Ctl(duckWet.gain, 1),
+      musicDuckDry: new Ctl(musicDuckDry.gain, 1),
       duckLevel: 1,
       duckUntil: 0,
       mute: new Ctl(muteG.gain, muted ? 0 : 1),
@@ -220,6 +258,44 @@ export function createAudio(options = {}) {
       comp,
     };
     lastTick = now;
+
+    // Deferred chunked synthesis of non-essential textures & reverb impulse off first-click frame.
+    if (!offline) {
+      const steps = [
+        [25, () => {
+          const buf = makeCrackleBuffer(ctx, rng, 3.3);
+          noise.crackle = buf;
+          surface.setCrackle(buf);
+          weather.setCrackle(buf);
+        }],
+        [65, () => {
+          const buf = makeCricketBuffer(ctx, rng, 5.3);
+          noise.crickets = buf;
+          ambience.setCrickets(buf);
+        }],
+        [110, () => {
+          const buf = makeReefBuffer(ctx);
+          noise.reef = buf;
+          surface.setReef(buf);
+        }],
+        [155, () => {
+          const buf = makeImpulse(ctx, rng, 4.6);
+          const t = ctx.currentTime;
+          revOut.gain.setValueAtTime(0, t);
+          conv.buffer = buf;
+          revOut.gain.linearRampToValueAtTime(0.9, t + 0.18);
+        }],
+      ];
+      bakePromise = Promise.all(steps.map(([delay, fn]) => new Promise((resolve) => {
+        const id = setTimeout(() => {
+          if (!disposed && graph && ctx && ctx.state !== 'closed') {
+            try { fn(); } catch (e) { console.warn('[audio] deferred bake failed', e); }
+          }
+          resolve();
+        }, delay);
+        bakeTimers.push(id);
+      })));
+    }
   }
 
   function start() {
@@ -280,13 +356,14 @@ export function createAudio(options = {}) {
         // As before, no piece begins under a duck deep enough to hush one.
         const ducked = now < graph.duckUntil && 1 - graph.duckLevel >= TIMING.hushed;
         graph.songs.update(S, now, paused || ducked);
-        graph.score.setSong(graph.songs.tune(), graph.songs.holding(now), now);
+        graph.score.setSong(graph.songs.tune(), graph.songs.holding(now), now, graph.songs.hasPulse());
       }
       graph.score.update(S, tdt, now, paused);
       const dl = now < graph.duckUntil ? graph.duckLevel : 1;
       const tau = dl < graph.duckDry.v ? 0.12 : 1.2;
       graph.duckDry.set(dl, now, tau);
       graph.duckWet.set(dl, now, tau);
+      graph.musicDuckDry.set(dl, now, tau);
     } catch (err) {
       // never let audio take the frame loop down
       if (!update.warned) { console.warn('[audio] update failed', err); update.warned = true; }
@@ -308,7 +385,7 @@ export function createAudio(options = {}) {
         case 'discover':
           discoveredAt = now;
           graph.wind.duckFor(now, 0.6, 7);
-          graph.songs?.bow(now, 7);
+          graph.songs?.bow(now, graph.songs.tune() ? 3.5 : 7);
           graph.score.discover(typeof d.kind === 'string' ? d.kind : 'arch', now, S);
           break;
         // ---- the tailwind
@@ -338,7 +415,7 @@ export function createAudio(options = {}) {
         }
         case 'constellation':
           graph.wind.duckFor(now, 0.55, 9);
-          graph.songs?.bow(now, 9);
+          graph.songs?.bow(now, graph.songs.tune() ? 4.5 : 9);
           graph.score.ornament('constellation', now);
           break;
         case 'chime': {
@@ -478,6 +555,69 @@ export function createAudio(options = {}) {
           if (quiet) duck(now, quiet.level, quiet.seconds);
           break;
         }
+        // ---- Air-Fight Duel events (bespoke aerial combat audio)
+        case 'duelTell':
+          graph.sfx.duelTell(clamp(num(d.pan, 0), -1, 1), Math.max(0, num(d.distance, 40)), clamp01(num(d.strength, 0.85)), now);
+          break;
+        case 'duelClash':
+          graph.sfx.duelClash(clamp(num(d.pan, 0), -1, 1), clamp01(num(d.strength, 0.85)), now);
+          break;
+        case 'duelDeflect':
+          graph.sfx.duelDeflect(graph.score.tonic(), clamp(num(d.pan, 0), -1, 1), clamp01(num(d.strength, 0.95)), now);
+          break;
+        case 'duelHit':
+          graph.sfx.duelHit(clamp(num(d.pan, 0), -1, 1), clamp01(num(d.strength, 0.85)), !!d.self, now);
+          break;
+        // ---- Ecology, Ocean & 3-Act Ritual events
+        case 'call':
+          graph.sfx.call(graph.score.tonic(), clamp(num(d.pan, 0), -1, 1), now);
+          break;
+        case 'kick':
+          graph.foot.kick(SURFACES[d.surface] ? d.surface : S.surface, clamp01(num(d.strength, 0.85)), now);
+          break;
+        case 'fend':
+          graph.foot.kick(SURFACES[d.surface] ? d.surface : S.surface, clamp01(num(d.strength, 0.95)), now);
+          break;
+        case 'windup':
+          graph.sfx.windup(now);
+          break;
+        case 'swimRoll':
+          graph.sfx.swimRoll(num(d.side, 0), clamp01(num(d.strength, 0.8)), now);
+          break;
+        case 'breachDive':
+          graph.sfx.breachDive(clamp01(num(d.strength, 0.8)), now);
+          break;
+        case 'spireLight':
+          graph.wind.duckFor(now, 0.65, 5);
+          graph.songs?.bow(now, 4.5);
+          graph.sfx.spireLight(graph.score.tonic(), clamp(num(d.pan, 0), -1, 1), now);
+          graph.score.ornament('spireLight', now);
+          break;
+        case 'treeBless':
+          graph.songs?.bow(now, 3.5);
+          graph.sfx.treeBless(now);
+          graph.score.ornament('treeBless', now);
+          break;
+        case 'whaleDuet':
+          graph.wind.duckFor(now, 0.6, 7);
+          graph.songs?.bow(now, 7);
+          graph.sfx.whaleDuet(graph.score.tonic(), Math.max(0, num(d.distance, 300)), now, clamp(num(d.pan, 0), -1, 1), clamp01(num(d.behind, 0)));
+          graph.score.ornament('whaleDuet', now);
+          break;
+        case 'deepEye': {
+          const stage = d.stage === 'calm' ? 'calm' : 'wake';
+          graph.wind.duckFor(now, 0.55, 8);
+          graph.songs?.bow(now, 8);
+          graph.mystery.deepEye(stage, now);
+          if (stage === 'wake') duck(now, 0.55, 7);
+          break;
+        }
+        case 'convergence':
+          graph.wind.duckFor(now, 0.45, 14);
+          graph.songs?.bow(now, 15);
+          graph.mystery.convergence(now);
+          graph.score.ornament('convergence', now);
+          break;
         default:
           break;
       }
@@ -533,6 +673,8 @@ export function createAudio(options = {}) {
     if (disposed) return;
     disposed = true;
     if (suspendTimer) { clearTimeout(suspendTimer); suspendTimer = null; }
+    for (const id of bakeTimers) clearTimeout(id);
+    bakeTimers = [];
     if (graph) {
       graph.songs?.dispose();
       graph.voices.clear();
@@ -552,8 +694,8 @@ export function createAudio(options = {}) {
     start,
     update,
     event,
-    // Resolves when no recording is still loading (offline rendering waits on it).
-    settled: () => graph?.songs?.settled() ?? Promise.resolve(),
+    // Resolves when no recording is still loading or deferred texture baking (for offline/tests).
+    settled: () => Promise.all([bakePromise, graph?.songs?.settled() ?? Promise.resolve()]).then(() => {}),
     setMuted,
     isMuted: () => muted,
     setPaused,

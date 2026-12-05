@@ -32,14 +32,12 @@ export function createWeather(ctx, dest, noise, rng) {
   const rHissBp = filt('bandpass', 5000, 0.5);
   const rHissG = gain();
   rHiss.connect(rHissBp).connect(rHissG).connect(out);
-  const rDrop = loop(noise.crackle, 1.6);
   const rDropHp = filt('highpass', 1800, 0.6);
   const rDropG = gain();
-  rDrop.connect(rDropHp).connect(rDropG).connect(out);
-  const rPat = loop(noise.crackle, 0.55);
+  rDropHp.connect(rDropG).connect(out);
   const rPatLp = filt('lowpass', 900, 0.6);
   const rPatG = gain();
-  rPat.connect(rPatLp).connect(rPatG).connect(out);
+  rPatLp.connect(rPatG).connect(out);
 
   // storm: a deep gusting body and a moaning resonance
   const sBody = loop(noise.pink, 0.75);
@@ -53,14 +51,12 @@ export function createWeather(ctx, dest, noise, rng) {
   sMoan.connect(sMoanBp).connect(sMoanG).connect(sMoanPan).connect(out);
 
   // fire: crackle and pops, a low roar, and hiss where rain meets flame
-  const fCr = loop(noise.crackle, 1.0);
   const fCrBp = filt('bandpass', 2200, 0.7);
   const fCrG = gain();
-  fCr.connect(fCrBp).connect(fCrG).connect(out);
-  const fPop = loop(noise.crackle, 0.35);
+  fCrBp.connect(fCrG).connect(out);
   const fPopLp = filt('lowpass', 1400, 0.8);
   const fPopG = gain();
-  fPop.connect(fPopLp).connect(fPopG).connect(out);
+  fPopLp.connect(fPopG).connect(out);
   const fRoar = loop(noise.brown, 1.3);
   const fRoarLp = filt('lowpass', 320, 0.6);
   const fRoarG = gain();
@@ -69,6 +65,27 @@ export function createWeather(ctx, dest, noise, rng) {
   const fHissHp = filt('highpass', 5500, 0.6);
   const fHissG = gain();
   fHiss.connect(fHissHp).connect(fHissG).connect(out);
+
+  let crackleLoops = [];
+  function setCrackle(buf) {
+    if (!buf) return;
+    for (const s of crackleLoops) {
+      try { s.stop(); } catch { /* ignore */ }
+      try { s.disconnect(); } catch { /* ignore */ }
+    }
+    crackleLoops = [];
+    const now = ctx.currentTime;
+    for (const [rate, target] of [[1.6, rDropHp], [0.55, rPatLp], [1.0, fCrBp], [0.35, fPopLp]]) {
+      const s = keep(ctx.createBufferSource());
+      s.buffer = buf;
+      s.loop = true;
+      s.playbackRate.value = rate;
+      s.connect(target);
+      s.start(now, rng() * buf.duration);
+      crackleLoops.push(s);
+    }
+  }
+  if (noise.crackle) setCrackle(noise.crackle);
 
   const c = {
     rHiss: new Ctl(rHissG.gain, 0), rDrop: new Ctl(rDropG.gain, 0), rPat: new Ctl(rPatG.gain, 0),
@@ -102,7 +119,7 @@ export function createWeather(ctx, dest, noise, rng) {
     c.fHiss.set(0.18 * fire * rain, now, 0.4);
     c.out.set(1 - 0.5 * S.cloud * (human ? 0 : 1), now, 0.4);
   }
-  return { update, nodes: persistent };
+  return { update, setCrackle, nodes: persistent };
 }
 
 // ------------------------------------------------------------ on foot
@@ -148,7 +165,7 @@ export function createFoot(ctx, buses, noise, rng, voices) {
     c.leaves.set(human * hush * forest * (0.05 + 0.12 * rustle + 0.15 * S.storm), now, 0.3);
     const water = S.surface === 'water' || S.overWater ? 1 : S.surface === 'sand' ? 0.5 : 0;
     const wave = 0.5 + 0.5 * Math.sin(ph * 2.3) * Math.sin(ph * 0.9 + 1);
-    c.lap.set(human * water * (0.06 + 0.16 * wave), now, 0.15);
+    c.lap.set(human * hush * water * (0.06 + 0.16 * wave), now, 0.15);
     const day = smoothstep(0.0, 0.3, S.sunElevation);
     const meadowBiome = S.biome === 'frost' ? 0 : S.biome === 'desert' ? 0.6 : 1;
     const pulse = 0.6 + 0.4 * Math.sin(ph * 7.1) * Math.sin(ph * 0.31);
@@ -191,10 +208,10 @@ export function createFoot(ctx, buses, noise, rng, voices) {
 
   const SURF = {
     grass: (t, a, d, n) => Math.max(burst(t, noise.pink, 'bandpass', 1700, 0.8, 0.75 * a, 0.012, 0.03, d, n), thump(t, 120, 0.15 * a, 0.02, d, n)),
-    forest: (t, a, d, n) => Math.max(burst(t, noise.crackle, 'bandpass', 2800, 0.8, 0.55 * a, 0.01, 0.04, d, n), burst(t, noise.pink, 'bandpass', 900, 0.9, 0.3 * a, 0.01, 0.025, d, n)),
+    forest: (t, a, d, n) => Math.max(burst(t, noise.crackle || noise.white, 'bandpass', 2800, 0.8, 0.55 * a, 0.01, 0.04, d, n), burst(t, noise.pink, 'bandpass', 900, 0.9, 0.3 * a, 0.01, 0.025, d, n)),
     rock: (t, a, d, n) => Math.max(burst(t, noise.white, 'highpass', 2600, 0.7, 0.35 * a, 0.002, 0.008, d, n), thump(t, 190, 0.22 * a, 0.012, d, n)),
     sand: (t, a, d, n) => burst(t, noise.white, 'bandpass', 3800, 0.5, 0.3 * a, 0.04, 0.04, d, n),
-    snow: (t, a, d, n) => Math.max(burst(t, noise.crackle, 'bandpass', 1500, 1.2, 0.9 * a, 0.03, 0.04, d, n, 0.7), thump(t, 90, 0.1 * a, 0.02, d, n)),
+    snow: (t, a, d, n) => Math.max(burst(t, noise.crackle || noise.white, 'bandpass', 1500, 1.2, 0.9 * a, 0.03, 0.04, d, n, 0.7), thump(t, 90, 0.1 * a, 0.02, d, n)),
     water: (t, a, d, n) => {
       const n0 = nsrc(noise.white);
       const b = filt('bandpass', 1600, 1.0);
@@ -311,6 +328,42 @@ export function createFoot(ctx, buses, noise, rng, voices) {
     voices.add('transform', t + dur + 0.6, nodes);
   }
 
-  return { update, step, jump, land, transform, nodes: persistent, hoof };
+  // Horseback rear-kick: forceful double hoof thud + gritty turf strike + nasal horse snort.
+  function kick(surface, strength, now) {
+    if (voices.count('kick') >= 2) return;
+    const s = clamp(typeof strength === 'number' ? strength : 0.85, 0.2, 1);
+    const t = now + 0.006;
+    const nodes = [];
+    // Punchy rear-hoof impact
+    let end = thump(t, 98, 0.42 * s, 0.045, buses.near, nodes);
+    end = Math.max(end, thump(t + 0.065, 76, 0.36 * s, 0.055, buses.near, nodes));
+    end = Math.max(end, (SURF[surface] || SURF.grass)(t + 0.01, 0.9 * s, buses.near, nodes));
+    // Forceful equine snort: modulated resonant breath burst
+    const sn = nsrc(noise.pink, 1.15);
+    const sbp = filt('bandpass', 880, 1.6);
+    sbp.frequency.setValueAtTime(1150, t);
+    sbp.frequency.exponentialRampToValueAtTime(520, t + 0.28);
+    const sg = ctx.createGain();
+    const flutter = ctx.createOscillator();
+    const fg = ctx.createGain();
+    flutter.type = 'sine';
+    flutter.frequency.value = 34 + rng() * 8;
+    fg.gain.value = 0.12 * s;
+    const sgBase = ctx.createGain();
+    sgBase.gain.setValueAtTime(0, t);
+    sgBase.gain.linearRampToValueAtTime(0.28 * s, t + 0.025);
+    sgBase.gain.setTargetAtTime(0, t + 0.08, 0.07);
+    sg.gain.value = 1;
+    flutter.connect(fg).connect(sg.gain);
+    sn.connect(sbp).connect(sg).connect(sgBase).connect(buses.near);
+    sn.start(t, rng() * 3);
+    sn.stop(t + 0.45);
+    flutter.start(t);
+    flutter.stop(t + 0.45);
+    nodes.push(sn, sbp, sg, flutter, fg, sgBase);
+    voices.add('kick', Math.max(end, t + 0.48) + 0.05, nodes);
+  }
+
+  return { update, step, jump, land, transform, nodes: persistent, hoof, kick };
 }
 

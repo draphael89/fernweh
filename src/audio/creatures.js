@@ -95,17 +95,22 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
 
   function howl(d, now) {
     if (!room('howl', 2)) return;
-    const pl = place(d.distance, d.pan, 1.2);
+    // Respect exact pack count (1 = solo howl, 2..6 = layered pack chorus).
+    const answers = typeof d.pack === 'number'
+      ? clamp(Math.round(d.pack) - 1, 0, 5)
+      : (typeof d.pack === 'boolean' ? (d.pack ? 2 : 0) : 1);
+    const scale = 1 / Math.sqrt(1 + answers * 0.22);
+    const pl = place(d.distance, d.pan, 1.2 * scale);
     const nodes = pl.nodes;
     const base = 330 + rng() * 60;
     let end = oneHowl(now + 0.05, base, pl, nodes, 1);
     // the pack answers, each voice its own pitch and side
-    const pack = typeof d.pack === 'number' ? clamp(Math.round(d.pack) - 1, 0, 3) : (d.pack ? 2 : 1);
-    for (let k = 0; k < pack; k++) {
-      const p2 = place(d.distance * (0.8 + rng() * 0.5), clamp(d.pan + (rng() * 2 - 1) * 0.6, -1, 1), 0.9);
+    for (let k = 0; k < answers; k++) {
+      const p2 = place(d.distance * (0.8 + rng() * 0.5), clamp(d.pan + (rng() * 2 - 1) * 0.65, -1, 1), 0.9 * scale);
       nodes.push(...p2.nodes);
-      const t = now + 0.9 + k * (0.7 + rng() * 0.9);
-      end = Math.max(end, oneHowl(t, base * (1.08 + 0.12 * k + rng() * 0.06), p2, nodes, 0.8));
+      const t = now + 0.75 + k * (0.55 + rng() * 0.75);
+      const ratio = 1.07 + 0.09 * (k % 3) + (k >= 3 ? -0.14 : 0) + rng() * 0.06;
+      end = Math.max(end, oneHowl(t, base * ratio, p2, nodes, 0.8));
     }
     finish('howl', end + 0.1, nodes);
   }
@@ -116,6 +121,7 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
     const sub = osc('sine', f / 2);
     const sg = gain(0.5);
     const am = noiseSrc(noise.brown, 5);
+    am.loop = true;
     const amg = gain(0.7);
     const g1 = gain(0.6);
     const form = filt('bandpass', formant, 1.4);
@@ -153,6 +159,7 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
     const end = rough(t, 105 + rng() * 20, 1.9 + rng() * 0.6, pl, 0.6, 560, pl.nodes);
     // breath through the chest
     const n = noiseSrc(noise.pink);
+    n.loop = true;
     const bp = filt('bandpass', 700, 0.8);
     const g = gain(0);
     g.gain.setValueAtTime(0, t);
@@ -239,6 +246,51 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
         end = harsh(t, 430 + rng() * 60, 0.18, pl, 0.6, pl.nodes, 0.92);
         t += 0.26 + rng() * 0.1;
       }
+    } else if (sp === 'aurochs') {
+      // deep bovine snort-bellow: heavy low chest rumble + nasal exhale burst
+      const calls = rng() < 0.45 ? 2 : 1;
+      for (let k = 0; k < calls; k++) {
+        const sn = noiseSrc(noise.pink, 0.85);
+        const sbp = filt('bandpass', 620, 1.3);
+        const sg = gain(0);
+        sg.gain.setValueAtTime(0, t);
+        sg.gain.linearRampToValueAtTime(0.42, t + 0.025);
+        sg.gain.setTargetAtTime(0, t + 0.08, 0.09);
+        sn.connect(sbp).connect(sg).connect(pl.out);
+        sn.start(t, rng() * 4);
+        sn.stop(t + 0.45);
+        pl.nodes.push(sn, sbp, sg);
+        end = Math.max(end, rough(t + 0.04, 118 + rng() * 26, 0.62 + rng() * 0.25, pl, 0.52, 330, pl.nodes));
+        t += 0.78 + rng() * 0.25;
+      }
+    } else if (sp === 'hare') {
+      // hind-foot ground thump followed by a sharp thin high squeak
+      const th = osc('sine', 96);
+      th.frequency.setValueAtTime(98, t);
+      th.frequency.exponentialRampToValueAtTime(46, t + 0.065);
+      const thg = gain(0);
+      thg.gain.setValueAtTime(0, t);
+      thg.gain.linearRampToValueAtTime(0.32, t + 0.005);
+      thg.gain.setTargetAtTime(0, t + 0.008, 0.018);
+      th.connect(thg).connect(pl.out);
+      th.start(t); th.stop(t + 0.12);
+      pl.nodes.push(th, thg);
+      const sq = osc('sawtooth', 2100);
+      const sbp = filt('bandpass', 2350, 3.2);
+      const sqg = gain(0);
+      const ts = t + 0.04;
+      const len = 0.14 + rng() * 0.06;
+      const f0 = 1950 + rng() * 350;
+      sq.frequency.setValueAtTime(f0, ts);
+      sq.frequency.exponentialRampToValueAtTime(f0 * 1.32, ts + len * 0.35);
+      sq.frequency.exponentialRampToValueAtTime(f0 * 0.78, ts + len);
+      sqg.gain.setValueAtTime(0, ts);
+      sqg.gain.linearRampToValueAtTime(0.18, ts + 0.012);
+      sqg.gain.linearRampToValueAtTime(0, ts + len);
+      sq.connect(sbp).connect(sqg).connect(pl.out);
+      sq.start(ts); sq.stop(ts + len + 0.03);
+      pl.nodes.push(sq, sbp, sqg);
+      end = ts + len + 0.05;
     } else {
       // deer: a sharp, startling bark, sometimes twice
       const barks = rng() < 0.5 ? 1 : 2;
@@ -425,11 +477,14 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
     const cg = gain(0);
     let tt = t;
     while (tt < t + dur) {
+      const step = 0.04 + rng() * (0.12 - 0.07 * size);
+      const pulseDur = Math.min(0.05, step - 0.004);
+      const atk = Math.min(0.006, pulseDur * 0.25);
       const env = Math.sin(Math.PI * (tt - t) / dur);
       cg.gain.setValueAtTime(0, tt);
-      cg.gain.linearRampToValueAtTime(0.5 * env * (0.5 + rng() * 0.5), tt + 0.006);
-      cg.gain.linearRampToValueAtTime(0, tt + 0.05);
-      tt += 0.04 + rng() * (0.12 - 0.07 * size);
+      cg.gain.linearRampToValueAtTime(0.5 * env * (0.5 + rng() * 0.5), tt + atk);
+      cg.gain.linearRampToValueAtTime(0, tt + pulseDur);
+      tt += step;
     }
     c.connect(bp).connect(cg).connect(pl.out);
     n.start(t, rng() * 4); n.stop(t + dur + 0.05);

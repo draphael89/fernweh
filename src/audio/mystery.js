@@ -313,7 +313,7 @@ export function createMystery(ctx, buses, noise, rng, voices, key) {
     const len = phraseLeft === 1 ? 2.2 + rng() : 0.6 + rng() * 1.1;
     voice.o1.frequency.setTargetAtTime(f, t, 0.06);
     voice.o2.frequency.setTargetAtTime(f, t, 0.06);
-    voice.vibG.gain.setValueAtTime(0, t);
+    voice.vibG.gain.setTargetAtTime(0, t, 0.04);
     voice.vibG.gain.setTargetAtTime(f * 0.014, t + 0.35, 0.3);
     const v = VOWELS[Math.floor(rng() * VOWELS.length)];
     voice.forms.forEach((b, i) => b.frequency.setTargetAtTime(v[i], t, 0.12));
@@ -322,15 +322,27 @@ export function createMystery(ctx, buses, noise, rng, voices, key) {
     nextNote = t + len;
   }
 
+  function cancelVoice(now) {
+    if (!voice) return;
+    voice.g.gain.cancelScheduledValues(now);
+    voice.o1.frequency.cancelScheduledValues(now);
+    voice.o2.frequency.cancelScheduledValues(now);
+    voice.vibG.gain.cancelScheduledValues(now);
+    for (const b of voice.forms) b.frequency.cancelScheduledValues(now);
+  }
+
   function song(on, now) {
     singing = !!on;
     if (singing) {
       if (!voice) buildVoice();
+      cancelVoice(now);
       phraseLeft = 4;
       idx = 0;
       nextNote = now + 0.1;
     } else if (voice) {
-      voice.g.gain.setTargetAtTime(0, now, 0.25);
+      cancelVoice(now);
+      voice.vibG.gain.setTargetAtTime(0, now, 0.08);
+      voice.g.gain.setTargetAtTime(0, now, 0.22);
     }
   }
 
@@ -374,6 +386,52 @@ export function createMystery(ctx, buses, noise, rng, voices, key) {
     voices.add('answer', t + dur + 0.6, nodes);
   }
 
+  // Act II: The Deep Eye under the abyssal trench ('wake' | 'calm').
+  function deepEye(stage, now) {
+    if (!room('deepEye', 1)) return;
+    const t = now + 0.05;
+    const nodes = [];
+    const r = key.tonic();
+    if (stage === 'calm') {
+      // Dread dissolving into a vast tranquil abyssal fifth + ninth chord.
+      let end = sub(t, mtof(r - 24), mtof(r - 24), 0.22, 1.8, 8.5, buses.deep, nodes);
+      end = Math.max(end, cluster(t + 0.3, [r - 24, r - 17, r - 12, r - 5, r + 2], 0.042, 2.2, 3.2, 5.2, 160, 1250, buses.far, nodes, 'triangle'));
+      // High crystalline calm release harmonics
+      for (const [m, delay] of [[r + 12, 1.1], [r + 19, 1.9], [r + 26, 2.8]]) {
+        const o = osc('sine', mtof(m));
+        const g = gain(0);
+        g.gain.setValueAtTime(0, t + delay);
+        g.gain.linearRampToValueAtTime(0.036, t + delay + 0.9);
+        g.gain.setTargetAtTime(0, t + delay + 1.4, 1.8);
+        o.connect(g).connect(buses.far);
+        o.start(t + delay); o.stop(t + delay + 7.5);
+        nodes.push(o, g);
+        end = Math.max(end, t + delay + 7.5);
+      }
+      voices.add('deepEye', end + 0.1, nodes);
+      return;
+    }
+    // 'wake': abyssal pressure heave, low metallic toll, dark opening cluster
+    let end = sub(t, 36, 25, 0.34, 1.6, 8.2, buses.deep, nodes);
+    end = Math.max(end, toll(t + 0.4, 41.2, 0.32, buses.far, nodes));
+    end = Math.max(end, rise(t + 0.6, 3.2, 0.08, 90, 880, buses.deep, nodes));
+    end = Math.max(end, cluster(t + 1.0, [r - 24, r - 18, r - 12, r - 11, r - 5], 0.038, 2.6, 2.8, 4.6, 110, 920, buses.far, nodes));
+    voices.add('deepEye', end + 0.1, nodes);
+  }
+
+  // Act III: The Convergence — deep grounding sub-toll and breath foundation for the 14s resolution.
+  function convergence(now) {
+    if (!room('convergence', 1)) return;
+    const t = now + 0.05;
+    const nodes = [];
+    const r = key.tonic();
+    let end = toll(t, mtof(r - 24), 0.38, buses.far, nodes);
+    end = Math.max(end, sub(t + 0.4, mtof(r - 24), mtof(r - 24), 0.26, 3.0, 13.5, buses.deep, nodes));
+    end = Math.max(end, rise(t + 0.8, 4.2, 0.085, 160, 2800, buses.far, nodes));
+    end = Math.max(end, cluster(t + 2.4, [r - 24, r - 17, r - 12, r - 5, r, r + 4, r + 7, r + 14], 0.032, 3.6, 4.2, 5.4, 180, 2600, buses.far, nodes, 'triangle'));
+    voices.add('convergence', end + 0.1, nodes);
+  }
+
   // ---------------------------------------------------------------- tick
   function update(S, dt, now, paused) {
     const d = S.dread;
@@ -386,7 +444,7 @@ export function createMystery(ctx, buses, noise, rng, voices, key) {
   }
 
   return {
-    update, omen, arrival, gaze, caught, wake, song, answer,
+    update, omen, arrival, gaze, caught, wake, song, answer, deepEye, convergence,
     get singing() { return singing; },
     nodes: persistent,
   };

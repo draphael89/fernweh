@@ -40,6 +40,11 @@ const reflections = {
   ventField: { taps: [0, .041, .104], high: 1230, low: 305, tail: .045 },
   blueHole: { taps: [0, .146], high: 1060, low: 315, tail: .057 },
   oarfish: { taps: [0, .018, .044], high: 2660, low: 1120, tail: .021 },
+  deepEye: { taps: [0, .068, .155, .26], high: 1840, low: 240, tail: .095 },
+  abyss: { taps: [0, .19], high: 740, low: 210, tail: .11 },
+  pod: { taps: [0, .022, .052], high: 2480, low: 1240, tail: .024 },
+  dolphin: { taps: [0, .022, .052], high: 2480, low: 1240, tail: .024 },
+  serpent: { taps: [0, .048, .112], high: 1620, low: 340, tail: .065 },
 };
 const usualReturn = { taps: [0, .039, .095], high: 1430, low: 450, tail: .042 };
 const outgoingClick = { taps: [0, .052, .096, .132, .161], high: 3100, low: 870, tail: .017 };
@@ -205,14 +210,16 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     const drops = 5 + Math.floor(9 * s);
     let tt = t + 0.04;
     for (let k = 0; k < drops; k++) {
+      const step = 0.03 + rng() * 0.09;
+      const len = Math.min(0.025 + rng() * 0.035, step - 0.004);
+      const atk = Math.min(0.003, len * 0.25);
       const f0 = 900 + rng() * 2200;
-      const len = 0.025 + rng() * 0.035;
       d.frequency.setValueAtTime(f0, tt);
       d.frequency.exponentialRampToValueAtTime(f0 * 1.6, tt + len);
       dg.gain.setValueAtTime(0, tt);
-      dg.gain.linearRampToValueAtTime(0.05 * s * (1 - k / drops * 0.6), tt + 0.003);
+      dg.gain.linearRampToValueAtTime(0.05 * s * (1 - k / drops * 0.6), tt + atk);
       dg.gain.linearRampToValueAtTime(0, tt + len);
-      tt += 0.03 + rng() * 0.09;
+      tt += step;
     }
     d.connect(dg).connect(dp).connect(buses.far);
     const end = Math.max(t + dur + 0.3, tt + 0.1);
@@ -226,11 +233,22 @@ export function createSfx(ctx, buses, noise, rng, voices) {
   }
 
   // A short broadband click train, followed by a softer, lower return in stereo.
+  // Returning echoes bypass the 650 Hz depth waterLp via buses.echo with gentle distance-only
+  // high-frequency rolloff, keeping 1120-2660 Hz material signatures intact at 400 m depth.
   function dolphinClick(now, returning = false, direction = 0, range = 0, kind) {
-    if (voices.count('dolphin') >= 3) return;
+    if (voices.count('dolphin') >= 5) return;
     const panner = pan(direction);
-    panner.connect(returning ? buses.near : buses.ui);
     const nodes = [panner];
+    let target = panner;
+    if (returning) {
+      const distLp = filt('lowpass', lerp(4400, 1950, smoothstep(20, 260, Math.max(0, range))), 0.45);
+      distLp.connect(panner);
+      panner.connect(buses.echo || buses.ui);
+      nodes.push(distLp);
+      target = distLp;
+    } else {
+      panner.connect(buses.ui);
+    }
     const profile = returning ? reflections[kind] ?? usualReturn : outgoingClick;
     let end = now;
     for (const offset of profile.taps) {
@@ -238,15 +256,32 @@ export function createSfx(ctx, buses, noise, rng, voices) {
       const osc = ctx.createOscillator(), gain = ctx.createGain();
       osc.frequency.setValueAtTime(profile.high, at);
       osc.frequency.exponentialRampToValueAtTime(profile.low, at + .014);
-      const strength = returning ? .28 * Math.exp(-5 * offset) / (1 + range / 130) : .14;
+      const strength = returning ? .28 * Math.exp(-5 * offset) / (1 + Math.max(0, range) / 130) : .14;
       gain.gain.setValueAtTime(.00001, at);
-      gain.gain.exponentialRampToValueAtTime(strength, at + .0015);
+      gain.gain.exponentialRampToValueAtTime(Math.max(.0001, strength), at + .0015);
       gain.gain.exponentialRampToValueAtTime(.00001, at + profile.tail);
-      osc.connect(gain).connect(panner);
+      osc.connect(gain).connect(target);
       osc.start(at);
-      end = at + Math.max(.05, profile.tail);
+      end = Math.max(end, at + Math.max(.05, profile.tail));
       osc.stop(end);
       nodes.push(osc, gain);
+    }
+    // Pinging the Deep Eye leaves an unmistakable low abyssal resonant shimmer beneath the clicks.
+    if (returning && kind === 'deepEye') {
+      const sub = ctx.createOscillator();
+      const sg = ctx.createGain();
+      const at = now + 0.02;
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(98, at);
+      sub.frequency.exponentialRampToValueAtTime(64, at + 0.65);
+      sg.gain.setValueAtTime(0, at);
+      sg.gain.linearRampToValueAtTime(0.16 / (1 + Math.max(0, range) / 180), at + 0.04);
+      sg.gain.setTargetAtTime(0, at + 0.08, 0.18);
+      sub.connect(sg).connect(panner);
+      sub.start(at);
+      sub.stop(at + 0.9);
+      end = Math.max(end, at + 0.9);
+      nodes.push(sub, sg);
     }
     voices.add('dolphin', end + .04, nodes);
   }
@@ -455,5 +490,374 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('ui', end + 0.05, [n, hp, g, o, og]);
   }
 
-  return { flap, gate, roll, splash, dolphinClick, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
+  // ---- Air-Fight Duel SFX (replacing recycled mammal kill/growl/caw)
+  // Sharp wind-blade whistle telegraphing a rival stoop or strike.
+  function duelTell(bearing, distance, strength, now) {
+    if (voices.count('duel') >= 4) return;
+    const s = clamp(strength, 0.2, 1);
+    const atten = 1 / (1 + Math.max(0, distance) / 140);
+    const lvl = clamp(s * atten, 0.18, 1);
+    const t = now + 0.005;
+    const dur = 0.36;
+    const p = pan(bearing);
+    p.pan.setValueAtTime(clamp(bearing * 0.65, -0.9, 0.9), t);
+    p.pan.linearRampToValueAtTime(clamp(bearing * 0.95, -0.95, 0.95), t + dur);
+    p.connect(buses.near);
+    const nodes = [p];
+    // High-Q wind blade slice
+    const n = src(noise.white, 1.1);
+    const bp = filt('bandpass', 1400, 5.5);
+    bp.frequency.setValueAtTime(1150, t);
+    bp.frequency.exponentialRampToValueAtTime(3400, t + dur * 0.42);
+    bp.frequency.exponentialRampToValueAtTime(1500, t + dur);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0, t);
+    ng.gain.linearRampToValueAtTime(0.24 * lvl, t + 0.045);
+    ng.gain.setTargetAtTime(0, t + dur * 0.45, 0.07);
+    n.connect(bp).connect(ng).connect(p);
+    n.start(t, rng() * 3); n.stop(t + dur + 0.12);
+    // Razor air-whistle harmonic
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(1480, t);
+    o.frequency.exponentialRampToValueAtTime(2460, t + dur * 0.45);
+    o.frequency.exponentialRampToValueAtTime(1260, t + dur);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0, t);
+    og.gain.linearRampToValueAtTime(0.09 * lvl, t + 0.035);
+    og.gain.linearRampToValueAtTime(0, t + dur);
+    o.connect(og).connect(p);
+    o.start(t); o.stop(t + dur + 0.04);
+    nodes.push(n, bp, ng, o, og);
+    voices.add('duel', t + dur + 0.15, nodes);
+  }
+
+  // Resonant wing-strike clash when combatants collide.
+  function duelClash(bearing, strength, now) {
+    if (voices.count('duel') >= 5) return;
+    const s = clamp(strength, 0.25, 1);
+    const t = now + 0.004;
+    const p = pan(bearing);
+    p.connect(buses.near);
+    const farSend = ctx.createGain();
+    farSend.gain.value = 0.45;
+    p.connect(farSend).connect(buses.far);
+    const nodes = [p, farSend];
+    // Crisp feathered air crack
+    const n = src(noise.pink, 1.35);
+    const bp = filt('bandpass', 1100, 1.3);
+    bp.frequency.setValueAtTime(1850, t);
+    bp.frequency.exponentialRampToValueAtTime(420, t + 0.22);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0, t);
+    ng.gain.linearRampToValueAtTime(0.36 * s, t + 0.006);
+    ng.gain.setTargetAtTime(0, t + 0.01, 0.055);
+    n.connect(bp).connect(ng).connect(p);
+    n.start(t, rng() * 3); n.stop(t + 0.42);
+    nodes.push(n, bp, ng);
+    // Resonant wing-strike impact body + subtle metallic ring
+    for (const [f0, f1, amp, dec] of [[390, 165, 0.22, 0.075], [960, 880, 0.065, 0.14], [1480, 1390, 0.04, 0.11]]) {
+      const o = ctx.createOscillator();
+      o.type = f0 < 500 ? 'triangle' : 'sine';
+      o.frequency.setValueAtTime(f0, t);
+      o.frequency.exponentialRampToValueAtTime(f1, t + dec * 2.5);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(amp * s, t + 0.004);
+      g.gain.setTargetAtTime(0, t + 0.006, dec);
+      o.connect(g).connect(p);
+      o.start(t); o.stop(t + dec * 6);
+      nodes.push(o, g);
+    }
+    voices.add('duel', t + 0.9, nodes);
+  }
+
+  // Crystalline golden parry chime + counter-surge wing rush for Perfect Deflect.
+  function duelDeflect(midi, bearing, strength, now) {
+    if (voices.count('duel') >= 5) return;
+    const s = clamp(strength, 0.4, 1);
+    const t = now + 0.004;
+    const root = midi < 60 ? midi + 12 : midi;
+    // Sparkling golden chime + fifth answer
+    const PARRY = [[1, 0.14, 1.5], [1.5, 0.08, 1.2], [2, 0.075, 1.0], [3.01, 0.045, 0.65], [4.5, 0.025, 0.35]];
+    tone('duel', root, t, PARRY, { vel: 1.05 * s, attack: 0.002, air: 1.0, where: bearing * 0.5 });
+    tone('duel', root + 7, t + 0.055, [[1, 0.08, 1.3], [2, 0.04, 0.85]], { vel: 0.8 * s, attack: 0.004, air: 1.2, where: -bearing * 0.4 });
+    // Explosive counter-surge air rush
+    rush(now, 0.26 * s, 0.52, clamp(-bearing * 0.5, -0.7, 0.7), clamp(bearing * 0.7, -0.8, 0.8), 520, 3400);
+  }
+
+  // Deep kinetic thump + clipped feather burst when an aerial blow lands.
+  function duelHit(bearing, strength, self, now) {
+    if (voices.count('duel') >= 5) return;
+    const s = clamp(strength, 0.25, 1);
+    const t = now + 0.004;
+    const p = pan(self ? bearing * 0.3 : bearing);
+    p.connect(buses.near);
+    const nodes = [p];
+    // Weighty low kinetic thump
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(self ? 115 : 138, t);
+    o.frequency.exponentialRampToValueAtTime(self ? 36 : 48, t + 0.24);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0, t);
+    og.gain.linearRampToValueAtTime((self ? 0.34 : 0.26) * s, t + 0.008);
+    og.gain.setTargetAtTime(0, t + 0.012, self ? 0.09 : 0.065);
+    o.connect(og).connect(p);
+    o.start(t); o.stop(t + 0.65);
+    // Compressed body punch
+    const n = src(noise.brown, 1.1);
+    const lp = filt('lowpass', self ? 360 : 520, 0.8);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0, t);
+    ng.gain.linearRampToValueAtTime(0.32 * s, t + 0.01);
+    ng.gain.setTargetAtTime(0, t + 0.014, 0.075);
+    n.connect(lp).connect(ng).connect(p);
+    n.start(t, rng() * 3); n.stop(t + 0.55);
+    // Clipped feather burst
+    const f = src(noise.pink, 1.25);
+    const fbp = filt('bandpass', 1600, 1.1);
+    const fg = ctx.createGain();
+    fg.gain.setValueAtTime(0, t);
+    fg.gain.linearRampToValueAtTime(0.18 * s, t + 0.006);
+    fg.gain.setTargetAtTime(0, t + 0.01, 0.045);
+    f.connect(fbp).connect(fg).connect(p);
+    f.start(t, rng() * 3); f.stop(t + 0.35);
+    nodes.push(o, og, n, lp, ng, f, fbp, fg);
+    voices.add('duel', t + 0.7, nodes);
+  }
+
+  // ---- Ecology & Ritual SFX
+  // Crisp rider whistle/call (tap R), sharply distinct from sustained deep song.
+  function call(midi, bearing, now) {
+    if (voices.count('call') >= 2) return;
+    const t = now + 0.006;
+    const base = mtof(clamp(midi + 12, 69, 86));
+    const p = pan(bearing);
+    p.connect(buses.near);
+    const send = ctx.createGain();
+    send.gain.value = 0.85;
+    p.connect(send).connect(buses.far);
+    const nodes = [p, send];
+    // Agile two-syllable curved whistle (fifth leap + crisp drop)
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    const o2 = ctx.createOscillator();
+    o2.type = 'triangle';
+    const g2 = ctx.createGain();
+    g2.gain.value = 0.14;
+    const g = ctx.createGain();
+    // Syllable 1: quick lift
+    o.frequency.setValueAtTime(base * 0.94, t);
+    o.frequency.exponentialRampToValueAtTime(base * 1.12, t + 0.12);
+    // Syllable 2: crisp high peak falling cleanly
+    o.frequency.setValueAtTime(base * 1.32, t + 0.16);
+    o.frequency.exponentialRampToValueAtTime(base * 1.5, t + 0.28);
+    o.frequency.exponentialRampToValueAtTime(base * 1.18, t + 0.46);
+    o2.frequency.setValueAtTime(base * 1.88, t);
+    o2.frequency.exponentialRampToValueAtTime(base * 3.0, t + 0.28);
+    o2.frequency.exponentialRampToValueAtTime(base * 2.36, t + 0.46);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.14, t + 0.02);
+    g.gain.linearRampToValueAtTime(0.02, t + 0.14);
+    g.gain.linearRampToValueAtTime(0.16, t + 0.185);
+    g.gain.setTargetAtTime(0, t + 0.34, 0.06);
+    o.connect(g);
+    o2.connect(g2).connect(g);
+    g.connect(p);
+    // Soft airy breath chiff
+    const n = src(noise.white, 1);
+    const bp = filt('bandpass', base * 1.6, 3.5);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0, t);
+    ng.gain.linearRampToValueAtTime(0.055, t + 0.02);
+    ng.gain.linearRampToValueAtTime(0.01, t + 0.14);
+    ng.gain.linearRampToValueAtTime(0.06, t + 0.185);
+    ng.gain.linearRampToValueAtTime(0, t + 0.46);
+    n.connect(bp).connect(ng).connect(p);
+    o.start(t); o2.start(t); n.start(t, rng() * 3);
+    o.stop(t + 0.65); o2.stop(t + 0.65); n.stop(t + 0.55);
+    nodes.push(o, o2, g2, g, n, bp, ng);
+    voices.add('call', t + 0.72, nodes);
+  }
+
+  // Stereo hydrodynamic water whoosh for dolphin Q/E barrel rolls.
+  function swimRoll(side, strength, now) {
+    if (voices.count('swimRoll') >= 3) return;
+    const s = clamp(strength, 0.25, 1);
+    const dir = side ? Math.sign(side) : (rng() < 0.5 ? -1 : 1);
+    const t = now + 0.006;
+    const dur = 0.62;
+    const p = pan(-0.75 * dir);
+    p.pan.setValueAtTime(-0.75 * dir, t);
+    p.pan.linearRampToValueAtTime(0.75 * dir, t + dur);
+    p.connect(buses.echo || buses.near);
+    const nodes = [p];
+    // Bubbly hydrodynamic swirl
+    const n = src(noise.pink, 0.95);
+    const bp = filt('bandpass', 240, 1.35);
+    bp.frequency.setValueAtTime(220, t);
+    bp.frequency.exponentialRampToValueAtTime(1180, t + dur * 0.44);
+    bp.frequency.exponentialRampToValueAtTime(280, t + dur);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0, t);
+    ng.gain.linearRampToValueAtTime(0.24 * s, t + dur * 0.34);
+    ng.gain.linearRampToValueAtTime(0, t + dur);
+    n.connect(bp).connect(ng).connect(p);
+    // Low aquatic displacement pulse
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(115, t);
+    o.frequency.exponentialRampToValueAtTime(62, t + dur * 0.8);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0, t);
+    og.gain.linearRampToValueAtTime(0.11 * s, t + 0.14);
+    og.gain.linearRampToValueAtTime(0, t + dur);
+    o.connect(og).connect(p);
+    n.start(t, rng() * 3); n.stop(t + dur + 0.05);
+    o.start(t); o.stop(t + dur + 0.05);
+    nodes.push(n, bp, ng, o, og);
+    voices.add('swimRoll', t + dur + 0.1, nodes);
+  }
+
+  // Warm bronze bell + rising hearth flame bloom when igniting a Beacon Spire.
+  function spireLight(midi, bearing, now) {
+    if (voices.count('ritual') >= 3) return;
+    const t = now + 0.01;
+    const root = midi > 62 ? midi - 12 : midi;
+    // Deep bronze temple bell strike
+    const BRONZE = [[0.5, 0.075, 5.4], [1, 0.12, 4.6], [1.183, 0.032, 2.8], [2, 0.055, 3.0], [2.756, 0.03, 1.8], [4.07, 0.012, 0.9]];
+    tone('ritual', root, t, BRONZE, { vel: 1.0, attack: 0.01, air: 1.1, where: bearing * 0.4 });
+    // Rising hearth flame whoosh + ember sparkle
+    const n = src(noise.pink, 0.95);
+    const bp = filt('bandpass', 260, 0.9);
+    bp.frequency.setValueAtTime(220, t);
+    bp.frequency.exponentialRampToValueAtTime(2100, t + 1.15);
+    bp.frequency.exponentialRampToValueAtTime(680, t + 2.4);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0, t);
+    ng.gain.linearRampToValueAtTime(0.22, t + 0.45);
+    ng.gain.setTargetAtTime(0, t + 0.85, 0.48);
+    const p = pan(bearing * 0.5);
+    n.connect(bp).connect(ng).connect(p).connect(buses.near);
+    n.start(t, rng() * 3); n.stop(t + 3.0);
+    const nodes = [n, bp, ng, p];
+    if (noise.crackle) {
+      const cr = src(noise.crackle, 1.05);
+      const hp = filt('highpass', 1800, 0.7);
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0, t + 0.1);
+      cg.gain.linearRampToValueAtTime(0.2, t + 0.55);
+      cg.gain.setTargetAtTime(0, t + 0.9, 0.55);
+      cr.connect(hp).connect(cg).connect(p);
+      cr.start(t + 0.1, rng() * 2); cr.stop(t + 3.2);
+      nodes.push(cr, hp, cg);
+    }
+    voices.add('ritual', t + 3.3, nodes);
+  }
+
+  // Shimmering sunlit leaf-rustle breath accompanying treeBless kalimba chord.
+  function treeBless(now) {
+    if (voices.count('ritual') >= 3) return;
+    const t = now + 0.01;
+    const n = src(noise.white, 1);
+    const bp = filt('bandpass', 2400, 1.1);
+    bp.frequency.setValueAtTime(1600, t);
+    bp.frequency.exponentialRampToValueAtTime(4800, t + 1.1);
+    bp.frequency.exponentialRampToValueAtTime(2200, t + 2.2);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0, t);
+    ng.gain.linearRampToValueAtTime(0.085, t + 0.45);
+    ng.gain.setTargetAtTime(0, t + 0.8, 0.42);
+    const p = pan(0);
+    p.pan.setValueAtTime(-0.45, t);
+    p.pan.linearRampToValueAtTime(0.45, t + 2.0);
+    n.connect(bp).connect(ng).connect(p).connect(buses.far);
+    n.start(t, rng() * 3); n.stop(t + 2.6);
+    voices.add('ritual', t + 2.7, [n, bp, ng, p]);
+  }
+
+  // Deep modal harmonic Sky Whale duet reply tuned cleanly to the current key tonic.
+  function whaleDuet(tonicMidi, distance, now, bearing = 0, behind = 0) {
+    if (voices.count('whale') >= 2) return;
+    const dist = clamp(distance, 0, 20000);
+    const atten = 1 / (1 + dist / 900);
+    const lpF = lerp(2800, 620, smoothstep(150, 4000, dist)) * (1 - 0.45 * behind);
+    const out = ctx.createGain();
+    out.gain.value = clamp(0.88 * atten, 0.14, 0.88);
+    const lp = filt('lowpass', lpF, 0.5);
+    const p = pan(clamp(bearing, -1, 1) * 0.8);
+    out.connect(lp).connect(p).connect(buses.whale);
+    const nodes = [out, lp, p];
+    const fBase = mtof(clamp(tonicMidi - 12, 40, 56));
+    // Two answering modal phrases: rising fifth -> glowing ninth -> warm tonic sigh
+    const contours = [
+      [0.2, 3.4, fBase, fBase * 1.5, fBase * 1.335],
+      [4.0, 4.2, fBase * 1.5, fBase * 2.25, fBase * 2.0],
+    ];
+    let end = now;
+    for (const [delay, dur, a, b, cEnd] of contours) {
+      const t = now + delay;
+      const o = ctx.createOscillator();
+      o.type = 'triangle';
+      const harm = ctx.createOscillator();
+      harm.type = 'sine';
+      const sub = ctx.createOscillator();
+      sub.type = 'sine';
+      const vib = ctx.createOscillator();
+      const vg = ctx.createGain();
+      const form = filt('bandpass', 620, 1.3);
+      const g = ctx.createGain();
+      const hg = ctx.createGain();
+      const sg = ctx.createGain();
+      for (const [osc, mult] of [[o, 1], [harm, 1.5], [sub, 0.5]]) {
+        osc.frequency.setValueAtTime(a * mult, t);
+        osc.frequency.exponentialRampToValueAtTime(b * mult, t + dur * 0.45);
+        osc.frequency.exponentialRampToValueAtTime(cEnd * mult, t + dur);
+      }
+      vib.frequency.value = 4.4;
+      vg.gain.setValueAtTime(0, t);
+      vg.gain.linearRampToValueAtTime(a * 0.018, t + dur * 0.7);
+      form.frequency.setValueAtTime(480, t);
+      form.frequency.linearRampToValueAtTime(1050, t + dur * 0.5);
+      form.frequency.linearRampToValueAtTime(520, t + dur);
+      vib.connect(vg).connect(o.frequency);
+      vg.connect(harm.frequency);
+      o.connect(form).connect(g).connect(out);
+      harm.connect(hg).connect(out);
+      sub.connect(sg).connect(out);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.24, t + dur * 0.28);
+      g.gain.setValueAtTime(0.24, t + dur * 0.65);
+      g.gain.linearRampToValueAtTime(0, t + dur);
+      hg.gain.setValueAtTime(0, t);
+      hg.gain.linearRampToValueAtTime(0.085, t + dur * 0.35);
+      hg.gain.linearRampToValueAtTime(0, t + dur);
+      sg.gain.setValueAtTime(0, t);
+      sg.gain.linearRampToValueAtTime(0.11, t + dur * 0.32);
+      sg.gain.linearRampToValueAtTime(0, t + dur);
+      for (const osc of [o, harm, sub, vib]) { osc.start(t); osc.stop(t + dur + 0.08); }
+      nodes.push(o, harm, sub, vib, vg, form, g, hg, sg);
+      end = Math.max(end, t + dur + 0.15);
+    }
+    voices.add('whale', end + 0.2, nodes);
+  }
+
+  // Gathering wing-rustle breath for standing horseback F-takeoff windup.
+  function windup(now) {
+    if (voices.count('rush') >= 4) return;
+    rush(now, 0.14, 0.85, -0.35, 0.35, 320, 1450);
+  }
+
+  // Exuberant aquatic re-entry plunge after a dolphin breach.
+  function breachDive(strength, now) {
+    const s = clamp(strength, 0.3, 1);
+    splash(s, now);
+    swimRoll(0, s * 0.9, now + 0.08);
+  }
+
+  return {
+    flap, gate, roll, splash, dolphinClick, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch,
+    duelTell, duelClash, duelDeflect, duelHit, call, swimRoll, spireLight, treeBless, whaleDuet, windup, breachDive,
+  };
 }

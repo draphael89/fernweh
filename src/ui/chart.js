@@ -2,11 +2,27 @@
 const SYMBOL = {
   arch: 'M-12 7 L-10 -2 Q-4 -15 5 -10 Q11 -6 12 7 L7 7 Q6 -5 0 -5 Q-5 -5 -6 7 Z',
   stone: 'M-5 8 L-4 -10 L2 -13 L6 8 Z M-9 9 L10 9',
+  heart: 'M-5 8 L-3 -9 L0 -14 L3 -9 L5 8 Z M0 -14 L0 -18 M-8 -6 L-12 -8 M8 -6 L12 -8 M-9 9 L9 9',
   figure: 'M1 1 Q2 -3 -2 -3 Q-8 -2 -5 4 Q0 11 7 4 Q13 -7 3 -11 M7 4 L13 9',
   tree: 'M0 10 L0 -6 M0 3 Q-12 3 -11 -4 Q-15 -9 -6 -10 Q0 -19 6 -11 Q18 -10 11 -4 Q12 1 1 3',
   isles: 'M-12 -2 Q0 -8 12 -3 L3 7 L-3 2 Z M-10 5 L-8 9',
   spire: 'M-5 8 L-2 -9 L2 -13 L5 8 Z M-9 9 L9 9',
   whale: 'M-13 0 Q-5 -7 3 -2 Q7 1 11 -6 L11 0 L15 2 L8 4 Q-5 13 -13 0 Z',
+  sleeper: 'M-11 9 L-8 -4 L-3 -12 L0 -8 L3 -12 L8 -4 L11 9 M-4 -1 Q0 -4 4 -1 Q0 2 -4 -1 Z',
+  reefArch: 'M-11 8 Q-10 -7 0 -10 Q10 -7 11 8 M-6 8 Q-5 -2 0 -3 Q5 -2 6 8 M-13 -4 L-9 -1 M13 -4 L9 -1 M0 -10 L0 -14',
+  ventField: 'M-9 9 L-7 -2 L-3 -2 L-1 9 M2 9 L4 -5 L8 -5 L10 9 M-5 -5 Q-8 -9 -4 -13 M6 -8 Q9 -11 5 -15',
+  choirPillars: 'M-9 9 L-9 -4 L-5 -4 L-5 9 M-2 9 L-2 -11 L2 -11 L2 9 M5 9 L5 -7 L9 -7 L9 9',
+  fossilReef: 'M-11 8 Q-9 -7 0 -10 Q9 -7 11 8 M-6 5 Q-4 -4 0 -5 Q4 -4 6 5 M0 -10 L0 8',
+  oarfish: 'M-13 4 Q-8 -6 -3 2 Q2 9 7 -2 Q10 -8 13 -5 M-11 1 L-14 -4 M-9 -1 L-11 -6',
+  blueHole: 'M-11 0 A11 11 0 1 0 11 0 A11 11 0 1 0 -11 0 M-5 0 A5 5 0 1 0 5 0 A5 5 0 1 0 -5 0',
+  deepEye: 'M-13 0 Q0 -9 13 0 Q0 9 -13 0 Z M0 -4 L0 4',
+};
+
+const GLYPH_TINT = {
+  arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff',
+  stone: '#8ff0cf', heart: '#ffd27a', figure: '#f3d5a5', sleeper: '#9adcb8',
+  reefArch: '#ffae92', ventField: '#97eedb', choirPillars: '#ceb3ff', fossilReef: '#dbba94',
+  oarfish: '#efaaa0', blueHole: '#83cedd', deepEye: '#68e2d8',
 };
 
 export function drawChart(chart, data) {
@@ -66,7 +82,7 @@ export function drawChart(chart, data) {
     g.save(); g.translate(px, py); g.lineWidth = 3;
     const glyph = new Path2D(SYMBOL[m.kind] || SYMBOL.stone);
     g.strokeStyle = '#192a2f'; g.lineWidth = 6; g.stroke(glyph);
-    g.strokeStyle = '#f3d5a5'; g.lineWidth = 2.3; g.stroke(glyph); g.restore();
+    g.strokeStyle = GLYPH_TINT[m.kind] || '#f3d5a5'; g.lineWidth = 2.3; g.stroke(glyph); g.restore();
     const w = g.measureText(m.name).width + 8;
     for (const dy of [-22, 31]) {
       const box = [px - w/2, py + dy - 18, px + w/2, py + dy + 3];

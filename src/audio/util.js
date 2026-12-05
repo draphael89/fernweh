@@ -104,20 +104,62 @@ export function makeNoiseBuffer(ctx, rng, seconds, color) {
   return buf;
 }
 
-// Sparse crackle for spray and droplets.
+// Sparse crackle for spray and droplets, sample-rate invariant and loop-seamless.
 export function makeCrackleBuffer(ctx, rng, seconds) {
   const sr = ctx.sampleRate;
   const n = Math.floor(sr * seconds);
+  const fade = Math.min(Math.floor(sr * 0.15), Math.floor(n / 4));
+  const rateScale = 48000 / sr;
+  const prob = 0.0016 * rateScale;
+  const decay = Math.pow(0.985, rateScale);
   const buf = ctx.createBuffer(2, n, sr);
+  const tmp = new Float32Array(n + fade);
   for (let ch = 0; ch < 2; ch++) {
-    const d = buf.getChannelData(ch);
     let env = 0;
+    for (let i = 0; i < tmp.length; i++) {
+      if (rng() < prob) env = 0.4 + rng() * 0.6;
+      env *= decay;
+      tmp[i] = (rng() * 2 - 1) * env;
+    }
+    const d = buf.getChannelData(ch);
     for (let i = 0; i < n; i++) {
-      if (rng() < 0.0016) env = 0.4 + rng() * 0.6;
-      env *= 0.985;
-      d[i] = (rng() * 2 - 1) * env;
+      if (i < fade) {
+        const w = i / fade;
+        d[i] = tmp[i] * Math.sqrt(w) + tmp[n + i] * Math.sqrt(1 - w);
+      } else {
+        d[i] = tmp[i];
+      }
     }
     normaliseRms(d, 0.2);
+  }
+  return buf;
+}
+
+// A reef shrimp's snap is a damped pressure impulse. Each channel carries
+// independent clusters so their positions wander across the reef.
+export function makeReefBuffer(ctx, seed = 0x6a98c21, seconds = 6.9) {
+  const sr = ctx.sampleRate;
+  const n = Math.round(sr * seconds);
+  const buf = ctx.createBuffer(2, n, sr);
+  const reefRandom = makeRng(seed);
+  const impLen = Math.floor(0.023 * sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const samples = buf.getChannelData(ch);
+    for (let cluster = 0; cluster < 11; cluster++) {
+      const at = reefRandom() * Math.max(0.1, buf.duration - 0.25);
+      const count = 1 + Math.floor(reefRandom() * 4);
+      for (let m = 0; m < count; m++) {
+        const start = Math.floor((at + 0.118 * reefRandom()) * sr);
+        const pitch = 1450 + reefRandom() * 1400;
+        const decay = 310 + reefRandom() * 300;
+        const amplitude = 0.29 + reefRandom() * 0.6;
+        for (let k = 0; k < impLen && start + k < n; k++) {
+          const t = k / sr;
+          const impulse = 0.71 * Math.sin(t * pitch * 2 * Math.PI) + 0.29 * (reefRandom() * 2 - 1);
+          samples[start + k] += amplitude * Math.exp(-t * decay) * impulse;
+        }
+      }
+    }
   }
   return buf;
 }

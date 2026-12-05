@@ -90,6 +90,7 @@ export function createSongs(ctx, out, rng, options = {}) {
   let whaleUntil = 0;
   let whaleHeard = -1e9;
   let bowUntil = 0;
+  let aquaticMode = false;
   const resume = Object.create(null);
   const pending = new Set();
   const live = new Set();
@@ -235,18 +236,21 @@ export function createSongs(ctx, out, rng, options = {}) {
     const horse = S.form === 'human';
     const flow = clamp01(S.flow || 0);
     const alt = smoothstep(150, 2200, S.height);
+    const conv = clamp01(S.converged || 0);
+    const act = Math.max(1, Math.min(3, S.act || 1));
     const drive = horse ? smoothstep(2, 16, S.speed) : Math.max(smoothstep(50, 130, S.speed), flow);
     const mix = {
       bed: 1,
-      lead: (horse ? 0.95 : 0.82 + 0.25 * Math.max(flow, alt)) * (1 - 0.15 * night),
-      pulse: (horse ? 0.08 + 1.02 * drive : 0.35 + 0.65 * drive) * (1 - 0.35 * night),
+      lead: (horse ? 0.95 : 0.82 + 0.25 * Math.max(flow, alt) + 0.04 * (act - 1)) * (1 - 0.15 * night * (1 - 0.5 * conv)),
+      pulse: (horse ? 0.08 + 1.02 * drive : 0.35 + 0.65 * drive) * (1 - 0.35 * night * (1 - 0.4 * conv)),
     };
     // Percussion gathers quickly and falls away slowly.
     for (const [layer, ctl] of Object.entries(cur.layerCtl)) ctl.set(mix[layer], now, mix[layer] > ctl.v ? 0.9 : 2.6);
-    const open = lerp(18000, 8500, night);
-    c.tone.set(lerp(lerp(open, 2400, S.cloud), 4200, clamp01(S.storm || 0) * 0.7), now, 0.6);
+    const open = lerp(18000, lerp(8500, 13500, conv), night);
+    const baseTone = lerp(lerp(open, 2400, S.cloud), 4200, clamp01(S.storm || 0) * 0.7);
+    c.tone.set(aquaticMode ? Math.min(baseTone, 1400) : baseTone, now, 0.6);
     // The hall is hushed along with the piece, or it would go on being heard through it.
-    c.wet.set((0.08 + 0.3 * S.cloud + 0.1 * alt) * (1 - clamp01(S.musicDuck || 0)), now, 0.5);
+    c.wet.set((0.08 + 0.3 * S.cloud + 0.1 * alt + 0.06 * conv) * (1 - clamp01(S.musicDuck || 0)), now, 0.5);
   }
 
   function update(S, now, paused) {
@@ -257,8 +261,26 @@ export function createSongs(ctx, out, rng, options = {}) {
       quietUntil = restUntil + 1;
     }
 
+    const aquatic = !only && (Boolean(S.submerged) || S.form === 'dolphin');
+    aquaticMode = aquatic;
+
     c.dry.set(LEVEL * (1 - clamp01(S.musicDuck || 0)), now, 0.5);
-    c.bow.set(now < bowUntil ? 0.55 : 1, now, now < bowUntil ? 0.25 : 1.8);
+    const bowed = aquatic ? 0.35 : (now < bowUntil ? 0.55 : 1);
+    c.bow.set(bowed, now, aquatic || now < bowUntil ? 0.35 : 1.8);
+
+    // Living Ocean: bow terrestrial Suno out smoothly and let score.js's aquatic identity take over.
+    if (aquatic) {
+      if (cur && !cur.leaving) {
+        leave(now, 4.5, true);
+        restUntil = Math.max(restUntil, now + 6);
+      }
+      if (cur) {
+        if (cur.leaving && now >= cur.goneAt) { drop(cur); return; }
+        pump(cur, now);
+        if (cur) breathe(S, now);
+      }
+      return;
+    }
 
     const next = choose(S, now);
     if (next !== wanted) { wanted = next; wantedSince = now; }
@@ -295,11 +317,18 @@ export function createSongs(ctx, out, rng, options = {}) {
     update,
     // The key to play in, or null when the generated score is free to choose its own.
     tune() {
-      if (!cur || cur.startAt === null) return null;
+      if (aquaticMode || !cur || cur.startAt === null) return null;
       return PIECES[cur.id];
     },
     // True while the generated pads and phrases should hold their tongue.
-    holding(now) { return (cur !== null && cur.startAt !== null) || now < quietUntil; },
+    holding(now) {
+      if (aquaticMode) return false;
+      return (cur !== null && cur.startAt !== null) || now < quietUntil;
+    },
+    // Whether the active recorded piece carries its own rhythmic pulse stem (fjord has none).
+    hasPulse() {
+      return Boolean(!aquaticMode && cur && cur.startAt !== null && !cur.leaving && cur.layers.includes('pulse'));
+    },
     bow(now, seconds) { bowUntil = Math.max(bowUntil, now + seconds); },
     whale(distance, now) {
       if (distance > TIMING.whaleNear) return;

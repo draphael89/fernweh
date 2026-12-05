@@ -115,7 +115,8 @@ export function drawDiveChart(canvas, data, tints) {
   const echo = data.lastEcho;
   const marks = saved.map((m) => ({ ...m, label: m.name }));
   if (echo && !saved.some((m) => m.id === echo.id && Math.hypot(m.x - echo.x, m.z - echo.z) < 24)) {
-    marks.push({ ...echo, echo: true, label: echo.kind === 'oarfish' ? 'Moving echo' : 'Echo' });
+    const echoLabel = echo.kind === 'oarfish' ? 'Moving echo' : echo.kind === 'deepEye' ? 'Deep echo' : 'Echo';
+    marks.push({ ...echo, echo: true, label: echoLabel });
   }
   const visible = marks
     .map((m) => ({ ...m, px: xAt(m.x), pz: zAt(m.z) }))
@@ -145,7 +146,14 @@ export function drawDiveChart(canvas, data, tints) {
   for (const m of visible) {
     const colour = m.echo ? '#c3ede9' : tints[m.kind] || INK;
     g.beginPath();
-    g.arc(m.px, m.pz, m.echo ? 10 : 6, 0, Math.PI * 2);
+    if (m.kind === 'deepEye') {
+      g.moveTo(m.px - 11, m.pz);
+      g.quadraticCurveTo(m.px, m.pz - 7, m.px + 11, m.pz);
+      g.quadraticCurveTo(m.px, m.pz + 7, m.px - 11, m.pz);
+      g.closePath();
+    } else {
+      g.arc(m.px, m.pz, m.echo ? 10 : 6, 0, Math.PI * 2);
+    }
     g.fillStyle = colour;
     g.strokeStyle = m.echo ? colour : '#163845';
     g.lineWidth = 3;
