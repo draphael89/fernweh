@@ -534,7 +534,7 @@ vec3 deepWaterLight(vec3 rd,float dist,vec3 behind) {
 }
 // Act II's colossal abyssal Deep Eye opening in the dark trench floor below,
 // faintly bioluminescent on its own and blazing vividly when struck by uEcho.
-vec3 deepEyeGlow(vec3 rd, float dist, bool opaqueHit) {
+vec3 deepEyeGlow(vec3 rd, float dist, bool opaqueHit, float signedDist) {
   float open = clamp(uDeepEye.z, 0.0, 1.0);
   if (open <= 0.001) return vec3(0.0);
   float attn = clamp(uDeepEye.w, 0.0, 1.0);
@@ -550,25 +550,53 @@ vec3 deepEyeGlow(vec3 rd, float dist, bool opaqueHit) {
   vec3 auraCol = mix(vec3(0.022, 0.14, 0.15), vec3(0.07, 0.26, 0.21), attn);
   glow += auraCol * haze * open * 0.44;
 
-  // Colossal almond eye opening directly in the dark trench floor.
+  // Screen-space surface normal computed in uniform control flow (GLSL ES 3.00 §8.8).
+  vec3 hitRel = rd * min(dist, 500.0);
+  vec3 surfCross = cross(dFdx(hitRel), dFdy(hitRel));
+  float surfLen = length(surfCross);
+  vec3 surfN = surfLen > 1e-6 ? surfCross / surfLen : vec3(0.0, 1.0, 0.0);
+  if (dot(surfN, rd) > 0.0) surfN = -surfN;
+
+  // Never paint the seabed eye onto the hero dolphin (signedDist <= 0.0).
+  if (signedDist <= 0.0) return glow;
+
+  // Colossal almond eye opening directly on upward-facing seabed near the trench floor.
   vec3 surfaceP = uCamPos + rd * dist;
-  bool hitFloor = opaqueHit && abs(surfaceP.y - uDeepEyeY) < 42.0;
   float hitDist = dist;
-  if (!hitFloor && rd.y < -0.02 && uCamPos.y > uDeepEyeY) {
-    float tPlane = (uDeepEyeY - uCamPos.y) / rd.y;
-    if (tPlane > 0.0 && tPlane < dist && tPlane < 360.0) {
-      surfaceP = uCamPos + rd * tPlane;
-      hitDist = tPlane;
-      hitFloor = true;
+  float mask = 0.0;
+  if (opaqueHit) {
+    float upMask = smoothstep(0.50, 0.80, surfN.y);
+    if (upMask > 0.001) {
+      float bedHere = terrainAt(surfaceP.xz, finestLod(surfaceP.xz)).x;
+      float bedTol = clamp(0.35 + dist * 0.015, 0.35, 4.5);
+      float bedMask = 1.0 - smoothstep(bedTol * 0.45, bedTol, abs(surfaceP.y - bedHere));
+      float heightMask = exp(-pow((surfaceP.y - uDeepEyeY) / 14.0, 2.0));
+      mask = upMask * bedMask * heightMask;
     }
   }
-  if (hitFloor) {
+  // Smooth water-column fallback when looking down into an abyssal trench deeper than uDeepEyeY.
+  if (mask < 0.99 && rd.y < -0.06 && uCamPos.y > uDeepEyeY) {
+    float tPlane = (uDeepEyeY - uCamPos.y) / rd.y;
+    if (tPlane > 0.0 && tPlane < dist && tPlane < 340.0) {
+      vec3 planeP = uCamPos + rd * tPlane;
+      float planeBed = terrainAt(planeP.xz, finestLod(planeP.xz)).x;
+      float clearRock = smoothstep(planeBed + 1.5, planeBed + 10.0, uDeepEyeY);
+      float clearHit = opaqueHit ? smoothstep(1.5, 10.0, dist - tPlane) : 1.0;
+      float planeMask = smoothstep(-0.06, -0.22, rd.y) * smoothstep(340.0, 210.0, tPlane) * clearRock * clearHit;
+      if (planeMask > mask) {
+        surfaceP = planeP;
+        hitDist = tPlane;
+        mask = planeMask;
+      }
+    }
+  }
+  if (mask > 0.001) {
     vec2 d = surfaceP.xz - uDeepEye.xy;
     float R = 46.0;
     if (dot(d, d) < R * R * 1.44) {
       vec2 q = d / R;
       float lidY = max(0.0, 1.0 - q.x * q.x) * (0.46 * open);
-      float inEye = 1.0 - smoothstep(lidY - 0.055, lidY + 0.025, abs(q.y));
+      float inEye = (1.0 - smoothstep(lidY - 0.055, lidY + 0.025, abs(q.y))) * smoothstep(1.02, 0.90, abs(q.x));
       float rim = exp(-pow((abs(q.y) - lidY) / 0.055, 2.0)) * smoothstep(1.04, 0.82, abs(q.x));
 
       vec2 track = uCamPos.xz - uDeepEye.xy;
@@ -595,12 +623,12 @@ vec3 deepEyeGlow(vec3 rd, float dist, bool opaqueHit) {
       eyeCol *= (1.0 - 0.94 * slit);
 
       float distFade = exp(-hitDist * 0.0042);
-      glow += (eyeCol * inEye + vec3(0.09, 0.38, 0.40) * rim * (0.45 + 0.55 * attn)) * open * distFade;
+      glow += (eyeCol * inEye + vec3(0.09, 0.38, 0.40) * rim * (0.45 + 0.55 * attn)) * open * distFade * mask;
 
       if (uEcho.w >= 0.0) {
         vec3 echoHit = echoLight(surfaceP - uCamPos, 2.4);
         float echoMask = inEye * (0.95 + 2.6 * irisRing + 2.0 * pupilRim) + rim * 2.2;
-        glow += echoHit * echoMask * open * (0.45 + 0.55 * distFade);
+        glow += echoHit * echoMask * open * mask * (0.45 + 0.55 * distFade);
       }
     }
   }
@@ -783,7 +811,7 @@ void main(){
     result+=vec3(0.18,0.060,0.015)*halo;
   }
   if (uDeepEye.z > 0.001) {
-    result += deepEyeGlow(rd, dist, opaqueHit);
+    result += deepEyeGlow(rd, dist, opaqueHit, signedDist);
   }
   oColor=vec4(result,1);oDist=signedDist;
 }`;

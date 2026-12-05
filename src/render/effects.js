@@ -587,6 +587,11 @@ export class Effects {
     this.shiftCarry = 0;
     this.shiftUpdated = false;
     this.lastShiftTime = null;
+    this.windupCarry = 0;
+    this.windupUpdated = false;
+    this.lastWindupTime = null;
+    this.wasWindup = false;
+    this.wasRearKick = false;
     this.ecoCarry = 0;
     this.lastEcoTime = null;
   }
@@ -599,6 +604,9 @@ export class Effects {
     for (const r of this.rings) r.live = false;
     this.lastPlayerSwing = 0;
     this.shiftCarry = 0;
+    this.windupCarry = 0;
+    this.wasWindup = false;
+    this.wasRearKick = false;
     this.ecoCarry = 0;
     this.hush();
   }
@@ -905,6 +913,12 @@ export class Effects {
         if (d.flow > 0.4) this.bit(SPARK, hx, hy + 0.1, hz, fx * along * 0.6, 0.8 + r(), fz * along * 0.6, 0.05 + r() * 0.05, 0.8, GOLD, d.flow, 0.8, 0, 0, 2.6);
         break;
       }
+      case 'kick': {
+        const kx = x + fx * 1.15, kz = z + fz * 1.15;
+        this.scatter(10, DUST, kx, y + 0.25, kz, { spread: 2.6, up: 1.5, cx: fx * 2.4, cz: fz * 2.4, size: 0.34, life: 0.85, colour: land.colour, alpha: 0.5, drag: 2.0, fall: 0.3, grow: 2.4, radius: 0.55, flat: true });
+        this.scatter(12, SPARK, kx, y + 0.75, kz, { spread: 3.4, up: 2.2, cx: fx * 3.8, cz: fz * 3.8, size: 0.075, vary: 0.8, life: 0.45, colour: GOLD, alpha: 1, drag: 1.1, fall: 2.5, glow: 2.8, radius: 0.55 });
+        break;
+      }
       default:
         break;
     }
@@ -1120,6 +1134,12 @@ export class Effects {
     if (this.juicy && flight.appear !== undefined && flight.appear < 0.995) {
       this.shiftUpdated = true;
       this.emitShapeShift(dt, flight.pos, flight.yaw, flight.speed, flight.appear);
+    }
+    // Standing takeoff windup: rising golden-white wing-gathering motes.
+    this.windupUpdated = false;
+    if (this.juicy && flight.windup > 0.001) {
+      this.windupUpdated = true;
+      this.emitWindup(dt, flight.pos, flight.yaw, flight.speed, flight.windup);
     }
 
     let n = 0;
@@ -1418,6 +1438,49 @@ export class Effects {
     }
   }
 
+  // Rising golden-white wing-gathering motes swirling upward around horse & rider during standing F windup.
+  emitWindup(dt, pos, yaw, speed, windup) {
+    const w = clamp(windup, 0, 1);
+    const r = this.fx;
+    const fx = Math.sin(yaw || 0), fz = -Math.cos(yaw || 0);
+    const carry = Math.min(speed || 0, 20) * 0.4;
+    if (!this.wasWindup) {
+      this.wasWindup = true;
+      // Immediate contracting ground halo & initial rising sparks so tick 0 gives clear feedback.
+      this.halo(pos[0], pos[1] - 1.15, pos[2], 2.2, 0.55, 0.44, 0.30, [1.0, 0.92, 0.64], 0.52, 'flat', fx * carry, fz * carry);
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * 6.2831853 + r() * 0.35, rad = 1.05 + r() * 0.65;
+        const col = i % 2 ? [1.0, 0.96, 0.84] : [1.0, 0.82, 0.42];
+        this.bit(SPARK, pos[0] + Math.cos(a) * rad, pos[1] - 0.95 + r() * 0.8, pos[2] + Math.sin(a) * rad,
+          -Math.cos(a) * 0.7 - Math.sin(a) * 1.1 + fx * carry, 1.6 + r() * 2.2, -Math.sin(a) * 0.7 + Math.cos(a) * 1.1 + fz * carry,
+          0.06 + r() * 0.055, 0.55 + r() * 0.45, col, 1, 0.35, -1.6, 0, 2.8);
+      }
+    }
+    if (dt <= 0) return;
+    this.windupCarry += (38 + 76 * w) * dt;
+    while (this.windupCarry >= 1) {
+      this.windupCarry -= 1;
+      const a = this.time * (3.2 + 2.4 * w) + r() * 6.2831853;
+      const rad = (1.55 - 0.85 * w) + (r() - 0.5) * 0.55;
+      const ox = Math.cos(a) * rad, oz = Math.sin(a) * rad;
+      const oy = -0.95 + r() * (1.25 + 0.65 * w);
+      const inward = 0.45 + 0.85 * w;
+      const swirl = 1.0 + 1.45 * w;
+      const vx = -Math.cos(a) * inward - Math.sin(a) * swirl + fx * carry;
+      const vz = -Math.sin(a) * inward + Math.cos(a) * swirl + fz * carry;
+      const vy = 1.55 + (1.7 + 2.4 * w) * r();
+      if (w > 0.25 && r() < 0.18) {
+        const col = r() < 0.6 ? [1.0, 0.96, 0.84] : [1.0, 0.88, 0.58];
+        this.bit(FEATHER, pos[0] + ox, pos[1] + oy, pos[2] + oz, vx * 0.8, vy * 0.85, vz * 0.8,
+          0.065 + r() * 0.045, 0.75 + r() * 0.55, col, 0.92, 0.55, -0.45, 0, 0.35);
+      } else {
+        const col = r() < 0.55 ? [1.0, 0.97, 0.86] : r() < 0.85 ? [1.0, 0.84, 0.44] : PALE;
+        this.bit(SPARK, pos[0] + ox, pos[1] + oy, pos[2] + oz, vx, vy, vz,
+          0.055 + r() * 0.065, 0.5 + r() * 0.45, col, 1, 0.35, -1.7, 0, 2.6 + 1.4 * w);
+      }
+    }
+  }
+
   // Crisp silver-gold aerial strike swing arc ring + talon sparks when player swings in Air-Fight.
   checkPlayerSwing(view) {
     const swing = view.playerSwing ?? view.duel?.playerSwing ?? 0;
@@ -1505,6 +1568,30 @@ export class Effects {
     } else if (!view.mount || (view.mount.appear ?? 1) >= 0.995) {
       this.lastShiftTime = null;
     }
+    // Fallback wing-gathering windup emitter when windup arrives on view.mount or view.bird.
+    const windup = view.mount?.windup ?? view.bird?.windup ?? 0;
+    if (this.juicy && !this.windupUpdated && windup > 0.001) {
+      const now = view.time ?? this.time;
+      const dt = this.lastWindupTime === null ? 1 / 60 : clamp(now - this.lastWindupTime, 0, 0.1);
+      this.lastWindupTime = now;
+      const m = view.mount;
+      const pos = m ? [m.x, m.y + 1.35, m.z] : view.bird?.pos;
+      if (pos) this.emitWindup(dt, pos, m?.heading ?? view.bird?.heading ?? 0, m?.speed ?? view.bird?.speed ?? 0, windup);
+    } else if (!(windup > 0.001)) {
+      this.lastWindupTime = null;
+      this.wasWindup = false;
+    }
+    // Crisp hoof-dust & spark strike burst on rear-kick onset.
+    const kicking = Boolean(view.mount?.rearKick || view.mount?.anim === 'kick');
+    if (this.juicy && kicking && !this.wasRearKick && view.mount) {
+      const m = view.mount;
+      const fx = Math.sin(m.heading || 0), fz = -Math.cos(m.heading || 0);
+      const land = this.under(m.x, m.z);
+      const kx = m.x + fx * 1.1, kz = m.z + fz * 1.1;
+      this.scatter(8, DUST, kx, m.y + 0.25, kz, { spread: 2.4, up: 1.4, cx: fx * 2.2, cz: fz * 2.2, size: 0.32, life: 0.8, colour: land.colour, alpha: 0.48, drag: 2.0, fall: 0.3, grow: 2.2, radius: 0.5, flat: true });
+      this.scatter(10, SPARK, kx, m.y + 0.85, kz, { spread: 3.2, up: 2.0, cx: fx * 3.5, cz: fz * 3.5, size: 0.07, vary: 0.8, life: 0.42, colour: GOLD, alpha: 1, drag: 1.1, fall: 2.4, glow: 2.6, radius: 0.5 });
+    }
+    this.wasRearKick = kicking;
     this.checkPlayerSwing(view);
     this.emitEcoVfx(view);
     // The horse is drawn between two ticks and these things were left at the later one. At a

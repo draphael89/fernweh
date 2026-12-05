@@ -81,14 +81,20 @@ class Probe {
     const { gl, size, texel } = this;
     if (this.pending && !immediate) {
       const s = gl.clientWaitSync(this.pending.sync, 0, 0);
-      if (s !== gl.ALREADY_SIGNALED && s !== gl.CONDITION_SATISFIED) return;
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
-      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.data);
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      gl.deleteSync(this.pending.sync);
-      this.origin = this.pending.origin;
-      this.pending = null;
-      this.version++;
+      if (s === gl.WAIT_FAILED) {
+        gl.deleteSync(this.pending.sync);
+        this.pending = null;
+      } else if (s !== gl.ALREADY_SIGNALED && s !== gl.CONDITION_SATISFIED) {
+        return;
+      } else {
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.data);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        gl.deleteSync(this.pending.sync);
+        this.origin = this.pending.origin;
+        this.pending = null;
+        this.version++;
+      }
     }
     const step = texel * Math.max(1, size >> 3);
     const cx = Math.round(x / step) * step;
@@ -107,7 +113,8 @@ class Probe {
       gl.bufferData(gl.PIXEL_PACK_BUFFER, size * size * 16, gl.STREAM_READ);
       gl.readPixels(0, 0, size, size, gl.RGBA, gl.FLOAT, 0);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      this.pending = { origin, sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) };
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (sync) this.pending = { origin, sync };
       gl.flush();
     }
   }
@@ -321,9 +328,11 @@ export class TerrainMap {
       }
       // Run at most one SHADE_FS pass on frames without moveHeight (or if a level waited >= 3 frames).
       if (doing.length === 0 || oldestWait >= 3) {
-        let pick = -1;
-        for (let l = 0; l < LEVELS; l++) {
-          if (this.shadeQueue[l] || !this.shadeDir[l]) { pick = l; break; }
+        let pick = oldestWait >= 3 ? oldest : -1;
+        if (pick < 0) {
+          for (let l = 0; l < LEVELS; l++) {
+            if (this.shadeQueue[l] || !this.shadeDir[l]) { pick = l; break; }
+          }
         }
         if (pick < 0 && doing.length === 0) {
           const l = this.shadeCursor++ % LEVELS;
@@ -465,6 +474,11 @@ export class TerrainMap {
     const { gl } = this;
     const p = this.bedPending;
     const s = gl.clientWaitSync(p.sync, 0, 0);
+    if (s === gl.WAIT_FAILED) {
+      gl.deleteSync(p.sync);
+      this.bedPending = null;
+      return false;
+    }
     if (!wait && s !== gl.ALREADY_SIGNALED && s !== gl.CONDITION_SATISFIED) return false;
     const data = new Float32Array(p.size * p.size * 4);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.bedPbo);
@@ -511,7 +525,8 @@ export class TerrainMap {
       gl.viewport(...viewport);
     }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
-    this.bedPending = { key, x0, z0, size, texel, sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) };
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (sync) this.bedPending = { key, x0, z0, size, texel, sync };
     gl.flush();
     return null;
   }

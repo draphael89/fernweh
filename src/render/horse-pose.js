@@ -181,6 +181,7 @@ const POSTURE = {
   sing: { drop: 0, pitch: 0.025, n1: 0.17, n2: 0.12, n3: 0.07, n4: -0.07, head: 0.50, jaw: -0.075, ears: -0.30, tail: -0.50, tail2: -0.14 },
   hurt: { drop: 0.18, pitch: -0.06, n1: -0.34, n2: -0.16, n3: 0, n4: -0.02, head: -0.16, jaw: -0.06, ears: -0.75, tail: 0.18, tail2: 0.05 },
   jump: { drop: 0, pitch: 0, n1: -0.20, n2: -0.08, n3: -0.02, n4: 0.02, head: 0.08, jaw: 0, ears: 0.1, tail: -0.22, tail2: -0.06 },
+  kick: { drop: 0.03, pitch: 0.14, n1: 0.24, n2: 0.14, n3: -0.18, n4: -0.14, head: 0.22, jaw: -0.10, ears: -0.78, tail: -0.68, tail2: -0.25 },
   swim: { drop: 0.02, pitch: 0.10, n1: -0.02, n2: 0.05, n3: 0.02, n4: -0.08, head: 0.36, jaw: -0.05, ears: -0.1, tail: -0.25, tail2: -0.1 },
 };
 // Where the feet stand in held shapes, forward of their rest places.
@@ -481,6 +482,31 @@ function loose(ctx, info) {
       ? { f: 0.12 + 0.30 * Math.sin(a), u: 0.26 + 0.20 * Math.max(0, Math.cos(a)), pastern: -0.5 - 0.5 * Math.max(0, Math.cos(a)), hoof: -0.7 - 0.4 * Math.max(0, Math.cos(a)), fold: 0.35 + 1.25 * Math.max(0, Math.cos(a)) }
       : { f: -0.12 + 0.32 * Math.sin(a), u: 0.20 + 0.16 * Math.max(0, Math.cos(a)), pastern: -0.5 - 0.4 * Math.max(0, Math.cos(a)), hoof: -0.7 - 0.3 * Math.max(0, Math.cos(a)), fold: 0.25 + 0.7 * Math.max(0, Math.cos(a)) };
   }
+  // Rear-kick strike: forequarters lift high while forelegs snap forward in an alternating strike,
+  // and hind legs brace firmly underneath the lowered hindquarters.
+  if (ctx.posture === 'kick') {
+    const u = clamp((ctx.kickT || 0) / 0.45, 0, 1);
+    const rear = Math.sin(Math.PI * smoothstep(0, 0.92, u)) ** 0.75;
+    const off = info.leg === 'LF' ? 0 : 0.08;
+    const strike = Math.sin(Math.PI * smoothstep(0.10 + off, 0.66 + off, u));
+    if (info.fore) {
+      return {
+        f: 0.08 + 0.58 * strike + (info.leg === 'LF' ? 0.06 : -0.06),
+        u: 0.58 * rear - 0.14 * strike,
+        pastern: -0.95 * rear + 1.05 * strike,
+        hoof: -1.10 * rear + 0.95 * strike,
+        fold: 1.80 * rear - 1.35 * strike,
+      };
+    }
+    const lead = info.leg === 'LH' ? -0.06 : 0.06;
+    return {
+      f: 0.16 * rear + lead,
+      u: 0.04 * (1 - rear),
+      pastern: -0.22 * rear,
+      hoof: -0.06 * rear,
+      fold: 0.32 * rear,
+    };
+  }
   // A leap: the hocks drive and trail while the forelegs fold; coming down the forelegs reach,
   // and close to the ground every leg comes under the body to meet it.
   const rise = clamp(mount.vy / 5.5, -1, 1);
@@ -623,6 +649,7 @@ function strands(sk, M, ctx, memory) {
 // ------------------------------------------------------------------------------ the whole horse
 
 function postureOf(mount) {
+  if (mount.rearKick || mount.anim === 'kick') return 'kick';
   if (mount.anim === 'move') return mount.crouch ? 'creep' : mount.gait === 'stand' ? 'walk' : mount.gait;
   if (mount.anim === 'idle') return mount.crouch ? 'creep' : 'rest';
   if (mount.anim === 'fall') return 'jump';
@@ -656,16 +683,26 @@ export function poseHorse(mount, heightAt, rig, memory) {
     memory.ground = null;
     memory.air = 0;
     memory.sink = 0;
+    memory.kickT = 0;
+    memory.wasKick = false;
   }
   memory.life += dt;
   memory.legs ||= {};
+  if (posture === 'kick') {
+    memory.kickT = memory.wasKick ? (memory.kickT || 0) + dt : 0;
+    memory.wasKick = true;
+  } else {
+    memory.kickT = 0;
+    memory.wasKick = false;
+  }
 
   const moving = mount.anim === 'move';
   const gait = moving ? (mount.gait === 'stand' ? 'walk' : mount.gait) : null;
-  const unweighted = posture === 'jump' || posture === 'swim';
+  const unweighted = posture === 'jump' || posture === 'swim' || posture === 'kick';
   const ctx = {
     mount, heightAt, dt, reset, posture, gait,
     life: memory.life,
+    kickT: memory.kickT,
     stride: gait ? strideFor(gait, mount.speed) : 0,
     stand: gait ? standFor(gait, mount.speed) : 1,
     dir: mount.speed < 0 ? -1 : 1,
@@ -678,7 +715,7 @@ export function poseHorse(mount, heightAt, rig, memory) {
   const stretch = posture === 'gallop' && Math.abs(mount.speed) > 21 ? clamp(Math.log2(Math.abs(mount.speed) / 21) / 5) : 0;
   const want = stretch ? { ...POSTURE.gallop, pitch: -0.04 * stretch - 0.01, n1: -0.28 - 0.12 * stretch, n2: -0.22 - 0.06 * stretch, n3: -0.05 + 0.06 * stretch, head: 0.27 + 0.18 * stretch, ears: -0.55 - 0.3 * stretch, tail: -0.62 - 0.14 * stretch } : POSTURE[posture];
   if (!memory.hold) memory.hold = { ...want };
-  const rate = posture === 'graze' ? 2.2 : posture === 'read' ? 3.4 : posture === 'hurt' || posture === 'jump' ? 11 : 5.5;
+  const rate = posture === 'graze' ? 2.2 : posture === 'read' ? 3.4 : posture === 'kick' ? 16 : posture === 'hurt' || posture === 'jump' ? 11 : 5.5;
   for (const key in want) memory.hold[key] += (want[key] - memory.hold[key]) * toward(rate, dt);
   const hold = memory.hold;
   // And the beats of the gaits cross-fade, so a change of pace never jerks the body.
@@ -779,35 +816,43 @@ export function poseHorse(mount, heightAt, rig, memory) {
   memory.air += (leap - memory.air) * toward(12, dt);
   if (reset) memory.air = leap;
 
+  const windup = clamp(mount.windup || 0);
+  const windCoil = smoothstep(0, 0.85, windup);
+  const windLift = smoothstep(0.42, 1.0, windup);
+  const kickU = posture === 'kick' ? clamp((memory.kickT || 0) / 0.45, 0, 1) : 0;
+  const kickRear = posture === 'kick' ? Math.sin(Math.PI * smoothstep(0, 0.92, kickU)) ** 0.75 : 0;
+  const kickStrike = posture === 'kick' ? Math.sin(Math.PI * smoothstep(0.12, 0.70, kickU)) : 0;
+
   const M = new Array(sk.bones.length);
   const axial = (sink) => {
     const brace = mount.gather || 0, extension = mount.spring || 0;
-    const gather = pulse.flex * (memory.beats.gallop * (1 - 0.3 * stretch) + memory.beats.canter * 0.55 + memory.beats.trot) + brace * 0.65;
-    const pitch = memory.ground.slope + hold.pitch + pulse.pitch + memory.air - brace * 0.08 + extension * 0.19;
-    const dy = memory.ground.y - mount.y - hold.drop - pulse.drop + pulse.bob - sink - 0.10 * (1 - appear) - brace * 0.16;
+    const gather = pulse.flex * (memory.beats.gallop * (1 - 0.3 * stretch) + memory.beats.canter * 0.55 + memory.beats.trot) + brace * 0.65 + windCoil * 0.95 + kickRear * 0.85;
+    const pitch = memory.ground.slope + hold.pitch + pulse.pitch + memory.air - brace * 0.08 + extension * 0.19 + windCoil * 0.09 + windLift * 0.06 + kickRear * 0.34 + kickStrike * 0.10;
+    const dy = memory.ground.y - mount.y - hold.drop - pulse.drop + pulse.bob - sink - 0.10 * (1 - appear) - brace * 0.16 - windCoil * 0.14 + kickRear * 0.08;
     const body = compose(shift([0, dy, 0]), compose(about(ry(-mount.heading), [0, 0, 0]),
       compose(about(rz(-(mount.lean || 0) - pulse.roll), [0, 0.35, 0]), about(rx(pitch), [0, 1.25, 0]))));
     const yaw = -clamp((mount.turn || 0) * 0.075, -0.16, 0.16);
-    const look = posture === 'rest' ? 0.10 * Math.sin(memory.life * 0.37) * ease(0.2, 0.9, Math.sin(memory.life * 0.13)) : 0;
+    const look = posture === 'rest' && windup < 0.01 ? 0.10 * Math.sin(memory.life * 0.37) * ease(0.2, 0.9, Math.sin(memory.life * 0.13)) : 0;
     const nod = posture === 'sing' ? 0.03 * Math.sin(memory.life * 9) : posture === 'hurt' ? 0.22 * Math.sin(mount.t * 17) * Math.exp(-mount.t * 2) : 0;
     const chew = posture === 'graze' ? 0.075 * Math.max(0, Math.sin(memory.life * 8.5)) : 0;
     const tug = posture === 'graze' ? 0.035 * Math.sin(memory.life * 2.1) : 0;
     const idle = posture === 'rest' || posture === 'graze' ? 1 : 0;
     const flick = (k) => idle * 0.45 * Math.max(0, Math.sin(memory.life * 0.9 + k * 2.4)) ** 24;
     const swish = idle * 0.35 * Math.sin(memory.life * 5.2) * Math.max(0, Math.sin(memory.life * 0.47)) ** 8;
+    const windTremor = windLift * 0.012 * Math.sin(memory.life * 26);
     const turns = {
       pelvis: rx(0.085 * gather), 'spine.1': rx(-0.075 * gather), 'spine.2': rx(-0.058 * gather + heave * breathe),
       chest: rx(0.035 * gather - heave * breathe),
-      'neck.1': mm(ry(yaw + look * 0.5), rx(hold.n1 + pulse.neck + nod * 0.5 + 0.004 * breathe + tug - brace * 0.16 + extension * 0.13)),
-      'neck.2': mm(ry(yaw + look * 0.5), rx(hold.n2 + pulse.neck * 0.35)),
-      'neck.3': mm(ry(yaw * 0.8 + look * 0.5), rx(hold.n3)),
-      'neck.4': mm(ry(yaw * 0.6 + look * 0.4), rx(hold.n4 + nod * 0.4)),
-      head: mm(ry(look * 0.4), rx(hold.head + pulse.head + nod)),
+      'neck.1': mm(ry(yaw + look * 0.5), rx(hold.n1 + pulse.neck + nod * 0.5 + 0.004 * breathe + tug - brace * 0.16 + extension * 0.13 + windCoil * 0.24 - windLift * 0.05 + windTremor + kickStrike * 0.14)),
+      'neck.2': mm(ry(yaw + look * 0.5), rx(hold.n2 + pulse.neck * 0.35 + windCoil * 0.14 + kickStrike * 0.08)),
+      'neck.3': mm(ry(yaw * 0.8 + look * 0.5), rx(hold.n3 - windCoil * 0.16 - kickStrike * 0.10)),
+      'neck.4': mm(ry(yaw * 0.6 + look * 0.4), rx(hold.n4 + nod * 0.4 - windCoil * 0.10 + windLift * 0.06)),
+      head: mm(ry(look * 0.4), rx(hold.head + pulse.head + nod + windCoil * 0.10 + windLift * 0.12 + windTremor - kickStrike * 0.12)),
       jaw: rx(hold.jaw - chew - (posture === 'sing' ? 0.022 * Math.sin(memory.life * 13) : 0)),
-      'ear.L': mm(rz(0.04 * hold.ears + flick(1) * 0.5), rx(hold.ears + flick(1))),
-      'ear.R': mm(rz(-0.04 * hold.ears - flick(2) * 0.5), rx(hold.ears + flick(2) - (posture === 'graze' ? 0.3 : 0))),
-      'tail.1': mm(ry(swish), rx(hold.tail + 0.07 * pulse.pitch)),
-      'tail.2': mm(ry(swish * 0.8), rx(hold.tail2)),
+      'ear.L': mm(rz(0.04 * hold.ears + flick(1) * 0.5), rx(hold.ears + flick(1) + windCoil * 0.28)),
+      'ear.R': mm(rz(-0.04 * hold.ears - flick(2) * 0.5), rx(hold.ears + flick(2) - (posture === 'graze' ? 0.3 : 0) + windCoil * 0.28)),
+      'tail.1': mm(ry(swish), rx(hold.tail + 0.07 * pulse.pitch - windCoil * 0.26 - kickRear * 0.18)),
+      'tail.2': mm(ry(swish * 0.8), rx(hold.tail2 - windCoil * 0.10)),
     };
     sk.bones.forEach((b, i) => {
       if (/\.(LH|RH|LF|RF)$/.test(b.name) || (/^(mane\.|forelock\.|tail\.)/.test(b.name) && b.name !== 'tail.1' && b.name !== 'tail.2')) return;
@@ -889,49 +934,74 @@ export function poseHorse(mount, heightAt, rig, memory) {
     memory.legs[leg].last = sole;
   }
 
-  // Saddle anchor and damped rider posture driven by mount.anim and pace.
+  // Saddle anchor and damped rider posture driven by mount.anim, windup, rear-kick and pace.
   const isRead = posture === 'read';
   const isSing = posture === 'sing';
+  const isKick = posture === 'kick';
   const fireRun = clamp((speed - 19) / 35);
   const fastGallop = posture === 'gallop' || (moving && speed > 11);
+  let braceWant = isRead ? 0.36
+    : isSing ? -0.15
+    : isKick ? 0.48 + 0.14 * kickRear
+    : posture === 'jump' ? 0.40 + clamp((mount.vy || 0) / 8, -0.22, 0.25)
+    : posture === 'swim' ? 0.58
+    : posture === 'hurt' ? 0.28
+    : posture === 'creep' ? 0.32
+    : fastGallop ? 0.42 + 0.30 * fireRun + (mount.gather || 0) * 0.14
+    : posture === 'canter' ? 0.25
+    : posture === 'trot' ? 0.13
+    : posture === 'walk' ? 0.06
+    : posture === 'graze' ? 0.18 : 0.03;
+  let headPitchWant = isRead ? 0.34
+    : isSing ? -0.45
+    : isKick ? -0.26
+    : fastGallop ? -0.32 - 0.18 * fireRun
+    : posture === 'jump' ? -0.22
+    : posture === 'swim' ? -0.38 : 0.04;
+  let armLiftWant = isSing ? 0.85 : isRead ? 0.52 : isKick ? 0.25 * kickRear : 0;
+  if (windup > 0.001) {
+    braceWant = lerp(braceWant, -0.16 * windCoil - 0.10 * windLift, windCoil);
+    headPitchWant = lerp(headPitchWant, -0.36 * windCoil - 0.18 * windLift, windCoil);
+    armLiftWant = Math.max(armLiftWant, 0.92 * windCoil);
+  }
   const riderWant = {
-    brace: isRead ? 0.36
-      : isSing ? -0.15
-      : posture === 'jump' ? 0.40 + clamp((mount.vy || 0) / 8, -0.22, 0.25)
-      : posture === 'swim' ? 0.58
-      : posture === 'hurt' ? 0.28
-      : posture === 'creep' ? 0.32
-      : fastGallop ? 0.42 + 0.30 * fireRun + (mount.gather || 0) * 0.14
-      : posture === 'canter' ? 0.25
-      : posture === 'trot' ? 0.13
-      : posture === 'walk' ? 0.06
-      : posture === 'graze' ? 0.18 : 0.03,
-    headPitch: isRead ? 0.34
-      : isSing ? -0.45
-      : fastGallop ? -0.32 - 0.18 * fireRun
-      : posture === 'jump' ? -0.22
-      : posture === 'swim' ? -0.38 : 0.04,
+    brace: braceWant,
+    headPitch: headPitchWant,
     headYaw: isRead ? 0.16 + 0.14 * Math.sin(memory.life * 0.55)
       : isSing ? 0.06 * Math.sin(memory.life * 0.6)
+      : windup > 0.001 ? 0
       : moving ? clamp((mount.turn || 0) * 0.14, -0.32, 0.32)
       : 0.22 * Math.sin(memory.life * 0.24) * Math.sin(memory.life * 0.13 + 0.8),
     sideLean: isRead ? 0.14 : clamp((mount.lean || 0) * 0.35, -0.26, 0.26),
     sing: isSing ? 0.72 + 0.28 * Math.sin(memory.life * 1.4) : 0,
     read: isRead ? 1 : 0,
-    armLift: isSing ? 0.85 : isRead ? 0.52 : 0,
+    armLift: armLiftWant,
+    windup: windCoil,
+    legTuck: posture === 'jump' ? 0.18
+      : isKick ? 0.16 * kickRear
+      : fastGallop ? 0.08 + 0.05 * fireRun
+      : posture === 'canter' ? 0.05 : 0,
   };
   if (!memory.rider || reset) memory.rider = { ...riderWant };
   else {
-    const k = toward(7.5, dt);
+    const k = toward(isKick ? 14 : 7.5, dt);
     for (const key in riderWant) memory.rider[key] += (riderWant[key] - memory.rider[key]) * k;
   }
   const S = M[sk.at['spine.2']];
   const P = M[sk.at['pelvis']];
+  const t1Idx = sk.at['tail.1'];
+  const t2Idx = sk.at['tail.2'];
+  const tailDock = t1Idx !== undefined && t2Idx !== undefined
+    ? [apply(M[t1Idx], sk.bones[t1Idx].head), apply(M[t2Idx], sk.bones[t2Idx].tail)]
+    : null;
   const saddle = {
     pos: apply(S, [0, 1.535, 0.02]),
     basis: S.slice(0, 9),
     croup: apply(P, [0, 1.61, 0.46]),
-    rider: { ...memory.rider, bob: pulse.bob, speed, fireRun, life: memory.life, anim: mount.anim },
+    croupStart: apply(P, [0, 1.29, 0.28]),
+    croupEnd: apply(P, [0, 1.28, 0.68]),
+    tailDock,
+    rider: { ...memory.rider, bob: pulse.bob, speed, fireRun, life: memory.life, anim: mount.anim, kick: kickRear },
   };
   return { matrices, hooves, short: fell, saddle };
 }

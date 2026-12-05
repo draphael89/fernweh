@@ -125,6 +125,13 @@ export class IceMap {
     const { gl } = this.land;
     for (const [key, slot] of this.pending) {
       const status = gl.clientWaitSync(slot.sync, 0, 0);
+      if (status === gl.WAIT_FAILED) {
+        gl.deleteSync(slot.sync);
+        slot.sync = null;
+        slot.key = null;
+        this.pending.delete(key);
+        continue;
+      }
       if (status !== gl.ALREADY_SIGNALED && status !== gl.CONDITION_SATISFIED) continue;
       const pixels = new Uint8Array(BYTE_SIZE);
       const prevPack = gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING);
@@ -165,9 +172,12 @@ export class IceMap {
     gl.bufferData(gl.PIXEL_PACK_BUFFER, BYTE_SIZE, gl.STREAM_READ);
     gl.readPixels(0, 0, SIDE, SIDE, gl.RGBA, gl.UNSIGNED_BYTE, 0);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, prevPack);
-    slot.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    slot.key = key;
-    this.pending.set(key, slot);
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (sync) {
+      slot.sync = sync;
+      slot.key = key;
+      this.pending.set(key, slot);
+    }
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
     gl.viewport(...viewport);

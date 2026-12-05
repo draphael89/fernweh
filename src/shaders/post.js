@@ -114,6 +114,7 @@ uniform sampler2D uPrevAdapt;
 uniform float uExposure;
 uniform float uNight;
 uniform float uReset;
+uniform float uAdaptRate;
 in vec2 vUv;
 out vec4 oColor;
 void main() {
@@ -124,7 +125,7 @@ void main() {
   }
   float target = clamp(pow(0.2 / max(exp(seen / 15.0) * uExposure, 0.001), 0.42), 0.78, mix(1.9, 1.15, uNight));
   float prev = texelFetch(uPrevAdapt, ivec2(0, 0), 0).r;
-  float adapt = (uReset > 0.5 || prev <= 0.001) ? target : mix(prev, target, 0.08);
+  float adapt = (uReset > 0.5 || prev <= 0.001) ? target : mix(prev, target, clamp(uAdaptRate, 0.0, 1.0));
   oColor = vec4(adapt, 0.0, 0.0, 1.0);
 }`;
 

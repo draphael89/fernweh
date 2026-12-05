@@ -23,6 +23,7 @@ export class Post {
     });
     this.adaptFlip = 0;
     this.adaptReset = true;
+    this.adaptTime = null;
     this.owned = [];
     this.width = 0;
     this.height = 0;
@@ -70,6 +71,7 @@ export class Post {
     this.flip = 0;
     this.reset = true;
     this.adaptReset = true;
+    this.adaptTime = null;
     return true;
   }
 
@@ -81,7 +83,10 @@ export class Post {
 
   // Steadies this.scene against the previous frame; returns the result texture.
   resolve(u) {
-    if (this.reset) this.adaptReset = true;
+    if (this.reset) {
+      this.adaptReset = true;
+      this.adaptTime = null;
+    }
     const next = this.history[this.flip];
     const prev = this.history[1 - this.flip];
     this.pass(next, this.programs.taa, {
@@ -118,9 +123,21 @@ export class Post {
     }
     const nextAdapt = this.adapt[this.adaptFlip];
     const prevAdapt = this.adapt[1 - this.adaptFlip];
+    const resetAdapt = this.adaptReset || opts.immediate;
+    let dt = 1 / 60;
+    if (Number.isFinite(opts.dt)) {
+      dt = Math.min(Math.max(opts.dt, 0), 0.1);
+    } else if (Number.isFinite(opts.time)) {
+      dt = (resetAdapt || this.adaptTime === null || opts.time < this.adaptTime)
+        ? 1 / 60
+        : Math.min(Math.max(opts.time - this.adaptTime, 0), 0.1);
+      this.adaptTime = opts.time;
+    }
+    const adaptRate = 1 - Math.exp(-dt * 4.8);
     this.pass(nextAdapt, programs.adapt, {
       uGlance: this.bloom[BLOOM_STEPS - 1].tex, uPrevAdapt: prevAdapt.tex,
-      uExposure: opts.exposure, uNight: opts.night, uReset: (this.adaptReset || opts.immediate) ? 1 : 0,
+      uExposure: opts.exposure, uNight: opts.night, uReset: resetAdapt ? 1 : 0,
+      uAdaptRate: adaptRate,
     });
     this.adaptFlip = 1 - this.adaptFlip;
     this.adaptReset = false;

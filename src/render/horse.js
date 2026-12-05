@@ -422,7 +422,7 @@ const R_TAU = Math.PI * 2;
 const RIDER_VS = `
 ${PROJECT_GLSL}
 uniform vec3 uOffset;
-uniform mat4 uRiderBones[8];   // 0..6 articulated body bones (world-axis), 7 identity for cloth
+uniform mat4 uRiderBones[10];  // 0..6 torso/head/arms, 7..8 articulated L/R legs, 9 identity for cloth
 uniform float uGlowBoost;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
@@ -439,7 +439,7 @@ void main() {
   vRel = uOffset + p;
   vNormal = mat3(M) * aNormal;
   vColor = aCol.rgb;
-  vGlow = aCol.a * (aBone < 6.5 ? uGlowBoost : 1.0);
+  vGlow = aCol.a * (aBone < 8.5 ? uGlowBoost : 1.0);
   vRest = p;
   gl_Position = project(vRel);
 }`;
@@ -581,31 +581,59 @@ function buildRiderParts() {
       }
     }
   }
-  // Astride legs hugging outside the horse's barrel, with wrapped calves & soft boots.
+  // Astride legs hugging outside the horse's barrel with smooth Frenet-frame rings & boots.
   for (const side of [-1, 1]) {
-    const legTube = (pts, nv, col) => emit(0, pts.length - 1, nv, (i, j) => {
-      const [cx, cy, cz, rx_, rz_] = pts[i], a = (j / nv) * R_TAU;
-      return { p: [cx + Math.cos(a) * rx_, cy + Math.sin(a) * rz_ * 0.45, cz + Math.sin(a) * rz_], c: col(i) };
-    });
+    const legBone = side < 0 ? 7 : 8;
+    const hip = [side * 0.145, 0.055, 0.04];
+    const legTube = (pts, nv, col) => {
+      const m = pts.length;
+      const frames = pts.map((_, i) => {
+        const prev = i > 0 ? rNrm(rSub(pts[i], pts[i - 1])) : null;
+        const next = i < m - 1 ? rNrm(rSub(pts[i + 1], pts[i])) : null;
+        const T = prev && next ? rNrm(rAdd(prev, next)) : (next || prev);
+        // Right-handed tangent-orthogonal frame (B, T, N): B x T = +N (strictly outward on both sides).
+        const B = rNrm(rCross(T, [1, 0, 0]));
+        const N = rNrm(rCross(B, T));
+        return { N, B };
+      });
+      emit(legBone, m - 1, nv, (i, j) => {
+        const [cx, cy, cz, rx_, rz_] = pts[i], a = (j / nv) * R_TAU;
+        const ca = Math.cos(a) * rx_, sa = Math.sin(a) * rz_;
+        const { N, B } = frames[i];
+        return {
+          p: [
+            cx - hip[0] + N[0] * ca + B[0] * sa,
+            cy - hip[1] + N[1] * ca + B[1] * sa,
+            cz - hip[2] + N[2] * ca + B[2] * sa,
+          ],
+          c: col(i),
+        };
+      });
+    };
     legTube([
-      [side * 0.15, 0.06, 0.03, 0.072, 0.078],
-      [side * 0.25, -0.05, -0.06, 0.070, 0.074],
-      [side * 0.305, -0.22, -0.17, 0.062, 0.065],
-      [side * 0.302, -0.36, -0.12, 0.056, 0.058],
-      [side * 0.296, -0.50, -0.06, 0.050, 0.052],
-      [side * 0.292, -0.61, -0.02, 0.048, 0.050],
-    ], 8, (k) => (k < 2 ? RIDER_FOLD : k >= 5 ? RIDER_BOOT : k % 2 ? RIDER_WRAP_L : RIDER_WRAP));
-    // Soft leather boot pointing forward (-Z).
-    emit(0, 5, 8, (i, j) => {
+      [side * 0.145, 0.055, 0.040, 0.080, 0.086],
+      [side * 0.232, -0.035, -0.035, 0.075, 0.080],
+      [side * 0.290, -0.125, -0.120, 0.068, 0.072],
+      [side * 0.304, -0.195, -0.162, 0.062, 0.065],
+      [side * 0.304, -0.260, -0.148, 0.058, 0.060],
+      [side * 0.298, -0.365, -0.082, 0.052, 0.054],
+      [side * 0.292, -0.455, -0.032, 0.047, 0.049],
+      [side * 0.290, -0.520, -0.012, 0.045, 0.047],
+    ], 10, (k) => (k < 3 ? RIDER_FOLD : k >= 7 ? RIDER_BOOT : k % 2 ? RIDER_WRAP_L : RIDER_WRAP));
+    // Soft leather riding boot seated astride the barrel (heels well above the belly line).
+    emit(legBone, 5, 8, (i, j) => {
       const u = clamp((i - 1) / 3, 0, 1), a = (j / 8) * R_TAU, cap = i === 0 || i === 5;
-      const z = lerp(0.04, -0.17, u), w = 0.046 * Math.sin(lerp(0.6, 2.7, u)) + 0.01, h = lerp(0.068, 0.034, u);
-      const c = [side * 0.295, -0.64 + h * 0.35, z];
+      const z = lerp(0.035, -0.155, u), w = 0.044 * Math.sin(lerp(0.6, 2.7, u)) + 0.01, h = lerp(0.060, 0.032, u);
+      const c = [side * 0.292 - hip[0], -0.542 + h * 0.32 + u * 0.022 - hip[1], z - hip[2]];
       return { p: cap ? c : [c[0] + Math.sin(a) * w, c[1] + Math.cos(a) * h * 0.5, c[2]], c: RIDER_BOOT };
     });
   }
-  // Seated pelvis & torso.
-  loft(0, [[-0.03, 0.16, 0.12], [0.08, 0.165, 0.12], [0.19, 0.15, 0.11]], 10, () => RIDER_IN);
-  loft(1, [[0.0, 0.15, 0.11], [0.16, 0.17, 0.12], [0.31, 0.195, 0.12], [0.39, 0.21, 0.115], [0.45, 0.13, 0.085], [0.50, 0.06, 0.055]], 10, () => RIDER_ROBE);
+  // Seated crimson tunic pelvis & overlapping torso so forward gallop lean never opens a waist gap.
+  loft(0, [[-0.04, 0.168, 0.128], [0.05, 0.175, 0.132], [0.13, 0.166, 0.125], [0.21, 0.154, 0.116]], 12, (k) => (k === 0 ? RIDER_FOLD : RIDER_ROBE));
+  loft(1, [
+    [-0.095, 0.160, 0.124], [-0.03, 0.168, 0.126], [0.035, 0.164, 0.122], [0.08, 0.168, 0.124],
+    [0.18, 0.178, 0.125], [0.32, 0.200, 0.124], [0.40, 0.212, 0.118], [0.46, 0.135, 0.088], [0.51, 0.065, 0.058],
+  ], 12, (k) => (k === 2 || k === 3 ? RIDER_GOLD : RIDER_ROBE), (k) => (k === 2 || k === 3 ? 0.12 : 0));
   // Arms in crimson bell sleeves with gold cuffs & dark wrapped hands.
   for (const [up, fo] of [[3, 5], [4, 6]]) {
     loft(up, [[0.03, 0.062, 0.066], [-0.12, 0.068, 0.070], [-0.29, 0.062, 0.064]], 8, () => RIDER_ROBE);
@@ -685,7 +713,7 @@ class MountedRider {
     this.pos = new Float32Array(this.capacity * 3);
     this.nor = new Float32Array(this.capacity * 3);
     this.col = new Float32Array(this.capacity * 4);
-    const dBone = new Float32Array(this.capacity).fill(7);
+    const dBone = new Float32Array(this.capacity).fill(9);
     this.count = 0;
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
@@ -705,9 +733,9 @@ class MountedRider {
     gl.bindVertexArray(null);
     this.vao = vao;
 
-    // Preallocated 8 bone matrices (7 articulated + identity slot 7 for cloth) + reusable cloth grids.
-    this.boneMats = new Float32Array(8 * 16);
-    this.boneMats.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 7 * 16);
+    // Preallocated 10 bone matrices (9 articulated + identity slot 9 for cloth) + reusable cloth grids.
+    this.boneMats = new Float32Array(10 * 16);
+    this.boneMats.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 9 * 16);
     this.mg = Array.from({ length: 7 }, () => new Float32Array(18 * 3));
     this.cg = Array.from({ length: 7 }, () => new Float32Array(9 * 3));
     this.scarfE = [new Float32Array(11 * 9), new Float32Array(8 * 9)];
@@ -724,20 +752,25 @@ class MountedRider {
 
   bones(r) {
     const breath = Math.sin(r.life * 1.7);
+    const windup = r.windup || 0;
+    const tuck = r.legTuck || 0;
     const chestR = rMm(rRz(-r.sideLean), rRx(-r.brace - 0.018 * breath));
     const headR = rMm(chestR, rMm(rRy(r.headYaw), rRx(-r.headPitch)));
-    const armFwd = 0.72 + r.brace * 0.45;
-    const armL = rMm(chestR, rMm(rRz(-0.18 - r.sing * 0.48), rRx(armFwd + r.sing * 0.35)));
-    const armR = rMm(chestR, rMm(rRz(0.18 + r.sing * 0.48 + r.read * 0.14), rRx(armFwd + r.sing * 0.35 + r.read * 0.55)));
-    const foreL = rMm(armL, rRx(0.65 - r.sing * 0.32));
-    const foreR = rMm(armR, rRx(0.65 - r.sing * 0.32 + r.read * 0.35));
-    const seatY = 0.02 + r.bob * 0.25;
-    const p1 = [0, seatY + 0.16, 0.0];
-    const p2 = rAdd(p1, rMv(chestR, [0, 0.46, -0.01]));
-    const p3 = rAdd(p1, rMv(chestR, [-0.19, 0.39, 0.0]));
-    const p4 = rAdd(p1, rMv(chestR, [0.19, 0.39, 0.0]));
+    const armFwd = 0.72 + r.brace * 0.45 - windup * 0.28;
+    const armSpread = 0.18 + r.sing * 0.48 + windup * 0.58;
+    const armL = rMm(chestR, rMm(rRz(-armSpread), rRx(armFwd + r.sing * 0.35)));
+    const armR = rMm(chestR, rMm(rRz(armSpread + r.read * 0.14), rRx(armFwd + r.sing * 0.35 + r.read * 0.55)));
+    const foreL = rMm(armL, rRx(0.65 - r.sing * 0.32 - windup * 0.38));
+    const foreR = rMm(armR, rRx(0.65 - r.sing * 0.32 - windup * 0.38 + r.read * 0.35));
+    const legR = rRx(tuck);
+    const seatY = 0.02 + r.bob * 0.25 + windup * 0.055;
+    const p1 = [0, seatY + 0.135, 0.008];
+    const p2 = rAdd(p1, rMv(chestR, [0, 0.475, -0.01]));
+    const p3 = rAdd(p1, rMv(chestR, [-0.19, 0.405, 0.0]));
+    const p4 = rAdd(p1, rMv(chestR, [0.19, 0.405, 0.0]));
     const p5 = rAdd(p3, rMv(armL, [0, -0.28, 0]));
     const p6 = rAdd(p4, rMv(armR, [0, -0.28, 0]));
+    const hipY = seatY + 0.055 + tuck * 0.22;
     return [
       { R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, seatY, 0] },
       { R: chestR, t: p1 },
@@ -746,6 +779,8 @@ class MountedRider {
       { R: armR, t: p4 },
       { R: foreL, t: p5 },
       { R: foreR, t: p6 },
+      { R: legR, t: [-0.145, hipY, 0.04] },
+      { R: legR, t: [0.145, hipY, 0.04] },
     ];
   }
 
@@ -754,18 +789,63 @@ class MountedRider {
     const breeze = mount.breeze || [0.83, 0.56];
     const wind = 3.2 * (mount.gust ?? 0.8);
     let awX = breeze[0] * wind - fwdX * mount.speed;
-    let awY = mount.anim === 'jump' ? clamp(-(mount.vy || 0) * 0.35, -3, 3) : 0;
+    let awY = (mount.anim === 'jump' ? clamp(-(mount.vy || 0) * 0.35, -3, 3) : 0) + (mount.windup || 0) * 5.2;
     let awZ = breeze[1] * wind - fwdZ * mount.speed;
     const gale = Math.hypot(awX, awY, awZ);
     if (gale > 24) {
       const k = (24 + 22 * (1 - Math.exp(-(gale - 24) / 22))) / gale;
       awX *= k; awY *= k; awZ *= k;
     }
-    const S = saddle.basis;
+    const S = saddle.basis, O = saddle.pos;
     const airX = S[0] * awX + S[3] * awY + S[6] * awZ;
     const airY = S[1] * awX + S[4] * awY + S[7] * awZ;
     const airZ = S[2] * awX + S[5] * awY + S[8] * awZ;
     const gust = Math.hypot(airX, airY, airZ);
+    // Transform live croup & tail-dock capsules into saddle-local space so cloak & scarf drape cleanly over them.
+    const toSaddle = (w) => rMvT(S, rSub(w, O));
+    const croupA = saddle.croupStart ? toSaddle(saddle.croupStart) : [0, -0.245, 0.26];
+    const croupB = saddle.croupEnd ? toSaddle(saddle.croupEnd) : [0, -0.255, 0.66];
+    const croupTop = saddle.croup ? toSaddle(saddle.croup) : [0, 0.075, 0.44];
+    const dockA = saddle.tailDock ? toSaddle(saddle.tailDock[0]) : [0, -0.07, 0.72];
+    const dockRawB = saddle.tailDock ? toSaddle(saddle.tailDock[1]) : [0, -0.13, 0.98];
+    const dockDir = rNrm(rSub(dockRawB, dockA));
+    const dockB = [dockRawB[0] + dockDir[0] * 0.22, dockRawB[1] + dockDir[1] * 0.22, dockRawB[2] + dockDir[2] * 0.22];
+    const barrelA = [0, -0.29, -0.22];
+    const collideBody = (arr, j, pad = 0.015) => {
+      const pushCap = (ax, ay, az, bx, by, bz, ra, rb, liftBias) => {
+        const abx = bx - ax, aby = by - ay, abz = bz - az;
+        const l2 = abx * abx + aby * aby + abz * abz || 1e-6;
+        const t = clamp(((arr[j] - ax) * abx + (arr[j + 1] - ay) * aby + (arr[j + 2] - az) * abz) / l2);
+        const cx = ax + abx * t, cy = ay + aby * t, cz = az + abz * t;
+        const dx = arr[j] - cx, dy = arr[j + 1] - cy, dz = arr[j + 2] - cz;
+        const rad = ra + (rb - ra) * t + pad;
+        const d = Math.hypot(dx, dy, dz);
+        if (d < rad) {
+          let nx, ny, nz;
+          if (d > 1e-5) { nx = dx / d; ny = dy / d; nz = dz / d; }
+          else { nx = 0; ny = 1; nz = 0; }
+          // Bias top-side contacts upward so cloth drapes OVER the croup & tail dock and never clips under the tail.
+          if (liftBias > 0 && dy > -rad * 0.65) {
+            ny = Math.max(ny, liftBias);
+            const nl = Math.hypot(nx, ny, nz) || 1;
+            nx /= nl; ny /= nl; nz /= nl;
+          }
+          arr[j] = cx + nx * rad;
+          arr[j + 1] = cy + ny * rad;
+          arr[j + 2] = cz + nz * rad;
+        }
+      };
+      pushCap(barrelA[0], barrelA[1], barrelA[2], croupA[0], croupA[1], croupA[2], 0.335, 0.355, 0.25);
+      pushCap(croupA[0], croupA[1], croupA[2], croupB[0], croupB[1], croupB[2], 0.355, 0.330, 0.42);
+      pushCap(dockA[0], dockA[1], dockA[2], dockB[0], dockB[1], dockB[2], 0.170, 0.145, 0.62);
+      // Keep central cloak hem smoothly above the live croup crest.
+      const dz = arr[j + 2] - croupTop[2], ax = Math.abs(arr[j]);
+      if (dz > -0.32 && dz < 0.48 && ax < 0.34) {
+        const crestY = croupTop[1] + 0.035 + pad - ax * ax * 0.85 - Math.max(0, dz - 0.15) * 0.18;
+        if (arr[j + 1] < crestY) arr[j + 1] = crestY;
+      }
+    };
+
     const SPINES = 5, NODES = 7, SEG = 0.185;
     const cR = B[1].R, cT = B[1].t;
     const fresh = !this.cloak || (this.lastAt && Math.hypot(mount.x - this.lastAt[0], mount.z - this.lastAt[2]) > 8);
@@ -773,39 +853,47 @@ class MountedRider {
     if (fresh) {
       this.cloak = Array.from({ length: SPINES }, (_, s) => {
         const u = (s / (SPINES - 1)) * 2 - 1;
-        const lx = u * 0.21, ly = 0.38 - Math.abs(u) * 0.04, lz = 0.11 - Math.abs(u) * 0.04;
+        const lx = u * 0.21, ly = 0.395 - Math.abs(u) * 0.04, lz = 0.11 - Math.abs(u) * 0.04;
         const ax = cT[0] + cR[0] * lx + cR[1] * ly + cR[2] * lz;
         const ay = cT[1] + cR[3] * lx + cR[4] * ly + cR[5] * lz;
         const az = cT[2] + cR[6] * lx + cR[7] * ly + cR[8] * lz;
         const p = new Float32Array(NODES * 3), o = new Float32Array(NODES * 3);
         for (let i = 0; i < NODES; i++) {
           p[i * 3] = o[i * 3] = ax + u * i * 0.045;
-          p[i * 3 + 1] = o[i * 3 + 1] = ay - i * SEG * 0.55 + Math.min(i, 2) * 0.03;
-          p[i * 3 + 2] = o[i * 3 + 2] = az + i * SEG * 0.82;
+          p[i * 3 + 1] = o[i * 3 + 1] = ay - i * SEG * 0.45 + Math.min(i, 2) * 0.04;
+          p[i * 3 + 2] = o[i * 3 + 2] = az + i * SEG * 0.86;
         }
         return { p, o };
       });
-      this.scarf = [[11, 0.105, -0.02, 0.44], [8, 0.095, 0.05, 0.42]].map(([cnt, seg, lx, ly], idx) => {
+      this.scarf = [[11, 0.105, -0.02, 0.455], [8, 0.095, 0.05, 0.435]].map(([cnt, seg, lx, ly], idx) => {
         const ax = cT[0] + cR[0] * lx + cR[1] * ly + cR[2] * 0.10;
         const ay = cT[1] + cR[3] * lx + cR[4] * ly + cR[5] * 0.10;
         const az = cT[2] + cR[6] * lx + cR[7] * ly + cR[8] * 0.10;
         const p = new Float32Array(cnt * 3), o = new Float32Array(cnt * 3);
         for (let i = 0; i < cnt; i++) {
           p[i * 3] = o[i * 3] = ax + idx * 0.03;
-          p[i * 3 + 1] = o[i * 3 + 1] = ay - i * seg * 0.45;
-          p[i * 3 + 2] = o[i * 3 + 2] = az + i * seg * 0.88;
+          p[i * 3 + 1] = o[i * 3 + 1] = ay - i * seg * 0.40;
+          p[i * 3 + 2] = o[i * 3 + 2] = az + i * seg * 0.90;
         }
         return { cnt, seg, ph: idx * 2.2, lx, ly, p, o };
       });
     }
     const steps = fresh ? 6 : Math.min(Math.max(Math.ceil(dt / (1 / 90)), 1), 8);
     const h = fresh ? 1 / 90 : (dt > 0 ? dt / steps : 0);
-    const h2 = h * h, billow = 0.65 + clamp(gust / 12, 0, 2.2), lift = clamp(gust * 0.22, 0, 4.2);
+    const h2 = h * h, billow = 0.62 + clamp(gust / 12, 0, 2.0), lift = clamp(gust * 0.24, 0, 4.4);
+    const solveLink = (a, ia, b, ib, rest, kA, kB) => {
+      const dx = b[ib] - a[ia], dy = b[ib + 1] - a[ia + 1], dz = b[ib + 2] - a[ia + 2];
+      const l = Math.hypot(dx, dy, dz) || 1e-6;
+      const diff = (l - rest) / l;
+      if (kA) { a[ia] += dx * diff * kA; a[ia + 1] += dy * diff * kA; a[ia + 2] += dz * diff * kA; }
+      if (kB) { b[ib] -= dx * diff * kB; b[ib + 1] -= dy * diff * kB; b[ib + 2] -= dz * diff * kB; }
+    };
     for (let step = 0; step < steps && h > 0; step++) {
       const T = this.clock;
+      // Integrate all 5 cloak spines together before coupled structural + shear constraint solves.
       for (let s = 0; s < SPINES; s++) {
         const { p, o } = this.cloak[s], u = (s / (SPINES - 1)) * 2 - 1;
-        const lx = u * 0.21, ly = 0.38 - Math.abs(u) * 0.04, lz = 0.11 - Math.abs(u) * 0.04;
+        const lx = u * 0.21, ly = 0.395 - Math.abs(u) * 0.04, lz = 0.11 - Math.abs(u) * 0.04;
         p[0] = o[0] = cT[0] + cR[0] * lx + cR[1] * ly + cR[2] * lz;
         p[1] = o[1] = cT[1] + cR[3] * lx + cR[4] * ly + cR[5] * lz;
         p[2] = o[2] = cT[2] + cR[6] * lx + cR[7] * ly + cR[8] * lz;
@@ -814,38 +902,53 @@ class MountedRider {
           const px = p[j], py = p[j + 1], pz = p[j + 2];
           const vx = px - o[j], vy = py - o[j + 1], vz = pz - o[j + 2];
           o[j] = px; o[j + 1] = py; o[j + 2] = pz;
-          const wave = Math.sin(T * (5.2 + gust * 0.28) - i * 0.78 + s * 0.55) * billow * (0.4 + k * 1.4);
-          const ax = airX * (1.1 + k * 0.9) + u * (1.2 + k * 2.4) + wave * 0.65;
-          const ay = airY * 0.7 - 6.8 + wave * 1.35 + lift;
-          const az = airZ * (1.25 + k * 1.1) + 2.4 + Math.cos(T * 4.1 - i * 0.6 + s) * billow * 0.4;
-          p[j] = px + vx * 0.90 + ax * h2;
-          p[j + 1] = py + vy * 0.90 + ay * h2;
-          p[j + 2] = pz + vz * 0.90 + az * h2;
+          const wave = Math.sin(T * (4.6 + gust * 0.24) - i * 0.72 + s * 0.34) * billow * (0.35 + k * 1.15);
+          const ax = airX * (1.05 + k * 0.85) + u * (1.1 + k * 2.1) + wave * 0.55;
+          const ay = airY * 0.75 - 6.4 + wave * 1.2 + lift;
+          const az = airZ * (1.25 + k * 1.05) + 2.5 + Math.cos(T * 3.8 - i * 0.55 + s * 0.35) * billow * 0.35;
+          p[j] = px + vx * 0.91 + ax * h2;
+          p[j + 1] = py + vy * 0.91 + ay * h2;
+          p[j + 2] = pz + vz * 0.91 + az * h2;
         }
-        for (let it = 0; it < 2; it++) {
+      }
+      // 4 coupled iterations of warp, weft, diagonal shear, anti-fold bend, and live body/croup/tail collisions.
+      for (let it = 0; it < 4; it++) {
+        // Longitudinal (warp) structural constraints along each spine.
+        for (let s = 0; s < SPINES; s++) {
+          const p = this.cloak[s].p;
           for (let i = 1; i < NODES; i++) {
-            const j = i * 3, q = j - 3;
+            const j = i * 3;
+            solveLink(p, j - 3, p, j, SEG, i === 1 ? 0 : 0.5, i === 1 ? 1.0 : 0.5);
+          }
+          // Gentle 2-hop bend limit prevents sharp 180-degree origami folds.
+          for (let i = 2; i < NODES; i++) {
+            const j = i * 3, q = j - 6;
             const dx = p[j] - p[q], dy = p[j + 1] - p[q + 1], dz = p[j + 2] - p[q + 2];
-            const l = Math.hypot(dx, dy, dz) || 1e-6, kk = (l - SEG) / l;
-            if (i === 1) { p[j] -= dx * kk; p[j + 1] -= dy * kk; p[j + 2] -= dz * kk; }
-            else {
-              const hk = kk * 0.5;
-              p[q] += dx * hk; p[q + 1] += dy * hk; p[q + 2] += dz * hk;
-              p[j] -= dx * hk; p[j + 1] -= dy * hk; p[j + 2] -= dz * hk;
-            }
-            const pz = p[j + 2];
-            if (pz > -0.15 && pz < 0.88 && p[j + 1] > -0.62) {
-              const rx_ = 0.345 + smoothstep(0.15, 0.55, pz) * 0.04;
-              const cy = 0.08 + smoothstep(0.15, 0.52, pz) * 0.045 - 0.32;
-              const ex = p[j] / rx_, ey = (p[j + 1] - cy) / 0.34;
-              const d = Math.hypot(ex, ey);
-              if (d < 1.0) {
-                const push = 1.01 / Math.max(d, 0.05);
-                p[j] = ex * push * rx_;
-                p[j + 1] = cy + ey * push * 0.34;
-              }
+            const l = Math.hypot(dx, dy, dz) || 1e-6, minL = SEG * 1.65;
+            if (l < minL) {
+              const push = ((minL - l) / l) * 0.35;
+              if (i > 2) { p[q] -= dx * push * 0.5; p[q + 1] -= dy * push * 0.5; p[q + 2] -= dz * push * 0.5; }
+              p[j] += dx * push * (i > 2 ? 0.5 : 1); p[j + 1] += dy * push * (i > 2 ? 0.5 : 1); p[j + 2] += dz * push * (i > 2 ? 0.5 : 1);
             }
           }
+        }
+        // Cross-spine (weft) structural & diagonal shear constraints across adjacent spines.
+        for (let i = 1; i < NODES; i++) {
+          const j = i * 3, q = j - 3;
+          const restW = 0.108 + i * 0.024;
+          const restWPrev = 0.108 + (i - 1) * 0.024;
+          const restDiag = Math.hypot(SEG, 0.5 * (restW + restWPrev));
+          for (let s = 0; s < SPINES - 1; s++) {
+            const pa = this.cloak[s].p, pb = this.cloak[s + 1].p;
+            solveLink(pa, j, pb, j, restW, 0.44, 0.44);
+            solveLink(pa, q, pb, j, restDiag, i === 1 ? 0 : 0.22, i === 1 ? 0.44 : 0.22);
+            solveLink(pb, q, pa, j, restDiag, i === 1 ? 0 : 0.22, i === 1 ? 0.44 : 0.22);
+          }
+        }
+        // Live horse barrel, croup, and tail-dock collisions.
+        for (let s = 0; s < SPINES; s++) {
+          const p = this.cloak[s].p;
+          for (let i = 1; i < NODES; i++) collideBody(p, i * 3, 0.016);
         }
       }
       for (let idx = 0; idx < 2; idx++) {
@@ -858,24 +961,17 @@ class MountedRider {
           const px = p[j], py = p[j + 1], pz = p[j + 2];
           const vx = px - o[j], vy = py - o[j + 1], vz = pz - o[j + 2];
           o[j] = px; o[j + 1] = py; o[j + 2] = pz;
-          const wave = Math.sin(T * (6.2 + gust * 0.32) + ph - i * 0.65) * (1.2 + gust * 0.42) * (0.3 + k);
-          const flick = Math.sin(T * 10.5 + ph * 2.5 + i * 1.2) * (0.35 + gust * 0.22) * k;
-          p[j] = px + vx * 0.92 + (airX * (1.35 + k * 0.7) + wave * 0.85 + flick) * h2;
-          p[j + 1] = py + vy * 0.92 + (airY * 0.65 - 3.6 + wave * 1.55 + lift * 0.7) * h2;
+          const wave = Math.sin(T * (5.8 + gust * 0.30) + ph - i * 0.62) * (1.1 + gust * 0.38) * (0.3 + k);
+          const flick = Math.sin(T * 9.8 + ph * 2.5 + i * 1.1) * (0.32 + gust * 0.20) * k;
+          p[j] = px + vx * 0.92 + (airX * (1.35 + k * 0.7) + wave * 0.8 + flick) * h2;
+          p[j + 1] = py + vy * 0.92 + (airY * 0.7 - 2.8 + wave * 1.45 + lift * 0.85) * h2;
           p[j + 2] = pz + vz * 0.92 + (airZ * (1.4 + k * 0.8) + 2.8 + flick * 0.45) * h2;
         }
-        for (let it = 0; it < 2; it++) {
+        for (let it = 0; it < 3; it++) {
           for (let i = 1; i < cnt; i++) {
-            const j = i * 3, q = j - 3;
-            const dx = p[j] - p[q], dy = p[j + 1] - p[q + 1], dz = p[j + 2] - p[q + 2];
-            const l = Math.hypot(dx, dy, dz) || 1e-6, kk = (l - seg) / l;
-            if (i === 1) { p[j] -= dx * kk; p[j + 1] -= dy * kk; p[j + 2] -= dz * kk; }
-            else {
-              const hk = kk * 0.5;
-              p[q] += dx * hk; p[q + 1] += dy * hk; p[q + 2] += dz * hk;
-              p[j] -= dx * hk; p[j + 1] -= dy * hk; p[j + 2] -= dz * hk;
-            }
-            if (p[j + 1] < 0.12 && p[j + 2] < 0.82 && Math.abs(p[j]) < 0.34) p[j + 1] = 0.12;
+            const j = i * 3;
+            solveLink(p, j - 3, p, j, seg, i === 1 ? 0 : 0.5, i === 1 ? 1.0 : 0.5);
+            collideBody(p, j, 0.032);
           }
         }
       }
@@ -892,8 +988,8 @@ class MountedRider {
     const B = this.bones(r);
     const gust = this.simulate(dt, mount, saddle, B);
     const S = saddle.basis, O = saddle.pos, bm = this.boneMats;
-    // Pack 7 bone transforms (saddle * B[i]) column-major for GPU skinning of rigid rider mesh.
-    for (let i = 0; i < 7; i++) {
+    // Pack 9 articulated bone transforms (saddle * B[i]) column-major for GPU skinning of rigid rider mesh.
+    for (let i = 0; i < 9; i++) {
       const R = B[i].R, t = B[i].t, o = i * 16;
       const w0 = S[0] * R[0] + S[1] * R[3] + S[2] * R[6], w1 = S[0] * R[1] + S[1] * R[4] + S[2] * R[7], w2 = S[0] * R[2] + S[1] * R[5] + S[2] * R[8];
       const w3 = S[3] * R[0] + S[4] * R[3] + S[5] * R[6], w4 = S[3] * R[1] + S[4] * R[4] + S[5] * R[7], w5 = S[3] * R[2] + S[4] * R[5] + S[5] * R[8];
@@ -967,7 +1063,7 @@ class MountedRider {
         const a = (i / MH) * R_TAU, sa = Math.sin(a), ca = Math.cos(a);
         const back = Math.max(0, -ca);
         const scallop = u > 0.78 ? Math.abs(Math.sin(a * 6)) * 0.018 : 0;
-        const drop = lerp(0.47, 0.12, u) - scallop - back * 0.055 * u;
+        const drop = lerp(0.485, 0.135, u) - scallop - back * 0.055 * u;
         const wave = 1 + 0.04 * Math.sin(a * 8) * u;
         const lift = back * u * (sway + 0.014 * Math.sin(T * 6.5 + a * 3));
         const lx = sa * rxBase * wave, ly = drop + lift * 0.6, lz = -ca * rzBase * wave + 0.01 + lift;
@@ -984,17 +1080,27 @@ class MountedRider {
       return tmpCol;
     }, (x) => (x >= 5 ? 0.14 : 0), RIDER_FOLD);
 
-    // 2) Sweeping crimson cloak over horse's croup.
+    // 2) Sweeping crimson cloak over horse's croup (Catmull-Rom smooth across the 5 simulated spines).
     const ROWS = 7, COLS = 9;
     for (let rr = 0; rr < ROWS; rr++) {
       const u = rr / (ROWS - 1), row = this.cg[rr], j = rr * 3;
       for (let cc = 0; cc < COLS; cc++) {
-        const sPos = (cc / (COLS - 1)) * 4, s0 = Math.min(Math.floor(sPos), 3), f = sPos - s0;
-        const a = this.cloak[s0].p, b = this.cloak[s0 + 1].p;
-        const pleat = Math.sin((cc / (COLS - 1)) * Math.PI * 6 + T * 2.1 - rr * 0.45) * 0.018 * u;
-        row[cc * 3] = a[j] + (b[j] - a[j]) * f;
-        row[cc * 3 + 1] = a[j + 1] + (b[j + 1] - a[j + 1]) * f + pleat;
-        row[cc * 3 + 2] = a[j + 2] + (b[j + 2] - a[j + 2]) * f + Math.abs(pleat) * 0.5;
+        const pleat = Math.sin((cc / (COLS - 1)) * Math.PI * 6 + T * 2.1 - rr * 0.45) * 0.014 * u;
+        if ((cc & 1) === 0) {
+          const p = this.cloak[cc >> 1].p;
+          row[cc * 3] = p[j];
+          row[cc * 3 + 1] = p[j + 1] + pleat;
+          row[cc * 3 + 2] = p[j + 2] + Math.abs(pleat) * 0.45;
+        } else {
+          const s0 = cc >> 1;
+          const pm = this.cloak[Math.max(0, s0 - 1)].p;
+          const pa = this.cloak[s0].p;
+          const pb = this.cloak[s0 + 1].p;
+          const pp = this.cloak[Math.min(4, s0 + 2)].p;
+          row[cc * 3] = (9 * (pa[j] + pb[j]) - (pm[j] + pp[j])) * 0.0625;
+          row[cc * 3 + 1] = (9 * (pa[j + 1] + pb[j + 1]) - (pm[j + 1] + pp[j + 1])) * 0.0625 + pleat;
+          row[cc * 3 + 2] = (9 * (pa[j + 2] + pb[j + 2]) - (pm[j + 2] + pp[j + 2])) * 0.0625 + Math.abs(pleat) * 0.45;
+        }
       }
     }
     emitSheet(this.cg, ROWS, COLS, false, (x, y) => {
@@ -1007,7 +1113,7 @@ class MountedRider {
     }, (x) => (x === ROWS - 1 ? 0.18 : 0), RIDER_IN);
 
     // 3) Scarf collar + twin gold-banded ribbons streaming in the wind.
-    const nX = cT[0] + cR[1] * 0.44, nY = cT[1] + cR[4] * 0.44, nZ = cT[2] + cR[7] * 0.44;
+    const nX = cT[0] + cR[1] * 0.455, nY = cT[1] + cR[4] * 0.455, nZ = cT[2] + cR[7] * 0.455;
     const putRing = (ang, dy, cc) => {
       const sa = Math.sin(ang), ca = Math.cos(ang);
       const lx = sa * 0.102, ly = dy + 0.01 * Math.sin(ang * 3), lz = -ca * 0.098;
@@ -1036,7 +1142,7 @@ class MountedRider {
         const sdl = Math.hypot(sdX, sdY, sdZ) || 1; sdX /= sdl; sdY /= sdl; sdZ /= sdl;
         let fX = dy * sdZ - dz * sdY, fY = dz * sdX - dx * sdZ, fZ = dx * sdY - dy * sdX;
         const fl = Math.hypot(fX, fY, fZ) || 1; fX /= fl; fY /= fl; fZ /= fl;
-        const wdt = 0.092 * (1 - 0.3 * k) * (idx ? 0.85 : 1);
+        const wdt = 0.074 * (1 - 0.30 * k) * (idx ? 0.85 : 1);
         const rip = Math.sin(T * 8.5 - i * 0.9 + idx) * 0.02 * (0.3 + k);
         const mx = p[j] + fX * rip, my = p[j + 1] + fY * rip, mz = p[j + 2] + fZ * rip;
         const eo = i * 9;
@@ -1086,7 +1192,7 @@ class MountedRider {
   draw(shader, frame, view, extra) {
     const { gl } = this, m = view.mount;
     const r = this.riderState;
-    const sing = r?.sing || 0, read = r?.read || 0;
+    const sing = Math.max(r?.sing || 0, (r?.windup || 0) * 0.72), read = r?.read || 0;
     shader.use(frame, {
       uOffset: V.sub([m.x, m.y, m.z], view.camera.pos),
       uRiderBones: this.boneMats,
@@ -1233,7 +1339,7 @@ export class HorseView {
   }
 
   drawShadow(frame, view, planes, cascade) {
-    if (cascade > 0) return;
+    if (cascade > 1) return;
     if (!view.mount) return this.warm(this.depth, frame);
     this.prepare(view);
     this.warmed.add(this.depth);

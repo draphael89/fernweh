@@ -118,17 +118,18 @@ vec4 rockFaces(vec3 wp, vec3 w, vec3 dx, vec3 dy, float size, out vec3 tilt) {
 }
 
 void main() {
+  // Derivatives must execute in uniform control flow before any early return (GLSL ES 3.00 §8.8).
+  vec3 wdx = dFdx(vWorld), wdy = dFdy(vWorld);
   vec3 rel = vWorld - uCamPos;
   float dist = length(rel);
   float h = vWorld.y;
-  // Deep seabed below -35 m is completely extinguished by ocean absorption in composite.js.
-  if (h < -35.0) {
+  // Deep seabed below -90 m is extinguished even in translucent Lagoon/Karst water.
+  if (h < -90.0) {
     vec3 deepBed = vec3(0.025, 0.038, 0.042) * (skyLight(vec3(0.0, 1.0, 0.0)) + uMoonLight) / PI;
     oColor = vec4(deepBed, 1.0);
     oDist = dist;
     return;
   }
-  vec3 wdx = dFdx(vWorld), wdy = dFdy(vWorld);
   vec3 view = rel / dist;
   vec2 p = vWorld.xz;
   float lod = clamp(log2(max(dist * uPixelAngle * 1.5, 2.0) / 2.0), 0.0, 6.0);
@@ -481,6 +482,10 @@ void main() {
   if (snow > 0.2 && close > 0.0) {
     float g = step(0.992, hash12(ivec2(floor(p * 3.0)), 5u));
     col += sunLight(h) * g * pow(max(dot(reflect(view, n), uSunDir), 0.0), 6.0) * 0.8 * shadow * close * snow;
+  }
+  if (h < -65.0) {
+    vec3 deepBed = vec3(0.025, 0.038, 0.042) * (skyLight(vec3(0.0, 1.0, 0.0)) + uMoonLight) / PI;
+    col = mix(col, deepBed, smoothstep(-65.0, -90.0, h));
   }
   oColor = vec4(col, 1.0);
   oDist = dist;
