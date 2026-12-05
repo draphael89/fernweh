@@ -25,7 +25,7 @@ void main(){
   vCoast=terrain.ba;
   gl_Position=project(vWorld-uCamPos);
 }`;
-const VENT_LIGHT = `
+export const VENT_LIGHT = `
 uniform vec4 uVent;
 uniform float uWarmCoast;
 uniform float uVentYaw;

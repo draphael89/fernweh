@@ -9,7 +9,9 @@ import { FEEDING_VS, MINERAL_VS, MINERAL_FS } from '../shaders/vent-current.js';
 import { distantSchools, pelagicKinds, plantShoal, updateSchools } from './shoals.js';
 import { updateMantas } from './manta.js';
 import { GiantKelp } from './giant-kelp.js';
+import { FossilVault } from './fossil-vault.js';
 import { SilverDescent } from './silver-descent.js';
+import { VentClouds } from './vent-cloud.js';
 import { SalpChains } from './salps.js';
 import { reefSculpture } from './reef-meshes.js';
 import {
@@ -126,6 +128,7 @@ export class Undersea {
     }
     this.shadowMatrix[15] = 1;
     this.plankton = program(gl, 'marine-snow', PLANKTON_VS, PLANKTON_FS);
+    this.ventClouds = new VentClouds(gl);
     this.plume = program(gl, 'vent-plume', VENT_PLUME_VS, VENT_PLUME_FS);
     this.ventUniforms = { uVent: new Float32Array([0, 0, 0, 0]), uVentYaw: 0 };
     this.echoUniforms = { uEcho: new Float32Array([0, 0, 0, -1]), uEchoStrength: 1 };
@@ -133,6 +136,7 @@ export class Undersea {
     this.schools = [];
     this.rays = [];
     this.kelp = new GiantKelp(gl, land, seed);
+    this.vault = new FossilVault(gl, land);
     this.silverDescent = new SilverDescent(gl, seed, land);
     this.salps = new SalpChains(gl, seed, land);
     this.schoolGroups = [];
@@ -338,6 +342,7 @@ export class Undersea {
     this.currents = [];
     const sites = nearbySeaSites(this.seed, cx, cz, land);
     this.silverDescent.explore(cx, cy, cz, sites);
+    this.ventClouds.explore(sites);
     for (const site of sites) {
       const current = site.current;
       if (
@@ -349,7 +354,8 @@ export class Undersea {
         this.currents.push(current);
       }
       if (Math.hypot(site.x - cx, site.z - cz, site.y - cy) > 275) continue;
-      this.plant(site.kind, site.x, site.footing ? site.floor : 0, site.z, site.scale, site.yaw, 0, site.seatHeight);
+      const deposit = site.kind === 'fossilReef' ? hashInts(this.seed, site.x, site.z, 2659) / 0xffffffff : 0;
+      this.plant(site.kind, site.x, site.footing ? site.floor : 0, site.z, site.scale, site.yaw, deposit, site.seatHeight);
       if (site.kind === 'ventField') this.vents.push(site);
     }
     // Fixed groups along the home shelf frame the passage, with open sand through the gate.
@@ -511,6 +517,7 @@ export class Undersea {
         }
     }
     this.cullScenery(frame);
+    this.vault.update(frame, this.groups.fossilReef.scenery);
     this.kelp.update(frame, this.viewPlanes);
     this.silverDescent.update(frame, this.viewPlanes, view.pose);
     updateMantas(this, frame, patchChanged);
@@ -545,6 +552,7 @@ export class Undersea {
     for (const [kind, g] of Object.entries(this.groups)) {
       const count = g.scenery ? g.scenery.count : g.n;
       if (count && kind !== 'jelly') {
+        if (kind === 'fossilReef' && this.vault.draw(frame, this.ventUniforms)) continue;
         g.paint.use(frame, this.ventUniforms, this.shoalUniforms, { uKind: g.kindId });
         g.model.draw(count);
       }
@@ -567,6 +575,7 @@ export class Undersea {
     this.floor.draw();
     for (const [kind, g] of Object.entries(this.groups))
       if (g.scenery?.count) {
+        if (kind === 'fossilReef' && this.vault.draw(lightFrame, this.ventUniforms, true)) continue;
         this.depthLife.use(lightFrame, { uKind: KINDS[kind] });
         g.model.draw(g.scenery.count);
       }
@@ -588,6 +597,7 @@ export class Undersea {
     post.pass(post.scene, this.copy, { uSource: post.world.tex });
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.ventClouds.draw(frame, this.viewPlanes, post.world);
     this.silverDescent.drawFins(frame, post.world, this.ventUniforms);
     const jellies = this.groups.jelly;
     if (jellies.n) {

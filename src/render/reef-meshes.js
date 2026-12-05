@@ -300,35 +300,6 @@ function eelgrass(m, rng) {
     }
   }
 }
-// Rounded growth joints follow the same collision spine. A small lateral ripple
-// breaks the cut-stone regularity of the ribs without narrowing the passage.
-function ribLayers(spine) {
-  const rings = [];
-  for (let j = 0; j < spine.length - 1; j++) {
-    const a = spine[Math.max(j - 1, 0)],
-      b = spine[j],
-      c = spine[j + 1],
-      d = spine[Math.min(j + 2, spine.length - 1)];
-    for (let k = 0; k < 6; k++) {
-      const t = k / 6,
-        t2 = t * t,
-        t3 = t2 * t;
-      const ring = b.map(
-        (v, i) =>
-          0.5 *
-          (2 * v +
-            (-a[i] + c[i]) * t +
-            (2 * a[i] - 5 * v + 4 * c[i] - d[i]) * t2 +
-            (-a[i] + 3 * v - 3 * c[i] + d[i]) * t3)
-      );
-      ring[0] += 0.12 * Math.sin(ring[1] * 0.72 + ring[2] * 0.15);
-      ring[3] *= 1 + 0.094 * Math.cos(ring[1] * 1.64 + ring[2] * 0.27);
-      rings.push(ring);
-    }
-  }
-  rings.push(spine.at(-1));
-  return rings;
-}
 export function reefSculpture(kind, reduced = false) {
   const m = sculpture(),
     rng = createRng(583);
@@ -440,22 +411,19 @@ export function reefSculpture(kind, reduced = false) {
   } else if (kind === 'kelp') blades(m, rng);
   else if (seaStoneSpines[kind]) {
     for (const spine of seaStoneSpines[kind]) {
-      const layers = kind === 'fossilReef' ? ribLayers(spine) : [];
-      if (kind !== 'fossilReef') {
-        for (let j = 0; j < spine.length - 1; j++)
-          for (let n = 0; n < 3; n++) layers.push(mix(spine[j], spine[j + 1], n / 3));
-        layers.push(spine.at(-1));
+      // A small silhouette stays visible while the authored vault is streaming.
+      if (kind === 'fossilReef') {
+        m.tube(spine, 8, t => mix([.23,.20,.16,0], [.67,.54,.34,0], t), .025);
+        continue;
       }
+      const layers = [];
+      for (let j = 0; j < spine.length - 1; j++)
+        for (let n = 0; n < 3; n++) layers.push(mix(spine[j], spine[j + 1], n / 3));
+      layers.push(spine.at(-1));
       m.tube(
         layers,
         kind === 'reefArch' ? 14 : 12,
         (t, u) => {
-          if (kind === 'fossilReef')
-            return mix(
-              [0.17, 0.18, 0.19, 0],
-              [0.86, 0.62, 0.37, 0.075],
-              0.14 + 0.33 * t + 0.3 * Math.max(0, Math.sin(t * 39 + u * 5))
-            );
           if (kind === 'ventField')
             return mix([0.07, 0.075, 0.105, 0], [0.72, 0.23, 0.055, 0.81], Math.max(0, (t - 0.73) / 0.27) ** 2);
           return mix(
@@ -505,26 +473,6 @@ export function reefSculpture(kind, reduced = false) {
             (v, u) => mix([0.064, 0.09, 0.1, 0], [0.36, 0.24, 0.12, 0], 0.37 + 0.22 * Math.cos(v * 17 + u * 9)),
             5,
             8
-          );
-        }
-      }
-    }
-    if (kind === 'fossilReef') {
-      // The living mouths at the ribs' branching tips are much smaller than the stone.
-      for (const [i, spine] of seaStoneSpines.fossilReef.entries()) {
-        const v = spine[3],
-          rad = 0.42 + rng() * 0.27;
-        fan(m, [v[0] + (i % 2 ? 0.7 : -0.7), v[1] + 0.65, v[2]], rad, rng() * TAU, rng);
-        for (let j = 0; j < 4; j++) {
-          const k = spine[2 + (j % 3)],
-            angle = j * 2.4,
-            size = rng.range(0.32, 0.65);
-          m.ellipsoid(
-            [k[0] + k[3] * Math.cos(angle), k[1] + 0.22 * j, k[2] + k[3] * Math.sin(angle)],
-            [size, size * 0.64, size],
-            (v) => mix([0.2, 0.18, 0.34, 0.06], [0.66, 0.73, 0.82, 0.58], v),
-            5,
-            7
           );
         }
       }

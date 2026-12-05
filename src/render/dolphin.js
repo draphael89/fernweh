@@ -3,6 +3,7 @@
 import { program } from '../gl/gl.js';
 import { COMMON } from '../shaders/common.js';
 import { PROJECT_GLSL } from '../shaders/world.js';
+import { VENT_LIGHT } from '../shaders/undersea.js';
 import { Q, V, clamp, smoothstep } from '../core/math.js';
 import { HeroMesh, SKIN_GLSL, fetchHero } from './hero-mesh.js';
 
@@ -29,6 +30,7 @@ const FS = `
 ${COMMON}
 uniform vec3 uSunDir, uMoonDir, uCamPos;
 uniform float uTime, uNight, uSeaSparkle;
+${VENT_LIGHT}
 in vec3 vRel, vNormal, vColor, vRest;
 in vec4 vSurface; // base roughness, occlusion, wet-film coverage and roughness
 flat in int vEye;
@@ -148,6 +150,18 @@ void main() {
     col += vec3(.18,.28,.30)*pow(skyWindow,3.)*(.32+.68*daylight);
     col += vec3(1.7,2.,1.94)*glint;
   }
+  // Downwelling light loses its warm wavelengths first. At the chimneys a
+  // diffuse amber reflection returns on whichever flank faces the source.
+  col *= mix(vec3(1.), vec3(.29,.47,.66), smoothstep(110.,340.,depth));
+  if (uVent.w > .0) {
+    vec3 toMouth = normalize(hearth()-world+vec3(.0,.01,.0));
+    float diffuseHot = max(0.,dot(n,toMouth));
+    float spread = mix(12.,42.,1.-vSurface.w);
+    float reflectedHot = pow(max(dot(ray,toMouth),0.),spread);
+    float warm = ventGlow(world);
+    col += warm * vec3(1.65,.52,.16) * (base*(.12+1.85*diffuseHot)
+           + reflectedHot*(.25+vSurface.z*.92));
+  }
   oColor = vec4(col,1.);
   oDist = -length(vRel);
 }`;
@@ -168,7 +182,7 @@ export class Dolphin {
     this.matrices = new Float32Array(16 * this.bones.length);
   }
 
-  draw(frame, view) {
+  draw(frame, view, ventLight) {
     if (!view.pose || (view.camera.mode === 'eyes' && !frame.uOrtho)) return;
     const { pose, camera } = view;
     const phase = pose.swimPhase ?? view.time * 4.8;
@@ -227,7 +241,7 @@ export class Dolphin {
       m[k + 15] = 1;
     });
     this.mesh.setBones(this.matrices);
-    this.shader.use(frame, { uOffset: V.sub(pose.pos, camera.pos), uBones: this.mesh.bones });
+    this.shader.use(frame, ventLight, { uOffset: V.sub(pose.pos, camera.pos), uBones: this.mesh.bones });
     this.mesh.draw();
   }
 }

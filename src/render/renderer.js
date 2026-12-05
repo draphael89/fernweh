@@ -187,7 +187,7 @@ export class Renderer {
       this.undersea.draw(frame, view);
       for (const solid of this.solids) solid.drawUnderwater?.(frame, view, planes, this.undersea.ventUniforms);
       frame.uSeaSparkle = this.dolphinWake.bloom.flukeLight(view.time);
-      this.dolphin.draw(frame, view);
+      this.dolphin.draw(frame, view, this.undersea.ventUniforms);
       gl.disable(gl.DEPTH_TEST);
       this.undersea.composite(frame, post, (light) => this.dolphin.draw(light, view));
       bindTarget(gl, post.scene.target);

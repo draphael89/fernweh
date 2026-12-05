@@ -301,7 +301,11 @@ export function nearbySeaSites(seed, x, z, land) {
   }
   return sites;
 }
-export function seaObstacleAt(seed, x, y, z, land) {
+// Centre-only queries serve the camera and echo tests. The moving swimmer also
+// has a tapered melon, rostrum and tailstock along its posed longitudinal axis.
+const POINT_PROBE = [[0, .65]];
+const DOLPHIN_SECTIONS = [[0, .65], [1.34, .39], [2.28, .15], [-1.22, .31], [-2.10, .20]];
+export function seaObstacleAt(seed, x, y, z, land, swimAxis) {
   let site;
   if (Math.hypot(x + 52, z + 105) < 45) site = homeFossil(land);
   else if (Math.hypot(x + 34, z + 215) < 42) site = homeVents(land);
@@ -312,28 +316,32 @@ export function seaObstacleAt(seed, x, y, z, land) {
     k = site.scale;
   const dx = x - site.x,
     dz = z - site.z;
-  const p = [(dx * c + dz * s) / k, (y - site.floor) / k, (-dx * s + dz * c) / k];
+  const px = (dx * c + dz * s) / k, py = (y - site.floor) / k, pz = (-dx * s + dz * c) / k;
+  let fx = 0, fy = 0, fz = 0;
+  if (swimAxis) {
+    fx = (swimAxis[0] * c + swimAxis[2] * s) / k;
+    fy = swimAxis[1] / k;
+    fz = (-swimAxis[0] * s + swimAxis[2] * c) / k;
+  }
+  const sections = swimAxis ? DOLPHIN_SECTIONS : POINT_PROBE;
   let hit = null;
-  for (const spine of site.footing ?? seaStoneSpines[site.kind])
+  for (const spine of site.footing ?? seaStoneSpines[site.kind]) {
     for (let i = 1; i < spine.length; i++) {
-      const a = spine[i - 1],
-        b = spine[i],
-        vx = b[0] - a[0],
-        vy = b[1] - a[1],
-        vz = b[2] - a[2];
-      const t = Math.max(
-        0,
-        Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy + (p[2] - a[2]) * vz) / (vx * vx + vy * vy + vz * vz))
-      );
-      const ax = p[0] - a[0] - vx * t,
-        ay = p[1] - a[1] - vy * t,
-        az = p[2] - a[2] - vz * t,
-        distance = Math.hypot(ax, ay, az);
-      const depth = (a[3] + (b[3] - a[3]) * t - distance) * k + 0.65;
-      if (depth > 0 && (!hit || depth > hit.depth)) {
-        const d = distance || 1;
-        hit = { nx: (ax * c - az * s) / d, ny: distance ? ay / d : 1, nz: (ax * s + az * c) / d, depth };
+      const a = spine[i - 1], b = spine[i];
+      const vx = b[0] - a[0], vy = b[1] - a[1], vz = b[2] - a[2];
+      const inv = 1 / (vx * vx + vy * vy + vz * vz);
+      for (const [along, radius] of sections) {
+        const qx = px + along * fx - a[0], qy = py + along * fy - a[1], qz = pz + along * fz - a[2];
+        const t = Math.max(0, Math.min(1, (qx * vx + qy * vy + qz * vz) * inv));
+        const ax = qx - vx * t, ay = qy - vy * t, az = qz - vz * t;
+        const distance = Math.hypot(ax, ay, az);
+        const depth = (a[3] + (b[3] - a[3]) * t - distance) * k + radius;
+        if (depth > 0 && (!hit || depth > hit.depth)) {
+          const d = distance || 1;
+          hit = { nx: (ax * c - az * s) / d, ny: distance ? ay / d : 1, nz: (ax * s + az * c) / d, depth };
+        }
       }
     }
+  }
   return hit;
 }

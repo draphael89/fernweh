@@ -149,13 +149,29 @@ export function createSwimmer(land) {
     s.pos = [nx, Math.max(bed + BELLY, Math.min(roof, ny)), nz];
     s.bed = bed;
     // Slide along a rib of limestone; the hollow between its legs stays open.
-    const hit = seaObstacleAt(land.seed, ...s.pos, land);
-    if (hit) {
+    const bodyAxis = forwardOf(s.yaw, s.pitch + s.contourPitch);
+    for (let contact = 0; contact < 3; contact++) {
+      const hit = seaObstacleAt(land.seed, ...s.pos, land, bodyAxis);
+      if (!hit || hit.depth < .0001) break;
       s.pos[0] += hit.nx * hit.depth;
+      s.pos[1] += hit.ny * hit.depth;
       s.pos[2] += hit.nz * hit.depth;
+      // Keep separation from the stone and spend the rest of the available
+      // stroke on sliding. A second contact on an inclined ledge can otherwise
+      // add speed along the face of the first one.
+      const mx = s.pos[0] - x, my = s.pos[1] - y, mz = s.pos[2] - z;
+      const travelled2 = mx * mx + my * my + mz * mz;
+      if (travelled2 > stride2) {
+        const normal = mx * hit.nx + my * hit.ny + mz * hit.nz;
+        const tangent2 = Math.max(1e-12, travelled2 - normal * normal);
+        const scale = Math.sqrt(Math.max(0, stride2 - normal * normal) / tangent2);
+        s.pos[0] -= (mx - hit.nx * normal) * (1 - scale);
+        s.pos[1] -= (my - hit.ny * normal) * (1 - scale);
+        s.pos[2] -= (mz - hit.nz * normal) * (1 - scale);
+      }
       s.bed = land.heightAt(s.pos[0], s.pos[2]);
       const ice = s.pos[1] > -4 ? land.iceDraftAt?.(s.pos[0], s.pos[2]) || 0 : 0;
-      s.pos[1] = clamp(s.pos[1] + hit.ny * hit.depth, s.bed + BELLY, ice ? -ice - BELLY : WATERLINE);
+      s.pos[1] = clamp(s.pos[1], s.bed + BELLY, ice ? -ice - BELLY : WATERLINE);
     }
     // Pitch the animal into terrain-guided movement, keeping its commanded
     // course level when the controls are released beyond the crest.

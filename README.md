@@ -7,12 +7,13 @@ land of fjords, meadows, forests, deserts, stone pillar seas and ice. Set down a
 the land is alive: herds graze, wolves hunt them, storms start fires, and something looks down from the
 sky. Plunge into the sea and you become a dolphin. In the home bay, swim between banks of giant kelp
 and under the coral arch. Where the last kelp thins out, silver hatchetfish tip over the shelf.
-Bank left and dive with them to reach the bones of the Ribbed Vault. At night your flukes and the
+Bank left and dive with them through the fossil coral of the Ribbed Vault. Beyond its last arch,
+a cloud of minerals hangs over the canyon. Follow it down to the Ember Vents. At night your flukes and the
 passing pods stir blue sea sparkle. Beyond the arch the sand falls away into a canyon of lantern jellies
 and volcanic vents. Nothing is lost when
 you are taken; you wake on the wing somewhere else.
 
-[Swim from the reef to the Ribbed Vault](docs/ocean/silver-descent.mp4) · [Visit the kelp forest by day and night](docs/ocean/kelp-forest.mp4)
+[Swim through the Ribbed Vault to the Ember Vents](docs/ocean/fossil-vault.mp4) · [Follow the silver school from the reef](docs/ocean/silver-descent.mp4) · [Visit the kelp forest by day and night](docs/ocean/kelp-forest.mp4)
 
 ## Fly
 
@@ -145,6 +146,9 @@ system asks for reduced motion) · `?music=sand` play one piece wherever you are
   open directly in Blender. The [sculpt comparison](docs/ocean/dolphin-sculpt.jpg) shows the flipper roots,
   blowhole and flukes in close-up and from the game's camera. The [hatchetfish close-up](docs/ocean/hatchetfish.jpg)
   shows the silver flank and translucent fins in Blender and among the kelp.
+  The [vault sculpt](art/blender/fossil-vault.blend) has fourteen forked colonies. On the exposed
+  faces, stone cups retain the radial walls laid down by the coral polyps.
+  [See them in Blender and from the gallery floor](docs/ocean/fossil-coral.jpg).
   `tools/blender/dolphin.mtlx` contains the OpenPBR skin and cornea for interchange.
   The game's dolphin carries the coverage and roughness of a [Substance-filtered wet film](tools/blender/dolphin_film_bake.py)
   in two vertex channels. They move with the rig and add no runtime texture request.
@@ -153,6 +157,7 @@ system asks for reduced motion) · `?music=sand` play one piece wherever you are
   On `/Portrait`, switch `wetFilm` between `authored` and `mapped`. Use `PortraitCamera` for the full animal
   or `ShoulderCamera` for the eye and shoulder. The mapped variant uses the two packed Substance-filtered textures.
   The [surface comparison](docs/ocean/dolphin-portrait-renderers.jpg) shows the previous and mapped skin in Cycles, OpenUSD Storm and the game's photo mode.
+  [At the chimneys](docs/ocean/ember-light.jpg), reflected amber light picks out the flank facing the vent.
   The [portrait exporter](tools/blender/dolphin_portrait_usdz.py) rebuilds that scene from the wet-film Blender study.
   The [animated USD exporter](tools/blender/dolphin_usd.py) exports the full swim cycle from the base Blender rig.
   A second MaterialX graph varies the wet film and adds fine transverse ridges for close portraits.
@@ -183,6 +188,8 @@ must fail. `node tools/undersea-check.mjs` swims from the title through the home
 midnight zone, checks the journal, returns to flight and re-enters the water.
 `node tools/silver-descent-check.mjs` follows the school from the reef and checks that fish clear the dolphin and the ribs.
 `node tools/dolphin-film-check.mjs` measures the two wet-film channels independently in the chase camera.
+`node tools/fossil-vault-check.mjs` reaches the vents from the gate and tests the posed dolphin's beak against the Blender mesh.
+`node tools/vent-cloud-check.mjs` checks that solid surfaces hide the mineral cloud and that vent light reaches the dolphin.
 `node tools/marine-life-check.mjs` follows the oarfish and dives into a charted blue hole.
 `node tools/polar-ice-check.mjs` tests a floe and its open lead, and `node tools/sea-sites-check.mjs`
 checks approaches to offshore landmarks and their foundations. `node tools/wildlife-crossing-check.mjs`
