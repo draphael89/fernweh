@@ -4,6 +4,7 @@
 import { V, Q, damp, smoothstep, clamp } from '../core/math.js';
 import { noise3 } from '../core/rng.js';
 import { forwardOf } from './flight.js';
+import { seaObstacleAt } from '../world/sea-sites.js';
 
 export const CAMERA_MODES = ['chase', 'eyes', 'wide'];
 
@@ -61,7 +62,7 @@ export function createCamera(land) {
     };
   }
 
-  let walking = false;
+  let walking = false, underwater = false;
   let mix = null;     // easing from one way of seeing to another
 
   function ease(dt) {
@@ -110,12 +111,13 @@ export function createCamera(land) {
   }
 
   function update(dt, pose, bird, opts) {
-    walking = false;
+    walking = underwater = false;
     const before = c.ready ? snap() : null;
     unshaken();
     subject = [...pose.pos];
     const air = move(dt, pose, bird, opts);
     ease(dt);
+    leaveWater(before);
     steady(dt);
     // Air buffets the view at speed and near the ground. (Knocks are shaken by the juice.)
     buffet(air, 17, 3);
@@ -167,6 +169,7 @@ export function createCamera(land) {
   let aside = 0;
   function follow(dt, who, { yaw, pitch }, { focus = null, solids = null } = {}) {
     walking = true;
+    underwater = false;
     const before = c.ready ? snap() : null;
     unshaken();
     c.time += dt;
@@ -211,6 +214,7 @@ export function createCamera(land) {
       c.fov = damp(c.fov, 0.98 + quick * 0.27 + more * 0.36, 3.2, dt);
     }
     ease(dt);
+    leaveWater(before);
     steady(dt);
     // Hooves jar the view at a gallop.
     const jolt = quick * quick * (who.anim === 'move' ? 0.0026 + more * 0.0022 : 0);
@@ -277,11 +281,77 @@ export function createCamera(land) {
     return smoothstep(82, 175, speed) * 0.0052 + bird.skim * 0.0016;
   }
 
-  // A still orbit around the bird, for photographs.
+  // Pull in along the arm at a cliff or a beach. The surface clips its height
+  // instead, so a dolphin gliding just below it still has a full chase view.
+  function wetEye(from, wanted) {
+    const arm = V.sub(wanted, from);
+    let eye = [...from];
+    for (let i = 1; i <= 10; i++) {
+      const p = V.mad(from, arm, i / 10);
+      p[1] = Math.min(p[1], -0.16);
+      if (land.heightAt(p[0], p[2]) + 0.24 > p[1] || seaObstacleAt(land.seed, ...p, land)) break;
+      eye = p;
+    }
+    return eye;
+  }
+
+  function swim(dt, pose) {
+    walking = false;
+    underwater = true;
+    const before = c.ready ? snap() : null;
+    unshaken();
+    c.time += dt;
+    if (!c.ready) { c.yaw = pose.yaw; c.pitch = pose.pitch; }
+    c.ready = true;
+    subject = pose.pos;
+    const turn = Math.atan2(Math.sin(pose.yaw - c.yaw), Math.cos(pose.yaw - c.yaw));
+    c.yaw += turn * (1 - Math.exp(-dt * 4.8));
+    c.pitch = damp(c.pitch, pose.pitch * 0.87, 4.4, dt);
+    c.roll = damp(c.roll, pose.roll * (c.calm ? 0.08 : 0.21), 4, dt);
+    const rush = smoothstep(16, 73, pose.speed), wide = c.mode === 'wide';
+    const dir = forwardOf(c.yaw, c.pitch), right = [Math.cos(c.yaw), 0, Math.sin(c.yaw)];
+    if (c.mode === 'eyes') {
+      const nose = Q.rotate(pose.quat, [0, 0.2, -1.7]);
+      c.pos = wetEye(subject, V.add(subject, nose));
+      aim(c.pos, V.mad(c.pos, forwardOf(pose.yaw, pose.pitch), 10), c.roll);
+    } else {
+      // Swim alongside at an angle so the snout and the fluke stroke both read.
+      // At a sprint, fall farther behind to give the player room to steer.
+      const distance = wide ? 19 + rush * 4 : 4.9 + rush * 3.5;
+      const anchor = V.mad(subject, right, wide ? 4.2 : 5.9 - rush * 2.4);
+      const lift = wide ? 4.3 : 2.05;
+      const wanted = V.add(V.mad(anchor, dir, -distance), [0, lift, 0]);
+      if (pose.surfacing) {
+        // Before the leap, the chasing eye draws level with the dorsal fin so
+        // both cross the waterline together.
+        const nearAir = smoothstep(14, 1, pose.depth);
+        wanted[1] += (subject[1] + lift - wanted[1]) * nearAir;
+      }
+      c.pos = wetEye(subject, wanted);
+      aim(c.pos, V.add(V.mad(subject, dir, wide ? 8 : 2.6 + rush), [0, 0.1, 0]), c.roll);
+    }
+    c.fov = damp(c.fov, 0.94 + rush * (c.calm ? 0.12 : 0.27), 2.8, dt);
+    if (mix) {
+      ease(dt);
+      c.pos = wetEye(subject, c.pos);
+    }
+    steady(dt);
+    if (before && before.pos[1] > -0.16) before.pos = wetEye(subject, before.pos);
+    prev = before || snap();
+  }
+
+  function leaveWater(before) {
+    if (!mix?.fromWater) return;
+    c.pos[1] = Math.max(c.pos[1], land.surfaceAt(c.pos[0], c.pos[2]) + 0.22);
+    if (before) before.pos[1] = Math.max(before.pos[1], 0.08);
+  }
+
+  // A still orbit around the traveller, for photographs.
   c.hold = (pose, orbit) => {
     const dir = forwardOf(orbit.yaw, orbit.pitch);
-    const eye = V.mad(pose.pos, dir, -orbit.distance);
-    eye[1] = Math.max(eye[1], land.surfaceAt(eye[0], eye[2]) + 0.9);
+    let eye = V.mad(pose.pos, dir, -orbit.distance);
+    if (pose.form === 'dolphin') eye = wetEye(pose.pos, eye);
+    else eye[1] = Math.max(eye[1], land.surfaceAt(eye[0], eye[2]) + 0.9);
     c.pos = eye;
     aim(eye, V.add(pose.pos, [0, 0.6, 0]), 0);
     c.fov = 0.9;
@@ -291,10 +361,11 @@ export function createCamera(land) {
   };
   c.update = update;
   c.follow = follow;
+  c.swim = swim;
   c.sample = sample;
   // A passage from the view as it is now to whatever comes next: a movement, not a cut.
   c.blend = (seconds) => {
-    mix = { from: snap(), rel: null, t: 0, seconds };
+    mix = { from: snap(), fromWater: underwater, rel: null, t: 0, seconds };
     cut = false;
   };
   c.cycle = () => {

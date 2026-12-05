@@ -1,9 +1,11 @@
 // R2. A body calls; you eat it where it lies; it is yours once it has settled.
-import { SPECIES } from '../../life/species.js';
-import { createRng, hashInts } from '../../core/rng.js';
-import { clamp } from '../../core/math.js';
-import { talons } from './senses.js';
-import { SPEED, CLASS } from './skins.js';
+// The runner-up rule. The game no longer plays it (docs/wizards.md); it stays here as the other arm of
+// the study in docs/hunter/03-results.md.
+import { SPECIES } from '../../src/life/species.js';
+import { createRng, hashInts } from '../../src/core/rng.js';
+import { clamp } from '../../src/core/math.js';
+import { talons } from '../../src/hunt/rules/senses.js';
+import { SPEED, CLASS } from '../../src/hunt/rules/skins.js';
 
 const RATE = 0.12;               // meals eaten a second
 const WHOLE = { hare: 0.8, deer: 3.6, aurochs: 10, wolf: 2, bear: 6, eagle: 0.6, raven: 0.2, flamingo: 0.7, fish: 0.2 };
