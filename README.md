@@ -131,6 +131,7 @@ system asks for reduced motion) · `?music=sand` play one piece wherever you are
   with the floes seen from the air. The Blender scripts in `tools/blender/` build the rigged
   dolphin, the oarfish and the branching elkhorn coral meshes used in the game. The dolphin
   generator also accepts `-- --blend dolphin.blend` to save the editable rig and lighting scene.
+  `dolphin_pod.py` bakes two lighter meshes from that same sculpt for wild pod members.
   `tools/blender/dolphin.mtlx` contains the OpenPBR skin and cornea for interchange.
 - Trees and grass are planted on the GPU once per patch, then drawn from cached records.
 - Sound is synthesized in `src/audio/`: wind that follows your speed and a generative score

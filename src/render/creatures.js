@@ -96,6 +96,10 @@ function makeBody(gl, data, capacity) {
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
   }
+  if (data.indices) {
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data.indices, gl.STATIC_DRAW);
+  }
   const inst = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, inst);
   gl.bufferData(gl.ARRAY_BUFFER, capacity * STRIDE * 4, gl.DYNAMIC_DRAW);
@@ -105,7 +109,14 @@ function makeBody(gl, data, capacity) {
     gl.vertexAttribDivisor(4 + i, 1);
   }
   gl.bindVertexArray(null);
-  return { vao, inst, count: data.pos.length / 3, capacity, data: new Float32Array(capacity * STRIDE), n: 0 };
+  return { vao, inst, indexed: !!data.indices, count: data.indices?.length ?? data.pos.length / 3,
+    capacity, data: new Float32Array(capacity * STRIDE), n: 0 };
+}
+
+function drawInstances(gl, body, n) {
+  gl.bindVertexArray(body.vao);
+  if (body.indexed) gl.drawElementsInstanced(gl.TRIANGLES, body.count, gl.UNSIGNED_SHORT, 0, n);
+  else gl.drawArraysInstanced(gl.TRIANGLES, 0, body.count, n);
 }
 
 export class CreatureView {
@@ -266,8 +277,7 @@ export class CreatureView {
         const n = body.upTo?.[cascade];
         if (!n) continue;
         this.depth.use(frame, entry.uniforms, { uLodMin: 0 });
-        gl.bindVertexArray(body.vao);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, body.count, n);
+        drawInstances(gl, body, n);
       }
     }
     const w = view.wanderer;
@@ -333,8 +343,7 @@ export class CreatureView {
           material.use(frame, entry.uniforms, uniforms);
           used = true;
         }
-        gl.bindVertexArray(body.vao);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, body.count, body.n);
+        drawInstances(gl, body, body.n);
         drawn += body.n;
       }
     }
