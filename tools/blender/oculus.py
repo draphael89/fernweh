@@ -30,7 +30,7 @@ options = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.
 TAU = math.tau
 EYE = np.array((0.0, 1.0, 5.0))
 RADIUS = 2.78
-SKIN, WEB, IRIS, PUPIL, LIGHT, SHELL, CORNEA = range(7)
+SKIN, WEB, IRIS, PUPIL, LIGHT, SHELL, CORNEA, OPAL = range(8)
 INK = (0.015, 0.021, 0.034)
 WINE = (0.128, 0.053, 0.070)
 TEAL = (0.097, 0.24, 0.228)
@@ -45,6 +45,7 @@ MATS = (
     "Photocytes",
     "Horn and suction rims",
     "Corneal film",
+    "Garden growth · laminations of opaline silica",
 )
 
 
@@ -93,8 +94,13 @@ class Part:
         self.response = []
         self.motion = []
         self.faces = []
+        self.sleep = None
 
-    def vert(self, p, color, r, motion=MANTLE_MOTION):
+    def vert(self, p, color, r, motion=MANTLE_MOTION, sleep=None):
+        if sleep is not None and self.sleep is None:
+            self.sleep = list(self.p)
+        if self.sleep is not None:
+            self.sleep.append(np.asarray(p if sleep is None else sleep))
         self.p.append(np.asarray(p))
         self.color.append(color)
         self.response.append(r)
@@ -112,6 +118,39 @@ class Part:
             for j in range(len(a) if closed else len(a) - 1):
                 k = (j + 1) % len(a)
                 self.face((a[j], a[k], b[k], b[j]), normal(i, j))
+
+    def sleeping_shape(self):
+        if self.sleep is not None:
+            return np.array(self.sleep, dtype=np.float32)
+        motion = np.array(self.motion)
+        branches = (motion[:, 0] > 0) & (motion[:, 0] <= 10)
+        if not np.any(branches):
+            return None
+        p = np.array(self.p)
+        q = p.copy()
+        # Curl around the two flanks while preserving each muscular root. The
+        # same continuous displacement is evaluated on cups and interbrachial
+        # membranes, even where a membrane crosses between two arm IDs.
+        t = np.clip((motion[:, 1] - 0.026) / 0.88, 0.0, 1.0)
+        t = t * t * (3.0 - 2.0 * t) * branches
+        side = np.tanh(p[:, 0] * 0.32)
+        angle = side * t * (2.69 + 0.22 * np.sin(0.21 * p[:, 0] + 0.17 * p[:, 2]))
+        x = p[:, 0] - 3.55 * side
+        z = p[:, 2] - 2.26
+        q[:, 0] = x * np.cos(angle) + z * np.sin(angle) + 3.55 * side
+        q[:, 2] = -x * np.sin(angle) + z * np.cos(angle) + 2.26
+        # Fold the long distal spans beneath the mantle, against the shelf.
+        # This gathers the radial fan into a few interlocking root masses.
+        q[:, 0] = (
+            q[:, 0] * (1 - 0.51 * t)
+            + side * (4.65 + 1.85 * np.cos(t * 5.8 + p[:, 2] * 0.07)) * 0.51 * t
+        )
+        q[:, 2] = q[:, 2] * (1 - 0.25 * t) - 1.65 * t
+        target_y = (
+            -3.74 + 1.48 * np.sin(3.4 * t + abs(p[:, 0]) * 0.115) + 0.74 * np.sin(p[:, 2] * 0.27)
+        )
+        q[:, 1] = p[:, 1] * (1 - 0.83 * t) + target_y * 0.83 * t
+        return q.astype(np.float32)
 
     def mesh(self, materials):
         p = np.asarray(self.p, dtype=np.float32)[:, [0, 2, 1]].copy()
@@ -1072,6 +1111,518 @@ def funnel(detail):
     return shell
 
 
+# Each siphon is seated directly in the mantle, with its sleeping lumen turned
+# upward and its displayed lumen turned toward the approaching animal.
+SIPHONS = (
+    (-1, 0.34, 0.78, 7.5, 2.04, -0.24),
+    (-1, 0.57, 0.83, 11.0, 2.64, 0.13),
+    (-1, 0.76, 0.63, 7.6, 2.28, 0.47),
+    (1, 0.28, 0.93, 6.7, 1.81, 0.39),
+    (1, 0.49, 0.81, 9.1, 2.32, -0.06),
+    (1, 0.73, 0.67, 8.1, 2.44, -0.27),
+)
+
+
+def stalk_axis(index, u, awake):
+    side, t, angle, length, _width, quirk = SIPHONS[index]
+    a = angle if side > 0 else math.pi - angle
+    origin = mantle(t, a)
+    at = origin + np.array([-side * 0.31, -0.47, 0.03])
+    if awake:
+        coords = (
+            [0, 0, 0],
+            [side * length * 0.27, length * 0.14, -0.81],
+            [side * length * 0.58, length * 0.49, -1.43 + 0.34 * index],
+            [side * length * 0.84, length * (0.76 + 0.16 * quirk), -0.90 + quirk],
+            [
+                side * length * (0.94 + 0.07 * quirk),
+                length * (0.85 + 0.16 * quirk),
+                1.47 + 1.8 * quirk,
+            ],
+        )
+    else:
+        coords = (
+            [0, 0, 0],
+            [side * 1.26, length * 0.13, -0.47],
+            [side * (1.90 + 0.35 * quirk), length * 0.44, -1.28 + quirk],
+            [side * (1.45 + 0.60 * quirk), length * 0.72, -1.53 + quirk],
+            [side * (1.06 + 0.85 * quirk), length * 0.89, -0.51 + 0.62 * quirk],
+        )
+    return at + curve(coords, u)
+
+
+def vent_section(index, u, awake):
+    p = stalk_axis(index, u, awake)
+    d = derivative(lambda t: stalk_axis(index, t, awake), u)
+    forward = np.array([0.0, 0.0, 1.0])
+    e = unit(forward - d * np.dot(d, forward))
+    f = unit(np.cross(d, e))
+    return p, e, f, d
+
+
+def siphon_point(index, u, theta, awake, section=None, offset=0.0):
+    _, _, _, _, width, quirk = SIPHONS[index]
+    p, e, f, d = section if section is not None else vent_section(index, u, awake)
+    phi = theta + u * 0.72 + 0.12 * math.sin(theta * 2 + u * 2 + index)
+    # A flared triangular lumen has a muscular heel, narrowed neck, then a
+    # recurved and aslant lip. The rolled outer edge is level with the open mouth.
+    t = min(1.0, u)
+    mouth = width * (
+        (1.24 if index in (1, 4) else 1.01) if awake else (0.68 if index in (1, 4) else 0.59)
+    )
+    rad = np.interp(
+        t,
+        [0, 0.15, 0.36, 0.53, 0.76, 0.91, 1.0],
+        [0.97, 1.04, 0.66, 0.55, 0.91, mouth * 1.04, mouth],
+    )
+    lobes = 0.12 * math.cos(theta * (2 if index in (1, 4) else 3) + index * 1.56) + 0.10 * math.sin(
+        theta * 4 + u * 3 + quirk
+    )
+    rd = rad * (1.0 + lobes * ramp(0.21, 0.84, u)) + offset
+    yshift = (
+        0.40 * math.cos(theta - 0.72)
+        + 0.27 * math.sin(3 * theta + 0.63 * index)
+        + 0.17 * math.sin(5 * theta + index)
+    ) * ramp(0.61, 1.0, u)
+    stretch = 1.0 + ((0.53 if index in (1, 4) else 0.26) if awake else 0.04) * ramp(0.53, 0.96, u)
+    return p + rd * (e * 0.77 * math.cos(phi) + f * stretch * math.sin(phi)) + d * yshift
+
+
+def mantle_glass(index, u, a):
+    wave = 0.5 + 0.5 * math.sin(3 * a + u * 6.7 + 0.63 * index)
+    c = mix((0.050, 0.061, 0.091), (0.122, 0.228, 0.222), 0.37 + 0.53 * wave)
+    c = mix(c, (0.364, 0.430, 0.43), ramp(0.44, 0.97, u) * (0.33 + 0.45 * wave))
+    amber = (0.5 + 0.5 * math.sin(a * 2.0 - index * 1.9)) ** 3
+    return mix(c, (0.414, 0.208, 0.131), 0.44 * amber * (0.37 + 0.63 * u))
+
+
+def morph_tube(part, displayed, dormant, radii, colors, responses, motions, sides):
+    """Parallel-transport the same rounded bundle along two physical poses."""
+    shape = []
+    for path in (np.array(displayed), np.array(dormant)):
+        tangent = np.gradient(path, axis=0)
+        tangent /= np.maximum(np.linalg.norm(tangent, axis=1)[:, None], 1.0e-10)
+        e = unit(np.cross(tangent[0], [0, 1, 0] if abs(tangent[0, 1]) < 0.91 else [0, 0, 1]))
+        rings = []
+        for q, d, r in zip(path, tangent, radii, strict=True):
+            e = unit(e - d * np.dot(d, e))
+            f = unit(np.cross(d, e))
+            rings.append(
+                [
+                    q + r * (e * math.cos(k * TAU / sides) + f * math.sin(k * TAU / sides))
+                    for k in range(sides)
+                ]
+            )
+        shape.append(rings)
+    rows = []
+    for j, (a, b) in enumerate(zip(shape[0], shape[1], strict=True)):
+        rows.append(
+            [part.vert(a[k], colors[j], responses[j], motions[j], sleep=b[k]) for k in range(sides)]
+        )
+    part.strips(rows, lambda i, j: part.p[rows[i][j]] - displayed[i], True)
+    part.face(rows[-1], displayed[-1] - displayed[-2])
+
+
+def mantle_fans(detail):
+    tegument = Part("Fimbriated siphon walls", WEB)
+    costae = Part("Lamellar bundles and inlaid nacre", OPAL)
+    mouth = Part("Reflexed lips and amber mucosal lining", OPAL)
+    roots = Part("Sublateral siphon insertions", SKIN)
+    flags = Part("Fenestrated intersiphonal sails", WEB)
+    nr = grid(detail, 11, 6, 25)
+    na = grid(detail, 17, 9, 39)
+    for index, stalk in enumerate(SIPHONS):
+        us = np.linspace(0, 1, nr)
+        poses = {u: (vent_section(index, u, True), vent_section(index, u, False)) for u in us}
+        phase = 0.19 + 0.119 * index
+
+        def vertex(u, a, awake, ofs=0, index=index, poses=poses):
+            return siphon_point(
+                index, u, a, awake, poses[u][0 if awake else 1] if u in poses else None, ofs
+            )
+
+        for region, vs in (
+            (roots, np.linspace(0, 0.26, 4)),
+            (tegument, np.linspace(0.14, 0.985, nr)),
+            (mouth, np.array([0.876, 0.933, 0.983, 1.0, 0.962, 0.909])),
+        ):
+            rows = []
+            for j, u in enumerate(vs):
+                ring = []
+                sec0 = vent_section(index, u, True)
+                sec1 = vent_section(index, u, False)
+                for k in range(na):
+                    a = TAU * k / na
+                    inside = region == mouth and j >= 4
+                    offset = (
+                        (-0.10 if j == 4 else -0.16)
+                        if inside
+                        else 0.044
+                        if region == mouth
+                        else 0.0
+                    )
+                    col = mantle_glass(index, u, a)
+                    if region == roots:
+                        col = mix((0.074, 0.043, 0.071), col, 0.27 + 0.58 * j / (len(vs) - 1))
+                    if region == mouth:
+                        if inside:
+                            col = mix(
+                                (0.152, 0.062, 0.050),
+                                (0.415, 0.219, 0.127),
+                                0.27 + 0.40 * (0.5 + 0.5 * math.sin(7 * a + index)),
+                            )
+                        else:
+                            col = mix(
+                                col,
+                                (0.688, 0.623, 0.452),
+                                0.29 + 0.39 * math.sin(j / 3 * math.pi) ** 2,
+                            )
+                    mo = (13 if region != mouth else 15, u, u, phase)
+                    ring.append(
+                        region.vert(
+                            siphon_point(index, u, a, True, sec0, offset),
+                            col,
+                            0.49 if region == tegument else 0.29,
+                            mo,
+                            sleep=siphon_point(index, u, a, False, sec1, offset),
+                        )
+                    )
+                rows.append(ring)
+            for j in range(len(rows) - 1):
+                u = (vs[j] + vs[j + 1]) * 0.5
+                for k in range(na):
+                    a = (k + 0.5) * TAU / na
+                    # Breathing slots leave the scaffold genuinely open. Raised
+                    # spicules emerge from shaded tissue, rather than a wire vase.
+                    if region == tegument:
+                        cc = math.cos(5 * a + 2.05 * u + 0.46 * index)
+                        if 0.27 < u < 0.82 and cc > 0.15 + 0.37 * math.sin(5.7 * u + index):
+                            continue
+                    l = (k + 1) % na
+                    face = (rows[j][k], rows[j][l], rows[j + 1][l], rows[j + 1][k])
+                    normal = region.p[rows[j][k]] - stalk_axis(index, u, True)
+                    if region == mouth and j >= 3:
+                        normal = -normal
+                    region.face(face, normal)
+        for k in range(grid(detail, 7, 5, 11)):
+            a0 = k * TAU / grid(detail, 7, 5, 11) + index * 0.14
+            p = []
+            q = []
+            rad = []
+            col = []
+            mo = []
+            for u in us:
+                a = a0 + 0.39 * u + 0.10 * math.sin(4.6 * u + a0)
+                p.append(vertex(u, a, True, 0.053))
+                q.append(vertex(u, a, False, 0.053))
+                rad.append(
+                    (0.066 + 0.034 * math.cos(3 * u + a0)) * (1.0 + 0.62 * ramp(0.67, 1.0, u))
+                )
+                col.append(
+                    mix(
+                        mantle_glass(index, u, a),
+                        (0.671, 0.576, 0.408),
+                        0.22 + 0.42 * u + 0.16 * math.cos(a0),
+                    )
+                )
+                mo.append((13, u, u, phase))
+            morph_tube(costae, p, q, rad, col, [0.25] * nr, mo, grid(detail, 5, 3, 7))
+        # A few branching veins return between ribs, leaving the lumen clear.
+        for k in range(grid(detail, 3, 1, 6)):
+            uu = np.linspace(0.35, 0.89, grid(detail, 8, 4, 16))
+            aa = 0.27 + TAU * k / grid(detail, 3, 1, 6) + 2.4 * (uu - 0.35)
+            points = [
+                [vertex(u, a, awake, 0.058) for u, a in zip(uu, aa)] for awake in (True, False)
+            ]
+            morph_tube(
+                costae,
+                *points,
+                [0.040 - 0.021 * j / (len(uu) - 1) for j in range(len(uu))],
+                [
+                    mix(mantle_glass(index, u, a), (0.556, 0.602, 0.463), 0.42)
+                    for u, a in zip(uu, aa)
+                ],
+                [0.23] * len(uu),
+                [(13, u, u, phase) for u in uu],
+                grid(detail, 4, 3, 6),
+            )
+
+    # Suspended sails make one respiratory organ of each bank of siphons.
+    # A scalloped trailing edge and selective branch-canal holes leave large
+    # negative spaces around the arms, even at the coarse LOD.
+    for left, right in ((0, 1), (1, 2), (3, 4), (4, 5)):
+        nu = grid(detail, 11, 6, 24)
+        nv = grid(detail, 7, 4, 17)
+        rows = []
+        for v in np.linspace(0, 1, nv):
+            row = []
+            for w in np.linspace(0, 1, nu):
+                sg = math.sin(math.pi * w)
+                u = 0.16 + v * (0.61 - 0.19 * sg**0.68 + 0.035 * math.sin(w * 7 + left))
+                poly = []
+                for awake in (True, False):
+                    a = siphon_point(left, u, 0.20, awake)
+                    b = siphon_point(right, u, -2.92, awake)
+                    xyz = mix(a, b, w)
+                    xyz[1] -= (0.56 + 0.32 * v) * sg
+                    xyz[0] += (
+                        (1 if left >= 3 else -1) * 0.48 * sg * math.sin(w * 11 + 1.7 * v + left)
+                    )
+                    poly.append(xyz)
+                light = 0.5 + 0.5 * math.cos(13 * w + v * 2 + left)
+                c = mix((0.067, 0.044, 0.085), (0.151, 0.332, 0.317), 0.17 + 0.66 * light)
+                c = mix(c, (0.515, 0.316, 0.196), 0.42 * ramp(0.69, 1.0, v))
+                row.append(
+                    flags.vert(
+                        poly[0],
+                        c,
+                        0.59 + 0.19 * light,
+                        (13, v, u, 0.22 + 0.13 * left),
+                        sleep=poly[1],
+                    )
+                )
+            rows.append(row)
+        for j in range(nv - 1):
+            for k in range(nu - 1):
+                x = (k + 0.5) / (nu - 1)
+                y = (j + 0.5) / (nv - 1)
+                if ((x - 0.37 - 0.09 * y) / 0.10) ** 2 + ((y - 0.64) / 0.16) ** 2 < 1.0:
+                    continue
+                flags.face(
+                    (rows[j][k], rows[j][k + 1], rows[j + 1][k + 1], rows[j + 1][k]),
+                    (left // 3 * 2 - 1, 0.38, 0.19),
+                )
+    throat = Part("Amber lamellae inside the respiratory mouths", SKIN)
+    for index in range(len(SIPHONS)):
+        for k in range(grid(detail, 6, 3, 11)):
+            a0 = k * TAU / grid(detail, 6, 3, 11) + index * 0.55
+            rows = []
+            for t in np.linspace(0.72, 0.976, grid(detail, 5, 3, 12)):
+                u = (t - 0.72) / (0.976 - 0.72)
+                row = []
+                for v in np.linspace(0, 1, grid(detail, 3, 2, 5)):
+                    a = a0 + 0.33 * u + 0.21 * v * math.sin(math.pi * u)
+                    inset = 0.057 + v * (0.18 + 0.34 * math.sin(math.pi * u) ** 0.7)
+                    q = [siphon_point(index, t, a, awake, offset=-inset) for awake in (True, False)]
+                    c = mix(
+                        (0.065, 0.042, 0.051),
+                        (0.487, 0.243, 0.101),
+                        (0.21 + 0.65 * v) * (0.53 + 0.41 * math.sin(u * 2.68)),
+                    )
+                    row.append(
+                        throat.vert(q[0], c, 0.38, (15, t, t, 0.19 + 0.119 * index), sleep=q[1])
+                    )
+                rows.append(row)
+            throat.strips(rows, lambda *_: (0, 0.42, 1.0))
+    return [roots, tegument, flags, costae, mouth, throat]
+
+
+def orbital_caul(detail):
+    folds = Part("Paired veils over the sleeping eye", WEB)
+    margins = Part("Mother-of-pearl edge of the orbital veil", OPAL)
+
+    def surface(side, a, v, awake):
+        # Root follows the actual outer orbit. In sleep the two free margins
+        # overlap on the convex globe; when awake they peel back and curl into
+        # a pair of folded membranes behind the true muscular lids.
+        phi = a if side > 0 else math.pi - a
+        outer = facial(0.34 + 0.06 * math.cos(2 * a + side), phi)
+        sc = math.cos(a)
+        sy = math.sin(a)
+        if awake:
+            tip = facial(0.81 + 0.09 * math.cos(3 * a + side * 0.7), phi)
+            tip += np.array([side * (0.23 + 0.37 * sc), 0.12 * sy, 0.38 + 0.16 * sc])
+            q = mix(outer, tip, v)
+            q[2] += (0.40 + 0.16 * math.cos(5 * a + 0.7)) * math.sin(math.pi * v)
+            q[0] += side * 0.17 * math.cos(6 * a + v * 3) * math.sin(math.pi * v)
+        else:
+            y = 1 + sy * (1.92 + 0.13 * sc) + 0.081 * side * sc
+            x = side * (-0.125 + 0.11 * math.cos(5 * a + side)) * sc + 0.16 * sy
+            tip = np.array([x, y, lens_z(x, y) + 0.67 + 0.105 * side * sc])
+            q = mix(outer, tip, v)
+            cap = (
+                lens_z(q[0], q[1]) + 0.74 + 0.095 * side * sc + 0.090 * math.sin(5 * a + 2 * v) * sc
+            )
+            q[2] = max(q[2], q[2] + ramp(0.015, 0.36, v) * (cap - q[2]))
+        return q
+
+    na = grid(detail, 27, 12, 58)
+    nv = grid(detail, 7, 4, 17)
+    for side in (-1, 1):
+        rows = []
+        for v in np.linspace(0, 1, nv):
+            row = []
+            for a in np.linspace(-1.49, 1.49, na):
+                p = surface(side, a, v, True)
+                q = surface(side, a, v, False)
+                rh = 0.5 + 0.5 * math.cos(12 * a + v * 6 + 0.74 * math.sin(a * 5))
+                col = mix((0.066, 0.063, 0.100), (0.307, 0.382, 0.343), 0.11 + 0.60 * rh)
+                col = mix(col, (0.413, 0.225, 0.164), 0.32 * math.sin(v * math.pi) ** 2)
+                row.append(
+                    folds.vert(
+                        p,
+                        col,
+                        0.65 + 0.22 * rh,
+                        (14, (a + 1.49) / 2.98, v, 0.31 if side < 0 else 0.72),
+                        sleep=q,
+                    )
+                )
+            rows.append(row)
+        folds.strips(rows, lambda *_, side=side: (0.12 * side, 0.02, 1.0))
+        for v in (0.54, 1.0):
+            angles = np.linspace(
+                -1.36 if side < 0 or v == 1.0 else -0.86, 1.39 if side > 0 or v == 1.0 else 0.72, na
+            )
+            paths = [
+                [surface(side, a, v, wake) + np.array([0.0, 0.0, 0.027]) for a in angles]
+                for wake in (True, False)
+            ]
+            radii = [
+                (0.027 + 0.039 * math.cos(a) ** 0.80) * (0.62 if v < 0.8 else 1.0) for a in angles
+            ]
+            colors = [
+                mix(
+                    (0.112, 0.143, 0.161),
+                    (0.451, 0.488, 0.410),
+                    0.32 + 0.36 * (0.5 + 0.5 * math.cos(3 * a + side)),
+                )
+                for a in angles
+            ]
+            morph_tube(
+                margins,
+                *paths,
+                radii,
+                colors,
+                [0.27] * na,
+                [(14, (a + 1.49) / 2.98, v, 0.31 if side < 0 else 0.72) for a in angles],
+                grid(detail, 5, 3, 7),
+            )
+    return [folds, margins]
+
+
+def gill_shields(detail):
+    """Paired protractile outer guards that hide the dormant cheek and orbit."""
+    cloth = Part("Living baskets of the protractile cheek", WEB)
+    ribs = Part("Branching opal struts of the outer caul", OPAL)
+    tissue = Part("Pearl edges of the protractile cheek", OPAL)
+
+    def point(side, w, u, awake):
+        # Both shapes share a deep facial insertion. Each transverse section
+        # follows the swollen face rather than intersecting a hidden flat card.
+        origin = np.array([side * (2.68 + 1.68 * w), -2.46 + 0.94 * w, 4.61 - 0.87 * w])
+        if awake:
+            tip = np.array(
+                [
+                    side * (4.98 + 3.89 * w),
+                    3.70 + 1.49 * math.sin(w * math.pi) - 1.18 * w + 0.36 * side,
+                    3.55 - 1.43 * w + 0.18 * math.sin(w * 7.0),
+                ]
+            )
+            q = mix(origin, tip, u)
+            q[0] += (
+                side * 0.82 * math.sin(math.pi * u) * (0.68 + 0.37 * math.sin(6 * w + 0.9 * side))
+            )
+            q[2] += (1.93 + 0.49 * math.sin(w * 7.4 + side)) * math.sin(math.pi * u)
+            q[1] += 0.36 * math.sin(2 * w + side) * math.sin(math.pi * u)
+        else:
+            # Asleep, the broad upper edge resembles the lip of another
+            # irregular sponge growing directly in front of the mantle.
+            x = side * (0.14 + 4.79 * w + 0.21 * math.cos(w * 6 + 0.24 * side))
+            y = (
+                4.43
+                + 1.30 * math.sin(w * math.pi)
+                + 0.46 * math.cos(w * 5.8 + 0.72 * side)
+                - 0.67 * w
+            )
+            z = 6.18 - 2.06 * w + 0.37 * math.sin(w * 6 + side)
+            tip = np.array([x, y, z])
+            q = mix(origin, tip, u)
+            q[0] -= side * (0.60 + 0.30 * math.sin(w * math.pi)) * math.sin(math.pi * u)
+            q[2] += (2.68 + 0.63 * math.cos(w * 4.2)) * math.sin(math.pi * u) ** 0.78
+            optic = lens_z(q[0], q[1]) + 0.97 + 0.18 * w + 0.11 * math.sin(w * 9 + u * 3 + side)
+            k = ramp(0.04, 0.47, u) * (1 - ramp(0.73, 1.0, u))
+            q[2] = max(q[2], q[2] + k * (optic - q[2]))
+        q[1] += (0.17 * math.sin(8 * w + side) + 0.13 * math.sin(w * 15 + 0.26 * side)) * u**3
+        return q
+
+    for side in (-1, 1):
+        nw = grid(detail, 23, 11, 49)
+        nh = grid(detail, 12, 6, 26)
+        rows = []
+        for u in np.linspace(0.06, 1, nh):
+            row = []
+            for w in np.linspace(0, 1, nw):
+                awake = point(side, w, u, True)
+                sleep = point(side, w, u, False)
+                fold = 0.5 + 0.5 * math.cos(15 * w + 4.1 * u + 1.2 * side)
+                c = mix((0.071, 0.073, 0.106), (0.239, 0.380, 0.366), 0.15 + 0.65 * fold)
+                c = mix(c, (0.569, 0.346, 0.225), 0.31 * ramp(0.72, 1, u) * (0.4 + 0.6 * fold))
+                row.append(
+                    cloth.vert(
+                        awake,
+                        c,
+                        0.55 + 0.23 * fold,
+                        (14, u, u, 0.29 if side < 0 else 0.70),
+                        sleep=sleep,
+                    )
+                )
+            rows.append(row)
+        for j in range(nh - 1):
+            for k in range(nw - 1):
+                u = 0.06 + 0.94 * (j + 0.5) / (nh - 1)
+                w = (k + 0.5) / (nw - 1)
+                # Genuine percolating windows. They reveal the darker sleeping
+                # inner caul; when open, they instead reveal passing blue water.
+                if (
+                    0.17 < u < 0.85
+                    and math.cos((w * 3.65 + 0.38 * u) * TAU + 0.55 * side) > 0.22
+                    and math.sin((u * 1.36 - w * 0.33) * math.pi) > 0.36
+                ):
+                    continue
+                cloth.face(
+                    (rows[j][k], rows[j][k + 1], rows[j + 1][k + 1], rows[j + 1][k]),
+                    (side * 0.21, 0.16, 1.0),
+                )
+        count = grid(detail, 6, 4, 9)
+        for k in range(count):
+            w0 = k / (count - 1)
+            us = np.linspace(0.015, 1, grid(detail, 13, 7, 28))
+            path = [[], []]
+            rr = []
+            cc = []
+            m = []
+            for u in us:
+                w = min(
+                    1.0, max(0.0, w0 + 0.088 * math.sin(u * math.pi) * math.sin(w0 * 4.7 + side))
+                )
+                for h, awake in enumerate((True, False)):
+                    path[h].append(point(side, w, u, awake) + np.array([0, 0, 0.041]))
+                tip = ramp(0.83, 1, u)
+                rr.append(
+                    (0.086 + 0.083 * math.sin(math.pi * u) ** 0.72)
+                    * (0.80 + 0.25 * math.cos(w0 * 6 + 0.83 * side))
+                    * (1 - 0.38 * tip)
+                )
+                c = mix((0.090, 0.112, 0.139), (0.505, 0.587, 0.484), 0.20 + 0.55 * u)
+                cc.append(
+                    mix(c, (0.562, 0.383, 0.227), 0.22 * math.sin(w0 * 5.2 + 0.5 * side) ** 2)
+                )
+                m.append((14, u, u, 0.29 if side < 0 else 0.70))
+            morph_tube(ribs, *path, rr, cc, [0.29] * len(us), m, grid(detail, 5, 3, 7))
+        ws = np.linspace(0, 1, nw)
+        paths = [[point(side, w, 1.0, a) for w in ws] for a in (True, False)]
+        morph_tube(
+            tissue,
+            *paths,
+            [0.028 + 0.087 * math.sin(math.pi * w) ** 0.53 for w in ws],
+            [mix((0.149, 0.226, 0.236), (0.595, 0.489, 0.341), 0.24 + 0.56 * w) for w in ws],
+            [0.27] * nw,
+            [(14, 1, 1, 0.29 if side < 0 else 0.70) for w in ws],
+            grid(detail, 5, 3, 7),
+        )
+    return [cloth, ribs, tissue]
+
+
 def build_parts(detail):
     return [
         main_body(detail),
@@ -1083,6 +1634,9 @@ def build_parts(detail):
         relief(detail),
         *ocelli(detail),
         funnel(detail),
+        *mantle_fans(detail),
+        *orbital_caul(detail),
+        *gill_shields(detail),
     ]
 
 
@@ -1123,6 +1677,29 @@ def materials():
             link(color, mixing.inputs[1])
             link(stain.outputs[0], mixing.inputs[2])
             color = mixing.outputs[0]
+        if k in (SKIN, SHELL, WEB, OPAL):
+            # The sleeping chromatophore coat takes on the muted blue-green
+            # mineral colour of the surrounding glass sponges.
+            mineral = nodes.new("ShaderNodeValToRGB")
+            mineral.label = "Resting mineral camouflage"
+            cr = mineral.color_ramp
+            cr.elements[0].position = 0.012
+            cr.elements[0].color = (0.017, 0.026, 0.044, 1)
+            cr.elements[1].position = 0.66
+            cr.elements[1].color = (0.57, 0.63, 0.55, 1)
+            low = cr.elements.new(0.092)
+            low.color = (0.072, 0.133, 0.156, 1)
+            high = cr.elements.new(0.23)
+            high.color = (0.25, 0.343, 0.327, 1)
+            link(color, mineral.inputs["Fac"])
+            coat = nodes.new("ShaderNodeMixRGB")
+            coat.label = "Contracting chromatophores"
+            link(color, coat.inputs[1])
+            link(mineral.outputs[0], coat.inputs[2])
+            for frame, value in ((1, 0.74), (19, 0.74), (48, 0.42), (79, 0.0), (145, 0.0)):
+                coat.inputs[0].default_value = value
+                coat.inputs[0].keyframe_insert("default_value", frame=frame)
+            color = coat.outputs[0]
         if k != CORNEA:
             link(color, bs.inputs["Base Color"])
         bs.inputs["IOR"].default_value = 1.38 if k != SHELL else 1.48
@@ -1141,6 +1718,16 @@ def materials():
             link(bs.outputs[0], passlight.inputs[1])
             link(clear.outputs[0], passlight.inputs[2])
             link(passlight.outputs[0], nodes["Material Output"].inputs[0])
+        elif k == OPAL:
+            bs.inputs["Metallic"].default_value = 0.17
+            bs.inputs["Roughness"].default_value = 0.245
+            bs.inputs["Transmission Weight"].default_value = 0.22
+            bs.inputs["Coat Weight"].default_value = 0.42
+            bs.inputs["Coat Roughness"].default_value = 0.13
+            bs.inputs["IOR"].default_value = 1.35
+            if "Thin Film Thickness" in bs.inputs:
+                bs.inputs["Thin Film Thickness"].default_value = 437.0
+                bs.inputs["Thin Film IOR"].default_value = 1.51
         elif k == WEB:
             trans = nodes.new("ShaderNodeBsdfTransparent")
             mixing = nodes.new("ShaderNodeMixShader")
@@ -1166,6 +1753,13 @@ def materials():
                 0.63 if k == PUPIL else 0.27 if k == IRIS else 0.18
             )
             bs.inputs["Coat Roughness"].default_value = 0.07 if k == PUPIL else 0.21
+            if k == PUPIL:
+                # The dark aperture sits behind a real transparent dome; it
+                # should not also mirror the large practical lights on its own.
+                bs.inputs["Coat Weight"].default_value = 0.0
+                bs.inputs["Metallic"].default_value = 0.0
+                bs.inputs["Specular IOR Level"].default_value = 0.025
+                bs.inputs["IOR"].default_value = 1.05
             if k == IRIS:
                 link(color, bs.inputs["Emission Color"])
                 bs.inputs["Emission Strength"].default_value = 0.19
@@ -1181,6 +1775,7 @@ def packed(parts, mats, name):
     indices = []
     total = 0
     opaque = 0
+    changes = []
     for part in sorted(parts, key=lambda p: (p.tissue in (WEB, CORNEA), p.tissue == CORNEA)):
         m = part.mesh(mats)
         m.calc_loop_triangles()
@@ -1205,6 +1800,26 @@ def packed(parts, mats, name):
         a, b, c = q[faces[:, 0]], q[faces[:, 1]], q[faces[:, 2]]
         faces = faces[np.linalg.norm(np.cross(b - a, c - a), axis=1) > 0.3]
         keep, remap = np.unique(faces, return_inverse=True)
+        sleeping = part.sleeping_shape()
+        if sleeping is not None:
+            xyz = sleeping[:, [0, 2, 1]].copy()
+            xyz[:, 1] *= -1
+            m.vertices.foreach_set("co", xyz.ravel())
+            m.update()
+            normals = np.empty(3 * n, np.float32)
+            m.vertices.foreach_get("normal", normals)
+            normals = normals.reshape(-1, 3)[:, [0, 2, 1]].copy()
+            normals[:, 2] *= -1
+            normals[np.linalg.norm(normals, axis=1) < 0.5] = [0, 1, 0]
+            d = np.rint((sleeping[keep] - p[keep]) * 512)
+            dn = np.rint((normals[keep] - nor[keep]) * 63)
+            select = np.flatnonzero(np.any(d != 0, axis=1) | np.any(dn != 0, axis=1))
+            assert np.abs(d).max() < 32768 and np.abs(dn).max() <= 126
+            coded = np.empty((len(select), 11), np.uint8)
+            coded[:, :2] = (select + total).astype("<u2").view(np.uint8).reshape(-1, 2)
+            coded[:, 2:8] = d[select].astype("<i2").view(np.uint8).reshape(-1, 6)
+            coded[:, 8:] = dn[select].astype(np.int8).view(np.uint8)
+            changes.append(coded)
         vertices.append(data[keep])
         indices.append(remap.flatten() + total)
         total += len(keep)
@@ -1222,6 +1837,8 @@ def packed(parts, mats, name):
         struct.pack("<III", total, len(index), opaque)
         + block.tobytes()
         + index.astype("<u2").tobytes()
+        + struct.pack("<I", sum(len(rows) for rows in changes))
+        + b"".join(rows.tobytes() for rows in changes)
     )
 
 
@@ -1240,6 +1857,15 @@ def animate(obj, part):
             key.value = value
             key.keyframe_insert("value", frame=frame)
 
+    folded = part.sleeping_shape()
+    if folded is not None:
+        shape(
+            "Sleeping garden · furled",
+            folded,
+            [(1, 1.0), (19, 1.0), (48, 0.57), (79, 0.0), (145, 0.0)],
+        )
+    if np.all(branch >= 13):
+        return
     if np.all((branch == 11) | (branch == 12)):
         # The lid edge traverses the spherical cornea; both margins meet on
         # one lightly oblique seam. The rest of the fold stretches from its
@@ -1276,7 +1902,17 @@ def animate(obj, part):
         shape(
             "Close against the pulse",
             q,
-            [(1, 0.0), (94, 0.0), (104, 1.0), (114, 1.0), (129, 0.07), (137, 0.0), (145, 0.0)],
+            [
+                (1, 1.0),
+                (32, 0.99),
+                (71, 0.0),
+                (94, 0.0),
+                (104, 1.0),
+                (114, 1.0),
+                (129, 0.07),
+                (137, 0.0),
+                (145, 0.0),
+            ],
         )
         return
     if part.tissue in (IRIS, PUPIL, CORNEA):
@@ -1315,9 +1951,121 @@ def animate(obj, part):
         shape("Choir hood opens", p + d, [(1, 0.0), (46, 0.1), (93, 1.0), (145, 0.0)])
 
 
+def awakening_stage(stage, mats):
+    """Set the scale with two existing garden specimens and one basalt outcrop."""
+
+    def add(name, points, faces, colors, material):
+        m = bpy.data.meshes.new(name)
+        xyz = np.asarray(points, np.float32)[:, [0, 2, 1]].copy()
+        xyz[:, 1] *= -1
+        m.from_pydata(xyz, [], faces)
+        m.update()
+        m.polygons.foreach_set("use_smooth", np.full(len(m.polygons), True, bool))
+        rgba = np.column_stack((np.clip(colors, 0, 1), np.ones(len(points)))).astype(np.float32)
+        m.color_attributes.new("Pigment", "FLOAT_COLOR", "POINT").data.foreach_set(
+            "color", rgba.ravel()
+        )
+        m.attributes.new("Response", "FLOAT", "POINT").data.foreach_set(
+            "value", np.full(len(points), 0.51, np.float32)
+        )
+        m.materials.append(material)
+        o = bpy.data.objects.new(name, m)
+        stage.objects.link(o)
+        return o
+
+    pts = []
+    faces = []
+    colors = []
+    n = 65
+    for j, z in enumerate(np.linspace(-106, 58, n)):
+        for k, x in enumerate(np.linspace(-114, 114, n)):
+            reef = 3.9 * math.exp(-(((z + 10) / 8.9) ** 2) - ((x - 1.8) / 10.5) ** 2)
+            shoulder = 2.1 * math.exp(-(((z + 19) / 8.0) ** 2) - ((x + 12) / 6.8) ** 2)
+            y = (
+                -9.4
+                + reef
+                + shoulder
+                + 0.22 * math.cos(x * 0.37 + z * 0.56)
+                + 0.31 * math.sin(x * 0.23 - z * 0.19)
+            )
+            depth = ramp(-13.0, -63.0, z)
+            y += depth * (
+                2.4 + 1.9 * math.sin(x * 0.091 + 0.43) + 1.31 * math.cos(x * 0.21 + 0.14 * z)
+            )
+            pts.append((x, y, z))
+            colors.append(
+                mix(
+                    (0.011, 0.015, 0.026),
+                    (0.065, 0.051, 0.053),
+                    0.44 + 0.33 * math.sin(0.41 * x - 0.52 * z),
+                )
+            )
+            if j and k:
+                q = j * n + k
+                faces.extend(((q - n - 1, q - 1, q), (q - n - 1, q, q - n)))
+    add("Basalt shelf below the garden", pts, faces, colors, mats[SKIN])
+    # Distant scale references use the actual garden's low detail sculpture.
+    # Geometry is embedded in the blend so the native study travels on its own.
+    buffer = (ROOT / "assets/glass-garden.bin").read_bytes()
+    assert buffer[:4] == b"GLSS"
+    at = 8
+    for i, name in enumerate(("Moon cup", "Shattered bell", "Listening crozier")):
+        for level in (0, 1):
+            verts, inds = struct.unpack_from("<II", buffer, at)
+            at += 8
+            v = np.frombuffer(buffer, np.uint8, verts * 13, at).reshape(-1, 13)
+            at += verts * 13
+            faces = np.frombuffer(buffer, "<u2", inds, at).reshape(-1, 3)
+            at += inds * 2
+            if level == 0 or i == 1:
+                continue
+            xyz = np.ascontiguousarray(v[:, :6]).view("<i2").reshape(-1, 3) / 1024.0
+            rgb = v[:, 9:12] / 255.0
+            tissue = v[:, 12] // 32
+            scene_position = ((-18.0, -9.6, 2.4), (0, 0, 0), (15.9, -8.7, -12.0))[i]
+            for kind, mat in enumerate((OPAL, OPAL, SKIN, SKIN, SHELL)):
+                select = faces[tissue[faces[:, 0]] == kind]
+                if len(select) == 0:
+                    continue
+                keep, remap = np.unique(select, return_inverse=True)
+                ob = add(
+                    name + " · native reef scale",
+                    xyz[keep],
+                    remap.reshape(-1, 3),
+                    rgb[keep] * 0.57,
+                    mats[mat],
+                )
+                ob.location = (scene_position[0], -scene_position[2], scene_position[1])
+                ob.rotation_euler.z = 0.56 if i == 0 else -1.1
+                ob.scale = (1.10, 1.10, 1.10)
+
+
+def asset_preview(collection, image_path):
+    """Embed an actual rendered silhouette in the collection's asset card."""
+    photo = bpy.data.images.load(str(image_path.resolve()), check_existing=False)
+    w, h = photo.size[:]
+    pixels = np.empty(w * h * 4, np.float32)
+    photo.pixels.foreach_get(pixels)
+    pixels = pixels.reshape(h, w, 4)
+    size = 160
+    new_h = round(h * size / w)
+    preview = np.empty((size, size, 4), np.float32)
+    preview[:] = pixels[-1, 0]
+    x = np.minimum(w - 1, ((np.arange(size) + 0.5) * w / size).astype(int))
+    y = np.minimum(h - 1, ((np.arange(new_h) + 0.5) * h / new_h).astype(int))
+    low = (size - new_h) // 2
+    preview[low : low + new_h] = pixels[y[:, None], x[None, :]]
+    card = collection.preview_ensure()
+    card.image_size = (size, size)
+    card.image_pixels_float = preview.ravel()
+    bpy.data.images.remove(photo)
+
+
 def native(models, mats):
     scene = bpy.context.scene
     scene.name = "The Oculus Below"
+    scene.unit_settings.system = "METRIC"
+    scene.unit_settings.length_unit = "METERS"
     collections = {}
     for detail, parts in models.items():
         col = bpy.data.collections.new(
@@ -1337,10 +2085,18 @@ def native(models, mats):
                 coating = obj.modifiers.new("Thin optical path through the wet cornea", "SOLIDIFY")
                 coating.thickness = 0.045
                 coating.offset = -1
-            if detail == "studio":
-                animate(obj, p)
+            # Native LOD collections can be scrubbed against the same pose
+            # as the stage hero, with the live joint weights still inspectable.
+            animate(obj, p)
         col.hide_render = detail != "studio"
         col.hide_viewport = detail != "studio"
+    hero = collections["studio"]
+    hero.instance_offset = (0, 0, 0)
+    hero.asset_mark()
+    hero.asset_data.author = "Fernweh"
+    hero.asset_data.description = "The Oculus Below, with a masked garden sleep pose, protractile siphon crown, watching iris and muscular lids."
+    hero.asset_data.tags.new("Glass Garden")
+    hero.asset_data.tags.new("Abyssal fauna")
     scene.frame_start = 1
     scene.frame_end = 145
     scene.render.fps = 24
@@ -1367,13 +2123,23 @@ def native(models, mats):
         l.color = tint
         return put(l, pos, aim)
 
-    panel("A cold opening above", (-15, 27, 17), (0, 2, 2), 16, 6, 6700, (0.55, 0.79, 1.0))
-    panel("Copper in the lower lids", (13, 4, 20), (0, 1, 4), 7, 12, 2400, (1.0, 0.58, 0.30))
-    panel("Far mantle rim", (5, 16, -19), (0, 1, -4), 12, 3.5, 11000, (0.31, 0.91, 0.88))
-    panel("Soft blue silt", (-12, -3, 19), (0, -2, 3), 14, 5, 1300, (0.34, 0.52, 0.77))
+    panel("A cold opening above", (-16, 26, 15), (0, 2, 2), 9.8, 4.1, 4700, (0.47, 0.72, 1.0))
+    panel("Copper in the lower lids", (16, 5, 7), (0, 0, 3), 3.2, 8, 1300, (1.0, 0.58, 0.30))
+    panel("Far mantle rim", (5, 16, -19), (0, 1, -4), 11, 2.3, 8800, (0.31, 0.91, 0.88))
+    panel("Soft blue silt", (-12, -3, 19), (0, -2, 3), 12, 4, 810, (0.34, 0.52, 0.77))
     panel(
         "Broken reflection on cornea", (-4, 6.6, 15), (0, 1, 6), 4.3, 0.36, 820, (0.87, 0.95, 1.0)
     )
+    panel(
+        "Raked opal at the siphon mouth",
+        (-9, 19, 5),
+        (1, 6, -4),
+        4.1,
+        1.24,
+        1450,
+        (0.46, 0.70, 1.0),
+    )
+    panel("Amber inside the siphons", (9, 12, 1), (0, 7, -1), 2.8, 1.34, 580, (1.0, 0.52, 0.27))
     panel("Corneal pin", (-1.3, 7.7, 16), (0, 1, 6), 0.58, 0.32, 340, (1.0, 0.91, 0.69))
 
     def camera(name, pos, at, lens):
@@ -1383,9 +2149,12 @@ def native(models, mats):
         return put(c, pos, at)
 
     full = camera("Entire animal", (-35, 16, 83), (-0.9, 0.0, 3.3), 51)
-    portrait = camera("The watching eye", (-6.2, 3.6, 25.3), (0.14, 0.74, 5.1), 40)
+    camera("The watching eye", (-6.2, 3.6, 25.3), (0.14, 0.74, 5.1), 40)
     camera("Mantle and arm plan", (-20, 51, 60), (0, 0, 3), 46)
-    scene.camera = portrait
+    study = camera("Garden ridge · awakening", (-27, 10.7, 73), (0, 2.9, -1.8), 43)
+    face_study = camera("Parting of the ocular caul", (-4.9, 3.8, 22.0), (0.08, 1.13, 5.6), 38)
+    awakening_stage(stage, mats)
+    scene.camera = study
     world = scene.world
     if bpy.app.version < (5, 0, 0):
         world.use_nodes = True
@@ -1397,16 +2166,16 @@ def native(models, mats):
     link(tex.outputs["Normal"], separate.inputs[0])
     gradient = nodes.new("ShaderNodeValToRGB")
     gradient.color_ramp.elements[0].position = 0.0
-    gradient.color_ramp.elements[0].color = (0.011, 0.029, 0.040, 1)
+    gradient.color_ramp.elements[0].color = (0.009, 0.013, 0.037, 1)
     gradient.color_ramp.elements[1].position = 0.55
-    gradient.color_ramp.elements[1].color = (0.045, 0.113, 0.135, 1)
+    gradient.color_ramp.elements[1].color = (0.031, 0.054, 0.083, 1)
     link(separate.outputs["Z"], gradient.inputs[0])
     link(gradient.outputs[0], bg.inputs["Color"])
     bg.inputs["Strength"].default_value = 0.38
     scene.render.engine = "CYCLES"
     scene.render.threads_mode = "FIXED"
     scene.render.threads = 4
-    scene.cycles.samples = 18
+    scene.cycles.samples = 20
     scene.cycles.max_bounces = 6
     scene.cycles.use_denoising = True
     scene.render.resolution_x = 1240
@@ -1416,7 +2185,7 @@ def native(models, mats):
     scene["Eye pivot in game metres"] = (0.0, 1.0, 5.0)
     scene["Globe radius in metres"] = RADIUS
     scene["Motion"] = (
-        "Six second preview. Both dorsal vanes rise on the choir call. The paired lids shut on frames 104–114."
+        "Garden reveal. Frames 1–19 are dormant, 48 mid-unfold, 79–94 watching. True muscular lids close against the pulse on 104–114."
     )
     for scr in bpy.data.screens:
         for area in scr.areas:
@@ -1427,19 +2196,27 @@ def native(models, mats):
                 s.region_3d.view_distance = 51
                 s.region_3d.view_rotation = full.rotation_euler.to_quaternion()
     bpy.context.preferences.filepaths.save_version = 0
+    for frame, name in (
+        (1, "Sleeping garden"),
+        (48, "Veil parting"),
+        (81, "Displayed"),
+        (108, "Sonar response"),
+    ):
+        scene.timeline_markers.new(name, frame=frame)
     if options.blend:
         options.blend.parent.mkdir(parents=True, exist_ok=True)
         bpy.ops.wm.save_as_mainfile(filepath=str(options.blend.resolve()), compress=True)
     if options.proof:
         options.proof.mkdir(parents=True, exist_ok=True)
         pictures = [
-            ("portrait", portrait, "studio", 1),
-            ("whole", full, "studio", 1),
-            ("retreat", portrait, "studio", 109),
+            ("sleep", study, "studio", 1),
+            ("display", study, "studio", 81),
+            ("caul", face_study, "studio", 1),
+            ("iris", face_study, "studio", 81),
         ]
         if options.quick:
-            scene.render.resolution_percentage = 40
-            scene.cycles.samples = 10
+            scene.render.resolution_percentage = 49
+            scene.cycles.samples = 7
 
         for name, cam, level, frame in pictures:
             for detail, co in collections.items():
@@ -1448,6 +2225,14 @@ def native(models, mats):
             scene.camera = cam
             scene.render.filepath = str((options.proof / f"{name}.png").resolve())
             bpy.ops.render.render(write_still=True, scene=scene.name)
+        if options.blend:
+            asset_preview(hero, options.proof / "display.png")
+            scene.frame_set(1)
+            scene.camera = study
+            scene.render.filepath = "//"
+            scene.render.resolution_percentage = 100
+            scene.cycles.samples = 20
+            bpy.ops.wm.save_as_mainfile(filepath=str(options.blend.resolve()), compress=True)
 
 
 def build():
@@ -1457,7 +2242,7 @@ def build():
     models = {k: build_parts(k) for k in ("near", "far")}
     payload = (
         b"OCUL"
-        + struct.pack("<I", 1)
+        + struct.pack("<I", 2)
         + b"".join(packed(parts, mats, k) for k, parts in models.items())
     )
     options.out.write_bytes(payload)

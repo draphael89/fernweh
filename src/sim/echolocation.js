@@ -67,7 +67,12 @@ export function createEcholocation(land, seed) {
           const distance=Math.hypot(dx,dy,dz), nose=forwardOf(body.yaw,body.pitch);
           const aimed=dx*nose[0]+dy*nose[1]+dz*nose[2]>.89*distance;
           const closer = !site || Math.hypot(site.x-body.x,site.y-body.y,site.z-body.z)>distance;
-          if (aimed && closer) site={id:beast.id,kind:'abyssalEye',x,y,z};
+          if (aimed && closer) {
+            // The folded crown rings like the glass sponges around it. The
+            // living three-part return becomes audible as the mantle opens.
+            const kind = (beast.turn ?? 1) < .20 ? 'glassGarden' : 'abyssalEye';
+            site = { id: beast.id, kind, x, y, z };
+          }
         }
         if (seed !== undefined && time !== undefined && body.swimming !== false) {
           const nose = forwardOf(body.yaw, body.pitch);

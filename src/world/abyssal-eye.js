@@ -5,7 +5,7 @@ import { TAU, V } from '../core/math.js';
 import { DOLPHIN_SECTIONS } from './sea-sites.js';
 
 const HOME = [
-  { id: 'oculus-home', x: -68, y: -285, z: -313, phase: 0.65, choir: false },
+  { id: 'oculus-home', onRidge: true, x: -68, y: -285, z: -313, phase: 0.65, choir: false },
   { id: 'oculus-choir', x: -112, y: -373, z: -508, phase: 2.14, choir: true },
 ];
 export function nearbyAbyssalTerritories(seed, body, land) {

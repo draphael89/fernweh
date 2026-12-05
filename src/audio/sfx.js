@@ -260,6 +260,27 @@ export function createSfx(ctx, buses, noise, rng, voices) {
   // swimmer and collapse toward a single low note as the route folds.
   function abyssalEye(now, action, direction, choir) {
     if (voices.count('abyssalEye') >= 3) return;
+    if (action === 'stir') {
+      // A low breath through the crown. Long, nearly coincident upper
+      // partials first sound like the glass on the ridge, then open apart.
+      const output = pan(direction);
+      output.connect(buses.far);
+      const nodes = [output];
+      for (const [i,hz] of [76,153,229,461.5,466].entries()) {
+        const start = now + .055*i, duration = 2.45-.13*i;
+        const voice = ctx.createOscillator(), gain = ctx.createGain();
+        voice.frequency.setValueAtTime(hz*.94,start);
+        voice.frequency.exponentialRampToValueAtTime(hz*(1.015+i*.007),start+duration*.72);
+        gain.gain.setValueAtTime(.0001,start);
+        gain.gain.exponentialRampToValueAtTime(.093/(1+i*.45),start+.36+.04*i);
+        gain.gain.exponentialRampToValueAtTime(.0001,start+duration);
+        voice.connect(gain).connect(output);
+        voice.start(start); voice.stop(start+duration);
+        nodes.push(voice,gain);
+      }
+      voices.add('abyssalEye',now+2.52,nodes);
+      return;
+    }
     const fold=action==='fold', blink=action==='break';
     const duration=blink ? .70 : fold ? 1.75 : 2.3;
     const panner=pan(direction);

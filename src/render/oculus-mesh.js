@@ -3,7 +3,9 @@
 export function decodeOculus(buffer) {
   const view = new DataView(buffer);
   const fail = () => { throw new Error('Malformed oculus mesh'); };
-  if (buffer.byteLength < 8 || view.getUint32(0) !== 0x4f43554c || view.getUint32(4, true) !== 1) fail();
+  if (buffer.byteLength < 8 || view.getUint32(0) !== 0x4f43554c) fail();
+  const version = view.getUint32(4, true);
+  if (version !== 1 && version !== 2) fail();
   const lods = [];
   let offset = 8;
   for (let lod = 0; lod < 2; lod++) {
@@ -35,7 +37,27 @@ export function decodeOculus(buffer) {
       index[i] = view.getUint16(offset, true);
       if (index[i] >= vertices) fail();
     }
-    lods.push({ position, normal, paint, motion, index, opaqueCount });
+    const sleepDelta = new Float32Array(position.length);
+    const sleepNormal = new Float32Array(position.length);
+    if (version === 2) {
+      if (offset + 4 > view.byteLength) fail();
+      const changes = view.getUint32(offset, true);
+      offset += 4;
+      if (changes > vertices || offset + 11 * changes > view.byteLength) fail();
+      // Only moving points take space on disk. Normal deltas are signed,
+      // since some of the displayed fans turn through more than 90 degrees.
+      let previous = -1;
+      for (let i = 0; i < changes; i++, offset += 11) {
+        const vertex = view.getUint16(offset, true);
+        if (vertex <= previous || vertex >= vertices) fail();
+        previous = vertex;
+        for (let axis = 0; axis < 3; axis++) {
+          sleepDelta[vertex * 3 + axis] = view.getInt16(offset + 2 + 2 * axis, true) / 512;
+          sleepNormal[vertex * 3 + axis] = view.getInt8(offset + 8 + axis) / 63;
+        }
+      }
+    }
+    lods.push({ position, normal, paint, motion, index, opaqueCount, sleepDelta, sleepNormal });
   }
   if (offset !== view.byteLength) fail();
   return lods;

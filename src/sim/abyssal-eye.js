@@ -3,6 +3,7 @@
 import { V, clamp, damp, smoothstep } from '../core/math.js';
 import { abyssalPod, nearbyAbyssalTerritories } from '../world/abyssal-eye.js';
 import { seaObstacleAt } from '../world/sea-sites.js';
+import { createOculusAwakening } from './oculus-awakening.js';
 import { forwardOf } from './flight.js';
 
 export function createAbyssalEye(seed, land) {
@@ -21,11 +22,12 @@ export function createAbyssalEye(seed, land) {
     neighbours = [],
     closed = [],
     leadIndex = -1;
+  let awakening = null;
   let history = [],
     folding = null,
     last = null;
   function reset() {
-    site = view = folding = last = null;
+    site = view = folding = last = awakening = null;
     survey = visibleAt = gaze = warp = grace = 0;
     clear = warned = watched = false;
     yaw = [];
@@ -36,7 +38,8 @@ export function createAbyssalEye(seed, land) {
     history = [];
   }
   function blink(emit) {
-    if (!view || !clear || view.distance > 88 || gaze <= 0.04 || folding || grace > 0) return false;
+    if (!view || !clear || view.distance > 88 || folding || grace > 0) return false;
+    if (gaze <= .04 && !(view.turnBend > .16 && view.shut < .58)) return false;
     closed[leadIndex] = 4.6;
     // A solitary eye stays blind. In a choir the nearest open sister can
     // answer after a short rest. A swimmer can use that rest to turn or run.
@@ -77,7 +80,7 @@ export function createAbyssalEye(seed, land) {
       site = next;
     }
     if (!site) {
-      view = null;
+      view = awakening = null;
       return;
     }
     if (!folding) {
@@ -86,17 +89,30 @@ export function createAbyssalEye(seed, land) {
     }
     const nose = forwardOf(body.yaw, body.pitch),
       animals = abyssalPod(site, time);
+    const ridge = site.onRidge ? site : neighbours.find(other => other.onRidge);
+    let reveal = null;
+    if (ridge) {
+      awakening ??= createOculusAwakening(ridge,land);
+      const sentinel = site.onRidge ? animals[0] : abyssalPod(ridge,time)[0];
+      reveal = awakening(dt,sentinel,body,eye,ready && site.onRidge && view?.id === ridge.id && clear);
+      if (site.onRidge) animals[0] = { ...sentinel, ...reveal };
+    } else awakening = null;
     let active = 0,
       best = -Infinity;
     const metrics = animals.map((animal, index) => {
       const delta = V.sub(body.pos, animal.center),
         d = V.len(delta);
-      const wanted = Math.atan2(delta[0], delta[2]);
-      yaw[index] ??= wanted;
-      const turn = Math.atan2(Math.sin(wanted - yaw[index]), Math.cos(wanted - yaw[index]));
-      yaw[index] += clamp(turn, -dt * 0.78, dt * 0.78);
-      const wantedPitch = clamp(Math.atan2(delta[1], Math.hypot(delta[0], delta[2])), -0.82, 0.82);
-      pitch[index] = damp(pitch[index] ?? wantedPitch, wantedPitch, 1.1, dt);
+      if (site.onRidge) {
+        yaw[index] = reveal.yaw;
+        pitch[index] = reveal.pitch;
+      } else {
+        const wanted = Math.atan2(delta[0], delta[2]);
+        yaw[index] ??= wanted;
+        const turn = Math.atan2(Math.sin(wanted-yaw[index]),Math.cos(wanted-yaw[index]));
+        yaw[index] += clamp(turn,-dt*.78,dt*.78);
+        const elevation = clamp(Math.atan2(delta[1],Math.hypot(delta[0],delta[2])),-.82,.82);
+        pitch[index] = damp(pitch[index] ?? elevation,elevation,1.1,dt);
+      }
       const cp = Math.cos(pitch[index]),
         sp = Math.sin(pitch[index]);
       const forward = 5 * cp - sp;
@@ -128,7 +144,8 @@ export function createAbyssalEye(seed, land) {
     leadIndex = active;
     grace = Math.max(0, grace - dt);
     const eyeContact =
-      clear && ready && d < 81 && facing > 0.36 && sight > 0.18 && grace === 0 && closed[active] === 0;
+      clear && ready && d < 81 && facing > 0.36 && sight > 0.18 && grace === 0 && closed[active] === 0 &&
+      (!site.onRidge || reveal.turn > .80);
     if (!folding) {
       gaze = clamp(
         gaze + dt * (eyeContact ? (0.26 + 0.37 * (1 - smoothstep(18, 77, d))) * (site.choir ? 1.18 : 1) : -0.96),
@@ -142,15 +159,16 @@ export function createAbyssalEye(seed, land) {
       ...a,
       yaw: yaw[index],
       pitch: pitch[index],
-      focus: [...body.pos],
+      focus: a.focus ?? body.pos,
       choir: site.choir,
-      shut: smoothstep(4.6, 4.39, closed[index]) * smoothstep(0, 0.68, closed[index]),
+      shut: Math.max(a.shut ?? 0, smoothstep(4.6, 4.39, closed[index]) * smoothstep(0, 0.68, closed[index])),
       gaze: closed[index] > 0.25 ? 0 : index === active ? gaze : gaze * 0.56,
       warp: index === active ? warp : 0,
       pupil:
         0.015 +
         (1 - smoothstep(0, 0.72, closed[index])) * (0.85 - 0.67 * gaze + 0.045 * Math.sin(time * 0.8 + a.phase)),
     }));
+    const stirs = site.onRidge && view?.id === site.id && view.shut >= .82 && shots[active].shut < .82;
     view = {
       ...shots[active],
       eyePosition: pupil,
@@ -174,6 +192,7 @@ export function createAbyssalEye(seed, land) {
             warp: 0,
             pupil: 0.85,
             shut: 0,
+            ...(other.onRidge ? reveal : {}),
           };
         }),
       ),
@@ -181,7 +200,8 @@ export function createAbyssalEye(seed, land) {
       grace,
     };
     if (!ready) return;
-    if (!watched && clear && d < 57 && sight > 0.32) {
+    if (stirs && clear && reveal.turn < .4) emit('stir', view);
+    if (!watched && clear && d < 57 && sight > 0.32 && closed[active] === 0 && (!site.onRidge || reveal.turn > .75)) {
       watched = true;
       emit('sighting', view);
     }

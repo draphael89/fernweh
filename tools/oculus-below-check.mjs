@@ -42,11 +42,48 @@ try {
     const step = ticks => evaluate(`game.step(${ticks}); true`);
     const key = (code, down) => send('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp', code });
     async function tap(code) { await key(code, true); await key(code, false); }
+    let held = new Set();
+    async function release() {
+      for (const code of held) await key(code,false);
+      held.clear();
+    }
+    // Track the travelling eye with the same keys a swimmer uses. The ridge
+    // reveal moves the globe several body lengths while the fan unfolds.
+    async function follow(ticks, until, sprint = false) {
+      for (let i=0; i<ticks; i+=6) {
+        const steer = await evaluate(`(()=>{
+          const b=d.traveller.body(), v=d.abyssalEye.view, s=state();
+          const [x,y,z]=v.eyePosition;
+          const dx=x-b.x, dy=y-b.y, dz=z-b.z;
+          const yaw=Math.atan2(dx,-dz)-b.yaw, pitch=Math.atan2(dy,Math.hypot(dx,dz));
+          return { ...s, yaw:Math.atan2(Math.sin(yaw),Math.cos(yaw)), dy:pitch-b.pitch };
+        })()`);
+        if (until(steer)) return true;
+        const keys = new Set();
+        if (sprint) keys.add('ShiftLeft');
+        if (Math.abs(steer.yaw)>.055) keys.add(steer.yaw<0?'KeyA':'KeyD');
+        if (Math.abs(steer.dy)>.12) keys.add(steer.dy<0?'KeyS':'KeyW');
+        for (const code of held) if (!keys.has(code)) await key(code,false);
+        for (const code of keys) if (!held.has(code)) await key(code,true);
+        held=keys;
+        await step(6);
+      }
+      return until(await evaluate('state()'));
+    }
     async function prepare(calm, sprint = false) {
+      await release();
       await send('Page.navigate', { url: server.url + '?mode=title&seed=42&time=19.3&quality=1&paused=1&calm=' + Number(calm) });
       await waitFor("window.__fernweh?.ready && __fernweh.info().mode === 'title'", 'title coast');
       await evaluate(`window.game=__fernweh; window.d=game.debug; window.events=[]; const audio=d.audio.event.bind(d.audio);
         d.audio.event=(name,data)=>{if(name==='abyssalEye'||name==='dolphinEcho') events.push({name,...data});return audio(name,data)};
+        const past=[], advance=d.abyssalEye.step;
+        d.abyssalEye.step=(dt,body,camera,time,...args)=>{
+          const wasFolded=d.abyssalEye.folded;
+          past.push({time,pos:[...body.pos]});
+          while(past[0].time<time-3.6) past.shift();
+          advance(dt,body,camera,time,...args);
+          if(!wasFolded && d.abyssalEye.folded) window.foldPath={start:[...body.pos],end:past[0].pos};
+        };
         window.state=()=>{const v=d.abyssalEye.view;return {pos:[...d.traveller.body().pos],gaze:v?.gaze,
           folded:!!v?.folding,grace:v?.grace,pupil:v?.pupil,mode:game.info().mode}};
         document.getElementById('sea').click(); game.step(1);d.renderer.undersea.kelp.ready.then(()=>true)`);
@@ -58,13 +95,17 @@ try {
       if (sprint) await key('KeyS', false);
       await step(100);
       assert.ok(await evaluate('d.renderer.undersea.oculus.ready'), 'authored eye should load on this dive');
+      // Finish the descent into the line of the sleeping ridge, then steer
+      // toward its moving globe. A straight pass is now a peaceful exit.
+      if (sprint) await key('KeyS',true);
+      await step(240); await key('KeyS',false);
       if (sprint) {
-        await key('ShiftLeft', true); await key('KeyS', true); await step(249);
+        assert.ok(await follow(660, s=>s.gaze>.10), 'the sprint starts with an awake eye in view');
+        await release();
         return;
       }
-      // Hold the descent until 271 m, then coast straight into the pupil.
-      await step(270);
-      await key('KeyS', false); await step(100);
+      assert.ok(await follow(660,s=>s.gaze>.29 && !s.folded),'able to hold a moving eye in view');
+      await release();
       const start = await evaluate('state()');
       assert.ok(start.gaze > .25 && start.gaze < .75 && !start.folded);
       assert.ok(await evaluate("game.info().found.includes('oculus-home')"));
@@ -80,16 +121,20 @@ try {
       assert.equal(during.folded, false);
       await tap(code);
     }
-    await step(66);
+    assert.ok(await follow(420,s=>s.gaze>.55));
     const view = await evaluate(`(${compareEyePasses.toString()})()`);
     assert.ok(view.rendered > 0 && view.bodyPixels > 2500 && view.warp > .1 && view.lensPixels > 100, JSON.stringify(view));
-    const beforeFold = await evaluate('state()');
-    await step(92);
+    assert.ok(await follow(440,s=>s.folded));
+    await release();
     assert.ok(await evaluate('state().folded'), 'the sustained gaze should now carry the swimmer back');
-    await step(184);
-    const after = await evaluate('state()');
-    const distance = Math.hypot(...after.pos.map((n,i) => n-beforeFold.pos[i]));
-    assert.ok(distance > 55 && after.pos[1] > beforeFold.pos[1]+35 && !after.folded && after.grace > 5);
+    const {after,path}=await evaluate(`(()=>{
+      for(let i=0; i<190 && d.abyssalEye.folded; i++) game.tick(1);
+      return {after:state(),path:window.foldPath};
+    })()`);
+    const distance = Math.hypot(...after.pos.map((n,i) => n-path.start[i]));
+    const endpointError = Math.hypot(...after.pos.map((n,i) => n-path.end[i]));
+    assert.ok(distance > 20 && endpointError < .08 && !after.folded && after.grace > 5,
+      JSON.stringify({path,after,distance,endpointError}));
     const actions = await evaluate("events.filter(e=>e.name==='abyssalEye').map(e=>e.action)");
     assert.ok(actions.includes('watch') && actions.includes('sighting') && actions.includes('fold'));
     await key('ShiftLeft', true); await key('KeyW', true); await step(180);
@@ -97,7 +142,8 @@ try {
     await key('KeyW', false); await key('ShiftLeft', false);
 
     await prepare(true);
-    await step(66);
+    assert.ok(await follow(420,s=>s.gaze>.55));
+    await release();
     const calm = await evaluate(`(${compareEyePasses.toString()})()`);
     assert.ok(calm.bodyPixels > 2500 && calm.warp === 0 && calm.lensPixels === 0, JSON.stringify(calm));
     await key('KeyR', true); await step(2); await key('KeyR', false);
@@ -110,13 +156,14 @@ try {
     // A sprint aimed directly at the globe grazes it nose-first. A
     // center-only collider lets nearly two metres of rostrum through here.
     await prepare(false, true);
+    await key('ShiftLeft',true);
     const contact = await evaluate(`(async()=>{
       const { mantleContact } = await import('/src/world/abyssal-eye.js');
       const { forwardOf } = await import('/src/sim/flight.js');
       let nose = 0, eye = 0, distance = Infinity, fullyLoaded = true, drawnAtClosest = false;
-      for (let i=0; i<80; i++) {
+      for (let i=0; i<180; i++) {
         game.tick(1);
-        const pod=d.abyssalEye.view, b=d.traveller.body(), axis=forwardOf(b.yaw,b.pitch);
+        const pod=d.abyssalEye.view, b=d.traveller.pose(1), axis=forwardOf(b.yaw,b.pitch);
         const tip=b.pos.map((n,k)=>n+2.28*axis[k]);
         nose=Math.max(nose,mantleContact(pod,...tip)?.depth||0);
         eye=Math.max(eye,mantleContact(pod,...d.camera.sample(1).pos)?.depth||0);

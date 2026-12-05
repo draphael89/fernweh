@@ -1,13 +1,42 @@
-import { boxVisible, clamp, smoothstep } from '../core/math.js';
+import { boxVisible, clamp, smoothstep, V } from '../core/math.js';
 import { bindTarget, fullscreen, mesh, stageProgram } from '../gl/gl.js';
 import { EYE_PIVOT, OCULUS_FS, OCULUS_LENS, OCULUS_VEIL, OCULUS_VS } from '../shaders/abyssal-eye.js';
 
 function upload(gl, form) {
-  const model = mesh(gl, [
+  const attributes = [
     { loc: 0, size: 3, data: form.position }, { loc: 1, size: 3, data: form.normal },
     { loc: 2, size: 4, data: form.paint }, { loc: 3, size: 4, data: form.motion },
-  ], form.index);
-  return { model, opaqueCount: form.opaqueCount };
+  ];
+  if (form.sleepDelta) attributes.push(
+    { loc: 4, size: 3, data: form.sleepDelta },
+    { loc: 5, size: 3, data: form.sleepNormal },
+  );
+  const model = mesh(gl, attributes, form.index);
+  // Keep the original transparent order, including the cornea's final draw.
+  // Other territories share the VAO and simply omit the living organ pipes.
+  function oldRanges(start, end) {
+    const ranges = [];
+    let first = start;
+    for (let i = start; i <= end; i += 3) {
+      if (i < end && form.motion[form.index[i] * 4] < 12.5) continue;
+      if (first < i) ranges.push([first, i-first]);
+      first = i + 3;
+    }
+    return ranges;
+  }
+  return {
+    model,
+    opaque: [[0, form.opaqueCount]],
+    webs: [[form.opaqueCount, form.index.length-form.opaqueCount]],
+    regularOpaque: oldRanges(0, form.opaqueCount),
+    regularWebs: oldRanges(form.opaqueCount, form.index.length),
+  };
+}
+
+function drawRanges(gl, model, ranges) {
+  gl.bindVertexArray(model.vao);
+  for (const [start, count] of ranges) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, start * 4);
+  gl.bindVertexArray(null);
 }
 
 export class AbyssalEye {
@@ -15,6 +44,7 @@ export class AbyssalEye {
     this.gl = gl;
     this.visible = [];
     this.warp = 0;
+    this.turnBend = 0;
     this.loaded = false;
     this.retryAt = 0;
   }
@@ -47,6 +77,7 @@ export class AbyssalEye {
     const state = view.abyssalEye;
     this.visible.length = 0;
     this.warp = 0;
+    this.turnBend = 0;
     if (!state) return;
     this.prepare(frame.uTime);
     if (!this.loaded) return;
@@ -71,26 +102,51 @@ export class AbyssalEye {
       const span = Math.max(.01, Math.hypot(tx, ty, tz));
       const forward = s*tx+c*tz;
       const shut = clamp(animal.shut ?? 0, 0, 1);
+      const wake = animal.wake ?? -1, reveal = animal.turn ?? 0;
+      const aim = animal.eyeAim;
       const uniforms = {
         uAnimal: [x, y, z, yaw],
         uPitch: pitch, uPresence: presence, uEyeWorld: [gx, gy, gz], uShut: shut,
+        uAwaken: [wake, reveal, animal.turnBend ?? 0],
+        uEyeAim: aim ? [aim[0], aim[1], 1] : [0, 0, 0],
         uLife: [scale, animal.phase ?? 0, clamp(animal.gaze ?? 0, 0, 1), clamp(animal.pupil ?? .5, 0, 1)],
         uLook: [(c*tx-s*tz)/span, (cp*ty-sp*forward)/span, (sp*ty+cp*forward)/span, animal.choir ? 1 : 0],
       };
-      this.visible.push({ form, uniforms, distance });
-      if (animal === state && !view.calm && state.warp > .002) {
-        this.warp = clamp(state.warp, 0, 1)*(1-smoothstep(.2, .98, shut));
-        this.field = [gx-frame.uCamPos[0], gy-frame.uCamPos[1], gz-frame.uCamPos[2], 19*scale];
-        this.phase = animal.phase ?? 0;
-      }
+      const opaque = wake < 0 ? form.regularOpaque : form.opaque;
+      const webs = wake < 0 ? form.regularWebs : form.webs;
+      this.visible.push({ form, opaque, webs, uniforms, distance });
+      if (animal !== state || view.calm || !state.visible) continue;
+      const stare = clamp(state.warp ?? 0, 0, 1) * (1 - smoothstep(.2, .98, shut));
+      const turnBend = wake >= 0 ? clamp(state.turnBend ?? 0, 0, 1) * (1 - smoothstep(.56, .98, shut)) : 0;
+      if (Math.max(stare, turnBend) < .002) continue;
+      const globe = [gx-frame.uCamPos[0], gy-frame.uCamPos[1], gz-frame.uCamPos[2]];
+      const ahead = V.dot(globe, frame.uCamFwd);
+      if (ahead <= 1) continue;
+      const ndcX = V.dot(globe, frame.uCamRight) / (ahead * frame.uTan[0]);
+      const ndcY = V.dot(globe, frame.uCamUp) / (ahead * frame.uTan[1]);
+      const inFrame = 1 - smoothstep(.83, .997, Math.max(Math.abs(ndcX), Math.abs(ndcY)));
+      if (!inFrame) continue;
+      this.gazeWarp = stare * inFrame;
+      this.turnBend = turnBend * inFrame;
+      this.warp = Math.max(this.gazeWarp, this.turnBend);
+      if (this.warp < .002) { this.warp = 0; continue; }
+      this.field = [...globe, scale * (19 + 8 * this.turnBend)];
+      this.phase = animal.phase ?? 0;
+      // Project the actual tangent to the turning mantle into camera space.
+      // This rotates the fold with the animal even while the swimmer rolls.
+      const side = animal.turnSide ?? 1;
+      const sweep = [side*c, .18*sp, -side*s];
+      this.sweep = [V.dot(sweep, frame.uCamRight), V.dot(sweep, frame.uCamUp), reveal, this.turnBend];
+      this.globe = [.5 + .5*(ndcX + frame.uJitter[0]), .5 + .5*(ndcY + frame.uJitter[1]),
+                    Math.hypot(...globe), 2.8*scale];
     }
     this.visible.sort((a, b) => b.distance - a.distance);
   }
 
   draw(frame, light) {
-    for (const { form, uniforms } of this.visible) {
+    for (const { form, opaque, uniforms } of this.visible) {
       this.solid.use(frame, light, uniforms);
-      form.model.draw(null, this.gl.TRIANGLES, form.opaqueCount);
+      drawRanges(this.gl, form.model, opaque);
     }
   }
 
@@ -100,7 +156,7 @@ export class AbyssalEye {
     bindTarget(gl, post.scene.target);
     this.lens.use(frame, {
       uScene: post.world.tex, uSceneDist: post.world.dist,
-      uLens: this.field, uWarp: this.warp, uLensPhase: this.phase,
+      uLens: this.field, uWarp: this.gazeWarp, uLensPhase: this.phase, uTurn: this.sweep, uGlobe: this.globe,
     });
     fullscreen(gl);
     return true;
@@ -108,13 +164,9 @@ export class AbyssalEye {
 
   drawWebs(frame, light, water) {
     const gl = this.gl;
-    for (const { form, uniforms } of this.visible) {
-      const count = form.model.count - form.opaqueCount;
-      if (!count) continue;
+    for (const { form, webs, uniforms } of this.visible) {
       this.web.use(frame, light, uniforms, { uScene: water.tex, uSceneDist: water.dist });
-      gl.bindVertexArray(form.model.vao);
-      gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 4 * form.opaqueCount);
-      gl.bindVertexArray(null);
+      drawRanges(gl, form.model, webs);
     }
   }
 }

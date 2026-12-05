@@ -231,18 +231,20 @@ async function boot() {
   function hearAbyss(action, creature) {
     const me = traveller.body(), delta = V.sub(creature.center, me.pos);
     const pan = V.dot(delta, camera.right) / Math.max(1, V.len(delta));
-    audio.event('abyssalEye', { action, pan, choir: creature.choir });
+    audio.event('abyssalEye', { action, pan, choir: creature.choir, ridge: creature.wake !== undefined });
+    if (action === 'stir') return;
     if (action === 'sighting') {
       if (wonders.found[creature.id]) return;
       wonders.discover({
         id: creature.id, name: creature.name, kind: creature.kind,
         line: creature.choir ? 'Three bells hung in the dark. When one eye closed, the others kept watch.' :
+          creature.wake !== undefined ? 'I took its folded crown for another glass sponge. It lifted off the ridge and the water curved around its eye.' :
           'A folded mantle in the dark. The great eye opened, and the water seemed to remember my way here.',
         pos: creature.center, depth: Math.round(-creature.center[1]),
       });
     } else if (!sheet) {
       const messages = {
-        watch: 'Its eye is opening · turn away or sound R',
+        watch: 'It sees you · turn away or sound R',
         fold: 'The water carries you back',
         break: creature.choir ? 'One eye closes. Another turns.' : 'The eye closes',
       };

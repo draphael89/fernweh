@@ -103,13 +103,15 @@ At the far end of the Ribbed Vault, bear left and follow the western ridge down 
 
 [Swim through the garden](docs/ocean/glass-garden.mp4) · [See the three Blender specimens](docs/ocean/glass-garden-study.jpg) · [Open the editable scene](art/blender/glass-garden.blend)
 
-### Below the Ember Vents
+### The Oculus Below
 
-Follow the canyon beyond the vents and dive toward 285 m. **The Oculus Below** turns its whole mantle toward the dolphin before its pupil narrows. Sound **R** while it is watching to close the eye, or turn away and sprint past. Hold its gaze and the dolphin retraces the last few seconds of its own swim. The journal keeps the sighting after you escape.
+Past the last crowns of the Glass Garden, bear right and dive along the basalt toward 278 m. A stand of pale fluted fans lies against the ridge. As you swim past, its folds part over an amber eye. The water bends around it as it turns to follow you. Hold **C** and move the mouse or steering keys to glance back as you go. The western passage takes you clear of the sleeping animal.
+
+You can swim on. If you turn to face the Oculus and hold its gaze, it draws you back along the last few seconds of your own route. A dolphin click (**R**) closes the eye long enough to slip away. Reduced motion keeps the water steady through the turn.
 
 Farther along the slope, around 370 m down, **The Unblinking Choir** hangs in the water at three different heights. Sound one eye and another can take over. Other deep basins have their own solitary animals and choirs.
 
-[Watch the encounter from the dolphin’s camera](docs/ocean/oculus-below.mp4) · [See the eye open and closed](docs/ocean/oculus-sculpt.jpg) · [Open the original sculpt in Blender](art/blender/oculus.blend)
+[Watch the swim past the Oculus](docs/ocean/oculus-awakening.mp4) · [Study the sleeping and open forms](docs/ocean/oculus-awakening-study.jpg) · [Open the editable sculpt in Blender](art/blender/oculus.blend)
 
 ## A living world
 

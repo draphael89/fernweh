@@ -4,7 +4,7 @@ import { V } from '../src/core/math.js';
 import { createAbyssalEye } from '../src/sim/abyssal-eye.js';
 import { nearbyAbyssalTerritories, mantleContact, swimmerMantleContact } from '../src/world/abyssal-eye.js';
 
-function approach(rate, { blocked = false, ready = true, interrupt = false, turn = false } = {}) {
+function approach(rate, { blocked = false, ready = true, interrupt = false, interruptTurn = false, turn = false } = {}) {
   const land = { heightAt: () => -560, soundSeabed: () => (blocked ? { kind: 'rockFace' } : null) };
   const animal = createAbyssalEye(42, land),
     events = [];
@@ -32,7 +32,8 @@ function approach(rate, { blocked = false, ready = true, interrupt = false, turn
       if (action === 'fold') foldStart = time;
     });
     if (!foldStart) priorPath.push([...pos]);
-    if (interrupt && events.includes('watch') && !events.includes('break')) {
+    const visibleTurn = animal.view?.turnBend > .16 && animal.view.shut < .58 && animal.view.gaze === 0;
+    if ((interrupt && events.includes('watch') || interruptTurn && visibleTurn) && !events.includes('break')) {
       assert.equal(
         animal.blink((action) => events.push(action)),
         true,
@@ -48,11 +49,14 @@ function approach(rate, { blocked = false, ready = true, interrupt = false, turn
 }
 for (const rate of [60, 120]) {
   const { events, reversed, foldStart } = approach(rate);
-  assert.deepEqual(events, ['watch', 'sighting', 'fold']);
+  assert.deepEqual(events, ['stir', 'sighting', 'watch', 'fold']);
   assert.ok(reversed > 22 && reversed < 42, 'the enemy takes real ground');
-  assert.ok(foldStart > 1.6 && foldStart < 4.2, 'there is time to react to the opening eye');
+  assert.ok(foldStart > 3.9 && foldStart < 4.6, 'the mantle unfolds before a held gaze can take the swimmer');
   const blink = approach(rate, { interrupt: true });
   assert.ok(blink.events.includes('break') && !blink.events.includes('fold'));
+  const startled = approach(rate, { interruptTurn: true });
+  assert.deepEqual(startled.events.slice(0, 2), ['stir', 'break'], 'a sounding closes the turning eye before a gaze begins');
+  assert.ok(!startled.events.includes('fold'));
   assert.ok(!approach(rate, { turn: true }).events.includes('fold'));
   for (const options of [{ blocked: true }, { ready: false }])
     assert.deepEqual(approach(rate, options).events, []);
