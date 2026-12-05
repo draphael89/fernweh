@@ -2,6 +2,8 @@
 import { program, texture, bindTarget, fullscreen } from '../gl/gl.js';
 import { M, frustumPlanes, clamp, smoothstep } from '../core/math.js';
 import { TerrainMap } from '../world/terrain-map.js';
+import { openWaterAt } from '../world/ice-map.js';
+import { nearbyGiantKelp } from '../world/kelp-groves.js';
 import { SkyTables } from './sky-luts.js';
 import { Ground } from './ground.js';
 import { Post } from './post.js';
@@ -10,7 +12,7 @@ import { COMPOSITE_FS } from '../shaders/composite.js';
 import { Clouds } from './clouds.js';
 import { Shadows } from './shadows.js';
 import { WaterCrossing } from './water-crossing.js';
-import { Undersea } from './undersea.js';
+import { Undersea, prepareReef } from './undersea.js';
 
 const BLANK = new Float32Array(16);
 const FAR = 260000;
@@ -172,13 +174,29 @@ export class Renderer {
     gl.disable(gl.BLEND);
   }
 
+  prepareOceanApproach(view) {
+    if (this.undersea || this.reefApproach || !view.playing || view.form !== 'bird') return;
+    const { pos, pitch, yaw } = view.pose;
+    if (pos[1] < 0 || pos[1] > 105 || pitch > -.09) return;
+    const speed = view.bird.speed, descent = -Math.sin(pitch) * speed;
+    if (descent < 3 || pos[1] > descent * 2.6) return;
+    const ahead = pos[1] / descent * Math.cos(pitch) * speed;
+    const x = pos[0] + Math.sin(yaw) * ahead, z = pos[2] - Math.cos(yaw) * ahead;
+    if (this.land.heightAt(x, z) >= -3 || !openWaterAt(this.land, x, z)) return;
+    this.crossing.prepare(view.time);
+    for (const solid of this.solids) solid.prepareUnderwater?.();
+    const hasKelp = nearbyGiantKelp(this.seed, x, z, this.land).length > 0;
+    this.reefApproach = prepareReef(this.gl, hasKelp);
+  }
+
   sea(frame, view, planes) {
     const { gl, land, post } = this;
     frame.uSplit ??= [0, 0, 1];
     frame.uDryView ??= this.unburnt;
     frame.uDryDist ??= this.unburnt;
     if (!this.undersea) {
-      this.undersea = new Undersea(gl, this.seed, land, this.crossing.waterColumn);
+      this.undersea = new Undersea(gl, this.seed, land, this.crossing.waterColumn, this.reefApproach);
+      this.reefApproach = null;
       this.crossing.waterColumn = () => this.undersea.water;
     }
     this.undersea.updateSurfaceSky(frame, this.sky);
@@ -199,6 +217,7 @@ export class Renderer {
     const { gl, post, land } = this;
     const cam = view.camera;
     land.update(cam.pos[0], cam.pos[2], view.sky.key, { immediate: view.immediate });
+    this.prepareOceanApproach(view);
     const frame = this.uniforms(view);
     Object.assign(frame, this.crossing.update(frame, view.crossings, view.calm));
     frame.uCamDelta = this.prevCam ? [cam.pos[0] - this.prevCam[0], cam.pos[1] - this.prevCam[1], cam.pos[2] - this.prevCam[2]] : [0, 0, 0];

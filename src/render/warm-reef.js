@@ -1,4 +1,5 @@
 import { elkhorn, vertexCount } from '../../assets/elkhorn.js';
+import { decodeMeshBytes } from './painted-mesh.js';
 
 const TAU = Math.PI * 2;
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
@@ -36,7 +37,7 @@ export function warmReef(m) {
   dome(m, 0.9, -1.05, 0.67, 0.58, 1.8);
 
   // A single fused Blender surface carries colour continuously across the forks.
-  const bytes = Uint8Array.from(atob(elkhorn), (c) => c.charCodeAt(0));
+  const bytes = decodeMeshBytes(elkhorn);
   const data = new DataView(bytes.buffer),
     first = m.pos.length / 3;
   for (let i = 0; i < vertexCount; i++) {

@@ -78,10 +78,26 @@ try {
       }
     }
     const routes = [{ seed: 42 }, { seed: 913, pad: true }, { seed: 42, assist: true }, { seed: 42, reef: true }];
+    let referenceMeshes;
     for (const { seed, pad, assist, reef } of routes) {
       await send('Page.navigate', { url: server.url + '?mode=title&paused=1&quality=.8&seed=' + seed });
       await waitFor('window.__fernweh?.ready && __fernweh.debug.land.seed===' + seed, 'title');
       await evaluate('(' + observe.toString() + ')()');
+      if (assist) {
+        // Browser policies can disable module workers. The first immersion
+        // must still draw the complete reef on the main thread.
+        await evaluate(`window.reefWorkerBlocked=false;
+          const NativeWorker=window.Worker;
+          window.Worker=class extends NativeWorker {
+            constructor(url, options) {
+              if (String(url).endsWith('/reef-geometry-worker.js')) {
+                window.reefWorkerBlocked=true;
+                throw new DOMException('Module workers disabled', 'SecurityError');
+              }
+              super(url, options);
+            }
+          }; true`);
+      }
       const advance = (n, until) => evaluate('advance(' + n + ',' + JSON.stringify(until || '') + ')');
       if (pad) {
         await evaluate(`window.pad = { connected: true, mapping: 'standard', axes: [0,0,0,0],
@@ -124,6 +140,14 @@ try {
       else await key('KeyF', false);
       assert.equal((await advance(680, 'bird')).form, 'bird', 'returns to flight');
       await advance(110);
+      if (!referenceMeshes || assist) {
+        const reefMeshes = await evaluate(`Object.fromEntries(Object.entries(__fernweh.debug.renderer.undersea.groups)
+          .map(([name, group]) => [name, group.model.count]))`);
+        if (assist) {
+          assert.equal(await evaluate('window.reefWorkerBlocked'), true);
+          assert.deepEqual(reefMeshes, referenceMeshes, 'the worker fallback draws all original geometry');
+        } else referenceMeshes = reefMeshes;
+      }
       const report = await evaluate('report'), hits = report.events.filter(e => e.name === 'splash');
       assert.deepEqual(hits.map(e => e.kind), reef ? ['breach'] : ['entry', 'breach']);
       for (const hit of hits) assertCrossing(report, hit);

@@ -495,3 +495,13 @@ export function reefSculpture(kind, reduced = false) {
   else animal(m, kind, reduced);
   return m;
 }
+
+// Typed data shared by cold entry and the approach worker; every byte uploaded
+// to WebGL comes from the same deterministic sculpture in both paths.
+export function reefBuffers(kind, reduced) {
+  const { pos, paint, idx, normal } = reefSculpture(kind, reduced);
+  return {
+    pos: new Float32Array(pos), paint: new Float32Array(paint), idx: new Uint32Array(idx),
+    ...(normal ? { normal: new Float32Array(normal) } : {}),
+  };
+}

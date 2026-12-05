@@ -1,4 +1,4 @@
-import { program, texture, target, mesh, bindTarget, fullscreen } from '../gl/gl.js';
+import { program, stageProgram, texture, target, mesh, bindTarget, fullscreen } from '../gl/gl.js';
 import { V, boxVisible, frustumPlanes, smoothstep } from '../core/math.js';
 import { createRng, hashInts } from '../core/rng.js';
 import { nearbySeaSites } from '../world/sea-sites.js';
@@ -8,12 +8,12 @@ import { SHOAL_VS, SHOAL_FS } from '../shaders/shoals.js';
 import { FEEDING_VS, MINERAL_VS, MINERAL_FS } from '../shaders/vent-current.js';
 import { distantSchools, pelagicKinds, plantShoal, updateSchools } from './shoals.js';
 import { updateMantas } from './manta.js';
-import { GiantKelp } from './giant-kelp.js';
+import { GiantKelp, stageKelpPasses } from './giant-kelp.js';
 import { FossilVault } from './fossil-vault.js';
 import { SilverDescent } from './silver-descent.js';
 import { VentClouds } from './vent-cloud.js';
 import { SalpChains } from './salps.js';
-import { reefSculpture } from './reef-meshes.js';
+import { reefBuffers } from './reef-meshes.js';
 import {
   OCEAN_FLOOR_VS,
   OCEAN_FLOOR_FS,
@@ -63,51 +63,91 @@ const seabedBounds = {
   polarKelp: [4, 5],
 };
 const TAU = Math.PI * 2;
+const BATCHES = [
+  ...Object.keys(KINDS).map(kind => [kind, kind]),
+  ['rayFar', 'ray'],
+  ...Object.entries(distantSchools).map(([kind, distant]) => [distant, kind]),
+];
+
+function stageReefPasses(gl) {
+  const depth = 'void main(){}';
+  const copy = 'uniform sampler2D uSource;in vec2 vUv;out vec4 oColor;void main(){oColor=texture(uSource,vUv);}';
+  return {
+    floorPaint: stageProgram(gl, 'ocean-floor', OCEAN_FLOOR_VS, OCEAN_FLOOR_FS),
+    jellyPaint: stageProgram(gl, 'moon-jellies', REEF_VS, JELLY_FS),
+    shoalPaint: stageProgram(gl, 'shoals', SHOAL_VS, SHOAL_FS),
+    lifePaint: stageProgram(gl, 'reef-life', REEF_VS, REEF_FS),
+    skyPaint: stageProgram(gl, 'surface-sky', null, SURFACE_SKY_FS),
+    copy: stageProgram(gl, 'undersea-resolve', null, copy),
+    depthFloor: stageProgram(gl, 'reef-floor-depth', OCEAN_FLOOR_VS, depth),
+    depthLife: stageProgram(gl, 'reef-life-depth', REEF_VS, depth),
+    plankton: stageProgram(gl, 'marine-snow', PLANKTON_VS, PLANKTON_FS),
+    plume: stageProgram(gl, 'vent-plume', VENT_PLUME_VS, VENT_PLUME_FS),
+  };
+}
+
+export function prepareReef(gl, hasKelp) {
+  const pending = { passes: stageReefPasses(gl), kelp: hasKelp ? stageKelpPasses(gl) : null,
+    geometry: new Map(), worker: null };
+  try {
+    const worker = new Worker(new URL('./reef-geometry-worker.js', import.meta.url), { type: 'module' });
+    pending.worker = worker;
+    worker.onmessage = ({ data }) => pending.geometry.set(data.batch, data.geometry);
+    worker.onerror = event => {
+      event.preventDefault();
+      worker.terminate();
+      pending.worker = null;
+    };
+    worker.postMessage(BATCHES);
+  } catch {
+    // A browser can block module workers. Draw will build any missing models.
+    pending.worker?.terminate();
+    pending.worker = null;
+  }
+  gl.flush();
+  return pending;
+}
+
 function oceanFloor(gl) {
   // Two-metre triangles in reach of a fin. Stretch the outer rings into the haze.
-  const n = 150,
-    vertices = [],
-    faces = [];
-  const at = (i) => {
-    const a = i - n / 2,
-      t = Math.max(0, Math.abs(a) - 33);
+  const n = 150, stride = n + 1;
+  const vertices = new Float32Array(stride * stride * 2), faces = new Uint32Array(n * n * 6);
+  const at = i => {
+    const a = i - n / 2, t = Math.max(0, Math.abs(a) - 33);
     return a * 2 + Math.sign(a) * t * t * 0.24;
   };
-  for (let z = 0; z <= n; z++)
+  for (let z = 0; z <= n; z++) {
     for (let x = 0; x <= n; x++) {
-      vertices.push(at(x), at(z));
-      if (x < n && z < n) {
-        const i = z * (n + 1) + x;
-        faces.push(i, i + n + 1, i + 1, i + 1, i + n + 1, i + n + 2);
-      }
+      const i = z * stride + x;
+      vertices[i * 2] = at(x);
+      vertices[i * 2 + 1] = at(z);
+      if (x === n || z === n) continue;
+      const k = 6 * (z * n + x);
+      faces[k] = i;
+      faces[k + 1] = i + stride;
+      faces[k + 2] = i + 1;
+      faces[k + 3] = i + 1;
+      faces[k + 4] = i + stride;
+      faces[k + 5] = i + stride + 1;
     }
-  return mesh(gl, [{ loc: 0, size: 2, data: new Float32Array(vertices) }], new Uint32Array(faces));
+  }
+  return mesh(gl, [{ loc: 0, size: 2, data: vertices }], faces);
 }
 
 export class Undersea {
-  constructor(gl, seed, land, waterColumn) {
+  constructor(gl, seed, land, waterColumn, pending) {
     this.gl = gl;
     this.seed = seed;
     this.land = land;
+    pending?.worker?.terminate();
     this.floor = oceanFloor(gl);
-    this.floorPaint = program(gl, 'ocean-floor', OCEAN_FLOOR_VS, OCEAN_FLOOR_FS);
-    this.jellyPaint = program(gl, 'moon-jellies', REEF_VS, JELLY_FS);
-    this.shoalPaint = program(gl, 'shoals', SHOAL_VS, SHOAL_FS);
+    const passes = pending?.passes ?? stageReefPasses(gl);
+    for (const [slot, link] of Object.entries(passes)) this[slot] = link();
     this.shoalUniforms = { uSwimmer: [0, 0, 0], uRibbon: new Float32Array(4), uRibbonPitch: 0 };
-    this.lifePaint = program(gl, 'reef-life', REEF_VS, REEF_FS);
     this.water = waterColumn?.() ?? program(gl, 'water-column', null, WATER_COLUMN_FS);
     this.surfaceSky = texture(gl, { w: 256, h: 256, format: 'rgba16f', mips: true });
     this.skyTarget = target(gl, [this.surfaceSky]);
-    this.skyPaint = program(gl, 'surface-sky', null, SURFACE_SKY_FS);
-    this.copy = program(
-      gl,
-      'undersea-resolve',
-      null,
-      'uniform sampler2D uSource;in vec2 vUv;out vec4 oColor;void main(){oColor=texture(uSource,vUv);}'
-    );
     // A local sun map keeps even fine kelp blades attached to the shelf.
-    this.depthFloor = program(gl, 'reef-floor-depth', OCEAN_FLOOR_VS, 'void main(){}');
-    this.depthLife = program(gl, 'reef-life-depth', REEF_VS, 'void main(){}');
     this.shadow = texture(gl, { w: 1024, h: 1024, d: 1, array: true, format: 'depth32f' });
     this.shadowTarget = { fb: gl.createFramebuffer(), w: 1024, h: 1024 };
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowTarget.fb);
@@ -127,24 +167,19 @@ export class Undersea {
       this.shadowMatrix[i * 4 + 2] = -light[i] / 192;
     }
     this.shadowMatrix[15] = 1;
-    this.plankton = program(gl, 'marine-snow', PLANKTON_VS, PLANKTON_FS);
     this.ventClouds = new VentClouds(gl);
-    this.plume = program(gl, 'vent-plume', VENT_PLUME_VS, VENT_PLUME_FS);
     this.ventUniforms = { uVent: new Float32Array([0, 0, 0, 0]), uVentYaw: 0 };
     this.echoUniforms = { uEcho: new Float32Array([0, 0, 0, -1]), uEchoStrength: 1 };
     this.groups = {};
     this.schools = [];
     this.rays = [];
-    this.kelp = new GiantKelp(gl, land, seed);
+    this.kelp = new GiantKelp(gl, land, seed, pending?.kelp);
     this.vault = new FossilVault(gl, land);
     this.silverDescent = new SilverDescent(gl, seed, land);
     this.salps = new SalpChains(gl, seed, land);
     this.schoolGroups = [];
-    const batches = Object.keys(KINDS).map(kind => [kind, kind]);
-    batches.push(['rayFar', 'ray']);
-    for (const [kind, distant] of Object.entries(distantSchools)) batches.push([distant, kind]);
-    for (const [batch, kind] of batches) {
-      const geometry = reefSculpture(kind, batch !== kind),
+    for (const [batch, kind] of BATCHES) {
+      const geometry = pending?.geometry.get(batch) ?? reefBuffers(kind, batch !== kind),
         max =
           kind === 'oarfish'
             ? 64
@@ -161,14 +196,14 @@ export class Undersea {
       const model = mesh(
         gl,
         [
-          { loc: 0, size: 3, data: new Float32Array(geometry.pos) },
-          { loc: 1, size: 4, data: new Float32Array(geometry.paint) },
+          { loc: 0, size: 3, data: geometry.pos },
+          { loc: 1, size: 4, data: geometry.paint },
           { loc: 2, size: 4, data: place, dynamic: true, divisor: 1 },
           { loc: 3, size: 4, data: shape, dynamic: true, divisor: 1 },
           ...(geometry.normal ? [{ loc: 4, size: 3, data: geometry.normal }] : []),
           ...(strokes ? [{ loc: 5, size: 4, data: strokes, dynamic: true, divisor: 1 }] : []),
         ],
-        new Uint32Array(geometry.idx)
+        geometry.idx
       );
       const bounds = seabedBounds[kind];
       const scenery = bounds

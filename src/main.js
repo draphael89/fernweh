@@ -646,6 +646,7 @@ async function boot() {
     const wanderer = shown ? shown.wanderer : null;
     const feet = walking ? [traveller.walker.state.x, traveller.walker.state.y, traveller.walker.state.z] : null;
     const picture = {
+      playing: mode === 'fly',
       camera: eye, submerged, form: me.form, crossings, calm, silverOar: submerged ? silverOar(simTime, land, me.x, me.z) : null, echo: submerged ? soundings.pulse : null,
       pose: traveller.pose(mode === 'photo' ? 1 : alpha),
       bird: walking || dolphin ? me : flight.state,

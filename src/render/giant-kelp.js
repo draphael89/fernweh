@@ -1,7 +1,7 @@
 import { nearbyGiantKelp } from '../world/kelp-groves.js';
 import { GIANT_KELP_FS, GIANT_KELP_VS } from '../shaders/giant-kelp.js';
 import { boxVisible } from '../core/math.js';
-import { mesh, program } from '../gl/gl.js';
+import { mesh, stageProgram } from '../gl/gl.js';
 
 const LIMIT = 250;
 
@@ -60,11 +60,19 @@ function makeBatch(gl, form) {
   return { model, roots, shapes, count: 0 };
 }
 
+export function stageKelpPasses(gl) {
+  return {
+    paint: stageProgram(gl, 'giant-kelp', GIANT_KELP_VS, GIANT_KELP_FS),
+    depth: stageProgram(gl, 'giant-kelp-depth', GIANT_KELP_VS, 'void main(){}'),
+  };
+}
+
 export class GiantKelp {
-  constructor(gl, land, seed) {
+  constructor(gl, land, seed, passes) {
     this.gl = gl;
     this.land = land;
     this.seed = seed;
+    this.passes = passes;
     this.plants = [];
     this.batches = [];
     this.load();
@@ -113,8 +121,9 @@ export class GiantKelp {
       return;
     }
     if (!this.batches.length) {
-      this.paint = program(this.gl, 'giant-kelp', GIANT_KELP_VS, GIANT_KELP_FS);
-      this.depth = program(this.gl, 'giant-kelp-depth', GIANT_KELP_VS, 'void main(){}');
+      this.passes ??= stageKelpPasses(this.gl);
+      this.paint = this.passes.paint();
+      this.depth = this.passes.depth();
       this.batches = this.forms.map(form => makeBatch(this.gl, form));
     }
     for (const plant of this.plants) {
