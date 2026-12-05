@@ -132,6 +132,37 @@ function landings({ hill, speeds }) {
   return { prompt, help, table, bare };
 }
 
+// Runs in the page. Renders one stem of the real audio engine offline, with or without one
+// event sent at `at` seconds (and a hush from then on, if asked), and returns how loud it was
+// before that and well into it, and when a recorded piece was first taken up.
+async function heard({ options, event, at, seconds, hush = 0 }) {
+  const { createAudio } = await import('/src/audio/audio.js');
+  const ctx = new OfflineAudioContext(2, 44100 * seconds, 44100);
+  const audio = createAudio({ context: ctx, seed: 7, ...options });
+  await audio.start();
+  await audio.settled();
+  let sent = false, began = null;
+  for (let i = 1; i * 0.1 < seconds - 0.2; i++) {
+    ctx.suspend(i * 0.1).then(async () => {
+      const t = i * 0.1;
+      audio.update({ speed: 50, height: 400, agl: 150, timeOfDay: 10, sunElevation: 0.6, biome: 'verdant', title: false, form: 'bird', hush: t >= at ? hush : 0 }, 0.1);
+      if (event && !sent && t >= at) { sent = true; audio.event(...event); }
+      await audio.settled();
+      if (began === null && audio._debug().song?.piece) began = t;
+      ctx.resume();
+    });
+  }
+  const x = (await ctx.startRendering()).getChannelData(0);
+  const rms = (from, to) => {
+    if (from < 0) return null;
+    let e = 0;
+    for (let k = Math.round(from * 44100); k < Math.round(to * 44100); k++) e += x[k] * x[k];
+    return Math.sqrt(e / ((to - from) * 44100));
+  };
+  // The hall rings for 4.6 s, so the second window starts 6 s into the event.
+  return { before: rms(at - 6, at - 0.5), during: rms(at + 6, at + 12.5), began };
+}
+
 try {
   // ---- 1. The eye, and a bird that is doing what it asks.
   // At 0.17 a second a flying bird at 0.5 is taken in under three seconds; the way down from
@@ -188,6 +219,39 @@ try {
     most(set.bare) === kept[0],
     `m/s a second after landing from ${SPEEDS.join(' / ')}: ${list((c) => c.after)} (as the hooves touch: ${list((c) => c.touch)}); ${kept[0]} keeps the most; `
       + `${Object.entries(words).map(([where, k]) => `${where} names ${k}`).join(', ')} (bar ${kept[0]}); control: with no speed handed on, ${most(set.bare)} keeps the most (${keys.map((k) => `${k} ${set.bare[k].after.toFixed(1)}`).join(', ')})`);
+
+  // ---- 4. One duck of the music is one duck.
+  // The Sleeper's waking call asks the world down to 0.35 for 13 s (src/audio/giant.js): the
+  // deepest long duck the game makes. Each stem is rendered twice, with the call and without,
+  // and the two compared over the same seconds of the same sound. The control adds a hush as
+  // deep, which the music does turn itself down for: twice down must not read as once.
+  const DUCK = 0.35, BAR = 0.03, WAKING = ['giant', { what: 'wake', distance: 400, pan: 0 }];
+  const duck = await withPage({ width: 320, height: 200 }, async ({ send, evaluate, waitFor }) => {
+    await send('Page.navigate', { url: `${server.url}assets/music/manifest.json` });
+    await waitFor('document.readyState === "complete"', 'page');
+    const run = (options, event, more) => evaluate(inPage(heard, { options, event, at: 14, seconds: 28, ...more }));
+    const level = async (options, hush = 0) => {
+      const plain = await run(options, null), called = await run(options, WAKING, { hush });
+      return { before: called.before / plain.before, during: called.during / plain.during };
+    };
+    const piece = { solo: 'music', music: 'fjord' };
+    return {
+      world: await level({ solo: 'env', music: 'off' }),
+      music: await level(piece),
+      hushed: await level(piece, 1 - DUCK),
+      // A piece that is due at once still waits out a call sent at 0.1 s, as it always has.
+      free: (await run(piece, null, { at: 0.1, seconds: 16 })).began,
+      waits: (await run(piece, WAKING, { at: 0.1, seconds: 16 })).began,
+    };
+  });
+  const near = (v, want) => Math.abs(v - want) <= BAR;
+  row('a duck turns the music down once, as far as the world',
+    near(duck.music.during, DUCK) && near(duck.world.during, DUCK) && near(duck.music.before, 1) && near(duck.world.before, 1)
+      && duck.free !== null && duck.free < 1 && duck.waits > 13.05,
+    near(duck.hushed.during, DUCK),
+    `in the Sleeper's waking call the world is at ${duck.world.during.toFixed(3)} of itself and the music at ${duck.music.during.toFixed(3)} (bar ${DUCK} ± ${BAR} each; before the call ${duck.world.before.toFixed(3)} and ${duck.music.before.toFixed(3)}); `
+      + `a piece due at ${duck.free === null ? 'no time' : `${duck.free.toFixed(1)} s`} is taken up at ${duck.waits === null ? 'no time' : `${duck.waits.toFixed(1)} s`} under the call (bar: not before it ends at 13.1 s); `
+      + `control: with a hush as deep on top, which the music turns itself down for, the music is at ${duck.hushed.during.toFixed(3)}`);
 } finally {
   await server.close();
 }
