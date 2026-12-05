@@ -194,7 +194,7 @@ export function createWind(ctx, dest, noise, rng, mobile = false) {
     const human = S.form === 'human';
     const open = human ? Math.min(1, Math.max(0, (sSpeed - 22) / 100)) : 1;
     c.muffle.set(Math.min(lerp(4500, 16000, open), lerp(16000, 850, Math.pow(cloud, 0.6))), now, 0.25);
-    c.level.set((1 - 0.5 * cloud) * duck * 0.55 * lerp(0.4, 1, open) * (1 - 0.6 * S.hush), now, 0.2);
+    c.level.set((S.form === 'dolphin' ? 0.12 : 1) * (1 - 0.5 * cloud) * duck * 0.55 * lerp(0.4, 1, open) * (1 - 0.6 * S.hush), now, 0.2);
   }
 
   function duckFor(now, amount, seconds) {
@@ -294,14 +294,15 @@ export function createSurface(ctx, dest, noise, rng, mobile = false) {
     const spd = smoothstep(10, 120, S.speed);
     const near = 1 - smoothstep(3, 45, S.agl);
 
+    const submerged = S.form === 'dolphin';
     const skimW = sSkim * water;
     const hissLvl = 0.4 * (skimW * (0.4 + 0.6 * spd) + 0.12 * near * water * spd);
-    skimGate.update(hissLvl > 1e-4 || skimW > 1e-4, now);
+    skimGate.update(submerged || hissLvl > 1e-4 || skimW > 1e-4, now);
     if (skimGate.connected) {
       c.hiss.set(hissLvl, now, 0.06);
       c.hissF.set(3000 + 3000 * spd, now, 0.1);
       c.spray.set(0.22 * skimW * spd, now, 0.05);
-      c.wake.set(0.55 * skimW * (0.5 + 0.5 * spd), now, 0.08);
+      c.wake.set(submerged ? 0.17 + spd * 0.55 : 0.55 * skimW * (0.5 + 0.5 * spd), now, 0.08);
     }
 
     const skimL = sSkim * land;
@@ -316,11 +317,11 @@ export function createSurface(ctx, dest, noise, rng, mobile = false) {
     const wave = 0.55 + 0.3 * Math.sin(t * 0.71) + 0.15 * Math.sin(t * 0.43 + 2.1);
     const low = 1 - smoothstep(40, 650, S.agl);
     const lagoon = S.biome === 'lagoon' ? 1.35 : 1;
-    const seaLvl = (S.overWater ? 1 : 0) * low * wave * 0.32 * lagoon * (1 - 0.6 * S.cloud);
+    const seaLvl = submerged ? 0.32 + 0.20 * wave : Number(S.overWater) * low * wave * 0.32 * lagoon * (1 - 0.6 * S.cloud);
     seaGate.update(seaLvl > 1e-4, now);
     if (seaGate.connected) {
       c.sea.set(seaLvl, now, 0.4);
-      c.seaLp.set(300 + 260 * wave, now, 0.4);
+      c.seaLp.set((submerged ? 120 : 300) + 260 * wave, now, 0.4);
     }
   }
 

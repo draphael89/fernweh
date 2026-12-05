@@ -44,7 +44,8 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   const once = (key, text) => { if (!state.said.has(key)) { state.said.add(key); say(text); } };
 
   // ------------------------------------------------------------ the bodies
-  const raw = { body: traveller.body, update: traveller.update, pose: traveller.pose, figure: traveller.figure, aim: traveller.aim, seize: traveller.seize, wake: traveller.wake };
+  const raw = { body: traveller.body, update: traveller.update, pose: traveller.pose, figure: traveller.figure, aim: traveller.aim, seize: traveller.seize, wake: traveller.wake, dive: traveller.dive };
+  let shoreSkin = null;
   const here = () => traveller.body();
   // What the rules use to take you when nothing in today's game would: the Follower and the Gleaner.
   w.seize = (by) => traveller.seize(by);
@@ -74,6 +75,12 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     traveller.takeWing();
   };
   traveller.body = () => (w.beast ? w.beast.body(traveller.look) : raw.body());
+  traveller.dive = (at) => {
+    if (!raw.dive(at)) return false;
+    shoreSkin = w.beast?.kind ?? null;
+    w.beast = null;
+    return true;
+  };
   traveller.update = (dt, cmd, opts = {}) => {
     // The game's clock, for anything else that flies in the same air.
     w.now = opts.simTime || 0;
@@ -84,7 +91,16 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
       const at = w.beast || me;
       opts = { ...opts, blockers: opts.blockers.filter((b) => Math.hypot(b.x - at.x, b.z - at.z) > 0.6) };
     }
-    if (!w.beast) return raw.update(dt, cmd, opts);
+    if (!w.beast) {
+      const wasSwimming = traveller.form === 'dolphin';
+      raw.update(dt, cmd, opts);
+      if (wasSwimming && traveller.form !== 'dolphin' && shoreSkin) {
+        if (traveller.form === 'human') w.become(shoreSkin);
+        else if (rules.wearing === shoreSkin) rules.wearing = null;
+        shoreSkin = null;
+      }
+      return;
+    }
     const look = opts.look || [0, 0];
     // The dark closes and lifts on the traveller's own clock.
     if (traveller.caught) raw.update(dt, { x: 0, y: 0 }, { ...opts, look: [0, 0] });
@@ -99,6 +115,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     if (Math.abs(look[0]) + Math.abs(look[1]) < 0.5 && !cmd.lookX && quick > 0) L.yaw += Math.atan2(Math.sin(w.beast.heading - L.yaw), Math.cos(w.beast.heading - L.yaw)) * Math.min(1, dt * 1.4 * quick);
     for (const [name, data] of w.beast.man.drain()) if (name === 'step' || name === 'jump' || name === 'land' || name === 'splash') audio.event(name, data || {});
     const s = w.beast.man.state;
+    if (!traveller.caught && s.swimming && traveller.dive({ x: s.x, z: s.z, yaw: s.heading, speed: Math.max(s.speed, 8) })) return;
     Object.assign(traveller.walker.state, { x: s.x, y: s.y, z: s.z, heading: s.heading, speed: s.speed, vy: 0 });
   };
   traveller.pose = (alpha) => {
@@ -108,7 +125,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   };
   traveller.figure = (alpha, breeze) => (w.beast ? null : raw.figure(alpha, breeze));
   traveller.aim = (dt, opts = {}) => (w.beast ? camera.follow(dt, w.beast.man.pose(1), traveller.look, opts) : raw.aim(dt, opts));
-  traveller.wake = (spot) => { w.beast = null; raw.wake(spot); };
+  traveller.wake = (spot) => { shoreSkin = null; w.beast = null; raw.wake(spot); };
 
   // ------------------------------------------------------------ the rules over the world
   // ?hunt-rule=off keeps the hands and takes the hunters' lever away: the judges' control.

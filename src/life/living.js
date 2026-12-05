@@ -45,6 +45,7 @@ export function createLiving({ gl, seed, spawn, audio, onStory, onCaught, onDang
   const stories = [];
 
   const sound = (name, x, z, extra = {}) => {
+    if (listener.submerged) return;
     const dx = x - listener.x, dz = z - listener.z;
     const distance = Math.hypot(dx, dz);
     const pan = distance > 1 ? clamp((dx * listener.right[0] + dz * listener.right[2]) / distance, -1, 1) : 0;
@@ -71,6 +72,7 @@ export function createLiving({ gl, seed, spawn, audio, onStory, onCaught, onDang
 
   const sifter = new Sifter(life, {
     onStory: (s) => {
+      if (listener.submerged) return;
       const d = Math.hypot(s.x - listener.x, s.z - listener.z);
       const saw = s.involvesPlayer || sighted(s.x, s.z);
       // What was only close enough to hear is written down as heard.
@@ -104,6 +106,7 @@ export function createLiving({ gl, seed, spawn, audio, onStory, onCaught, onDang
   function update(dt, { body, sky, immediate, present = true }) {
     clock += dt;
     ticks++;
+    listener.submerged = body.form === 'dolphin';
     listener.x = body.x;
     listener.y = body.y;
     listener.z = body.z;

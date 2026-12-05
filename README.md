@@ -2,15 +2,17 @@
 
 *noun. An ache for places you have never been.*
 
-A world to fly through and run across: you are a large pale bird over an endless procedural
+A world to fly through, run across and dive into: you are a large pale bird over an endless procedural
 land of fjords, meadows, forests, deserts, stone pillar seas and ice. Set down as a horse and
 the land is alive: herds graze, wolves hunt them, storms start fires, and something looks down from the
-sky. Nothing is lost when you are taken; you wake on the wing somewhere else.
+sky. Plunge into the sea and you become a dolphin. Swim beneath the coral arch in the home bay
+and the sand falls away into a canyon of lantern jellies and volcanic vents. Nothing is lost when
+you are taken; you wake on the wing somewhere else.
 
 ## Fly
 
 **Play it online:** <https://draphael89.github.io/fernweh/> in a desktop browser with WebGL2, then
-click **Take wing**.
+click **Take wing** or **Enter the sea**.
 
 Or run it yourself:
 
@@ -30,6 +32,7 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | T (hold) | Hurry the sun |
 | F | Set down as a horse, from any height: from high up the bird swoops down (A and D steer, F again pulls out). Hold W to run on with your speed, Shift to gallop in, S to halt; F on hooves takes wing |
 | On hooves | W runs where you look, and the run never stops gathering: the faster you go, the faster you gain, with no top speed. Shift spurs it on, and held alone keeps the pace you have; S pulls up; A and D steer. Space leaps, C creeps, E reads a stone, R (hold) calls. At a run you go through what gives (animals, and any tree once you are fast enough for its girth) and are stopped by what does not (rock and cliffs), harder the faster you were going. Well past a gallop the run takes fire, and the picture bends round where you are heading |
+| In the water | Dive as a bird, press F over open water, or wade in as a horse to become a dolphin. A/D turn, S dives, W or Space rises, and Shift accelerates. R echolocates nearby formations and the seafloor. Press F to swim back to the surface and take wing, or swim onto a beach to stand on hooves. |
 | N | Hide the compass (or open with `?compass=0`) |
 | V | Following, through your own eyes, or from afar |
 | P | Photo mode: drag, scroll, `[` `]` for time, Enter saves a PNG |
@@ -41,7 +44,7 @@ Node 22 or later is the only requirement; there are no packages to install and n
 
 ### Hunt
 
-The second button on the title screen, **Hunt**, or `?hunt` in the address, starts a mode where you eat what you
+The **Hunt** button on the title screen, or `?hunt` in the address, starts a mode where you eat what you
 kill and wear what you eat (`docs/wear-what-you-eat.md`). It is a rough first build, and **Take wing** is still
 today's game. In it the controls above all work, a catch costs the skin you wear, and these are added:
 
@@ -115,6 +118,9 @@ system asks for reduced motion) · `?music=sand` play one piece wherever you are
   shadows, planting and collision all read those texels.
 - A physically based atmosphere, volumetric clouds you can fly through, a sea with
   reflections, valley mist, stars, moon and aurora.
+- The reef, twilight water and midnight trench share their seafloor with the swimming simulation.
+  Their landmarks, kelp beds, shoals, rays and jellies stream around the swimmer. Blender builds
+  the rigged dolphin in `tools/blender/dolphin.py` and exports it to `assets/dolphin.hero`.
 - Trees and grass are planted on the GPU once per patch, then drawn from cached records.
 - Sound is synthesized in `src/audio/`: wind that follows your speed and a generative score
   that follows the time of day. The recorded pieces in `assets/music/` are played by
@@ -134,7 +140,8 @@ npm run bench
 `check` runs in Playwright's headless shell (`npx playwright install chromium-headless-shell`)
 and verifies repeatable runs, error-free boot, no graphics errors in live flight, never flying
 under the ground, discovery, the wind rings and island collision, each against a control that
-must fail. `bench` times frames on this GPU.
+must fail. `node tools/undersea-check.mjs` swims from the title through the home reef, dives into the
+midnight zone, checks the journal, returns to flight and re-enters the water. `bench` times frames on this GPU.
 `npm run capture -- --out out/captures` saves screenshots. `npm run check:music` renders the
 audio offline and verifies that the parts join, that the music follows the land and the gallop,
 that the keys agree and that the game plays on without the recordings.

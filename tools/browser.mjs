@@ -118,6 +118,6 @@ export async function withPage({
     if (ws) { ws.onmessage = null; ws.close(); }
     browser.kill('SIGKILL');
     await sleep(100);
-    rmSync(profile, { recursive: true, force: true });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
   }
 }

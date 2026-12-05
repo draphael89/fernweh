@@ -3,8 +3,8 @@ import { SHAPES, STARS, NEED, BEGINS, WHOLE } from '../world/constellations.js';
 
 // The places the calls add, which have no banner of their own (src/world/calls.js).
 const NEWFOUND = { breath: 'Where the air rises', spout: 'A spout', wisp: 'A wandering light', choir: 'A singing ring' };
-const KIND = { arch: 'Stone arch', tree: 'World tree', isles: 'Floating isles', spire: 'Beacon tower', whale: 'Sky singer', stone: 'Standing stone', heart: 'The first stone' };
-const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff', stone: '#8ff0cf', heart: '#ffd27a' };
+const KIND = { arch: 'Stone arch', tree: 'World tree', isles: 'Floating isles', spire: 'Beacon tower', whale: 'Sky singer', stone: 'Standing stone', heart: 'The first stone', reefArch: 'Reef arch', ventField: 'Vent field', choirPillars: 'Basalt pillars' };
+const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff', stone: '#8ff0cf', heart: '#ffd27a', reefArch: '#ffae92', ventField: '#97eedb', choirPillars: '#ceb3ff' };
 
 const DESKTOP_TITLE_HINT = 'Mouse or W A S D to steer · Space to beat your wings · Shift to dive · F to set down and run';
 const TOUCH_TITLE_HINT = 'Left thumb glides · Beat climbs · Fold dives · Set down runs';
@@ -17,6 +17,8 @@ const DESKTOP_KEYS_DL = `
     <dt>Shift or right button</dt><dd>Fold and dive. Pull up to turn speed back into height.</dd>
     <dt>Q &middot; E</dt><dd>Roll aside.</dd>
     <dt>F</dt><dd>Set down as a horse. Hold W to run on with your speed, Shift to gallop in, S to halt. Press F again to take wing.</dd>
+    <dt>Into the sea</dt><dd>Dive into open water or press F above it to become a dolphin. Walking a horse into deep water also changes your shape.</dd>
+    <dt>As a dolphin</dt><dd>Steer with A and D. S takes you deeper, W or Space brings you up. Hold Shift to swim fast. R sends a click through the water. Listen for a returning echo to locate a formation or the seafloor. Press F to rise and take wing, or follow a beach onto land.</dd>
     <dt>On hooves</dt><dd>W runs where you look (mouse; without it A and D turn), and the run never stops gathering: the faster you go, the faster you gain. Shift spurs it on, and held alone keeps the pace you have. S pulls up. Space leaps, C creeps. At a run you go through what gives and are stopped by what does not.</dd>
     <dt>E &middot; R (hold)</dt><dd>On hooves: read what is written &middot; call.</dd>
     <dt>T (hold)</dt><dd>Hurry the sun.</dd>
@@ -34,6 +36,7 @@ const TOUCH_KEYS_DL = `
     <dt>Beat &middot; Fold</dt><dd>Hold Beat to flap and sprint while the breath ring lasts. Hold Fold to tuck your wings and dive.</dd>
     <dt>Flick &middot; &lsaquo; &rsaquo;</dt><dd>Flick left or right across the open sky to roll aside, or tap the subtle chevrons.</dd>
     <dt>Set down &middot; Take wing</dt><dd>Tap Set down to glide onto hooves (hold Gallop in to keep your speed). Tap Take wing to rise again.</dd>
+    <dt>Into the sea</dt><dd>Fold into open water, or tap Set down above it, to become a dolphin. Below, the left thumb steers, Beat rises, Fold swims fast and Set down takes you up to the surface.</dd>
     <dt>On hooves</dt><dd>Drag the right side of the screen to look around. Hold Spur to gather speed (or held alone, keep your pace). Tap or hold Leap to spring; toggle Creep to move quietly; hold Call while still.</dd>
     <dt>Standing stones</dt><dd>When near a stone, tap the golden chip to read what is cut there, or hold to call to the first stone.</dd>
     <dt>Top bar</dt><dd>Hold the sun glyph at top left to hurry the hours. Open &ctdot; at top right for Journal, Photograph, View, Sound, Invert pitch, and Picture quality.</dd>
@@ -49,6 +52,7 @@ const MARKUP = `
     <p class="def"><i>noun.</i> An ache for places you have never been.</p>
     <div class="actions">
       <button type="button" id="begin">Take wing</button>
+      <button type="button" id="sea">Enter the sea</button>
       <button type="button" id="hunt">Hunt</button>
     </div>
     <p class="small">${DESKTOP_TITLE_HINT}</p>
@@ -74,7 +78,7 @@ const MARKUP = `
 <div id="sheet-backdrop" hidden></div>
 <div id="keys" class="sheet" hidden>
   <div class="sheet-head">
-    <h2>Ways to fly, ways to run</h2>
+    <h2>Flight, land and sea</h2>
     <button type="button" class="sheet-close" aria-label="Close">&times;</button>
   </div>
   <dl>${DESKTOP_KEYS_DL}</dl>
@@ -117,6 +121,7 @@ export function createUi() {
   const loadingP = loading.querySelector('p');
   const title = $('#title');
   const beginBtn = $('#begin');
+  const seaBtn = $('#sea');
   const huntBtn = $('#hunt');
   const titleSmall = $('#title .small');
   const hud = $('#hud');
@@ -517,6 +522,7 @@ export function createUi() {
       }
     },
     onBegin(fn) { beginBtn.addEventListener('click', fn); },
+    onSea(fn) { seaBtn.addEventListener('click', fn); },
     onHunt(fn) { huntBtn.addEventListener('click', fn); },
     hud(show) {
       hud.hidden = !show;
@@ -531,9 +537,10 @@ export function createUi() {
       if (show) lastCompassYaw = NaN;
     },
     clue(ms = 16000) { flash(clueEl, ms); },
-    frame({ yaw, marks, height, speed, quiet, walking = false, pace = null }) {
+    frame({ yaw, marks, height, speed, quiet, walking = false, depth = null, pace = null }) {
       drawCompass(yaw, marks);
-      const h = `${Math.round(height)} m`, p = walking ? `${pace || 'on foot'}  ${Math.round(speed * 3.6)} km/h` : `${Math.round(speed * 3.6)} km/h`;
+      const h = depth === null ? `${Math.round(height)} m` : `${Math.round(depth)} m deep`;
+      const p = walking ? `${pace || 'on foot'}  ${Math.round(speed * 3.6)} km/h` : `${Math.round(speed * 3.6)} km/h`;
       if (h !== shownHeight) heightEl.textContent = shownHeight = h;
       if (p !== shownPace) paceEl.textContent = shownPace = p;
       hud.classList.toggle('quiet', quiet);
@@ -670,13 +677,16 @@ export function createUi() {
       journalEl.querySelector('.tally').textContent = found.length
         ? `${found.length} wonder${found.length === 1 ? '' : 's'} found · ${(data.flown / 1000).toFixed(1)} km on the wing`
         : `No wonder written yet. Follow the birds, the falling light, the leaves going up. ${(data.flown / 1000).toFixed(1)} km on the wing.`;
+      if (data.swum > 0) {
+        journalEl.querySelector('.tally').textContent += ` · ${(data.swum / 1000).toFixed(1)} km swum · deepest dive ${Math.round(data.deepest)} m`;
+      }
       const list = journalEl.querySelector('.side > ol');
       list.replaceChildren(...found.map((f) => {
         const li = document.createElement('li');
         const strong = document.createElement('strong'), small = document.createElement('small'), em = document.createElement('em');
         strong.textContent = f.name;
         strong.style.color = TINT[f.kind];
-        small.textContent = KIND[f.kind];
+        small.textContent = Number.isFinite(f.depth) ? `${KIND[f.kind]} · ${f.depth} m deep` : KIND[f.kind];
         em.textContent = f.line;
         li.append(strong, small, em);
         return li;

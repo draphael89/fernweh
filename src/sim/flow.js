@@ -205,8 +205,9 @@ export function createFlow() {
     enabled: true,
 
     update(dt, body, ctx) {
-      if (!this.enabled) {
-        if (this.value || step) wipe();
+      if (!this.enabled || body.form === 'dolphin') {
+        if (this.value || step || last.set) wipe();
+        last.set = false;
         events.length = 0;
         return;
       }
