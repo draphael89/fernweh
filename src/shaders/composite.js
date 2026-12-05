@@ -1,6 +1,7 @@
 // Over the opaque world: the sea, the sky behind everything, air and valley mist.
 import { COMMON } from './common.js';
 import { BIOME_GLSL } from './biome.js';
+import { SEA_ICE_GLSL } from './sea-ice.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from './atmosphere.js';
 import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL } from './world.js';
 import { SKY_GLSL } from './sky.js';
@@ -76,6 +77,7 @@ ${COMMON}
 ${ATMOS_GLSL}
 ${ATMOS_LOOKUP_GLSL}
 ${BIOME_GLSL}
+${SEA_ICE_GLSL}
 ${WORLD_GLSL}
 ${WEATHER_GLSL}
 ${LIGHT_GLSL}
@@ -243,6 +245,11 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   deep = mix(deep, vec3(0.006, 0.050, 0.040), b.karst);
   deep = mix(deep, vec3(0.006, 0.024, 0.048), b.frost);
   vec3 shallow = deep + vec3(0.002, 0.065, 0.062) * exp(-bedDepth / 9.0);
+  // Looking down across a limestone shelf, the pale carbonate apron gives way
+  // to cobalt over the actual shaft. Wind reflection still veils it at grazing angles.
+  float tropical = smoothstep(0.56,0.65,land.z);
+  float drop = smoothstep(40.0,135.0,bedDepth);
+  shallow = mix(shallow, mix(vec3(0.004,0.102,0.092),vec3(0.0018,0.012,0.038),drop),tropical*smoothstep(5.0,19.0,bedDepth));
   shallow = mix(shallow, vec3(0.018, 0.082, 0.048), ford * 0.8);
   // Its channels run darker and bluer than the banks between them, and so read from the air.
   float channel = ford * smoothstep(0.7, 1.1, bedDepth);
@@ -347,25 +354,7 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
     }
   }
   if (b.frost > 0.02) {
-    vec2 g = p.xz / 46.0 + vec2(gnoise(p.xz / 80.0), gnoise(p.xz / 80.0 + 9.0)) * 0.8;
-    ivec2 c = ivec2(floor(g));
-    float best = 9.0, second = 9.0;
-    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-      ivec2 q = c + ivec2(i, j);
-      float d = length(vec2(q) + hash22(q, 71u) - g);
-      if (d < best) { second = best; best = d; } else if (d < second) second = d;
-    }
-    float field = smoothstep(0.02, 0.42, gnoise(p.xz / 640.0) + (b.frost - 0.55) * 0.9 + 0.25 * (1.0 - smoothstep(0.0, 30.0, bedDepth)));
-    // Separate floes: each cell is either frozen or open.
-    ivec2 own = c;
-    float nearest = 9.0;
-    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-      float d = length(vec2(c + ivec2(i, j)) + hash22(c + ivec2(i, j), 71u) - g);
-      if (d < nearest) { nearest = d; own = c + ivec2(i, j); }
-    }
-    float solid = step(hash12(own, 83u), field * smoothstep(0.35, 0.8, b.frost) * 1.15);
-    float ice = smoothstep(0.07, 0.12, second - best + gnoise(p.xz / 7.0) * 0.035) * solid;
-    ice = mix(ice, field * 0.75 * smoothstep(0.35, 0.8, b.frost), smoothstep(1800.0, 5500.0, tw));
+    float ice = seaIce(p.xz, bedDepth, b.frost, tw).x;
     vec3 iceCol = litSurface(vec3(0.70, 0.80, 0.90), vec3(0.0, 1.0, 0.0), 0.0, shadow, 1.0);
     col = mix(col, iceCol, ice);
   }

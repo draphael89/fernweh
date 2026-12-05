@@ -53,9 +53,12 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
 
   // ---------------------------------------------------------------- what they make of you
   r.row = (p, me) => {
+    p.state = 'calm';
+    p.stamina = me.breath ?? 1;
+    p.size = 1;
+    if (me.form === 'dolphin') return;
     const flying = !w.beast && (traveller.form !== 'human' || AIR.has(r.wearing));
     p.S = flying ? FLYING : p.S === FLYING ? SPECIES.deer : p.S;
-    p.state = 'calm';
     if (!on || !r.wearing) {
       p.sp = flying ? 'bird' : 'human';
       if (!flying) p.S = { ...SPECIES.deer, length: w.beast ? 0.6 : 2, height: 1.7, mass: 400, sight: 0 };
@@ -64,14 +67,12 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
       p.S = SPECIES[r.wearing] || p.S;
       p.state = w.beast && w.beast.speed > 8 ? 'flee' : 'calm';
     }
-    p.stamina = me.breath ?? 1;
-    p.size = 1;
   };
   const rawEagle = life.eagle.bind(life);
   life.eagle = (c, dt) => {
     const p = life.player;
     const prey = p && on && w.time > 60 && life.time > life.mercy && (p.sp === 'bird' || p.sp === 'flamingo');
-    if (c.state === 'stoop' && c.target === 0 && p) { const sp = p.sp; p.sp = 'bird'; rawEagle(c, dt); if (life.player) p.sp = sp; return; }
+    if (c.state === 'stoop' && c.target === 0 && p && p.sp !== 'dolphin') { const sp = p.sp; p.sp = 'bird'; rawEagle(c, dt); if (life.player) p.sp = sp; return; }
     if (prey && c.state === 'calm' && c.cool <= 0 && c.hunger > 0.2 && (w.eagleAt ?? -99) < w.time - 85) {
       const d = Math.hypot(p.x - c.x, p.z - c.z);
       if (d < 320 && p.y < c.y + 80 && flight.state.speed < 62 && rng() < 0.05) {

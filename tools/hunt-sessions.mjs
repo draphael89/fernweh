@@ -1,10 +1,11 @@
 // G10: do T2 and T3 hold in the real game? One keys-only session of 8 minutes a world.
-//   node tools/hunt-sessions.mjs [--box a] [--worlds 411,412,413,414,415] [--rule off]
+//   node tools/hunt-sessions.mjs [--worlds 411,412,413,414,415] [--rule off]
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
-const box = arg('--box', 'a'), rule = arg('--rule', 'on'), worlds = arg('--worlds', '411,412,413,414,415').split(',').map(Number);
+if (process.argv.includes('--box')) throw new Error('--box is gone: box B was removed, and this judges the one hunt there is');
+const rule = arg('--rule', 'on'), worlds = arg('--worlds', '411,412,413,414,415').split(',').map(Number);
 
 // In the page: the nearest broad dry patch with something to hunt near it.
 function findPlace() {
@@ -31,7 +32,7 @@ const rows = [];
 try {
   for (const seed of worlds) {
     await withPage({ width: 640, height: 360 }, async ({ send, evaluate, waitFor, logs }) => {
-      await send('Page.navigate', { url: `${server.url}index.html?seed=${seed}&paused=1&mode=fly&quality=1&hunt=${box}${rule === 'off' ? '&hunt-rule=off' : ''}` });
+      await send('Page.navigate', { url: `${server.url}index.html?seed=${seed}&paused=1&mode=fly&quality=1&hunt=a${rule === 'off' ? '&hunt-rule=off' : ''}` });
       await waitFor('window.__fernweh && window.__fernweh.ready', 'boot', 240000);
       const place = await evaluate(`(${findPlace.toString()})()`);
       if (!place) { console.log(`world ${seed}: no place with game near the waking spot`); return; }
@@ -51,4 +52,4 @@ try {
 const early = rows.filter((r) => r.first !== null && r.first <= 480).length;
 const m = rows.reduce((s, r) => s + r.meals, 0), k = rows.reduce((s, r) => s + r.followed, 0);
 const worst = Math.min(...rows.map((r) => (r.meals ? r.followed / r.meals : 0)));
-console.log(`box ${box}, rule ${rule}: a threat within 8 min in ${early} of ${rows.length} sessions; ${m ? Math.round((100 * k) / m) : 0}% of ${m} meals followed (worst world ${Math.round(100 * worst)}%)`);
+console.log(`rule ${rule}: a threat within 8 min in ${early} of ${rows.length} sessions; ${m ? Math.round((100 * k) / m) : 0}% of ${m} meals followed (worst world ${Math.round(100 * worst)}%)`);

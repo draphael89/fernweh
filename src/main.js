@@ -4,7 +4,9 @@ import { Bird, OtherBird } from './render/bird.js';
 import { HorseView } from './render/horse.js';
 import { Dolphin } from './render/dolphin.js';
 import { DolphinWake } from './render/dolphin-wake.js';
-import { nearbySeaSites } from './world/sea-sites.js';
+import { nearbyBlueHole } from './world/blue-holes.js';
+import { silverOar } from './world/oarfish.js';
+import { nearbySeaSites, seaObstacleAt } from './world/sea-sites.js';
 import { Effects } from './render/effects.js';
 import { Vegetation } from './render/vegetation.js';
 import { WonderView } from './render/wonders.js';
@@ -98,6 +100,9 @@ async function boot() {
   const traveller = createTraveller({ land, flight, camera, effects, seed });
   const living = createLiving({
     gl, seed, spawn, audio,
+    seafloor: (x, z) => land.heightAt(x, z),
+    iceDraft: (x, z) => land.iceDraftAt(x, z),
+    reefAt: (x, y, z) => seaObstacleAt(seed, x, y, z, land),
     onStory: (s) => witness(s),
     onCaught: (by) => traveller.seize(by),
     onDanger: (by) => danger(by),
@@ -131,25 +136,26 @@ async function boot() {
   camera.calm = calm;
   const juice = createJuice({ calm });
   const flow = createFlow();
-  const soundings = createEcholocation();
+  const soundings = createEcholocation(land);
   const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped, clues: sleeper.clues });
   const signs = new Signs(gl, land, seed);
   // The hunt (docs/wear-what-you-eat.md): a mode, loaded only when asked for. There is one way in, used
-  // at boot by ?hunt (or ?hunt=a; ?hunt=b is the runner-up box) and after it by the title's Hunt button.
+  // at boot by ?hunt (the docs and the judges write ?hunt=a; the value is not read) and after it by the
+  // title's Hunt button.
   // Without either, nothing below changes.
   let hunt = null, starting = null;
-  const startHunt = (variant) => {
+  const startHunt = () => {
     // ?duel=1 brings the other wizard (docs/wizards.md) with it, and is fetched for nothing else.
     // Its body is your bird's over again in another coat, and is made only then.
     const duel = params.get('duel') === '1';
     starting ??= Promise.all([import('./hunt/index.js'), duel ? import('./hunt/duel.js') : {}, duel ? OtherBird.load(gl) : null]).then(([{ createHunt }, { createDuel }, other]) => {
       if (other) renderer.solids.push(other);
-      hunt = createHunt(variant === 'b' ? 'b' : 'a', { seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, createDuel });
+      hunt = createHunt({ seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, createDuel });
       input.enableHunt();
     }).catch((e) => { starting = null; throw e; });
     return starting;
   };
-  if (params.has('hunt')) await startHunt(params.get('hunt'));
+  if (params.has('hunt')) await startHunt();
   renderer.veils.push(signs);
   renderer.overlays.unshift(signs.overlay());   // crisper moving leaves, birds and motes
   flight.lifts = (x, y, z) => calls.lift(x, y, z) + sleeper.lift(x, y, z);
@@ -178,7 +184,8 @@ async function boot() {
   // What the journal remembers about this flight.
   const log = { flown: 0, walked: 0, swum: 0, deepest: 0, track: [], lands: [], trackTimer: 0 };
   const region = { biome: null, name: '', candidate: null, held: 0, timer: 0 };
-  let seaSites = [], soundingAt = -Infinity, seaZone = '';
+  let seaSites = [], soundingAt = -Infinity, seaZone = '', seaLayer = 0;
+  let nearestVent = null, lastSeaEcho = null;
   const gates = { count: 0, since: 99 };
 
   function resize() {
@@ -215,23 +222,59 @@ async function boot() {
 
   function hearSounding(name, data) {
     audio.event(name === 'click' ? 'dolphinClick' : 'dolphinEcho', data);
+    if (name === 'click') living.life.answerPodCall(traveller.body());
+    if (name === 'echo') lastSeaEcho = data.target ? { ...data.target, heardAt: simTime } : null;
     if (data.text && !sheet) ui.toast(data.text);
   }
 
-  function exploreSea(me) {
+  function exploreSea(me, climate) {
     log.deepest = Math.max(log.deepest, me.depth);
     if (simTime - soundingAt > 0.5) {
       seaSites = nearbySeaSites(seed, me.x, me.z, land);
+      wonders.alignSeaChart(seaSites);
+      nearestVent = null;
+      let nearestDistance = Infinity;
+      for (const site of seaSites) {
+        if (site.kind !== 'ventField') continue;
+        const distance = Math.hypot(site.x - me.x, site.y - me.y, site.z - me.z);
+        if (distance < nearestDistance) {
+          nearestVent = site;
+          nearestDistance = distance;
+        }
+      }
+      const well = nearbyBlueHole(seed, me.x, me.z, land);
+      if (well) seaSites.push(well);
+      const ribbon = silverOar(simTime, land, me.x, me.z);
+      if (ribbon && Math.hypot(ribbon.x - me.x, ribbon.y - me.y, ribbon.z - me.z) < 74) seaSites.push(ribbon);
       soundingAt = simTime;
     }
     for (const site of seaSites) {
       if (wonders.found[site.id] || Math.hypot(me.x - site.x, me.y - site.y, me.z - site.z) > 18) continue;
+      if (site.kind === 'oarfish') {
+        const eye = camera.sample(1), target = [site.x, site.y, site.z];
+        if (V.dot(V.norm(V.sub(target, eye.pos)), eye.forward) < 0.45) continue;
+        // An echo can travel around a shoulder. A sighting in the journal needs an open view.
+        const hidden = [0.2, 0.4, 0.6, 0.8].some((t) => {
+          const [x, y, z] = V.lerp(eye.pos, target, t);
+          return land.heightAt(x, z) > y || !!seaObstacleAt(seed, x, y, z, land);
+        });
+        if (hidden) continue;
+      }
       wonders.discover({ ...site, pos: [site.x, site.y, site.z], depth: Math.round(-site.y) });
     }
     // A little overlap at the boundaries keeps a level swim from renaming the water repeatedly.
     const depth = me.depth;
-    const zone = depth > (seaZone === 'Midnight Trench' ? 184 : 190) ? 'Midnight Trench'
-      : depth > (seaZone === 'Twilight Waters' ? 51 : 55) ? 'Twilight Waters' : 'Sunlit Reef';
+    seaLayer = depth > (seaLayer === 2 ? 184 : 190) ? 2 : depth > (seaLayer >= 1 ? 51 : 55) ? 1 : 0;
+    let zone = ['Sunlit Reef', 'Twilight Waters', 'Midnight Trench'][seaLayer];
+    const { temp, moist } = climate;
+    if (seaLayer === 0 && temp < (seaZone === 'Polar Shelf' ? 0.33 : 0.29)) zone = 'Polar Shelf';
+    if (seaLayer === 2) {
+      // Name the exposed mineral beds only where their material dominates the wall.
+      const ochre = seaZone === 'Ochre Canyon', silt = seaZone === 'Siltstone Channel';
+      if (temp > (ochre ? 0.65 : 0.665) && moist < (ochre ? 0.47 : 0.43)) zone = 'Ochre Canyon';
+      else if (temp > (silt ? 0.43 : 0.46) && temp < (silt ? 0.635 : 0.615)
+          && moist < (silt ? 0.47 : 0.43)) zone = 'Siltstone Channel';
+    }
     if (zone !== seaZone) {
       seaZone = zone;
       if (!sheet) ui.region(zone);
@@ -319,6 +362,7 @@ async function boot() {
     if (name === 'refuse') return ui.toast(data.why);
     if (name === 'relocate') return wakeElsewhere(data.by);
     if (name === 'transform') {
+      lastSeaEcho = null;
       changedAt = simTime;
       changes++;
       flash = Math.max(flash, 0.22);
@@ -326,6 +370,7 @@ async function boot() {
       else if (seaZone) {
         effects.clear();
         seaZone = '';
+        seaLayer = 0;
         seaSites = [];
         soundingAt = -Infinity;
       }
@@ -432,7 +477,10 @@ async function boot() {
     if (mode !== 'fly' || sheet || traveller.caught) return ui.prompt(null);
     if (me.form === 'dolphin') {
       if (me.surfacing) return ui.prompt('Rising to the surface');
-      return ui.prompt(simTime - changedAt < 12 ? 'S dive  ·  W rise  ·  Shift sprint  ·  R echolocate  ·  F surface' : null);
+      if (simTime - changedAt >= 12) return ui.prompt(null);
+      return ui.prompt(input.usingPad
+        ? 'Left stick steer  ·  LT / RT sprint  ·  A rise  ·  View / Back sound  ·  B surface'
+        : 'S dive  ·  W rise  ·  Shift sprint  ·  R sound ahead  ·  F surface');
     }
     if (traveller.swoop) return ui.prompt('F — pull out');
     const hunted = simTime - dangerAt < 10;
@@ -451,14 +499,22 @@ async function boot() {
 
   function update(dt) {
     if (mode === 'photo') return;
+    if (sheet === 'journal' && traveller.form === 'dolphin') {
+      input.sample(dt); // Consume key presses made while studying the chart.
+      return;
+    }
     if (hunt?.frozen(dt)) return;
     simTime += dt;
     fade = Math.min(1, fade + dt / 2.6);
     const walking = traveller.form === 'human';
-    let cmd = input.sample(dt, { freeLook: walking });
+    let cmd = input.sample(dt, { freeLook: walking, swimming: traveller.form === 'dolphin', title: mode === 'title' });
+    if (cmd.titleAction) {
+      ui.navigateTitle(cmd.titleAction);
+      if (mode !== 'title') return;
+    }
     let look = walking ? input.takeLook() : [0, 0];
     if (mode !== 'fly' || sheet) {
-      cmd = { ...cmd, x: 0, y: 0, flap: false, dive: false, jump: false, run: false, transform: false, rollRight: false, sing: false, lookX: 0, lookY: 0 };
+      cmd = { ...cmd, x: 0, y: 0, flap: false, dive: false, jump: false, run: false, transform: false, rollRight: false, sing: false, lookX: 0, lookY: 0, glance: null };
       look = [0, 0];
     }
     const drift = !walking && traveller.form === 'bird' && (mode === 'title' || sheet !== null || (!stepped && input.idle > 45));
@@ -491,7 +547,7 @@ async function boot() {
     const moved = V.dist(previous, me.pos);
     if (mode !== 'title') {
       if (swimming) {
-        exploreSea(me);
+        exploreSea(me, climate);
         wonders.moveWhale(dt);
       } else {
         wonders.update(dt, me, previous);
@@ -501,17 +557,18 @@ async function boot() {
       log.trackTimer -= dt;
       if (log.trackTimer <= 0) {
         log.trackTimer = 2.5;
-        log.track.push([me.pos[0], me.pos[2]]);
+        log.track.push([me.pos[0], me.pos[2], me.form]);
         if (log.track.length > 900) log.track.shift();
       }
     } else {
       wonders.moveWhale(dt);
     }
     if (swimming || soundings.pulse || was.form === 'dolphin') {
-      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding);
+      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding, wonders.found);
     }
-    const active = mode === 'fly' && !traveller.caught && !swimming;
-    living.update(dt, { body: me, sky, immediate: loop.paused, present: active });
+    const present = mode === 'fly' && !traveller.caught;
+    const active = present && !swimming;
+    living.update(dt, { body: me, sky, immediate: loop.paused, present });
     mystery.update(dt, { body: me, sky, active });
     if (active) mystery.sing(dt, me);
     sleeper.update(dt, me, { calling: !!me.singing, sunUp: sky.sun[1], active });
@@ -565,12 +622,13 @@ async function boot() {
 
   function draw(alpha, dt, immediate = loop.paused) {
     const me = traveller.body();
+    if (sheet === 'journal' && me.form === 'dolphin') alpha = 1;
     const walking = traveller.form === 'human';
     // Photographs hold still: no kick or shake in them.
     const eye = mode === 'photo' ? camera.sample(alpha) : juice.apply(camera.sample(alpha));
     const submerged = me.form === 'dolphin';
     const daylight = clock.state();
-    const alive = submerged ? { sky: daylight, flash: 0, meteors: 0 } : living.view(alpha, eye, daylight);
+    const alive = living.view(alpha, eye, daylight, submerged);
     const sky = submerged ? daylight : mystery.under(alive.sky);
     const strange = mystery.view();
     strange.meteor = Math.max(strange.meteor, alive.meteors);
@@ -579,7 +637,7 @@ async function boot() {
     const wanderer = shown ? shown.wanderer : null;
     const feet = walking ? [traveller.walker.state.x, traveller.walker.state.y, traveller.walker.state.z] : null;
     const picture = {
-      camera: eye, submerged, calm, echo: submerged ? soundings.pulse : null,
+      camera: eye, submerged, calm, silverOar: submerged ? silverOar(simTime, land, me.x, me.z) : null, echo: submerged ? soundings.pulse : null,
       pose: traveller.pose(mode === 'photo' ? 1 : alpha),
       bird: walking || submerged ? me : flight.state,
       sky,
@@ -615,20 +673,26 @@ async function boot() {
     renderer.render(picture);
     if (immediate || loop.paused || stepped) return;
     const heard = submerged ? { rain: 0, storm: 0, fire: 0 } : living.sounds(me);
+    let ventDistance = 1000, ventPan = 0;
+    if (submerged && nearestVent) {
+      const dx = nearestVent.x - me.x, dy = nearestVent.y - me.y, dz = nearestVent.z - me.z;
+      ventDistance = Math.hypot(dx, dy, dz);
+      ventPan = (dx * eye.right[0] + dy * eye.right[1] + dz * eye.right[2]) / Math.max(ventDistance, 1);
+    }
     audio.update({
       speed: me.speed, dive: me.tuck, flapping: me.flapEffort, agl: me.agl, height: me.pos[1],
       overWater: land.heightAt(me.pos[0], me.pos[2]) < 0, skim: me.skim, cloud: clamp((renderer.insideCloud || 0) * 1.6),
       bank: me.roll, timeOfDay: clock.hours, sunElevation: Math.asin(clamp(sky.sun[1], -1, 1)),
       biome: submerged ? 'lagoon' : region.biome || 'verdant', title: mode === 'title',
-      form: me.form, surface: me.surface, flow: flow.value,
+      form: me.form, surface: me.surface, flow: flow.value, ventDistance, ventPan,
       gust: submerged ? 0 : Math.min(1, windAt(me.pos[0], me.pos[1], me.pos[2], simTime, (x, z) => land.surfaceAt(x, z)).strength / 1.3), rain: heard.rain, storm: heard.storm, fire: heard.fire, dread: submerged ? 0 : strange.dread, hush: submerged ? 0 : mystery.hush,
     }, dt);
     if (mode === 'fly') hud();
     adapt(dt);
   }
 
-  function marks() {
-    if (traveller.form === 'dolphin') {
+  function marks(underwater = traveller.form === 'dolphin') {
+    if (underwater) {
       const me = traveller.body();
       return seaSites.map((s) => ({ ...s, found: !!wonders.found[s.id], distance: Math.hypot(s.x - me.x, s.z - me.z),
         bearing: Math.atan2(s.x - me.x, me.z - s.z) }));
@@ -724,26 +788,33 @@ async function boot() {
     return d < 950 ? `(${Math.round(d / 10) * 10} m ${point} of here.)` : `(${(d / 1000).toFixed(1)} km ${point} of here.)`;
   }
 
-  function chartMarks() {
-    const visible = marks().filter((m) => m.found || m.distance < 12000);
-    const onChart = new Set(visible.map((m) => m.id));
-    for (const [id, entry] of Object.entries(wonders.found)) {
-      if (id.startsWith('sea-') && !onChart.has(id)) visible.push({ ...entry, found: true });
-    }
-    return visible;
-  }
-
-  function openSheet(next) {
+  let returnToMouseLook = false;
+  function openSheet(next, restoreMouse = true) {
+    if (next && !sheet) returnToMouseLook = document.pointerLockElement === canvas;
     sheet = next;
     ui.help(next === 'help');
-    ui.journal(next === 'journal' ? {
-      pos: traveller.body().pos, yaw: traveller.body().yaw, reach: 15000, track: log.track, flown: log.flown, swum: log.swum, deepest: log.deepest, lands: log.lands,
-      stories: living.stories.slice(0, 30).map((s) => (s.x === undefined ? s : { ...s, text: `${s.text} ${whereFrom(s)}` })), signs: mystery.journal(),
-      entries: Object.values(wonders.found).sort((a, b) => a.at - b.at),
-      stars: calls.stars(),
-      marks: chartMarks(),
-    } : null);
+    if (next === 'journal') {
+      const body = traveller.body();
+      const diveMarks = Object.entries(wonders.found)
+        .filter(([id]) => id.startsWith('sea-'))
+        .map(([id, entry]) => ({ ...entry, id, found: true }));
+      ui.journal({
+        pos: [...body.pos], yaw: body.yaw, clearance: body.agl, reach: 15000, track: log.track.slice(),
+        flown: log.flown, swum: log.swum, deepest: log.deepest, lands: log.lands,
+        stories: living.stories.slice(0, 30).map((s) => (s.x === undefined ? s : { ...s, text: `${s.text} ${whereFrom(s)}` })),
+        signs: mystery.journal(), entries: Object.values(wonders.found).sort((a, b) => a.at - b.at),
+        stars: calls.stars(), marks: marks(false).filter((m) => m.found || m.distance < 12000).concat(diveMarks),
+        seabed: body.form === 'dolphin' ? land.surveySeabed(body.x, body.z, body.yaw) : null,
+        diveMarks, lastEcho: lastSeaEcho && simTime - lastSeaEcho.heardAt < 90 ? lastSeaEcho : null,
+      });
+    } else {
+      ui.journal(null);
+    }
     if (next) document.exitPointerLock?.();
+    else {
+      if (returnToMouseLook && restoreMouse) lockPointer();
+      returnToMouseLook = false;
+    }
     input.wake();
   }
 
@@ -754,7 +825,7 @@ async function boot() {
   }
   function setPhoto(on) {
     if (on) {
-      openSheet(null);
+      openSheet(null, false);
       mode = 'photo';
       const me = traveller.body();
       orbit.yaw = me.yaw;
@@ -803,7 +874,7 @@ async function boot() {
     if (code === 'KeyP') setPhoto(true);
     else if (code === 'KeyJ' || code === 'Tab') openSheet(sheet === 'journal' ? null : 'journal');
     else if (code === 'KeyH') openSheet(sheet === 'help' ? null : 'help');
-    else if (code === 'Escape') openSheet(null);
+    else if (code === 'Escape') openSheet(null, false);
     else if (code === 'KeyV') ui.toast({ chase: 'Following', eyes: 'Through your own eyes', wide: 'From afar' }[camera.cycle()]);
     else if (code === 'KeyN') {
       needle = !needle;
@@ -823,9 +894,11 @@ async function boot() {
 
   ui.onBegin(() => begin());
   ui.onSea(() => begin(true));
-  ui.onHunt(() => startHunt('a').then(begin, (e) => console.warn('The hunt did not load:', e.message)));
+  ui.onHunt(() => startHunt().then(begin, (e) => console.warn('The hunt did not load:', e.message)));
   canvas.addEventListener('click', () => {
-    if (mode === 'fly' && !sheet && document.pointerLockElement !== canvas) lockPointer();
+    if (mode !== 'fly' || sheet) return;
+    sound();
+    if (document.pointerLockElement !== canvas) lockPointer();
   });
   let dragging = null;
   canvas.addEventListener('pointerdown', (e) => { if (mode === 'photo') dragging = [e.clientX, e.clientY]; });

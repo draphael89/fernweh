@@ -19,14 +19,15 @@ const VOICES = {
   alarm: ['alarm', 240, 1.2], flush: ['alarm', 450, 3], ravens: ['caw', 450, 4], mob: ['caw', 450, 3], follow: ['caw', 300, 5],
   stoop: ['cry', 450, 3], stampede: ['stampede', 700, 5], migration: ['stampede', 1100, 8], kill: ['kill', 130, 1.5],
   baitball: ['chitter', 350, 5], frenzy: ['chitter', 450, 5], scatter: ['chitter', 260, 8], rise: ['serpent', 1700, 8],
+  podReply: ['podWhistle', 100, 3],
 };
 
 const HUNTING = new Set(['hunt', 'charge', 'stoop', 'rise']);
 
-export function createLiving({ gl, seed, spawn, audio, onStory, onCaught, onDanger, onMoment }) {
+export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefAt, onStory, onCaught, onDanger, onMoment }) {
   const habitat = new Habitat(gl, seed);
   habitat.update(spawn.x, spawn.z, true);
-  const life = new Life({ seed, land: habitat });
+  const life = new Life({ seed, land: habitat, seafloor, iceDraft, reefAt });
   const population = createPopulation(life, habitat, seed);
   population.update(spawn.x, spawn.z, 99);
   const rng = createRng(hashInts(seed, 0xf17e));
@@ -44,12 +45,15 @@ export function createLiving({ gl, seed, spawn, audio, onStory, onCaught, onDang
   const records = [];
   const stories = [];
 
-  const sound = (name, x, z, extra = {}) => {
-    if (listener.submerged) return;
+  const sound = (name, x, z, extra = {}, height = listener.y, range = Infinity) => {
+    if (listener.submerged && name !== 'chitter' && name !== 'serpent' && name !== 'podWhistle') return false;
     const dx = x - listener.x, dz = z - listener.z;
-    const distance = Math.hypot(dx, dz);
-    const pan = distance > 1 ? clamp((dx * listener.right[0] + dz * listener.right[2]) / distance, -1, 1) : 0;
+    const dy = listener.submerged ? height - listener.y : 0;
+    const distance = Math.hypot(dx, dy, dz);
+    if (distance > range) return false;
+    const pan = distance > 1 ? clamp((dx * listener.right[0] + dy * listener.right[1] + dz * listener.right[2]) / distance, -1, 1) : 0;
     audio.event(name, { distance, pan, ...extra });
+    return true;
   };
 
   // A little warm-up so that nobody is standing about when the traveller first looks.
@@ -57,26 +61,38 @@ export function createLiving({ gl, seed, spawn, audio, onStory, onCaught, onDang
   life.mercy = life.time + 40;
 
   // Could the traveller have seen a thing at (x, z)? In front, near enough, no hill between.
-  function sighted(x, z) {
-    const dx = x - listener.x, dz = z - listener.z, d = Math.hypot(dx, dz);
+  function sighted(x, z, sourceY) {
+    const underwater = sourceY !== undefined;
+    const dx = x - listener.x, dz = z - listener.z, dy = underwater ? sourceY - listener.y : 0;
+    const d = Math.hypot(dx, dy, dz);
+    if (underwater && d > 105) return false;
     if (d > 520) return false;
-    if (d < 45) return true;
-    if ((dx * listener.forward[0] + dz * listener.forward[2]) / d < 0.45) return false;
-    const y = Math.max(habitat.height(x, z), 0) + 1.5;
+    if (!underwater && d < 45) return true;
+    if ((dx * listener.forward[0] + dy * listener.forward[1] + dz * listener.forward[2]) < 0.45 * d) return false;
+    const y = sourceY ?? Math.max(habitat.height(x, z), 0) + 1.5;
     for (let k = 1; k < 12; k++) {
       const t = k / 12;
-      if (habitat.covers(listener.x + dx * t, listener.z + dz * t) && habitat.height(listener.x + dx * t, listener.z + dz * t) > listener.y + (y - listener.y) * t + 1) return false;
+      const px = listener.x + dx * t, pz = listener.z + dz * t;
+      if (!habitat.covers(px, pz)) continue;
+      const bed = underwater && seafloor ? seafloor(px, pz) : habitat.height(px, pz);
+      if (bed > listener.y + (y - listener.y) * t + 1) return false;
     }
     return true;
   }
 
   const sifter = new Sifter(life, {
     onStory: (s) => {
-      if (listener.submerged) return;
+      let sourceY;
+      if (listener.submerged) {
+        const last = life.eventById.get(s.events.at(-1));
+        const source = last && life.byId.get(last.who[0]);
+        if (source?.S.realm !== 'water') return;
+        sourceY = source.y;
+      }
       const d = Math.hypot(s.x - listener.x, s.z - listener.z);
-      const saw = s.involvesPlayer || sighted(s.x, s.z);
+      const saw = sighted(s.x, s.z, sourceY) || (!listener.submerged && s.involvesPlayer);
       // What was only close enough to hear is written down as heard.
-      if (!saw && d > 140) return;
+      if (!saw && (listener.submerged || d > 140)) return;
       stories.unshift({ title: s.title, text: s.text, at: clock, x: Math.round(s.x), z: Math.round(s.z), saw });
       if (stories.length > 60) stories.pop();
       if (clock - lastStory > 22) {
@@ -95,9 +111,9 @@ export function createLiving({ gl, seed, spawn, audio, onStory, onCaught, onDang
     const v = VOICES[e.type];
     if (!v) return;
     const [name, range, gap] = v;
-    if (Math.hypot(e.x - listener.x, e.z - listener.z) > range || clock - (heard[name] ?? -99) < gap) return;
-    heard[name] = clock;
-    sound(name, e.x, e.z, { sp: e.sp.at(-1) === 'human' ? e.sp[0] : e.sp[0], pack: 3, size: clamp((e.data?.n || 16) / 30) });
+    if (clock - (heard[name] ?? -99) < gap) return;
+    const height = life.byId.get(e.who[0])?.y;
+    if (sound(name, e.x, e.z, { sp: e.sp[0], pack: 3, size: clamp((e.data?.n || 16) / 30) }, height, range)) heard[name] = clock;
   });
 
   let burning = 0;
@@ -158,9 +174,13 @@ export function createLiving({ gl, seed, spawn, audio, onStory, onCaught, onDang
     for (let i = 0; i < 90; i++) life.step(SIM_DT);
   }
 
-  function view(alpha, camera, sky) {
+  function view(alpha, camera, sky, submerged = false) {
     listener.right = camera.right;
     listener.forward = camera.forward;
+    const blend = ((ticks % TICKS) + alpha) / TICKS;
+    // The water column has absorbed even blue light by this distance.
+    const creatures = life.records(blend, camera.pos[0], camera.pos[2], submerged ? 900 : 2100, records, submerged ? 'water' : null);
+    if (submerged) return { sky, creatures, flash: 0, meteors: 0 };
     if (fire.version !== uploaded) {
       uploaded = fire.version;
       gl.activeTexture(gl.TEXTURE0);
@@ -171,7 +191,7 @@ export function createLiving({ gl, seed, spawn, audio, onStory, onCaught, onDang
     under.rainbow = weather.rainbow * smoothstep(0.0, 0.06, sky.sun[1]) * (1 - smoothstep(0.45, 0.68, sky.sun[1]));
     return {
       sky: under,
-      creatures: life.records(((ticks % TICKS) + alpha) / TICKS, camera.pos[0], camera.pos[2], 2100, records),
+      creatures,
       ground: { scorch, scorchMap: fire.map, wet: weather.wet, storm: weather.storm },
       elements: { fire, bolts: weather.bolts, rain: weather.rain, ground: (x, z) => habitat.height(x, z) },
       flash: weather.flash * 0.3,

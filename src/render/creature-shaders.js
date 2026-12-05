@@ -3,6 +3,7 @@ import { COMMON } from '../shaders/common.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
 import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL } from '../shaders/world.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
+import { LIGHT as WATER_LIGHT } from '../shaders/undersea.js';
 
 // Per-species skeleton uniforms (uSk):
 //  0 hip F (xyz) + upper F    1 hip H (xyz) + upper H    2 neck base (xyz) + torso centre y
@@ -44,7 +45,7 @@ out vec3 vRel;
 out vec3 vNormal;
 out vec3 vColor;
 out vec3 vLocal;
-out vec2 vLight;       // sun visibility, glow
+out vec2 vLight;       // sun visibility, glow (negative encodes dolphin skin roughness)
 out float vFur;
 
 vec2 rotYZ(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(c * v.x + s * v.y, -s * v.x + c * v.y); }
@@ -199,7 +200,9 @@ void main() {
     } else if (body == 3) {
       float a = amp * L * (0.01 + 0.09 * tail * tail);
       p.y += a * sin(w);
-      if (aBone.w < 0.5 && abs(side) > 0.5) p.y += 0.0;
+      // Tip the flank and fluke normals with the existing travelling vertical stroke.
+      float slope = -amp * 0.18 * tail * sin(w) - a * TAU / L * cos(w);
+      n.z -= n.y * slope;
     } else {
       // The serpent: great slow humps that break the surface, and a head that rises to look.
       float a = amp * 2.3 * smoothstep(-0.5, -0.3, u) * (1.0 - smoothstep(0.25, 0.4, u) * i3.x);
@@ -228,7 +231,11 @@ void main() {
   vec3 right = vec3(cos(heading), 0.0, sin(heading));
   vec3 origin = vec3(i0.x, i0.z, i0.y);
   float L = uSk[6].z;
+  #ifdef SUBMERGED
+  const bool planted = false;
+  #else
   bool planted = i7.x > 0.5;
+  #endif
   float lod = finestLod(origin.xz);
   float hc = planted ? terrainAt(origin.xz, lod).x : origin.y;
   float dist = distance(vec3(origin.x, planted ? hc : origin.y, origin.z), uCamPos);
@@ -256,9 +263,11 @@ void main() {
   vec3 nw = right * n.x + up * n.y + fwd * n.z;
   if (hidden) world = origin + up * uSk[3].y * s;
 
+  #ifndef SUBMERGED
   vec2 sh = shadeAt(origin.xz);
   float ground = terrainAt(origin.xz, 4.0).x;
   sun = horizonLight(world.y, max(ground, 0.0), sh.r) * cloudShadow(world);
+  #endif
 
   // Colour from the coat's palette.
   int coat = int(i1.z + 0.5) & 3;
@@ -271,7 +280,13 @@ void main() {
   col = mix(col, dark, aMat.y);
   col = mix(col, accent, aMat.z);
   float glow = 0.0;
-  if (aMat.w > 0.9) { col = vec3(0.012); glow = body == 4 ? 1.0 : 0.12; }
+  if (body == 3) {
+    // The pod's authored common-dolphin markings carry linear RGB and wetness.
+    // Natural variation warms or cools the same hourglass pattern per individual.
+    col = aMat.rgb * mix(vec3(.87,.94,.99), vec3(1.10,1.025,.94), tint);
+    glow = -aMat.w;
+  }
+  else if (aMat.w > 0.9) { col = vec3(0.012); glow = body == 4 ? 1.0 : 0.12; }
   else if (aMat.w > 0.01) { glow = aMat.w; }
   vColor = col;
   vLight = vec2(sun, glow);
@@ -318,7 +333,12 @@ void main() {
   float rim = pow(1.0 - max(-dot(view, n), 0.0), 3.0);
   col += rim * (sun * pow(max(dot(view, uSunDir), 0.0), 2.0) * 0.08 + skyLight(vec3(0.0, 1.0, 0.0)) * 0.05) * (0.3 + albedo);
   // Oil-slick sheen on raven feathers and serpent scales.
-  if (uSheen > 0.0) {
+  if (vLight.y < 0.0) {
+    float rough = -vLight.y;
+    float spec = max(dot(n, normalize(uSunDir - view)), 0.0);
+    float wet = .022 + .40 * rim;
+    col += skyLight(reflect(view,n)) * wet + sun * pow(spec, 2.0 / (rough*rough + .003)) * .22;
+  } else if (uSheen > 0.0) {
     float f = 1.0 - max(-dot(view, n), 0.0);
     vec3 film = 0.5 + 0.5 * cos(TAU * (f * 1.6 + vec3(0.0, 0.33, 0.67) + vLocal.z * 0.05));
     vec3 h = normalize(uSunDir - view);
@@ -335,6 +355,44 @@ void main() {
   col += albedo * vec3(0.020, 0.036, 0.064) * uNight * (1.0 + rim * 4.0);
   oColor = vec4(col, 1.0);
   oDist = dist;
+}`;
+
+// The same coat and moving body below the surface, under the reef's shared light.
+export const SWIMMER_FS = `
+${COMMON}
+${WATER_LIGHT}
+uniform vec3 uGlowCol;
+uniform float uSheen;
+in vec3 vRel;
+in vec3 vNormal;
+in vec3 vColor;
+in vec2 vLight;
+layout(location=0) out vec4 oColor;
+layout(location=1) out float oDist;
+void main() {
+  vec3 p = uCamPos + vRel;
+  if (p.y > 0.0) discard;
+  float d = length(vRel);
+  vec3 eye = -vRel / max(d, 0.001);
+  vec3 n = normalize(vNormal);
+  if (dot(n, eye) < 0.0) n = -n;
+  vec3 col = waterLight(vColor, n, p, 0.0);
+  float day = (1.0 - uNight * 0.85) * exp(min(0.0, p.y) * 0.026);
+  float rim = pow(1.0 - max(dot(n, eye), 0.0), 3.0);
+  vec3 halfVec = normalize(eye + normalize(vec3(-0.61, 0.86, -0.35)));
+  float glint = pow(max(dot(n, halfVec), 0.0), 46.0);
+  if (vLight.y < 0.0) {
+    float rough = -vLight.y;
+    float highlight = max(dot(n, halfVec), 0.0);
+    float skyWindow = smoothstep(-.25, .76, reflect(-eye,n).y);
+    float spec = .13 * pow(highlight, 20.) + .25 * pow(highlight, 2./(pow(rough,4.) + .005));
+    col += day * (vec3(.24,.56,.69) * skyWindow * (.018 + .34 * rim) + vec3(1.12,1.25,1.18) * spec);
+  } else {
+    col += vec3(0.46, 0.77, 0.83) * uSheen * (glint * day * 0.37 + rim * 0.065);
+    col += uGlowCol * vLight.y * (0.15 + (1.0 - day) * 0.42);
+  }
+  oColor = vec4(col, 1.0);
+  oDist = d;
 }`;
 
 // Shadows draped on the land: a dark contact patch under the body and a long soft shape cast
