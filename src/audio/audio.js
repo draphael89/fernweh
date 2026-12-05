@@ -413,7 +413,9 @@ export function createAudio(options = {}) {
             break;
           }
           const to = d.to === 'human' ? 'human' : 'bird';
-          if (to === 'human') {
+          // A touchdown says what it came down on. A change of skin where you stand does not,
+          // and has no ground to strike.
+          if (to === 'human' && 'surface' in d) {
             graph.foot.land(SURFACES[d.surface] ? d.surface : S.surface, 0.65 + 0.35 * clamp01(num(d.speed, 0) / 20), now);
           } else graph.foot.transform(to, now);
           graph.score.ornament(to === 'human' ? 'down' : 'up', now);
