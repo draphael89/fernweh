@@ -1,6 +1,6 @@
 // In the page: plays a grey box with real key events only, stepping the game tick by tick.
 // The same hands as the model's bots (pilot.js), turned into keys.
-import { flyTo, diveAt, canter } from './hunt-model/pilot.js';
+import { flyTo, diveAt, canter } from '../src/hunt/pilot.js';
 
 const f = () => window.__fernweh;
 const down = new Set();

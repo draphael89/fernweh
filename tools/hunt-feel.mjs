@@ -111,13 +111,20 @@ function inPage(box) {
     v.eat = H.log.slice(log0).some((e) => e.type === 'meal');
     key('keyup', 'KeyG'); mouse('mouseup', 0); padSet(2, false);
     life.remove(body);
-    if (box !== 'a') {
+    // look back: the key, the pad, and the right button held (on foot, a few ticks)
+    const lookBack = () => {
       foot();
       if (hand === 'key') key('keydown', 'KeyY');
+      if (hand === 'mouse') mouse('mousedown', 2);
       if (hand === 'pad') padSet(13, true);
-      step(3);
-      v.lookBack = !!H.info().back;
-      key('keyup', 'KeyY'); padSet(13, false);
+      step(30);
+      const back = !!H.info().back;
+      key('keyup', 'KeyY'); mouse('mouseup', 2); padSet(13, false);
+      step(2);
+      return back;
+    };
+    if (box !== 'a') {
+      v.lookBack = lookBack();
       verbs[hand] = v;
       continue;
     }
@@ -137,19 +144,25 @@ function inPage(box) {
     if (hand === 'pad') { padSet(15, true); step(2); padSet(15, false); }
     step(150);
     v.wear = H.log.slice(log0).some((e) => e.type === 'wear');
-    // throw it off
+    // throw it off: F, B, or the right button twice
     log0 = H.log.length;
     if (hand === 'key') key('keydown', 'KeyF');
+    if (hand === 'mouse') { mouse('mousedown', 2); step(5); mouse('mouseup', 2); step(5); mouse('mousedown', 2); step(2); mouse('mouseup', 2); }
     if (hand === 'pad') padSet(1, true);
     step(3); key('keyup', 'KeyF'); padSet(1, false);
     step(20);
     v.throwOff = H.log.slice(log0).some((e) => e.type === 'lost' && e.why === 'thrown');
-    // the look back
-    if (hand === 'key') key('keydown', 'KeyY');
-    if (hand === 'pad') padSet(13, true);
-    step(3);
-    v.lookBack = !!H.info().back;
-    key('keyup', 'KeyY'); padSet(13, false);
+    // go plain: from the horse, to the person
+    foot();
+    w.hooves();
+    const was = H.info().body;
+    if (hand === 'key') key('keydown', 'KeyX');
+    if (hand === 'mouse') mouse('mousedown', 3);
+    if (hand === 'pad') padSet(14, true);
+    step(2); key('keyup', 'KeyX'); mouse('mouseup', 3); padSet(14, false);
+    step(5);
+    v.plain = was === 'horse' && H.info().body === 'person';
+    v.lookBack = lookBack();
     verbs[hand] = v;
   }
   // Every body must move under real keys: walk, run and hop, three seconds each.
@@ -188,14 +201,22 @@ function inPage(box) {
     }
   }
 
-  // The control: a key and a button nothing is bound to.
+  // The control: a key, a mouse button and a pad button nothing is bound to, from the horse (where a stray plain would show).
   usePad(true);
   foot();
-  const log0 = H.log.length;
-  key('keydown', 'KeyU'); padSet(12, true);
+  w.hooves();
+  const log0 = H.log.length, body0 = H.info().body;
+  key('keydown', 'KeyU'); mouse('mousedown', 4); padSet(12, true);
   step(60);
-  key('keyup', 'KeyU'); padSet(12, false);
-  const unbound = H.log.slice(log0).filter((e) => ['swing', 'meal', 'wear', 'lost'].includes(e.type)).length + (H.info().back ? 1 : 0);
+  key('keyup', 'KeyU'); mouse('mouseup', 4); padSet(12, false);
+  let unbound = H.log.slice(log0).filter((e) => ['swing', 'meal', 'wear', 'lost'].includes(e.type)).length + (H.info().back ? 1 : 0) + (H.info().body !== body0 ? 1 : 0);
+  // The right button's gestures, too short (83 ms) or too slow (483 ms between presses) on foot, and either of them in the
+  // air, where the button is the dive: a look back or a change of shape would be a thing done.
+  const right = (hold, gap) => { mouse('mousedown', 2); step(hold); const back = !!H.info().back; mouse('mouseup', 2); if (gap) { step(gap); mouse('mousedown', 2); step(2); mouse('mouseup', 2); } step(150); return back; };
+  foot(); w.hooves();
+  if (right(10) || right(3, 55) || d.traveller.form !== 'human') unbound++;
+  air();
+  if (right(30) || right(3, 2) || d.traveller.form !== 'bird' || d.traveller.swoop) unbound++;
   return { g2, control, verbs, unbound, moved, taken };
 }
 
@@ -206,8 +227,8 @@ try {
   const g = a.g2;
   const ok = g && g.responseTicks <= 4 && g.hitstopMs >= 50 && g.hitstopMs <= 120 && g.soundSameTick && g.speed[1] <= g.speed[0] * 0.75 && g.liftMetres > 0.3;
   console.log('G2', ok && !a.control.hits && !a.control.hitSound ? 'pass' : 'FAIL');
-  for (const [hand, v] of Object.entries(a.verbs)) console.log(`G3 ${hand.padEnd(6)}`, Object.entries(v).map(([k, x]) => `${k}:${x ? 'yes' : 'NO'}`).join('  '));
-  console.log('G3 control     unbound key and button did', a.unbound, 'things');
+  for (const [hand, v] of Object.entries(a.verbs)) console.log(`G3 ${hand.padEnd(6)}`, ['strike', 'eat', 'wear', 'plain', 'throwOff', 'lookBack'].filter((k) => k in v).map((k) => `${k}:${v[k] ? 'yes' : 'NO'}`).join('  '));
+  console.log('G3 control     an unbound key, button and mouse button, and a hold or a double click that is too short, too slow or in flight, did', a.unbound, 'things');
   console.log('G3 move       ', Object.entries(a.moved).map(([k, m]) => `${k}:${m} m`).join('  '), Object.values(a.moved).every((m) => m > 5) ? 'all move' : 'SOME DO NOT');
   console.log('taken by       ', Object.keys(a.taken).join(' ') || 'NOTHING');
   console.log('G4 calm        ', JSON.stringify(c.g2));

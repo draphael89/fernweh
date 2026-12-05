@@ -1,6 +1,6 @@
 import { createContext } from './gl/gl.js';
 import { Renderer } from './render/renderer.js';
-import { Bird } from './render/bird.js';
+import { Bird, OtherBird } from './render/bird.js';
 import { HorseView } from './render/horse.js';
 import { Effects } from './render/effects.js';
 import { Vegetation } from './render/vegetation.js';
@@ -33,7 +33,7 @@ import { clamp, smoothstep, V } from './core/math.js';
 import { createRng, hashInts } from './core/rng.js';
 
 // What the journal calls the things that can take you.
-const TAKERS = { wolf: 'The wolves', bear: 'A bear', eagle: 'An eagle', serpent: 'The thing in the deep', eye: 'The eye', fire: 'The fire', aurochs: 'The thundering herd', deer: 'The running herd' };
+const TAKERS = { wolf: 'The wolves', bear: 'A bear', eagle: 'An eagle', serpent: 'The thing in the deep', eye: 'The eye', fire: 'The fire', aurochs: 'The thundering herd', deer: 'The running herd', wizard: 'The other wizard' };
 const THREATS = { wolf: 'Wolves have your scent', bear: 'The bear has seen you', eagle: 'An eagle is falling toward you', serpent: 'Something is rising beneath you' };
 
 const params = new URLSearchParams(location.search);
@@ -128,10 +128,22 @@ async function boot() {
   const flow = createFlow();
   const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped, clues: sleeper.clues });
   const signs = new Signs(gl, land, seed);
-  // ?hunt=a|b: a grey box, loaded only when asked for. Without it nothing below changes.
-  const hunt = params.has('hunt')
-    ? (await import('./hunt/index.js')).createHunt(params.get('hunt'), { seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm })
-    : null;
+  // The hunt (docs/wear-what-you-eat.md): a mode, loaded only when asked for. There is one way in, used
+  // at boot by ?hunt (or ?hunt=a; ?hunt=b is the runner-up box) and after it by the title's Hunt button.
+  // Without either, nothing below changes.
+  let hunt = null, starting = null;
+  const startHunt = (variant) => {
+    // ?duel=1 brings the other wizard (docs/wizards.md) with it, and is fetched for nothing else.
+    // Its body is your bird's over again in another coat, and is made only then.
+    const duel = params.get('duel') === '1';
+    starting ??= Promise.all([import('./hunt/index.js'), duel ? import('./hunt/duel.js') : {}, duel ? OtherBird.load(gl) : null]).then(([{ createHunt }, { createDuel }, other]) => {
+      if (other) renderer.solids.push(other);
+      hunt = createHunt(variant === 'b' ? 'b' : 'a', { seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, createDuel });
+      input.enableHunt();
+    }).catch((e) => { starting = null; throw e; });
+    return starting;
+  };
+  if (params.has('hunt')) await startHunt(params.get('hunt'));
   renderer.veils.push(signs);
   renderer.overlays.unshift(signs.overlay());   // crisper moving leaves, birds and motes
   flight.lifts = (x, y, z) => calls.lift(x, y, z) + sleeper.lift(x, y, z);
@@ -617,7 +629,8 @@ async function boot() {
   const sound = () => audio.start().catch((e) => console.warn('No sound:', e.message));
 
   function begin() {
-    if (mode !== 'title') return;
+    // While the hunt is loading the choice is made: Take wing must not start today's game under it.
+    if (mode !== 'title' || (starting && !hunt)) return;
     mode = 'fly';
     sound();
     ui.title(false);
@@ -728,6 +741,7 @@ async function boot() {
   });
 
   ui.onBegin(begin);
+  ui.onHunt(() => startHunt('a').then(begin, (e) => console.warn('The hunt did not load:', e.message)));
   canvas.addEventListener('click', () => {
     if (mode === 'fly' && !sheet && document.pointerLockElement !== canvas) lockPointer();
   });
@@ -769,7 +783,7 @@ async function boot() {
 
   window.__fernweh = {
     ready: false,
-    ...(hunt ? { hunt: hunt.debug } : {}),
+    get hunt() { return hunt?.debug; },
     info() {
       const b = flight.state;
       const me = traveller.body();

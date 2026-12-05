@@ -1,7 +1,7 @@
 // R1. You can wear what you have eaten; whatever eats that comes for it; what takes it keeps it.
-import { SPECIES } from '../../src/life/species.js';
-import { createRng, hashInts } from '../../src/core/rng.js';
-import { clamp } from '../../src/core/math.js';
+import { SPECIES } from '../../life/species.js';
+import { createRng, hashInts } from '../../core/rng.js';
+import { clamp } from '../../core/math.js';
 import { swept, talons } from './senses.js';
 
 export const CLASS = { hare: 1, fish: 1, flamingo: 1, raven: 1, deer: 2, wolf: 2, eagle: 2, bear: 3, aurochs: 3, follower: 4 };
@@ -15,7 +15,7 @@ const GROUND = new Set(['hare', 'deer', 'wolf', 'bear', 'aurochs']);
 const AIR = new Set(['eagle', 'raven', 'flamingo']);
 const FLYING = { ...SPECIES.eagle, length: 0.6, mass: 70, run: 60 };
 
-export function skinRules(w, { person = true, on = true } = {}) {
+export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
   const rng = createRng(hashInts(w.seed, 0x5ca1));
   const { life, traveller, flight } = w;
   const r = {
@@ -307,7 +307,7 @@ export function skinRules(w, { person = true, on = true } = {}) {
     if (r.wearing) r.worn += dt;
     r.after2(dt, me, flying);
     if (on) bring(dt, me, flying);
-    if (on) follower(dt, me, flying, p1);
+    if (on && shapes) follower(dt, me, flying, p1);
   };
   function swallow(kind) {
     eat(kind);

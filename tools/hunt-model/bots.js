@@ -1,9 +1,9 @@
 // Players. They see what a person could, notice it late, and mean well or badly.
 import { createRng, hashInts } from '../../src/core/rng.js';
 import { clamp } from '../../src/core/math.js';
-import { idle, flyTo, diveAt, canter, bearing } from './pilot.js';
-import { SPEED, CLASS, EATING } from './skins.js';
-import { shown } from './senses.js';
+import { idle, flyTo, diveAt, canter, bearing } from '../../src/hunt/pilot.js';
+import { SPEED, CLASS, EATING } from '../../src/hunt/rules/skins.js';
+import { shown } from '../../src/hunt/rules/senses.js';
 
 const turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 export const KINDS = {

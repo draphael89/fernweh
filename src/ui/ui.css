@@ -16,6 +16,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 #title .def { margin: 18px 0 40px; font-size: clamp(16px, 1.5vw, 21px); opacity: 0.9; text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6); }
 #title button { font: inherit; font-size: 15px; letter-spacing: 0.3em; text-transform: uppercase; color: inherit; background: rgba(255, 244, 224, 0.08); border: 1px solid rgba(255, 244, 224, 0.62); padding: 16px 38px 16px 42px; cursor: pointer; backdrop-filter: blur(8px); transition: background 0.35s, color 0.35s; }
 #title button:hover, #title button:focus-visible { background: #f6efe2; color: #172030; outline: none; }
+#title #hunt { display: block; margin-top: 14px; padding: 10px 28px 10px 32px; font-size: 12px; background: none; border-color: rgba(255, 244, 224, 0.3); opacity: 0.78; }
+#title #hunt:hover, #title #hunt:focus-visible { background: rgba(255, 244, 224, 0.16); color: inherit; opacity: 1; }
 #title .small { margin-top: 34px; font-size: 13px; opacity: 0.74; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
 
 #hud { position: absolute; inset: 0; transition: opacity 2s ease; }
@@ -58,6 +60,22 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 #breath i { display: block; height: 100%; margin: 0 auto; background: #ffe2a8; }
 #breath.blown i { background: #ff9d86; }
 #breath.show { opacity: 0.9; }
+#duel { position: absolute; left: 50%; top: 124px; transform: translateX(-50%); display: flex; gap: 36px; opacity: 0; transition: opacity 0.5s; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.75); }
+#duel span { display: flex; flex-direction: column; gap: 6px; width: 190px; white-space: nowrap; }
+#duel span + span { text-align: right; }
+#duel small { font-size: 10px; letter-spacing: 0.34em; text-transform: uppercase; opacity: 0.72; }
+#duel i { display: block; height: 3px; background: rgba(255, 244, 224, 0.18); box-shadow: 0 0 8px rgba(0, 0, 0, 0.5); }
+#duel b { display: block; height: 100%; background: #ffe2a8; transition: width 0.25s; }
+#duel span + span b { margin-left: auto; background: #ff9d86; }
+#duel.show { opacity: 0.9; }
+#rival { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+#rival:not(.show) { display: none; }
+#rival i { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; box-sizing: border-box; border: 1.5px solid #ff9d86; transform: rotate(45deg); box-shadow: 0 0 8px rgba(0, 0, 0, 0.6); }
+#rival.off i { left: -6px; top: -6px; width: 12px; height: 12px; background: #ff9d86; }
+#rival.stoop i { border-color: #ff5a3c; animation: rival-stoop 0.25s ease-in-out infinite alternate; }
+#rival.stoop.off i { background: #ff5a3c; }
+@keyframes rival-stoop { from { transform: rotate(45deg) scale(1); } to { transform: rotate(45deg) scale(1.7); } }
+@media (prefers-reduced-motion: reduce) { #rival.stoop i { animation: none; transform: rotate(45deg) scale(1.4); } }
 
 .sheet { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); box-sizing: border-box; width: min(940px, 92vw); max-height: 88vh; overflow: auto; padding: 34px 42px; background: rgba(13, 20, 33, 0.76); backdrop-filter: blur(22px) saturate(1.2); border: 1px solid rgba(255, 244, 224, 0.18); pointer-events: auto; }
 .sheet h2 { margin: 0 0 16px; font-weight: 400; font-size: 30px; font-style: italic; }

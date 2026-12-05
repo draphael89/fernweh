@@ -1,7 +1,7 @@
 // R2. A body calls; you eat it where it lies; it is yours once it has settled.
-import { SPECIES } from '../../src/life/species.js';
-import { createRng, hashInts } from '../../src/core/rng.js';
-import { clamp } from '../../src/core/math.js';
+import { SPECIES } from '../../life/species.js';
+import { createRng, hashInts } from '../../core/rng.js';
+import { clamp } from '../../core/math.js';
 import { talons } from './senses.js';
 import { SPEED, CLASS } from './skins.js';
 
@@ -9,7 +9,7 @@ const RATE = 0.12;               // meals eaten a second
 const WHOLE = { hare: 0.8, deer: 3.6, aurochs: 10, wolf: 2, bear: 6, eagle: 0.6, raven: 0.2, flamingo: 0.7, fish: 0.2 };
 const FLYING = { ...SPECIES.eagle, length: 0.6, mass: 70, run: 60 };
 
-export function tableRules(w, { on = true } = {}) {
+export function tableRules(w, { on = true, shapes = true } = {}) {
   const rng = createRng(hashInts(w.seed, 0x7ab1));
   const { life, traveller, flight } = w;
   const r = { name: 'R2', kinds: new Map(), eaten: {}, held: null, meal: null, plain: 'bird', fell: 0, striking: 0, lostFor: 0, first: {}, calls: new Map(), gleaner: null, settle: 0, wearing: null, grace: 0, torn: 0, follow: null };
@@ -126,7 +126,7 @@ export function tableRules(w, { on = true } = {}) {
         if (!c.called) c.called = {};
         if (c.deadFor > 4 && !c.called.wolf) { if (call('wolf', c, reach)) c.called.wolf = 1; }
         if (c.deadFor > 12 && !c.called.bear) { if (call('bear', c, reach * 1.2)) c.called.bear = 1; }
-        if (c.mine && c.meat > 1.6 && c.deadFor > 38 && !c.called.gleaner && !r.gleaner) {
+        if (shapes && c.mine && c.meat > 1.6 && c.deadFor > 38 && !c.called.gleaner && !r.gleaner) {
           c.called.gleaner = 1;
           const wv = life.wind;
           r.gleaner = { x: c.x + wv[0] * 240, z: c.z + wv[1] * 240, body: c, t: 0 };
