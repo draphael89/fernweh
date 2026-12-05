@@ -10,8 +10,13 @@
 // Each scene writes NAME.jpg (the whole frame), NAME-close.jpg (a crop about the one struck) and
 // NAME.json (per frame: the tick, both healths, and where each wizard is on the screen).
 // --spread prints the damage of every hit across four scripted fights instead.
+// --clip YOU,RIVAL films one whole fight between those two seats (say bot,bot or idle,bot) as
+// fight-YOU-RIVAL.mp4, a frame every second tick, sixty to the second. It needs ffmpeg. With --page
+// each frame is the whole page, so the health bars and the rival's mark are in the film; without, it
+// is the world alone. --max TICKS ends it early.
 // Nothing here is a judge: it passes nothing and fails nothing.
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
@@ -123,6 +128,14 @@ function kit() {
       return sheet.toDataURL('image/jpeg', 0.9);
     },
 
+    // One fight, filmed: set up, then two ticks and a drawing at a time until it is over.
+    start(you, rival) { scenes.fight(you, rival); return true; },
+    frame(whole) {
+      F.step(2);
+      const over = ['won', 'lost', 'draw'].includes(D.state);
+      return { over, state: D.state, url: whole ? null : (F.capture(0), canvas.toDataURL('image/jpeg', 0.9)) };
+    },
+
     // Every blow in one fight from a fresh start, for the spread of damage.
     blows(you, rival, max) {
       scenes.fight(you, rival);
@@ -163,6 +176,26 @@ try {
     }
 
     mkdirSync(out, { recursive: true });
+    const clip = arg('--clip', null);
+    if (clip) {
+      const [you, rival] = clip.split(','), whole = process.argv.includes('--page'), max = Number(arg('--max', 36000));
+      const dir = join(out, `fight-${you}-${rival}-frames`), film = join(out, `fight-${you}-${rival}.mp4`);
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dir, { recursive: true });
+      await boot();
+      await evaluate(`S.start('${you}', '${rival}')`);
+      // It runs on for a second and a half after the end, so the end is seen.
+      let n = 0, after = 0, state = 'fighting';
+      while (n * 2 < max && after < 90) {
+        const f = await evaluate(`S.frame(${whole})`);
+        const data = whole ? (await send('Page.captureScreenshot', { format: 'jpeg', quality: 90 })).data : f.url.split(',')[1];
+        writeFileSync(join(dir, `f${String(n++).padStart(5, '0')}.jpg`), Buffer.from(data, 'base64'));
+        if (f.over) { after++; state = f.state; }
+      }
+      const made = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', '60', '-i', join(dir, 'f%05d.jpg'), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', film]);
+      console.log(made.status === 0 ? `${you} against ${rival}: ${state} after ${n * 2} ticks, ${n} frames, ${film}` : `ffmpeg failed: ${made.stderr}`);
+      return;
+    }
     for (const name of only) {
       const struck = name === 'landed' ? 1 : name === 'headon' ? null : 0;
       await boot();
