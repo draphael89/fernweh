@@ -107,7 +107,8 @@ const BOT = `(() => {
       if (J.since > 120 * 3) next('around');
     } else if (J.stage === 'toridge') {
       fly(b, PLACES.ridgeIn, 70);
-      if (dist(b, PLACES.ridgeIn) < 130) { next('ridge'); J.low = b.y; J.climb = 0; }
+      // The climb is measured from where the ridge is met, until the bird is lower than that.
+      if (dist(b, PLACES.ridgeIn) < 130) { next('ridge'); J.low = b.y; J.climb = 0; J.entry = [+b.speed.toFixed(0), +b.pitch.toFixed(2)]; }
     } else if (J.stage === 'ridge') {
       // Wings still, level, along the windward wall: whatever climb there is, the wind gave.
       fly(b, PLACES.ridgeOut, 0, { still: true });
