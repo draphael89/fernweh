@@ -1,31 +1,37 @@
 // Hands: turning a wish (go there, dive at that, come down here) into the same commands a
 // person's keys give. Nothing here knows any rule.
-import { clamp } from '../../src/core/math.js';
-import { PACE } from '../../src/sim/mount.js';
+import { clamp } from '../core/math.js';
+import { PACE } from '../sim/mount.js';
 
 const turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 export const bearing = (x, z, tx, tz) => Math.atan2(tx - x, -(tz - z));
 export const idle = () => ({ x: 0, y: 0, flap: false, dive: false, rollLeft: false, rollRight: false, transform: false, jump: false, run: false, crouch: false, sing: false, lookX: 0, lookY: 0 });
 
 // Fly toward a point at a height above the surface there.
-export function flyTo(w, tx, tz, { agl = 80, sprint = false } = {}) {
-  const s = w.flight.state, cmd = idle();
+export function flyTo(w, tx, tz, opts) {
+  const s = w.flight.state, f = [Math.sin(s.yaw), -Math.cos(s.yaw)];
+  const over = Math.max(w.land.surfaceAt(s.pos[0], s.pos[2]), w.land.surfaceAt(s.pos[0] + f[0] * 120, s.pos[2] + f[1] * 120), w.land.surfaceAt(s.pos[0] + f[0] * 280, s.pos[2] + f[1] * 280));
+  return steerTo(s, over, tx, tz, opts);
+}
+
+// The same from numbers alone: a bird's state, and the highest surface it has to stay over.
+export function steerTo(s, over, tx, tz, { agl = 80, sprint = false } = {}) {
+  const cmd = idle();
   const off = turn(s.yaw, bearing(s.pos[0], s.pos[2], tx, tz));
   cmd.x = clamp(off * 1.6, -1, 1);
-  const f = [Math.sin(s.yaw), -Math.cos(s.yaw)];
-  const over = Math.max(w.land.surfaceAt(s.pos[0], s.pos[2]), w.land.surfaceAt(s.pos[0] + f[0] * 120, s.pos[2] + f[1] * 120), w.land.surfaceAt(s.pos[0] + f[0] * 280, s.pos[2] + f[1] * 280));
   const climb = clamp((over + agl - s.pos[1]) / 90, -0.6, 0.7);
   cmd.y = clamp((climb - s.pitch) * 2.4, -1, 1);
   cmd.flap = sprint || s.speed < 38 || climb > 0.25;
   return cmd;
 }
 
-// Point the nose at a moving thing and fall on it, folded. `lead` is how well it leads.
-export function diveAt(w, t, { lead = 1, fold = true, sprint = false } = {}) {
+// Point the nose at a moving thing and fall on it, folded. `lead` is how well it leads, and
+// `above` how far over its feet to aim (nothing, for a thing in the air).
+export function diveAt(w, t, { lead = 1, fold = true, sprint = false, above = 0.9 } = {}) {
   const s = w.flight.state, cmd = idle();
   const d = Math.hypot(t.x - s.pos[0], t.y - s.pos[1], t.z - s.pos[2]);
   const eta = d / Math.max(s.speed, 30);
-  const x = t.x + (t.vx || 0) * eta * lead, z = t.z + (t.vz || 0) * eta * lead, y = t.y + 0.9;
+  const x = t.x + (t.vx || 0) * eta * lead, z = t.z + (t.vz || 0) * eta * lead, y = t.y + above;
   const off = turn(s.yaw, bearing(s.pos[0], s.pos[2], x, z));
   cmd.x = clamp(off * 3.6 - s.roll * 0.5, -1, 1);
   const level = Math.hypot(x - s.pos[0], z - s.pos[2]);

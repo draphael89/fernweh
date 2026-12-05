@@ -1,6 +1,6 @@
 import { createContext } from './gl/gl.js';
 import { Renderer } from './render/renderer.js';
-import { Bird } from './render/bird.js';
+import { Bird, OtherBird } from './render/bird.js';
 import { HorseView } from './render/horse.js';
 import { Effects } from './render/effects.js';
 import { Vegetation } from './render/vegetation.js';
@@ -33,7 +33,7 @@ import { clamp, smoothstep, V } from './core/math.js';
 import { createRng, hashInts } from './core/rng.js';
 
 // What the journal calls the things that can take you.
-const TAKERS = { wolf: 'The wolves', bear: 'A bear', eagle: 'An eagle', serpent: 'The thing in the deep', eye: 'The eye', fire: 'The fire', aurochs: 'The thundering herd', deer: 'The running herd' };
+const TAKERS = { wolf: 'The wolves', bear: 'A bear', eagle: 'An eagle', serpent: 'The thing in the deep', eye: 'The eye', fire: 'The fire', aurochs: 'The thundering herd', deer: 'The running herd', wizard: 'The other wizard' };
 const THREATS = { wolf: 'Wolves have your scent', bear: 'The bear has seen you', eagle: 'An eagle is falling toward you', serpent: 'Something is rising beneath you' };
 
 const params = new URLSearchParams(location.search);
@@ -133,8 +133,12 @@ async function boot() {
   // Without either, nothing below changes.
   let hunt = null, starting = null;
   const startHunt = (variant) => {
-    starting ??= import('./hunt/index.js').then(({ createHunt }) => {
-      hunt = createHunt(variant === 'b' ? 'b' : 'a', { seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm });
+    // ?duel=1 brings the other wizard (docs/wizards.md) with it, and is fetched for nothing else.
+    // Its body is your bird's over again in another coat, and is made only then.
+    const duel = params.get('duel') === '1';
+    starting ??= Promise.all([import('./hunt/index.js'), duel ? import('./hunt/duel.js') : {}, duel ? OtherBird.load(gl) : null]).then(([{ createHunt }, { createDuel }, other]) => {
+      if (other) renderer.solids.push(other);
+      hunt = createHunt(variant === 'b' ? 'b' : 'a', { seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, createDuel });
       input.enableHunt();
     }).catch((e) => { starting = null; throw e; });
     return starting;

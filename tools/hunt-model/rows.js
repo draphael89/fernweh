@@ -5,7 +5,7 @@ import { createRng, hashInts } from '../../src/core/rng.js';
 import { createWorld } from './world.js';
 import { RULES } from './run.js';
 import { createBot } from './bots.js';
-import { idle, flyTo, canter } from './pilot.js';
+import { idle, flyTo, canter } from '../../src/hunt/pilot.js';
 
 const AIRBORNE = new Set(['eagle', 'flamingo']);
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);

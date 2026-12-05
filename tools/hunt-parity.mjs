@@ -1,6 +1,7 @@
 // Without ?hunt the game must be today's game, frame for frame: one scripted trip by air and
 // land, by day and night, with a visit by the eye, played in two trees and compared.
 //   node tools/hunt-parity.mjs --base DIR [--query "hunt=a"]   (a query makes the second differ: the control)
+//   node tools/hunt-parity.mjs --base DIR --both "hunt=a"      (the same query on both sides: is the hunt unchanged)
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +12,7 @@ const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? proces
 const here = resolve(join(dirname(fileURLToPath(import.meta.url)), '..'));
 const base = resolve(arg('--base', ''));
 const query = arg('--query', '');
+const both = arg('--both', '');
 const LEGS = [
   ['wake over the bay', "(F.setMode('fly'), F.step(60))"],
   ['beat and turn', "(F.input.hold('flap'), F.step(240), F.input.hold('right'), F.step(90), F.input.releaseAll())"],
@@ -46,12 +48,12 @@ async function trip(root, extra) {
     });
   } finally { await server.close(); }
 }
-const a = await trip(base), b = await trip(here, query);
+const a = await trip(base, both), b = await trip(here, [both, query].filter(Boolean).join('&'));
 let same = 0;
 a.forEach((x, i) => {
   const y = b[i] || {}, ok = x.state === y.state && x.frame === y.frame;
   if (ok) same++;
   console.log(`${ok ? 'same  ' : 'DIFFER'}  ${x.name.padEnd(34)} state ${x.state} ${y.state}  frame ${x.frame} ${y.frame}`);
 });
-console.log(`${same}/${a.length} legs identical${query ? ` (control, with ${query}: must differ)` : ''}`);
+console.log(`${same}/${a.length} legs identical${both ? ` (both with ${both})` : ''}${query ? ` (control, with ${query}: must differ)` : ''}`);
 process.exitCode = (same === a.length) === !query ? 0 : 1;

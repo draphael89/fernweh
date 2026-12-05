@@ -54,6 +54,12 @@ today's game. In it the controls above all work, a catch costs the skin you wear
 | Throw off the skin and take wing | F | two right clicks, on foot | B |
 | Look back | hold Y | hold right, on foot | hold d-pad down |
 
+Add `&duel=1` to `?hunt` and another wizard is in the sky with you (`docs/wizards.md`). It flies a bird like yours
+in a dark coat, red at the feather tips, and has a hundred health, as you have. Strike it on the wing: the faster
+you close, the harder the blow, and a roll (Q or E) just before a blow lands turns it. A small mark on the screen
+follows it, sits on the edge when it is behind you, and beats when it stoops. On the ground you are left alone, for
+now. This is the first fight of a game still being built, and `tools/duel-check.mjs` holds it to its rules.
+
 ## Things to find
 
 Colossal stone arches, world trees, floating islands with waterfalls, beacon towers and a
