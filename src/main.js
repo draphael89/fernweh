@@ -512,6 +512,10 @@ async function boot() {
       titleTime += dt;
       fade = Math.min(1, fade + dt / 2.6);
       camera.update(dt, flight.pose(1), flight.state, { title: true, sunYaw: Math.atan2(first.sun[0], -first.sun[2]) });
+      // A pad chooses on the title too. Reading it here also spends anything pressed on the
+      // title, so none of it is left for the flight.
+      const { titleAction } = input.sample(dt, { title: true });
+      if (titleAction) ui.navigateTitle(titleAction);
       return;
     }
     if (hunt?.frozen(dt)) return;
