@@ -16,7 +16,7 @@ out float vStrength, vDepth, vDist, vSpark;
 void main() {
   float age = uTime - aBirth.w;
   float seed = fract(float(gl_VertexID) * 0.618034);
-  float life = .45 + .52 * seed;
+  float life = .54 + .66 * seed;
   float decay = (1. - exp(-3.0 * max(0.,age))) / 3.;
   vec3 rel = aBirth.xyz - uCamPos + aDrift.xyz * decay;
   rel.y += age * (.37 + seed * .5);
@@ -66,18 +66,20 @@ export class DolphinWake {
 
   update(dt, pose, time) {
     const fast = smoothstep(10, 70, pose.speed);
-    const beat = Math.abs(Math.cos(pose.swimPhase));
-    this.carry += dt * (12 + 82 * fast) * (.4 + beat);
+    const beat = .5 + .5 * Math.cos(pose.swimPhase - .55);
+    const effort = pose.effort ?? .4;
+    this.carry += dt * (6 + 20 * fast + (15 + 91 * fast) * beat * effort);
     while (this.carry >= 1) {
       this.carry--;
       const side = this.random.sign();
-      const fluke = this.random() < .74;
+      const fluke = this.random() < .45 + .48 * effort;
       const spread = this.random.range(-.1,.1);
-      const source = fluke ? [side * (.83 + spread), -.07 + .28 * Math.sin(pose.swimPhase - .5), 2.22]
+      const source = fluke ? [side * (.83 + spread), -.07 + (.06 + .43 * effort) * Math.sin(pose.swimPhase - .5), 2.22]
         : [side * (1.00 + spread), -.41, -.19];
       const release = V.add(pose.pos, Q.rotate(pose.quat, source));
       const swirl = this.random.range(.13,.92);
-      const velocity = Q.rotate(pose.quat, [side * swirl * 1.4, this.random.range(-.7,.7), -pose.speed * (.38 + .18 * fast)]);
+      const kick = fluke ? 1.4 * effort * Math.cos(pose.swimPhase - .5) : 0;
+      const velocity = Q.rotate(pose.quat, [side * swirl * 1.4, kick + this.random.range(-.5,.5), -pose.speed * (.28 + .11 * fast)]);
       const i = this.next * 4;
       this.birth.set([...release, time], i);
       this.drift.set([...velocity, this.random.range(.018,.06)], i);

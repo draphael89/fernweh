@@ -10,6 +10,7 @@ export const CAMERA_MODES = ['chase', 'eyes', 'wide'];
 
 const TURN = 5.5;             // the fastest the view turns, rad/s (315°/s, shake comes on top)
 const CALM_ZOOM = 0.004;      // the most a calm view widens or narrows in a tick, radians
+const SWIM_PROBES = [0.02, 0.055, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
 
 // A critically damped spring: no overshoot, and no step in how fast it moves.
 function spring(s, to, rate, dt) {
@@ -278,22 +279,116 @@ export function createCamera(land) {
     return smoothstep(82, 175, speed) * 0.0052 + bird.skim * 0.0016;
   }
 
-  // Pull in along the arm at a cliff or a beach. The surface clips its height
-  // instead, so a dolphin gliding just below it still has a full chase view.
-  function wetEye(from, wanted) {
-    const arm = V.sub(wanted, from);
-    let eye = [...from];
-    for (let i = 1; i <= 10; i++) {
-      const p = V.mad(from, arm, i / 10);
-      p[1] = Math.min(p[1], -0.16);
-      if (land.heightAt(p[0], p[2]) + 0.24 > p[1] || seaObstacleAt(land.seed, ...p, land)) break;
-      eye = p;
-    }
-    return eye;
+  function wetPoint(from, arm, fraction) {
+    const p = V.mad(from, arm, fraction);
+    const ice = p[1] > -2.5 ? land.iceDraftAt?.(p[0], p[2]) || 0 : 0;
+    p[1] = Math.min(p[1], -ice - 0.16);
+    return p;
   }
 
-  function swim(dt, pose) {
+  function wetLimit(from, arm) {
+    const open = p => land.heightAt(p[0], p[2]) + 0.24 <= p[1] && !seaObstacleAt(land.seed, ...p, land);
+    let lo = 0;
+    // A swimmer grazing a shaft can leave and re-enter open water before
+    // the first metre. Include two short probes close to its shoulder.
+    for (const fraction of SWIM_PROBES) {
+      if (open(wetPoint(from, arm, fraction))) { lo = fraction; continue; }
+      let hi = fraction;
+      for (let k = 0; k < 5; k++) {
+        const mid = (lo + hi) / 2;
+        if (open(wetPoint(from, arm, mid))) lo = mid;
+        else hi = mid;
+      }
+      return lo;
+    }
+    return 1;
+  }
+
+  function wetEye(from, wanted) {
+    const arm = V.sub(wanted, from);
+    return wetPoint(from, arm, wetLimit(from, arm));
+  }
+
+  // When a cliff folds the chase arm onto the dolphin, swing around its side.
+  // Check the swept arm as it moves, including while returning to the open sea.
+  let swimReach = 1, swivel = 0, detour = 0, nextProbe = 0, closeUntil = 0;
+  let glanceYaw = 0, glancePitch = 0;
+  function swimEye(from, wanted, dt) {
+    const arm = V.sub(wanted, from);
+    const turned = angle => {
+      const cs = Math.cos(angle), sn = Math.sin(angle);
+      return [arm[0] * cs + arm[2] * sn, arm[1], arm[2] * cs - arm[0] * sn];
+    };
+    const direct = wetLimit(from, arm);
+    if (direct > 0.9) detour = 0;
+    else if (direct < 0.72 && (cut || c.time >= nextProbe)) {
+      nextProbe = c.time + 0.18;
+      let best = direct;
+      // Prefer the smallest turn, and keep the same shoulder at similar clearances.
+      const side = Math.sign(swivel) || 1;
+      detour = 0;
+      for (const offset of [0.72, -0.72, 1.42, -1.42, 2.12, -2.12, Math.PI]) {
+        const angle = side * offset;
+        const room = wetLimit(from, turned(angle));
+        const score = room - 0.055 * Math.abs(angle) - 0.022 * Math.abs(angle - swivel);
+        if (score > best) { best = score; detour = angle; }
+        if (room > 0.98) break;
+      }
+    }
+    const turn = Math.atan2(Math.sin(detour - swivel), Math.cos(detour - swivel));
+    swivel = cut ? detour : swivel + clamp(turn, -3.2 * dt, 3.2 * dt);
+    swivel = Math.atan2(Math.sin(swivel), Math.cos(swivel));
+    let route = Math.abs(swivel) < 1e-5 ? arm : turned(swivel);
+    let limit = route === arm ? direct : wetLimit(from, route);
+    // At sprint speed a pillar can cross the arm faster than the normal swivel.
+    // Keep the nearest clear shoulder view when the next step would enter the body.
+    const bodyRoom = Math.min(0.6, 3.8 / V.len(arm));
+    if (limit < bodyRoom) {
+      const side = Math.sign(turn) || Math.sign(swivel) || 1;
+      let correction = 0, bestRoom = limit;
+      for (const offset of [0.32, -0.32, 0.76, -0.76, 1.4, -1.4, 2.16, -2.16, Math.PI]) {
+        const delta = side * offset;
+        const room = wetLimit(from, turned(swivel + delta));
+        if (room > bestRoom) { correction = delta; bestRoom = room; }
+        if (room >= bodyRoom) break;
+      }
+      if (correction) {
+        let lo = 0, hi = 1;
+        const clearance = Math.min(bestRoom, bodyRoom);
+        for (let i = 0; i < 4; i++) {
+          const mid = (lo + hi) * 0.5;
+          if (wetLimit(from, turned(swivel + mid * correction)) >= clearance) hi = mid;
+          else lo = mid;
+        }
+        swivel += hi * correction;
+        detour = swivel;
+        route = turned(swivel);
+        limit = wetLimit(from, route);
+        // Move to the closest point on that clear ray. Reframe with the eye
+        // when a sharp correction would leave the player outside the picture.
+        const projection = V.dot(V.sub(c.pos, from), route) / V.dot(route, route);
+        swimReach = Math.min(swimReach, Math.max(bodyRoom, projection));
+        if (Math.abs(hi * correction) > 0.18) held = null;
+      }
+    }
+    const closing = c.time < closeUntil;
+    swimReach = Math.min(limit, damp(swimReach, closing ? Math.min(limit, 0.5) : limit, closing ? 20 : 4.8, dt));
+    return wetPoint(from, route, swimReach);
+  }
+
+  function swim(dt, pose, look = [0, 0]) {
     walking = false;
+    if (!underwater || !c.ready) {
+      swimReach = 1;
+      swivel = detour = nextProbe = closeUntil = 0;
+      glanceYaw = glancePitch = 0;
+    } else if (pose.speed > 42 && subject) {
+      // On a sprint into a wall the swimmer slides before the trailing eye
+      // reaches it. Draw in during those few metres to shorten the correction.
+      const travel = Math.hypot(pose.pos[0] - subject[0], pose.pos[2] - subject[2]);
+      const expected = pose.speed * Math.cos(pose.pitch) * dt;
+      if (travel > 1e-5 && travel < expected * 0.7) closeUntil = c.time + 0.30;
+    }
     underwater = true;
     const before = c.ready ? snap() : null;
     unshaken();
@@ -302,15 +397,23 @@ export function createCamera(land) {
     c.ready = true;
     subject = pose.pos;
     const turn = Math.atan2(Math.sin(pose.yaw - c.yaw), Math.cos(pose.yaw - c.yaw));
-    c.yaw += turn * (1 - Math.exp(-dt * 4.8));
+    const bank = pose.bank ?? pose.roll;
+    c.yaw += turn * (1 - Math.exp(-dt * (4.6 + .9 * Math.abs(bank))));
     c.pitch = damp(c.pitch, pose.pitch * 0.87, 4.4, dt);
-    c.roll = damp(c.roll, pose.roll * (c.calm ? 0.08 : 0.21), 4, dt);
+    c.roll = damp(c.roll, bank * (c.calm ? 0.08 : 0.20), 4, dt);
     const rush = smoothstep(16, 73, pose.speed), wide = c.mode === 'wide';
-    const dir = forwardOf(c.yaw, c.pitch), right = [Math.cos(c.yaw), 0, Math.sin(c.yaw)];
+    // A single pointer event can cover half the screen. Move the camera arm
+    // around the animal at the same bounded rate as the view itself.
+    const dx = look[0] - glanceYaw, dy = look[1] - glancePitch;
+    const k = Math.min(1, TURN * dt / Math.max(1e-6, Math.hypot(dx, dy)));
+    glanceYaw += dx * k;
+    glancePitch += dy * k;
+    const yaw = c.yaw + glanceYaw, pitch = clamp(c.pitch + glancePitch, -1.4, 1.4);
+    const dir = forwardOf(yaw, pitch), right = [Math.cos(yaw), 0, Math.sin(yaw)];
     if (c.mode === 'eyes') {
       const nose = Q.rotate(pose.quat, [0, 0.2, -1.7]);
       c.pos = wetEye(subject, V.add(subject, nose));
-      aim(c.pos, V.mad(c.pos, forwardOf(pose.yaw, pose.pitch), 10), c.roll);
+      aim(c.pos, V.mad(c.pos, forwardOf(pose.yaw + glanceYaw, clamp(pose.pitch + glancePitch, -1.4, 1.4)), 10), c.roll);
     } else {
       // Swim alongside at an angle so the snout and the fluke stroke both read.
       // At a sprint, fall farther behind to give the player room to steer.
@@ -324,7 +427,7 @@ export function createCamera(land) {
         const nearAir = smoothstep(14, 1, pose.depth);
         wanted[1] += (subject[1] + lift - wanted[1]) * nearAir;
       }
-      c.pos = wetEye(subject, wanted);
+      c.pos = swimEye(subject, wanted, dt);
       aim(c.pos, V.add(V.mad(subject, dir, wide ? 8 : 2.6 + rush), [0, 0.1, 0]), c.roll);
     }
     c.fov = damp(c.fov, 0.94 + rush * (c.calm ? 0.12 : 0.27), 2.8, dt);
@@ -332,9 +435,12 @@ export function createCamera(land) {
       ease(dt);
       c.pos = wetEye(subject, c.pos);
     }
+    // The two shoulder views can sit on opposite sides of a narrow pillar.
+    // A straight interpolation between them would put one render frame in the rock.
+    const continuous = held !== null;
     steady(dt);
     if (before && before.pos[1] > -0.16) before.pos = wetEye(subject, before.pos);
-    prev = before || snap();
+    prev = continuous && before ? before : snap();
   }
 
   function leaveWater(before) {

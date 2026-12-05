@@ -51,3 +51,10 @@ export function fbm3(x, y, z, seed = 0, octaves = 4) {
   }
   return s;
 }
+
+// Integer PCG shared with shaders/common.js for world-space features.
+export function pcg(v) {
+  const s = (Math.imul(v | 0, 747796405) + 2891336453) >>> 0;
+  const w = Math.imul((s >>> ((s >>> 28) + 4)) ^ s, 277803737) >>> 0;
+  return ((w >>> 22) ^ w) >>> 0;
+}

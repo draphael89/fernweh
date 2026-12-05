@@ -1,0 +1,39 @@
+<?xml version='1.0' encoding='utf-8'?>
+<materialx version="1.39">
+  <geompropvalue name="Pigment" type="color3">
+    <input name="geomprop" type="string" value="displayColor" />
+  </geompropvalue>
+  <geompropvalue name="SkinRoughness" type="float">
+    <input name="geomprop" type="string" value="Rough" />
+  </geompropvalue>
+  <open_pbr_surface name="SwimmerHideSurface" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="Pigment" />
+    <input name="coat_ior" type="float" value="1.5" />
+    <input name="coat_roughness" type="float" value="0.192" />
+    <input name="coat_weight" type="float" value="0.075" />
+    <input name="specular_ior" type="float" value="1.37" />
+    <input name="specular_roughness" type="float" nodename="SkinRoughness" />
+    <input name="subsurface_color" type="color3" nodename="Pigment" />
+    <input name="subsurface_radius" type="float" value="0.005" />
+    <input name="subsurface_radius_scale" type="color3" value="1, 0.56, 0.33" />
+    <input name="subsurface_weight" type="float" value="0.135" />
+  </open_pbr_surface>
+  <surfacematerial name="SwimmerHide" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SwimmerHideSurface" />
+  </surfacematerial>
+  <open_pbr_surface name="CorneaSurface" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="Pigment" />
+    <input name="coat_ior" type="float" value="1.5" />
+    <input name="coat_roughness" type="float" value="0.078" />
+    <input name="coat_weight" type="float" value="0.3" />
+    <input name="specular_ior" type="float" value="1.37" />
+    <input name="specular_roughness" type="float" nodename="SkinRoughness" />
+  </open_pbr_surface>
+  <surfacematerial name="Cornea" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="CorneaSurface" />
+  </surfacematerial>
+  <look name="SwimmingDolphin">
+    <materialassign name="AssignSwimmerHide" material="SwimmerHide" geom="/Dolphin/Swimming_rig/Dolphin/Dolphin/Countershaded_skin" />
+    <materialassign name="AssignCornea" material="Cornea" geom="/Dolphin/Swimming_rig/Dolphin/Dolphin/Eye" />
+  </look>
+</materialx>
