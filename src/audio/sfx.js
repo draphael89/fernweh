@@ -209,6 +209,31 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('splash', end + 0.05, [n, hp, g, o, og, d, dg, dp]);
   }
 
+  // A short broadband click train, followed by a softer, lower return in stereo.
+  function dolphinClick(now, returning = false, direction = 0, range = 0) {
+    if (voices.count('dolphin') >= 3) return;
+    const panner = pan(direction);
+    panner.connect(returning ? buses.near : buses.ui);
+    const nodes = [panner];
+    let end = now;
+    for (const offset of returning ? [0, .039, .095] : [0, .052, .096, .132, .161]) {
+      const at = now + .006 + offset;
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.frequency.setValueAtTime(returning ? 1430 : 3100, at);
+      osc.frequency.exponentialRampToValueAtTime(returning ? 450 : 870, at + .014);
+      const strength = returning ? .28 / (1 + range / 130) : .14;
+      gain.gain.setValueAtTime(.00001, at);
+      gain.gain.exponentialRampToValueAtTime(strength, at + .0015);
+      gain.gain.exponentialRampToValueAtTime(.00001, at + (returning ? .042 : .017));
+      osc.connect(gain).connect(panner);
+      osc.start(at);
+      end = at + .05;
+      osc.stop(end);
+      nodes.push(osc, gain);
+    }
+    voices.add('dolphin', end + .04, nodes);
+  }
+
   // A thump as heavy as the blow: a brush is a soft pat, a full strike has weight under it.
   function thud(strength, now) {
     if (voices.count('thud') >= 2) return;
@@ -413,5 +438,5 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('ui', end + 0.05, [n, hp, g, o, og]);
   }
 
-  return { flap, gate, roll, splash, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
+  return { flap, gate, roll, splash, dolphinClick, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
 }
