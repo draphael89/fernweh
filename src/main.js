@@ -750,7 +750,9 @@ async function boot() {
     } else ui.clue();
     living.life.mercy = living.life.time + 60;
     input.wake();
-    input.script.releaseAll();
+    // The title never samples the keys, so whatever was pressed there is still waiting. None of
+    // it was meant for the bird: a tap of F would set it down three ticks into the flight.
+    input.clear();
     camera.snap();
     traveller.aim(STEP);
     renderer.resetHistory();
