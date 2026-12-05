@@ -764,6 +764,9 @@ async function boot() {
     if (sheet === 'journal' || next === 'journal') input.clear();
     sheet = next;
     journalFrames = 0;
+    // The world is held under a sheet, so nothing would take a waiting line away: do it here.
+    // The first tick after the sheet shuts asks again.
+    if (next) ui.prompt(null);
     audio.setPaused(document.hidden || mode === 'photo' || !!sheet);
     if (next === 'journal') survey.visit(traveller.body().pos, traveller.body().agl);
     ui.help(next === 'help');

@@ -267,6 +267,25 @@ function underHelp() {
   return { open, still: moved(a, b), kept, shut, sound };
 }
 
+// Runs in the page. A bird low over the hill is asked to set down. Is that line still up once
+// the help sheet is open over a world that no longer moves, and is it back when the sheet shuts?
+function lineUnderHelp({ hill }) {
+  const F = __fernweh, D = F.debug;
+  F.teleport({ ...hill, y: 900, pitch: 0, speed: 45 });
+  const ground = D.land.heightAt(hill.x, hill.z);
+  F.teleport({ ...hill, y: ground + 25, pitch: 0, speed: 45 });
+  F.tick(6);
+  const el = document.getElementById('prompt');
+  const line = () => (el.classList.contains('show') ? el.dataset.text : '');
+  const before = line();
+  F.openSheet('help');
+  F.tick(6);
+  const under = line();
+  F.openSheet(null);
+  F.tick(2);
+  return { before, under, after: line() };
+}
+
 // Runs in the page. The sun's shadows at mid-morning as the renderer draws them: how strong it
 // makes them (0 leaves them out) and how many of its three maps it draws over eight frames. For
 // a horse standing at `place`, or with `over`, for a bird that many metres above the ground there.
@@ -396,14 +415,17 @@ try {
 
   // ---- 7. The help sheet holds the world still and the sound down, as the journal does.
   const help = await session(({ evaluate }) => evaluate(inPage(underHelp)));
+  const asked = await session(({ evaluate }) => evaluate(inPage(lineUnderHelp, { hill: HILL })));
   const went = (m) => `the bird ${m.bird.toFixed(2)} m, the clock ${m.minutes.toFixed(3)} min, the animals ${m.herd.toFixed(2)}`;
   const says = (v) => (v === null ? 'told nothing' : v ? 'held down' : 'let go');
   row('with the help sheet open, 120 ticks move nothing, and the sound is held as under the journal',
     help.open && help.still.bird === 0 && help.still.minutes === 0 && help.still.herd === 0 && !help.kept
-      && help.sound.help === true && help.sound.journal === true && help.sound.shut === false,
-    help.shut.bird === 0 || help.shut.minutes === 0 || help.sound.shut !== false,
+      && help.sound.help === true && help.sound.journal === true && help.sound.shut === false
+      && asked.under === '' && asked.after === asked.before,
+    help.shut.bird === 0 || help.shut.minutes === 0 || help.sound.shut !== false || asked.before === '',
     `under the sheet: ${went(help.still)} (bar 0 each); an F pressed under it ${help.kept ? 'set the bird down when it closed' : 'was not kept for when it closed'}; `
       + `the sound under it is ${says(help.sound.help)}, under the journal ${says(help.sound.journal)} (bar: held down under both); `
+      + `a bird low over land is asked "${asked.before}"; under the sheet the line reads "${asked.under}" (bar: nothing) and with it shut "${asked.after}" (bar: the same again); `
       + `control: the next 120 ticks with it shut, ${went(help.shut)}, and the sound ${says(help.sound.shut)}`);
 
   // ---- 8. Shadows on high ground. They are left out when the eye is far above the ground,
