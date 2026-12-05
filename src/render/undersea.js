@@ -1,7 +1,10 @@
 import { program, texture, mesh, bindTarget, fullscreen } from '../gl/gl.js';
-import { V } from '../core/math.js';
+import { V, boxVisible, frustumPlanes, smoothstep } from '../core/math.js';
 import { createRng, hashInts } from '../core/rng.js';
 import { nearbySeaSites } from '../world/sea-sites.js';
+import { JELLY_FS } from '../shaders/jelly.js';
+import { SHOAL_VS, SHOAL_FS } from '../shaders/shoals.js';
+import { distantSchools, pelagicKinds, plantShoal, updateSchools } from './shoals.js';
 import { reefSculpture } from './reef-meshes.js';
 import {
   OCEAN_FLOOR_VS,
@@ -11,6 +14,8 @@ import {
   WATER_COLUMN_FS,
   PLANKTON_VS,
   PLANKTON_FS,
+  VENT_PLUME_VS,
+  VENT_PLUME_FS,
 } from '../shaders/undersea.js';
 
 const KINDS = {
@@ -21,10 +26,33 @@ const KINDS = {
   plate: 2,
   kelp: 3,
   lantern: 4,
-  fish: 5,
+  ...pelagicKinds,
   ray: 6,
   jelly: 7,
   sponge: 8,
+  fossilReef: 0,
+  whip: 9,
+  eelgrass: 10,
+  warmReef: 11,
+  dropstone: 12,
+  polarKelp: 13,
+};
+// Half-width and height also include the maximum wind displacement of each plant.
+const seabedBounds = {
+  reefArch: [25, 22],
+  ventField: [14, 19],
+  choirPillars: [17, 31],
+  fossilReef: [39, 45],
+  fan: [4, 4],
+  plate: [5, 2],
+  kelp: [6, 12],
+  lantern: [4, 5],
+  sponge: [3, 4],
+  whip: [3, 8],
+  eelgrass: [5, 3],
+  warmReef: [5, 3],
+  dropstone: [3.4, 2],
+  polarKelp: [4, 5],
 };
 const TAU = Math.PI * 2;
 function oceanFloor(gl) {
@@ -55,6 +83,9 @@ export class Undersea {
     this.land = land;
     this.floor = oceanFloor(gl);
     this.floorPaint = program(gl, 'ocean-floor', OCEAN_FLOOR_VS, OCEAN_FLOOR_FS);
+    this.jellyPaint = program(gl, 'moon-jellies', REEF_VS, JELLY_FS);
+    this.shoalPaint = program(gl, 'shoals', SHOAL_VS, SHOAL_FS);
+    this.shoalUniforms = { uSwimmer: [0, 0, 0], uRibbon: new Float32Array(4), uRibbonPitch: 0 };
     this.lifePaint = program(gl, 'reef-life', REEF_VS, REEF_FS);
     this.water = program(gl, 'water-column', null, WATER_COLUMN_FS);
     this.copy = program(
@@ -86,11 +117,26 @@ export class Undersea {
     }
     this.shadowMatrix[15] = 1;
     this.plankton = program(gl, 'marine-snow', PLANKTON_VS, PLANKTON_FS);
+    this.plume = program(gl, 'vent-plume', VENT_PLUME_VS, VENT_PLUME_FS);
+    this.ventUniforms = { uVent: new Float32Array([0, 0, 0, 0]), uVentYaw: 0 };
     this.echoUniforms = { uEcho: new Float32Array([0, 0, 0, -1]), uEchoStrength: 1 };
     this.groups = {};
-    for (const kind of Object.keys(KINDS)) {
-      const geometry = reefSculpture(kind),
-        max = kind === 'fish' ? 2700 : kind === 'jelly' ? 430 : kind === 'ray' ? 100 : 200;
+    this.schools = [];
+    this.schoolGroups = [];
+    const batches = Object.keys(KINDS).map(kind => [kind, kind]);
+    for (const [kind, distant] of Object.entries(distantSchools)) batches.push([distant, kind]);
+    for (const [batch, kind] of batches) {
+      const geometry = reefSculpture(kind, batch !== kind),
+        max =
+          kind === 'oarfish'
+            ? 64
+            : Object.hasOwn(pelagicKinds, kind)
+              ? 2300
+              : kind === 'jelly'
+                ? 430
+                : kind === 'ray'
+                  ? 100
+                  : 200;
       const place = new Float32Array(max * 4),
         shape = new Float32Array(max * 4);
       const model = mesh(
@@ -100,19 +146,86 @@ export class Undersea {
           { loc: 1, size: 4, data: new Float32Array(geometry.paint) },
           { loc: 2, size: 4, data: place, dynamic: true, divisor: 1 },
           { loc: 3, size: 4, data: shape, dynamic: true, divisor: 1 },
+          ...(geometry.normal ? [{ loc: 4, size: 3, data: geometry.normal }] : []),
         ],
         new Uint32Array(geometry.idx)
       );
-      this.groups[kind] = { model, place, shape, max, n: 0 };
+      const bounds = seabedBounds[kind];
+      const scenery = bounds
+        ? {
+            bounds,
+            floor: new Float32Array(max),
+            place: new Float32Array(max * 4),
+            shape: new Float32Array(max * 4),
+            count: 0,
+          }
+        : null;
+      this.groups[batch] = {
+        kindId: KINDS[kind],
+        model,
+        scenery,
+        place,
+        shape,
+        max,
+        n: 0,
+        paint: Object.hasOwn(pelagicKinds, kind) ? this.shoalPaint : this.lifePaint,
+      };
+      if (Object.hasOwn(distantSchools, kind)) this.schoolGroups.push(this.groups[batch]);
     }
     this.lastPatch = '';
   }
   plant(kind, x, y, z, scale, turn, phase = 0, course = 0, tint = 0) {
     const g = this.groups[kind];
     if (g.n >= g.max) return;
+    if (g.scenery) g.scenery.floor[g.n] = g.kindId === 0 && y < 0 ? y : this.land.heightAt(x, z);
     const i = g.n++ * 4;
     g.place.set([x, y, z, scale], i);
     g.shape.set([turn, phase, course, tint], i);
+  }
+  // There can be hundreds of rooted colonies behind the camera. The visible
+  // instance list changes with the view; the original patch cache stays intact.
+  cullScenery(frame) {
+    const planes = frustumPlanes(frame.uViewProj);
+    this.viewPlanes = planes;
+    const [cx, cy, cz] = frame.uCamPos;
+    for (const g of Object.values(this.groups)) {
+      const out = g.scenery;
+      if (!out) continue;
+      out.count = 0;
+      for (let i = 0; i < g.n; i++) {
+        const k = i * 4,
+          scale = g.place[k + 3],
+          x = g.place[k] - cx,
+          z = g.place[k + 2] - cz;
+        const y = out.floor[i] - cy,
+          width = out.bounds[0] * scale,
+          height = out.bounds[1] * scale;
+        const foundation = g.kindId === 0 && g.place[k + 1] < 0 ? g.shape[k + 2] * scale : 0;
+        // Sunlight enters from above-left. Include the whole shadow the caster
+        // could throw into the picture, even if the caster itself is offscreen.
+        if (
+          !boxVisible(
+            planes,
+            x - width - 3,
+            y - 6 - foundation,
+            z - width - 3,
+            x + width + height * 0.8 + 3,
+            y + height + 3 + foundation,
+            z + width + height * 0.48 + 3
+          )
+        )
+          continue;
+        const dest = out.count++ * 4;
+        for (let c = 0; c < 4; c++) {
+          out.place[dest + c] = g.place[k + c];
+          out.shape[dest + c] = g.shape[k + c];
+        }
+      }
+      if (out.count) {
+        g.model.update(2, out.place.subarray(0, out.count * 4));
+        g.model.update(3, out.shape.subarray(0, out.count * 4));
+      }
+    }
   }
   growFloor(cx, cy, cz) {
     const land = this.land;
@@ -126,19 +239,40 @@ export class Undersea {
           floor = land.heightAt(x, z);
         if (floor > -2 || Math.hypot(x - cx, z - cz, floor - cy) > 113) continue;
         const depth = -floor,
-          roll = rng(),
-          patch = Math.sin(x * 0.065 + Math.cos(z * 0.081) * 1.6) + 0.6 * Math.cos(z * 0.092);
-        const deep = depth > 115;
-        const kind = deep
-          ? 'lantern'
-          : depth < 70 && patch > 0.38
-            ? 'kelp'
-            : roll < 0.25
-              ? 'sponge'
-              : roll < 0.57
-                ? 'plate'
-                : 'fan';
-        const factor = kind === 'kelp' ? rng.range(0.59, 1.7) : rng.range(0.77, 2.15);
+          roll = rng();
+        const patch = Math.sin(x * 0.046 + Math.cos(z * 0.046) * 1.8) + 0.68 * Math.cos(z * 0.059);
+        const deep = depth > 155;
+        const climate = land.infoAt(x,z);
+        const frost = 1 - smoothstep(0.25, 0.35, climate.temp);
+        if (frost > 0 && !deep && rng() < frost) {
+          if (roll < 0.52 || patch > 0.6) {
+            const scale = rng.range(0.44, 1.57) * (1.05 + 0.28 * patch);
+            this.plant('dropstone', x, 0, z, scale, rng() * TAU);
+          }
+          if (depth < 60 && patch > -0.22 && roll > 0.23) {
+            for (let blade = 0; blade < 3; blade++) {
+              this.plant('polarKelp', x + rng.range(-4.2,4.2), 0, z + rng.range(-4.2,4.2),
+                         Math.min(depth / 7, rng.range(0.73, 1.48)), rng() * TAU, rng() * TAU);
+            }
+          }
+          continue;
+        }
+        let kind;
+        if (deep) {
+          // Dark stretches give individual luminous colonies a silhouette.
+          if (patch < -0.18 || (Math.hypot(x + 34, z + 215) < 29 && roll < 0.8)) continue;
+          kind = roll < 0.62 ? 'lantern' : 'whip';
+        } else if (depth > 44) {
+          kind = patch > 0.12 ? 'whip' : roll < 0.61 ? 'sponge' : 'fan';
+        } else if (patch > 0.7) {
+          kind = roll < 0.62 ? 'kelp' : 'eelgrass';
+        } else {
+          kind = roll < 0.27 ? 'sponge' : roll < 0.54 ? 'fan' : 'plate';
+        }
+        if (depth < 65 && climate.temp > 0.56 && patch > -0.45 && roll < Math.min(0.93,(climate.temp-0.56)*8)) {
+          kind = 'warmReef';
+        }
+        const factor = (kind === 'kelp' ? rng.range(0.79, 2.35) : rng.range(0.78, 2.05)) * (0.87 + 0.23 * patch);
         this.plant(
           kind,
           x,
@@ -148,13 +282,20 @@ export class Undersea {
           rng() * TAU,
           rng() * TAU,
           0,
-          rng() * 0.9
+          rng()
         );
-        if (roll > 0.34) {
+        if (depth < 42 && patch > -0.25) {
+          for (let j = 0; j < 3; j++) {
+            const dx = rng.range(-6, 6),
+              dz = rng.range(-6, 6);
+            this.plant('eelgrass', x + dx, 0, z + dz, rng.range(0.58, 1.18), rng() * TAU, rng() * TAU, 0, rng());
+          }
+        }
+        if (roll > 0.47) {
           const xx = x + rng.range(-3.6, 3.6),
             zz = z + rng.range(-3.6, 3.6);
           this.plant(
-            deep ? 'lantern' : kind === 'kelp' ? 'fan' : 'plate',
+            deep ? 'whip' : kind === 'warmReef' ? 'warmReef' : depth > 44 ? 'whip' : kind === 'kelp' ? 'eelgrass' : 'plate',
             xx,
             0,
             zz,
@@ -166,14 +307,24 @@ export class Undersea {
           );
         }
       }
+    this.vents = [];
     for (const site of nearbySeaSites(this.seed, cx, cz, land)) {
       if (Math.hypot(site.x - cx, site.z - cz, site.y - cy) > 275) continue;
-      this.plant(site.kind, site.x, 0, site.z, site.scale, site.yaw);
+      this.plant(site.kind, site.x, site.footing ? site.floor : 0, site.z, site.scale, site.yaw, 0, site.seatHeight);
+      if (site.kind === 'ventField') this.vents.push(site);
     }
     // Fixed groups along the home shelf frame the passage, with open sand through the gate.
     if (Math.hypot(cx, cz) < 175 && cy > -135) {
       for (const [k, x, z, s, turn] of [
         ['kelp', -19, 34, 1.7, 0.5],
+        ['fan', -38, 20, 2.2, 0.63],
+        ['fan', -43, 17, 2.85, 1.12],
+        ['sponge', -32, 26, 1.85, 1.8],
+        ['plate', -35, 14, 1.9, 2.3],
+        ['eelgrass', -35, 24, 1.35, 1.5],
+        ['kelp', -47, -3, 1.65, 0.9],
+        ['kelp', -53, -7, 1.85, 1.5],
+        ['kelp', -63, -16, 1.42, 0.3],
         ['kelp', 25, 32, 1.58, 2.3],
         ['fan', -6, 35, 1.95, 0.3],
         ['fan', -9, 24, 1.8, 0.6],
@@ -218,50 +369,56 @@ export class Undersea {
                 rng() * TAU,
                 rng() * TAU
               );
-          } else if (choice < 0.34) {
-            this.plant('ray', x, y, z, rng.range(0.57, 1.35), 0, rng() * TAU, course);
+          } else if (choice < 0.29 && y > -125) {
+            this.plant('ray', x, y, z, rng.range(0.65, 1.23), 0, rng() * TAU, course);
+          } else if (choice > 0.976 && y < -105) {
+            this.plant('oarfish', x, y, z, rng.range(0.75, 1.24), 0, rng() * TAU, course);
           } else {
-            const length = rng.int(13) + 13,
-              scale = rng.range(0.49, 1.19),
-              tint = rng();
-            for (let i = 0; i < length; i++) {
-              const t = i / length - 0.5;
-              this.plant(
-                'fish',
-                x + t * 12 + rng.range(-1.5, 1.5),
-                y + t * 2 + rng.range(-1.9, 1.9),
-                z + rng.range(-3.9, 3.9),
-                scale * rng.range(0.62, 1.25),
-                0,
-                rng() * TAU,
-                course + t * 0.24,
-                tint
-              );
-            }
+            const kind = y < -105 ? 'lanternfish' : y > -45 && choice < 0.68 ? 'bannerfish' : 'trevally';
+            const milling = kind === 'trevally' && choice > 0.84;
+            const count = milling ? 57 + rng.int(26) : kind === 'bannerfish' ? 7 + rng.int(9) : 12 + rng.int(12);
+            plantShoal(this, kind, x, y, z, rng.range(0.55, 1.02), course, rng, count, { milling });
           }
         }
+    // These lanternfish spend the day below the shelf break. At dusk the same
+    // schools climb toward the surface; the sun controls both their draw and their bounds.
+    if (cy > -295) {
+      const span = 98;
+      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+        const a = Math.round(cx / span) + i, b = Math.round(cz / span) + j;
+        const rng = createRng(hashInts(this.seed, a, b, 0x0d1e1));
+        if (rng() > 0.55) continue;
+        const x = (a + rng.range(-0.28, 0.28)) * span;
+        const z = (b + rng.range(-0.28, 0.28)) * span;
+        if (Math.hypot(cx - x, cz - z) > 150) continue;
+        const bed = this.land.heightAt(x, z);
+        if (bed > -72) continue;
+        const depth = Math.max(bed + 12, rng.range(-170,-100));
+        plantShoal(this, 'lanternfish', x, depth, z, rng.range(0.85,1.32), rng()*TAU, rng, 18+rng.int(17), { migrates:true });
+      }
+    }
     if (Math.hypot(cx, cz) < 145 && cy > -85) {
       this.plant('ray', -26, -5.2, -8, 1.36, 0, 2.5, 0.31);
       const rng = createRng(this.seed ^ 0xc51);
-      for (let i = 0; i < 27; i++) {
-        const t = i / 26;
-        this.plant(
-          'fish',
-          -19 + 14 * t + rng.range(-1.1, 1.1),
-          -9.5 + 3 * t + rng.range(-1, 1),
-          16 + rng.range(-2, 2),
-          0.64 + 0.45 * rng(),
-          0,
-          rng() * TAU,
-          0.72 + t * 0.3,
-          0.21
-        );
-      }
+      plantShoal(this, 'bannerfish', 3, -10.5, 32, 0.94, 2.94, rng, 17);
+      plantShoal(this, 'bannerfish', -13, -9.3, 15, 0.79, 0.71, rng, 13);
+      plantShoal(this, 'trevally', 13, -16, -19, 0.83, 2.1, rng, 72, { milling: true });
+    }
+    if (Math.hypot(cx + 29, cz + 135) < 220 && cy > -235) {
+      this.plant('oarfish', -29, -103, -139, 1.43, -1, 1.6, 1);
+      const rng = createRng(this.seed ^ 0x2016);
+      plantShoal(this, 'lanternfish', -18, -96, -93, 1.08, 0.36, rng, 33, { migrates: true });
     }
   }
   draw(frame, view) {
     const { gl } = this,
       [x, y, z] = frame.uCamPos;
+    this.shoalUniforms.uSwimmer = view.pose.pos;
+    const ribbon = view.silverOar;
+    if (ribbon) {
+      this.shoalUniforms.uRibbon.set([ribbon.x, ribbon.y, ribbon.z, ribbon.heading]);
+      this.shoalUniforms.uRibbonPitch = Math.atan2(ribbon.rise, ribbon.run);
+    } else this.shoalUniforms.uRibbon[1] = 100;
     const pulse = view.echo;
     const wave = this.echoUniforms.uEcho;
     wave[3] = -1;
@@ -273,25 +430,46 @@ export class Undersea {
     }
     this.echoUniforms.uEchoStrength = view.calm ? 0.32 : 1;
     const patch = [Math.floor(x / 6.5), Math.floor(y / 7), Math.floor(z / 6.5)].join(',');
-    if (patch !== this.lastPatch) {
+    const patchChanged = patch !== this.lastPatch;
+    if (patchChanged) {
       this.lastPatch = patch;
       for (const g of Object.values(this.groups)) g.n = 0;
+      this.previousSchoolLod = new Map(this.schools.map(s => [s.key, s.far]));
+      this.schools.length = 0;
       this.growFloor(x, y, z);
       this.populateWater(x, y, z);
       for (const g of Object.values(this.groups))
-        if (g.n) {
+        if (g.n && !g.scenery) {
           g.model.update(2, g.place.subarray(0, g.n * 4));
           g.model.update(3, g.shape.subarray(0, g.n * 4));
         }
     }
+    this.cullScenery(frame);
+    updateSchools(this, frame, patchChanged);
     gl.disable(gl.CULL_FACE);
-    this.floorPaint.use(frame);
+    // Reflect vent light onto the rock around the nearest active field. A distant
+    // plume is still drawn from its own chimney, even while its light is out of reach.
+    const coastTemperature = this.land.infoAt(x,z).temp;
+    this.ventUniforms.uPolar = 1 - smoothstep(0.25, 0.35, coastTemperature);
+    this.ventUniforms.uWarmCoast = Math.max(0,Math.min(1,(coastTemperature-0.56)/0.11));
+    this.ventUniforms.uVent[3] = 0;
+    let nearest = Infinity;
+    for (const vent of this.vents) {
+      const distance = Math.hypot(vent.x - x, vent.y - y, vent.z - z);
+      if (distance >= nearest) continue;
+      nearest = distance;
+      this.ventUniforms.uVent.set([vent.x, vent.floor, vent.z, vent.scale]);
+      this.ventUniforms.uVentYaw = vent.yaw;
+    }
+    this.floorPaint.use(frame, this.ventUniforms);
     this.floor.draw();
-    for (const [kind, g] of Object.entries(this.groups))
-      if (g.n) {
-        this.lifePaint.use(frame, { uKind: KINDS[kind] });
-        g.model.draw(g.n);
+    for (const [kind, g] of Object.entries(this.groups)) {
+      const count = g.scenery ? g.scenery.count : g.n;
+      if (count && kind !== 'jelly') {
+        g.paint.use(frame, this.ventUniforms, this.shoalUniforms, { uKind: g.kindId });
+        g.model.draw(count);
       }
+    }
   }
   composite(frame, post, castHero) {
     const { gl } = this;
@@ -304,9 +482,9 @@ export class Undersea {
     this.depthFloor.use(lightFrame);
     this.floor.draw();
     for (const [kind, g] of Object.entries(this.groups))
-      if (g.n && (KINDS[kind] <= 4 || kind === 'sponge')) {
+      if (g.scenery?.count) {
         this.depthLife.use(lightFrame, { uKind: KINDS[kind] });
-        g.model.draw(g.n);
+        g.model.draw(g.scenery.count);
       }
     castHero?.(lightFrame);
     gl.disable(gl.DEPTH_TEST);
@@ -317,10 +495,30 @@ export class Undersea {
       uDist: post.opaque.dist,
       uReefShadow: this.shadow,
       uReefLight: this.shadowMatrix,
+      ...this.ventUniforms,
     });
     fullscreen(gl);
     post.pass(post.scene, this.copy, { uSource: post.world.tex });
     gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const jellies = this.groups.jelly;
+    if (jellies.n) {
+      this.jellyPaint.use(frame, this.echoUniforms, {
+        uKind: KINDS.jelly,
+        uDist: post.world.dist,
+        uWaterImage: post.world.tex,
+      });
+      jellies.model.draw(jellies.n);
+    }
+    for (const vent of this.vents) {
+      this.plume.use(frame, {
+        uDist: post.world.dist,
+        uVent: [vent.x, vent.floor, vent.z, vent.scale],
+        uVentYaw: vent.yaw,
+      });
+      gl.bindVertexArray(gl.emptyVao);
+      gl.drawArrays(gl.TRIANGLES, 0, 6 * 32 * 4);
+    }
     gl.blendFunc(gl.ONE, gl.ONE);
     this.plankton.use(frame, this.echoUniforms, { uDist: post.world.dist });
     gl.bindVertexArray(gl.emptyVao);

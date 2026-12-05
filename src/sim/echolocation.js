@@ -2,7 +2,7 @@
 // landmark in range, or from the floor when the dolphin is over open sand.
 const REACH = 240, SPEED = 105;
 const bearings = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
-const voices = { reefArch: 'A hollow arch', ventField: 'A cluster of chimneys', choirPillars: 'Tall pillars' };
+const voices = { reefArch: 'A hollow arch', ventField: 'A cluster of chimneys', choirPillars: 'Tall pillars', fossilReef: 'A vault of ribs', oarfish: 'A long, moving echo', blueHole: 'A deep open shaft' };
 
 export function createEcholocation() {
   let pulse = null, held = false;

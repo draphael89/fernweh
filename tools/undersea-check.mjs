@@ -6,7 +6,7 @@ import { withPage } from './browser.mjs';
 const server = await startServer({ quiet: true });
 try {
   await withPage({ width: 960, height: 540 }, async ({ send, evaluate, waitFor, logs }) => {
-    await send('Page.navigate', { url: server.url + '?paused=1&mode=title&calm=1' });
+    await send('Page.navigate', { url: server.url + '?paused=1&mode=title&calm=1&seed=42' });
     await waitFor('window.__fernweh?.ready', 'title');
     const key = (code, down) => send('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp', code });
     const tap = async (code) => {
@@ -78,6 +78,32 @@ try {
     assert.ok(b.depth > 1);
     assert.deepEqual(logs.filter((line) => /^(exception|error):/.test(line)), []);
     console.log('Re-entered from flight without page errors');
+
+    // The steep shelf at the Ribbed Vault blocks the ordinary chase arm almost at the shoulder.
+    const shelf = await evaluate(`(async () => {
+      const { camera, traveller, land } = __fernweh.debug;
+      const { seaObstacleAt } = await import('/src/world/sea-sites.js');
+      const x = -51, z = -58;
+      __fernweh.teleport({ x, y: 30, z });
+      traveller.dive({ x, y: land.heightAt(x,z) + 5, z, yaw: 0.47, pitch: -0.06, speed: 8, quiet: true });
+      const body = traveller.body().pos;
+      return ['chase', 'wide'].map(mode => {
+        camera.mode = mode;
+        camera.snap();
+        for (let i = 0; i < 70; i++) traveller.aim(1/30);
+        const arm = camera.sample(1).pos.map((v,i) => v - body[i]);
+        let clear = true;
+        for (let k = 1; k <= 64; k++) {
+          const p = body.map((v,i) => v + arm[i] * k / 64);
+          clear &&= p[1] > land.heightAt(p[0],p[2]) + 0.12 && !seaObstacleAt(land.seed, ...p, land);
+        }
+        return { mode, clear, distance: Math.hypot(...arm) };
+      });
+    })()`);
+    for (const eye of shelf) {
+      assert.ok(eye.clear && eye.distance > (eye.mode === 'chase' ? 6 : 14), JSON.stringify(eye));
+    }
+    console.log('Framed the dolphin beside the vault shelf in chase and wide views');
   });
 } finally {
   await server.close();

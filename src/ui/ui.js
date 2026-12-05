@@ -3,8 +3,8 @@ import { SHAPES, STARS, NEED, BEGINS, WHOLE } from '../world/constellations.js';
 
 // The places the calls add, which have no banner of their own (src/world/calls.js).
 const NEWFOUND = { breath: 'Where the air rises', spout: 'A spout', wisp: 'A wandering light', choir: 'A singing ring' };
-const KIND = { arch: 'Stone arch', tree: 'World tree', isles: 'Floating isles', spire: 'Beacon tower', whale: 'Sky singer', stone: 'Standing stone', heart: 'The first stone', reefArch: 'Reef arch', ventField: 'Vent field', choirPillars: 'Basalt pillars' };
-const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff', stone: '#8ff0cf', heart: '#ffd27a', reefArch: '#ffae92', ventField: '#97eedb', choirPillars: '#ceb3ff' };
+const KIND = { arch: 'Stone arch', tree: 'World tree', isles: 'Floating isles', spire: 'Beacon tower', whale: 'Sky singer', stone: 'Standing stone', heart: 'The first stone', reefArch: 'Reef arch', ventField: 'Vent field', choirPillars: 'Basalt pillars', fossilReef: 'Fossil vault', oarfish: 'Oarfish', blueHole: 'Blue hole' };
+const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff', stone: '#8ff0cf', heart: '#ffd27a', reefArch: '#ffae92', ventField: '#97eedb', choirPillars: '#ceb3ff', fossilReef: '#dbba94', oarfish: '#efaaa0', blueHole: '#83cedd' };
 
 const MARKUP = `
 <div id="loading"><p></p></div>
@@ -24,14 +24,16 @@ const MARKUP = `
   <div id="clue">F to set down and run &middot; H for all the ways &middot; J for your journal</div>
 </div>
 <div id="region"><span></span></div>
-<div id="found"><small></small><strong></strong><em></em></div>
+<div id="captions">
+  <div id="found"><small></small><strong></strong><em></em></div>
+  <div id="prompt"></div>
+</div>
 <div id="star"></div>
 <div id="chime"></div>
 <div id="toast"></div>
 <div id="warn"></div>
 <div id="wake"></div>
 <div id="witness"><small></small><strong></strong><em></em></div>
-<div id="prompt"></div>
 <div id="breath"><i></i></div>
 <div id="duel"><span><small>You</small><i><b></b></i></span><span><small>The other wizard</small><i><b></b></i></span></div>
 <div id="rival"><i></i></div>
@@ -44,7 +46,7 @@ const MARKUP = `
     <dt>Q &middot; E</dt><dd>Roll aside.</dd>
     <dt>F</dt><dd>Set down as a horse. Hold W to run on with your speed, Shift to gallop in, S to halt. Press F again to take wing.</dd>
     <dt>Into the sea</dt><dd>Dive into open water or press F above it to become a dolphin. Walking a horse into deep water also changes your shape.</dd>
-    <dt>As a dolphin</dt><dd>Steer with A and D. S takes you deeper, W or Space brings you up. Hold Shift to swim fast. R sends a click through the water. Listen for a returning echo to locate a formation or the seafloor. Press F to rise and take wing, or follow a beach onto land.</dd>
+    <dt>As a dolphin</dt><dd>Steer with A and D. S takes you deeper, W or Space brings you up. Hold Shift to swim fast and release to glide. Q and E roll left and right, as do the controller bumpers. R sends a click. Listen for formations, the seafloor, or something moving in the dark. Press F to rise and take wing, or follow a beach onto land.</dd>
     <dt>On hooves</dt><dd>W runs where you look (mouse; without it A and D turn), and the run never stops gathering: the faster you go, the faster you gain. Shift spurs it on, and held alone keeps the pace you have. S pulls up. Space leaps, C creeps. At a run you go through what gives and are stopped by what does not.</dd>
     <dt>E &middot; R (hold)</dt><dd>On hooves: read what is written &middot; call.</dd>
     <dt>T (hold)</dt><dd>Hurry the sun.</dd>

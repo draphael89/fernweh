@@ -70,13 +70,23 @@ void main() {
     + mix(vec3(.32,.60,.90), vec3(1.48,1.35,1.04), daylight) * (.17 + .96 * max(keyDot,0.));
   vec3 col = base * diffuse * vSurface.y;
   vec3 ray = reflect(-eye,n);
-  float fresnel = .055 + .62 * pow(1. - facing, 4.0);
+  // A submerged dielectric has a much weaker straight-on reflection than a
+  // coat of varnish in air. The brighter rim still reflects the silver surface.
+  float fresnel = .011 + .42 * pow(1. - facing, 4.4);
   vec3 env = reflection(ray, world, daylight, rough);
   col = col * (1. - fresnel * .45) + env * fresnel;
-  // Broad wet highlights describe the muscle, with a sharper glint riding over them.
+  // Let light turn into the tissue across the shadow terminator, especially on
+  // the pale, thinner chin and chest. The cape scatters much less through pigment.
+  float pale = smoothstep(.15,.61,dot(base,vec3(.25,.56,.19)));
+  float wrap = smoothstep(-.53,.34,keyDot) * (1. - smoothstep(.0,.49,keyDot));
+  col += base * vec3(.175,.122,.10) * (.23 + .77*pale) * wrap * daylight;
+  // Roughness governs the breadth and energy of the epidermis highlight. A fine
+  // wet glint over it stays narrow; it should never flatten the dorsal pigment.
   vec3 halfVector = normalize(eye + key);
   float highlight = max(dot(n,halfVector),0.);
-  float spec = .23 * pow(highlight, 13.) + .67 * pow(highlight, mix(122.,34.,rough));
+  float rough2 = rough*rough;
+  float spec = .134*pow(highlight, 10.0 + (1.0-rough)*13.)
+             + .295*pow(highlight, 2./(rough2*rough2+.005));
   col += mix(vec3(.24,.63,.90),vec3(1.30,1.49,1.43),daylight) * spec;
   vec2 lightPos = (mod(uCamPos.xz,4096.) + vRel.xz) * 1.68 + world.y * key.xz * .49;
   vec2 waves = sin(lightPos + .62 * sin(lightPos.yx * 1.31) + uTime * vec2(.66,-.51));
@@ -87,8 +97,14 @@ void main() {
   float fin = max(smoothstep(.36,.86,abs(vRest.x)),smoothstep(.48,.75,vRest.y));
   col += vec3(.52,.32,.19) * fin * (1.-facing) * max(-keyDot,0.) * daylight;
   if (vEye == 1) {
-    float glint = pow(max(dot(ray,key),0.),135.);
-    col = base * (.34+.52*up) + env*(.10+.45*pow(1.-facing,3.)) + vec3(1.2,1.5,1.55)*glint;
+    // The amber iris sits below the cornea. Its dark center remains visible
+    // through a narrow reflection of the sky window and the tiny refracted sun.
+    float skyWindow = smoothstep(.33,.78,ray.y);
+    float glint = pow(max(dot(ray,key),0.),96.);
+    float tear = .036 + .57*pow(1.-facing,4.);
+    col = base * (.45+.58*up) + env*tear;
+    col += vec3(.18,.28,.30)*pow(skyWindow,3.)*(.32+.68*daylight);
+    col += vec3(1.7,2.,1.94)*glint;
   }
   oColor = vec4(col,1.);
   oDist = -length(vRel);
@@ -115,18 +131,19 @@ export class Dolphin {
     const { pose, camera } = view;
     const phase = pose.swimPhase ?? view.time * 4.8;
     const speed = pose.speed ?? view.bird?.speed ?? 14;
-    const rush = smoothstep(17, 34, speed);
-    // Between groups of strokes the dolphin streamlines and coasts. At full
-    // speed the same cycle opens into a sustained push through both fluke lobes.
-    const coast = smoothstep(.28, .94, Math.sin(phase * .26)) * (1 - rush);
-    const drive = (.39 + .61 * smoothstep(3, 29, speed)) * (1 - .64 * coast);
-    const turn = clamp(pose.roll || 0, -.9, .9);
+    const rush = smoothstep(17, 71, speed);
+    // The impulse that carried the body forward travels down the joined spine.
+    // Releasing a sprint folds the hands and feathers the tail before slowing.
+    const effort = pose.effort ?? .4;
+    const coast = 1 - effort;
+    const drive = .13 + .93 * effort;
+    const turn = clamp(pose.bank ?? pose.roll ?? 0, -.9, .9);
     const pitch = clamp(pose.pitch || 0, -.9, .9);
     const beat = (lag) => Math.sin(phase - lag) + .09 * Math.sin(2 * (phase - lag) - .5);
     const joints = {
-      body: Q.mul(Q.axis(ACROSS, -.026 * drive * beat(-.8)), Q.axis(BACK, .021 * Math.sin(phase*.48))),
-      loin: Q.mul(Q.axis(UP, .125 * turn), Q.axis(ACROSS, .205 * drive * beat(-.12))),
-      peduncle: Q.mul(Q.axis(UP, .10 * turn), Q.axis(ACROSS, .329 * drive * beat(.62))),
+      body: Q.mul(Q.axis(ACROSS, -.042 * drive * beat(-.8)), Q.axis(BACK, .016 * Math.sin(phase*.48))),
+      loin: Q.mul(Q.axis(UP, .21 * turn), Q.axis(ACROSS, .205 * drive * beat(-.12))),
+      peduncle: Q.mul(Q.axis(UP, .16 * turn), Q.axis(ACROSS, .345 * drive * beat(.62))),
       flukes: Q.axis(ACROSS, -.39 * drive * Math.cos(phase - .43) - .055 * pitch),
     };
     for (const [side, hand] of [[1, 'R'], [-1, 'L']]) {

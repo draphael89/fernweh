@@ -1,9 +1,11 @@
 // The one definition of the land. Rendering, shadows, trees and collision all read its output.
+import { BLUE_HOLE_GLSL } from '../world/blue-holes.js';
 import { COMMON } from './common.js';
 import { BIOME_GLSL } from './biome.js';
 
 // The land itself, as functions; the clipmap pass and the habitat map both use them.
-export const LAND_GLSL = `// Octaves damped where the slope has already built up: sharp crests, calm valley floors.
+export const LAND_GLSL = `${BLUE_HOLE_GLSL}
+// Octaves damped where the slope has already built up: sharp crests, calm valley floors.
 float erodedFbm(vec2 x, int octaves) {
   float a = 0.0, b = 1.0;
   vec2 d = vec2(0.0);
@@ -192,10 +194,31 @@ vec4 land(vec2 p, float texel) {
     float cleft = 1.0 - smoothstep(0.09, 0.78, shelf);
     float spur = gnoise(p / 105.0 + 3.7) * 10.0 + gnoise(p / 34.0) * 3.5;
     float reef = -23.0 + spur - 45.0 * (1.0 - shelf) - cleft * (96.0 - h * 2.25);
+    // Detached mesas interrupt the long trenches. A few summits catch shifting
+    // sunlight while their basalt foot remains far down in the twilight zone.
+    vec2 bank = (q - p) * 0.32 + p;
+    vec2 bankCell = floor(bank / 230.0);
+    vec4 bankSeed = hash42(ivec2(bankCell), 5909u);
+    vec2 bankCentre = (bankCell + 0.30 + bankSeed.xy * 0.40) * 230.0;
+    float bankRadius = 23.0 + 26.0 * bankSeed.z;
+    float bankEdge = length((bank-bankCentre) * vec2(1.0,0.72)) / bankRadius + spur * 0.007;
+    float bankMask = 1.0 - smoothstep(0.28,1.0,bankEdge);
+    float peak = -11.0 - 44.0 * bankSeed.w + spur * 0.48;
+    reef = mix(reef, max(reef,peak), bankMask);
     h = mix(h, reef, ocean);
     // A sunny lip in the home bay: swim through its arch and the bottom falls away.
     float garden = 1.0 - smoothstep(73.0, 170.0, length(p * vec2(1.0, 0.74)));
     float sill = -22.0 + spur * 0.49 + 4.0 * sin(p.x / 12.0 + p.y / 24.0);
+    // Across the pale sand lane three reef mounds overlap. Coral and giant kelp
+    // root into these shapes, and a swimmer can follow their contour around back.
+    float patchA = length((p-vec2(-40.0,17.0))/vec2(21.0,24.0));
+    float patchB = length((p-vec2(-63.0,-19.0))/vec2(18.0,21.0));
+    float patchC = length((p-vec2(-82.0,29.0))/vec2(27.0,34.0));
+    float weathered = gnoise(p/13.0)*0.095 + gnoise(p/6.2)*0.045;
+    sill += 13.5*(1.0-smoothstep(0.13,1.28,patchA+weathered)) +
+            12.5*(1.0-smoothstep(0.18,1.22,patchB-weathered)) +
+            16.0*(1.0-smoothstep(0.10,1.19,patchC+weathered));
+    sill = min(sill,-2.4);
     float fall = smoothstep(25.0, 104.0, -p.y + 8.0 * sin(p.x / 30.0));
     float downstream = max(-p.y, 0.0);
     if (downstream > 22.0 && downstream < 1900.0) {
@@ -208,11 +231,30 @@ vec4 land(vec2 p, float texel) {
               smoothstep(245.0, 850.0, downstream) * 124.0;
     }
     float homeBed = sill - fall * 280.0;
+    // Three shoulders of the canyon lean into the descending passage. Between
+    // them the water stays open; their uneven silhouettes overlap as you swim.
+    if (downstream > 25.0 && downstream < 1200.0) {
+      float stone = gnoise(p / 39.0) * 6.0 + gnoise(p / 14.0) * 2.4;
+      float ledge = length((p - vec2(-55.0, -112.0)) / vec2(28.0, 42.0));
+      float buttress = length((p - vec2(29.0, -167.0)) / vec2(27.0, 58.0));
+      float blade = length((p - vec2(-112.0, -250.0)) / vec2(39.0, 78.0));
+      float relief = 228.0 * (1.0 - smoothstep(0.10, 1.16, ledge + stone / 57.0))
+                   + 195.0 * (1.0 - smoothstep(0.04, 1.13, buttress + stone / 66.0))
+                   + 235.0 * (1.0 - smoothstep(0.10, 1.16, blade + stone / 71.0));
+      homeBed += relief + (terrace(homeBed + stone, 19.0, 0.24) - homeBed) *
+                 0.61 * smoothstep(36.0, 84.0, downstream);
+      // A tall fossil reef spans this shelf. Give its buried feet the same bench
+      // that the dolphin's collision probe will find under the stone.
+      float fossilShelf = 1.0 - smoothstep(27.0, 44.0, length((p - vec2(-52.0, -105.0)) * vec2(1.08, 0.85)));
+      homeBed = mix(homeBed, -126.0 + stone * 0.18, fossilShelf);
+    }
     // A level bench collects silt around the warm vents at the foot of the descent.
     float ventShelf = 1.0 - smoothstep(24.0, 62.0, length(p - vec2(-34.0, -215.0)));
     homeBed = mix(homeBed, -418.0 + spur * 0.09, ventShelf);
     h = mix(h, homeBed, garden * ocean);
   }
+
+  h = limestoneWell(p, h, clim.x);
 
   // One authored place in the home world: a sill of sand and gravel across the mouth of
   // the gorge past the arch, shallow enough to run through.

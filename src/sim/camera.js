@@ -278,22 +278,99 @@ export function createCamera(land) {
     return smoothstep(82, 175, speed) * 0.0052 + bird.skim * 0.0016;
   }
 
-  // Pull in along the arm at a cliff or a beach. The surface clips its height
-  // instead, so a dolphin gliding just below it still has a full chase view.
+  function wetPoint(from, arm, fraction) {
+    const p = V.mad(from, arm, fraction);
+    const ice = p[1] > -2.5 ? land.iceDraftAt?.(p[0], p[2]) || 0 : 0;
+    p[1] = Math.min(p[1], -ice - 0.16);
+    return p;
+  }
+
+  function wetLimit(from, arm) {
+    const open = p => land.heightAt(p[0], p[2]) + 0.24 <= p[1] && !seaObstacleAt(land.seed, ...p, land);
+    for (let i = 1; i <= 10; i++) {
+      if (open(wetPoint(from, arm, i / 10))) continue;
+      let lo = (i - 1) / 10, hi = i / 10;
+      for (let k = 0; k < 5; k++) {
+        const mid = (lo + hi) / 2;
+        if (open(wetPoint(from, arm, mid))) lo = mid;
+        else hi = mid;
+      }
+      return lo;
+    }
+    return 1;
+  }
+
   function wetEye(from, wanted) {
     const arm = V.sub(wanted, from);
-    let eye = [...from];
-    for (let i = 1; i <= 10; i++) {
-      const p = V.mad(from, arm, i / 10);
-      p[1] = Math.min(p[1], -0.16);
-      if (land.heightAt(p[0], p[2]) + 0.24 > p[1] || seaObstacleAt(land.seed, ...p, land)) break;
-      eye = p;
+    return wetPoint(from, arm, wetLimit(from, arm));
+  }
+
+  // When a cliff folds the chase arm onto the dolphin, swing around its side.
+  // Check the swept arm as it moves, including while returning to the open sea.
+  let swimReach = 1, swivel = 0, detour = 0, nextProbe = 0;
+  function swimEye(from, wanted, dt) {
+    const arm = V.sub(wanted, from);
+    const turned = angle => {
+      const cs = Math.cos(angle), sn = Math.sin(angle);
+      return [arm[0] * cs + arm[2] * sn, arm[1], arm[2] * cs - arm[0] * sn];
+    };
+    const direct = wetLimit(from, arm);
+    if (direct > 0.9) detour = 0;
+    else if (direct < 0.72 && (cut || c.time >= nextProbe)) {
+      nextProbe = c.time + 0.18;
+      let best = direct;
+      // Prefer the smallest turn, and keep the same shoulder at similar clearances.
+      const side = Math.sign(swivel) || 1;
+      detour = 0;
+      for (const offset of [0.72, -0.72, 1.42, -1.42, 2.12, -2.12, Math.PI]) {
+        const angle = side * offset;
+        const room = wetLimit(from, turned(angle));
+        const score = room - 0.055 * Math.abs(angle) - 0.022 * Math.abs(angle - swivel);
+        if (score > best) { best = score; detour = angle; }
+        if (room > 0.98) break;
+      }
     }
-    return eye;
+    const turn = Math.atan2(Math.sin(detour - swivel), Math.cos(detour - swivel));
+    swivel = cut ? detour : swivel + clamp(turn, -3.2 * dt, 3.2 * dt);
+    swivel = Math.atan2(Math.sin(swivel), Math.cos(swivel));
+    let route = Math.abs(swivel) < 1e-5 ? arm : turned(swivel);
+    let limit = route === arm ? direct : wetLimit(from, route);
+    // At sprint speed a pillar can cross the arm faster than the normal swivel.
+    // Keep the nearest clear shoulder view when the next step would enter the body.
+    const bodyRoom = Math.min(0.6, 3.8 / V.len(arm));
+    if (limit < bodyRoom) {
+      const side = Math.sign(turn) || Math.sign(swivel) || 1;
+      let correction = 0, bestRoom = limit;
+      for (const offset of [0.32, -0.32, 0.76, -0.76, 1.4, -1.4, 2.16, -2.16, Math.PI]) {
+        const delta = side * offset;
+        const room = wetLimit(from, turned(swivel + delta));
+        if (room > bestRoom) { correction = delta; bestRoom = room; }
+        if (room >= bodyRoom) break;
+      }
+      if (correction) {
+        let lo = 0, hi = 1;
+        const clearance = Math.min(bestRoom, bodyRoom);
+        for (let i = 0; i < 4; i++) {
+          const mid = (lo + hi) * 0.5;
+          if (wetLimit(from, turned(swivel + mid * correction)) >= clearance) hi = mid;
+          else lo = mid;
+        }
+        swivel += hi * correction;
+        detour = swivel;
+        route = turned(swivel);
+        limit = wetLimit(from, route);
+      }
+    }
+    swimReach = Math.min(limit, damp(swimReach, limit, 4.8, dt));
+    return wetPoint(from, route, swimReach);
   }
 
   function swim(dt, pose) {
     walking = false;
+    if (!underwater || !c.ready) {
+      swimReach = 1;
+      swivel = detour = nextProbe = 0;
+    }
     underwater = true;
     const before = c.ready ? snap() : null;
     unshaken();
@@ -302,9 +379,10 @@ export function createCamera(land) {
     c.ready = true;
     subject = pose.pos;
     const turn = Math.atan2(Math.sin(pose.yaw - c.yaw), Math.cos(pose.yaw - c.yaw));
-    c.yaw += turn * (1 - Math.exp(-dt * 4.8));
+    const bank = pose.bank ?? pose.roll;
+    c.yaw += turn * (1 - Math.exp(-dt * (4.6 + .9 * Math.abs(bank))));
     c.pitch = damp(c.pitch, pose.pitch * 0.87, 4.4, dt);
-    c.roll = damp(c.roll, pose.roll * (c.calm ? 0.08 : 0.21), 4, dt);
+    c.roll = damp(c.roll, bank * (c.calm ? 0.08 : 0.20), 4, dt);
     const rush = smoothstep(16, 73, pose.speed), wide = c.mode === 'wide';
     const dir = forwardOf(c.yaw, c.pitch), right = [Math.cos(c.yaw), 0, Math.sin(c.yaw)];
     if (c.mode === 'eyes') {
@@ -324,7 +402,7 @@ export function createCamera(land) {
         const nearAir = smoothstep(14, 1, pose.depth);
         wanted[1] += (subject[1] + lift - wanted[1]) * nearAir;
       }
-      c.pos = wetEye(subject, wanted);
+      c.pos = swimEye(subject, wanted, dt);
       aim(c.pos, V.add(V.mad(subject, dir, wide ? 8 : 2.6 + rush), [0, 0.1, 0]), c.roll);
     }
     c.fov = damp(c.fov, 0.94 + rush * (c.calm ? 0.12 : 0.27), 2.8, dt);

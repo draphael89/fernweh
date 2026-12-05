@@ -53,7 +53,7 @@ export function createAudio(options = {}) {
     skim: 0, cloud: 0, rain: 0, bank: 0, timeOfDay: 9, sunElevation: 0.5,
     biome: 'verdant', title: false,
     form: 'bird', storm: 0, fire: 0, dread: 0, hush: 0, surface: 'grass',
-    gust: -1,
+    gust: -1, ventDistance: 1000, ventPan: 0,
     flow: 0,
     musicDuck: 0, // internal
   };
@@ -75,6 +75,8 @@ export function createAudio(options = {}) {
     S.cloud = clamp01(num(s.cloud, S.cloud));
     S.rain = clamp01(num(s.rain, S.rain));
     S.bank = clamp(num(s.bank, S.bank), -3.2, 3.2);
+    S.ventDistance = clamp(num(s.ventDistance, 1000), 0, 1000);
+    S.ventPan = clamp(num(s.ventPan, 0), -1, 1);
     const tod = num(s.timeOfDay, S.timeOfDay);
     S.timeOfDay = ((tod % 24) + 24) % 24;
     S.sunElevation = clamp(num(s.sunElevation, S.sunElevation), -1.6, 1.6);

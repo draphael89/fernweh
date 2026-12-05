@@ -32,7 +32,7 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | T (hold) | Hurry the sun |
 | F | Set down as a horse, from any height: from high up the bird swoops down (A and D steer, F again pulls out). Hold W to run on with your speed, Shift to gallop in, S to halt; F on hooves takes wing |
 | On hooves | W runs where you look, and the run never stops gathering: the faster you go, the faster you gain, with no top speed. Shift spurs it on, and held alone keeps the pace you have; S pulls up; A and D steer. Space leaps, C creeps, E reads a stone, R (hold) calls. At a run you go through what gives (animals, and any tree once you are fast enough for its girth) and are stopped by what does not (rock and cliffs), harder the faster you were going. Well past a gallop the run takes fire, and the picture bends round where you are heading |
-| In the water | Dive as a bird, press F over open water, or wade in as a horse to become a dolphin. A/D turn, S dives, W or Space rises, and Shift accelerates. R echolocates nearby formations and the seafloor. Press F to swim back to the surface and take wing, or swim onto a beach to stand on hooves. |
+| In the water | Dive as a bird, press F over open water, or wade in as a horse to become a dolphin. A/D turn, S dives, W or Space rises, and Shift accelerates. Release to coast, or roll with Q/E or the controller bumpers. R echolocates formations, the seafloor, and the oarfish. Press F to surface and take wing. Beneath pack ice, the dolphin seeks an open lead. Swim onto a beach to stand on hooves. |
 | N | Hide the compass (or open with `?compass=0`) |
 | V | Following, through your own eyes, or from afar |
 | P | Photo mode: drag, scroll, `[` `]` for time, Enter saves a PNG |
@@ -71,6 +71,13 @@ spiralling columns of leaves that lift you, spouts that throw you skyward, rings
 stones. None of it is marked: birds wheel over it, light falls on it, the air itself shows it.
 The first time you reach a place a small light leaves it for the next, and a star is set; the
 journal gathers them into figures.
+
+At sea, follow the bannerfish through the home arch. Silver jacks wheel over the drop,
+moon jellies drift beside the fossil vault, and a moving echo can lead you to a solitary
+oarfish. A lanternfish shoal rises from the canyon after dusk. On warmer coasts, look for
+a dark blue circle in the pale shelf water. The limestone collar opens into a shaft deep
+enough for daylight to shrink to a disc above you. Farther north, gaps between the floes
+let shafts of light through to amber kelp and glacial stones.
 
 Fly well and the wind comes with you: skimming low, threading arches, near misses and rolls
 build a tailwind that makes you faster, brightens your wingtips and plays a rising scale.
@@ -118,9 +125,10 @@ system asks for reduced motion) · `?music=sand` play one piece wherever you are
   shadows, planting and collision all read those texels.
 - A physically based atmosphere, volumetric clouds you can fly through, a sea with
   reflections, valley mist, stars, moon and aurora.
-- The reef, twilight water and midnight trench share their seafloor with the swimming simulation.
-  Their landmarks, kelp beds, shoals, rays and jellies stream around the swimmer. Blender builds
-  the rigged dolphin in `tools/blender/dolphin.py` and exports it to `assets/dolphin.hero`.
+- The reef, twilight water and midnight trench share their terrain with the swimming simulation.
+  Vent light and stereo sound come from the chimneys, and the ice ceiling shares its footprint
+  with the floes seen from the air. The Blender scripts in `tools/blender/` build the rigged
+  dolphin, the oarfish and the branching elkhorn coral meshes used in the game.
 - Trees and grass are planted on the GPU once per patch, then drawn from cached records.
 - Sound is synthesized in `src/audio/`: wind that follows your speed and a generative score
   that follows the time of day. The recorded pieces in `assets/music/` are played by
@@ -141,7 +149,10 @@ npm run bench
 and verifies repeatable runs, error-free boot, no graphics errors in live flight, never flying
 under the ground, discovery, the wind rings and island collision, each against a control that
 must fail. `node tools/undersea-check.mjs` swims from the title through the home reef, dives into the
-midnight zone, checks the journal, returns to flight and re-enters the water. `bench` times frames on this GPU.
+midnight zone, checks the journal, returns to flight and re-enters the water.
+`node tools/marine-life-check.mjs` follows the oarfish and dives into a charted blue hole.
+`node tools/polar-ice-check.mjs` tests a floe and its open lead, and `node tools/sea-sites-check.mjs`
+checks approaches to offshore landmarks and their foundations. `bench` times frames on this GPU.
 `npm run capture -- --out out/captures` saves screenshots. `npm run check:music` renders the
 audio offline and verifies that the parts join, that the music follows the land and the gallop,
 that the keys agree and that the game plays on without the recordings.

@@ -31,11 +31,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 #clue { position: absolute; right: 28px; bottom: 22px; font-size: 13px; font-style: italic; opacity: 0; transition: opacity 1.6s; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.75); }
 #clue.show { opacity: 0.75; }
 
-#region, #found, #chime, #toast { position: absolute; left: 50%; transform: translateX(-50%); text-align: center; opacity: 0; text-shadow: 0 1px 18px rgba(0, 0, 0, 0.65), 0 0 3px rgba(0, 0, 0, 0.35); width: max-content; max-width: 90vw; }
+#region, #chime, #toast { position: absolute; left: 50%; transform: translateX(-50%); }
+#region, #found, #chime, #toast { text-align: center; opacity: 0; text-shadow: 0 1px 18px rgba(0, 0, 0, 0.65), 0 0 3px rgba(0, 0, 0, 0.35); width: max-content; max-width: 90vw; }
 #region { top: 17vh; transition: opacity 1.8s ease; }
 #region span { display: inline-block; font-size: clamp(26px, 3.3vw, 46px); font-style: italic; padding: 0 26px 12px; background: linear-gradient(90deg, transparent, rgba(255, 244, 224, 0.75), transparent) bottom / 100% 1px no-repeat; }
 #region.show { opacity: 1; }
-#found { bottom: 11vh; transition: opacity 1.4s ease; display: flex; flex-direction: column; gap: 6px; }
+/* A wrapped action prompt sets the space beneath the discovery. */
+#captions { position: absolute; inset: auto 0 0; display: grid; grid-template-rows: auto minmax(11vh, auto); justify-items: center; align-items: end; }
+#found { transition: opacity 1.4s ease; display: flex; flex-direction: column; gap: 6px; }
 #found small { font-size: 11px; letter-spacing: 0.38em; text-transform: uppercase; opacity: 0.85; }
 #found strong { font-weight: 400; font-size: clamp(30px, 4vw, 56px); letter-spacing: 0.02em; }
 #found em { font-size: 16px; opacity: 0.92; }
@@ -47,9 +50,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 #toast { top: 90px; font-size: 14px; transition: opacity 0.5s; }
 #toast.show { opacity: 0.95; }
 
-#prompt, #warn, #wake, #witness { position: absolute; opacity: 0; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.85), 0 0 3px rgba(0, 0, 0, 0.6); }
-#prompt, #warn, #wake { left: 50%; transform: translateX(-50%); width: max-content; max-width: 90vw; text-align: center; }
-#prompt { bottom: 54px; font-size: 13px; letter-spacing: 0.1em; transition: opacity 0.6s; }
+#warn, #wake, #witness { position: absolute; }
+#prompt, #warn, #wake, #witness { opacity: 0; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.85), 0 0 3px rgba(0, 0, 0, 0.6); }
+#warn, #wake { left: 50%; transform: translateX(-50%); }
+#prompt, #warn, #wake { width: max-content; max-width: 90vw; text-align: center; }
+#prompt { font-size: 13px; letter-spacing: 0.1em; transition: opacity 0.6s; }
+#prompt:not(:empty) { margin: 12px 0 54px; }
 #prompt.show { opacity: 0.85; }
 #warn { top: 128px; font-size: 18px; font-style: italic; color: #ffc3ad; transition: opacity 0.5s; }
 #warn.show { opacity: 1; }

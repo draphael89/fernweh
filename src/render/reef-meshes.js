@@ -1,5 +1,8 @@
 // Reef organisms are built at metre scale. Branched fans, scrolls of plate coral and
 // buoyant kelp have different silhouettes even when all colour is lost to distance.
+import { warmReef } from './warm-reef.js';
+import { buildFish, pelagicKinds } from './shoals.js';
+import { dropstones, polarKelp } from './polar-reef.js';
 import { createRng } from '../core/rng.js';
 import { seaStoneSpines } from '../world/sea-sites.js';
 const TAU = Math.PI * 2;
@@ -192,75 +195,41 @@ function blades(m, rng) {
     }
   }
 }
-function fin(m, verts, base, tip) {
-  const ids = verts.map((p, i) => m.point(p, i ? tip : base));
-  for (let i = 2; i < ids.length; i++) m.tri(ids[0], ids[i - 1], ids[i]);
-}
 function animal(m, type) {
-  if (type === 'fish') {
-    m.ellipsoid(
-      [0, 0, 0],
-      [0.19, 0.34, 0.64],
-      (t, u) => {
-        const stripe = Math.cos(u * TAU) * 0.4 + Math.sin(t * 11);
-        return t < 0.31
-          ? [0.73, 0.78, 0.54, 0]
-          : stripe < -0.65
-            ? [0.075, 0.37, 0.49, 0.02]
-            : [0.83, 0.52 + 0.18 * t, 0.11, 0.015];
-      },
-      8,
-      14
-    );
-    fin(
-      m,
-      [
-        [0, 0, -0.5],
-        [0, 0.31, -0.96],
-        [0, 0, -0.82],
-        [0, -0.31, -0.96],
-      ],
-      [0.42, 0.32, 0.08, 0],
-      [0.92, 0.69, 0.1, 0]
-    );
-    fin(
-      m,
-      [
-        [0, 0.27, 0.2],
-        [0, 0.51, -0.28],
-        [0, 0.22, -0.37],
-      ],
-      [0.17, 0.31, 0.25, 0],
-      [0.85, 0.67, 0.18, 0]
-    );
-    for (const sign of [-1, 1])
-      m.ellipsoid([sign * 0.14, 0.073, 0.35], [0.035, 0.052, 0.052], () => [0.015, 0.027, 0.032, 0], 4, 6);
-  } else if (type === 'ray') {
-    const color = (w, t) =>
-      mix([0.055, 0.13, 0.18, 0], [0.34, 0.49, 0.54, 0.015], Math.sin(t * Math.PI) * 0.65 + (1 - w) * 0.25);
+  if (type === 'ray') {
+    // Two skins meet at the wing's knife edge. Their difference in colour
+    // lets a passing manta turn from a dark kite into a pale, spotted belly.
     for (const side of [-1, 1]) {
-      let prev;
-      for (let i = 0; i <= 15; i++) {
-        const w = i / 15,
-          tip = 5.1 * w,
-          front = 1.28 * (1 - w) + 0.75 * Math.sin(w * Math.PI) - 1.05 * w * w;
-        const back = -2.0 * (1 - w) - 1.05 * w * w;
-        const row = [];
-        for (let j = 0; j < 7; j++) {
-          const t = j / 6;
-          row.push(
-            m.point(
-              [
-                side * tip,
-                0.53 * (1 - w * w) * Math.sin(t * Math.PI) * (1 - w) ** 1.1 + 0.24 * w * w,
-                front + (back - front) * t,
-              ],
-              color(w, t)
-            )
-          );
+      for (const ventral of [false, true]) {
+        let previous;
+        for (let i = 0; i <= 18; i++) {
+          const w=i/18, tip=5.15*w;
+          const front=1.30*(1-w)+0.91*Math.sin(w*Math.PI)-1.12*w*w;
+          const back=-2.03*(1-w)-1.12*w*w;
+          const row=[];
+          for (let j=0;j<=9;j++) {
+            const t=j/9, arch=Math.sin(Math.PI*t), taper=(1-w)**1.45;
+            const height=(ventral?-0.23:0.52)*arch*taper+0.18*w*w;
+            let pigment;
+            if(ventral) {
+              const flecks=Math.sin(w*33+t*23)*Math.cos(t*38-w*19);
+              pigment=w<0.58 && t>0.33 && flecks>0.65 ? [0.125,0.18,0.21,0] : [0.81,0.85,0.77,0];
+            }else{
+              const chevron=Math.exp(-(((w-0.30)/0.22)**2 + ((t-0.29+w*0.34)/0.13)**2));
+              pigment=mix([0.034,0.069,0.089,0],[0.62,0.73,0.71,0],chevron);
+            }
+            row.push(m.point([side*tip,height,front+(back-front)*t],pigment));
+          }
+          if(previous)for(let j=1;j<row.length;j++)m.quad(previous[j-1],previous[j],row[j],row[j-1]);
+          previous=row;
         }
-        if (prev) for (let j = 1; j < 7; j++) m.quad(prev[j - 1], prev[j], row[j], row[j - 1]);
-        prev = row;
+      }
+      const navy=()=>[0.055,0.10,0.12,0];
+      m.ellipsoid([side*0.77,0.10,1.0],[0.19,0.17,0.27],navy,6,9);
+      m.ellipsoid([side*0.91,0.11,1.05],[0.052,0.082,0.092],()=>[0.018,0.022,0.021,0],5,8);
+      for(let gill=0;gill<5;gill++){
+        const z=0.64-gill*0.22;
+        m.tube([[side*0.33,-0.16,z,0.016],[side*0.52,-0.19,z-0.025,0.028],[side*0.71,-0.16,z-0.09,0.011]],4,navy);
       }
       m.tube(
         [
@@ -282,47 +251,136 @@ function animal(m, type) {
       () => [0.075, 0.14, 0.17, 0]
     );
   } else {
-    const n = 18,
-      rings = 9;
+    const n = 32, rings = 9;
     let prev;
+    // The bell has a scalloped lip. Its four reproductive rings and ruffled
+    // oral arms are separate objects visible through the thin outer membrane.
     for (let j = 0; j <= rings; j++) {
-      const v = j / rings,
-        row = [];
-      for (let i = 0; i < n; i++) {
-        const u = (i / n) * TAU,
-          r = Math.sin(v * Math.PI * 0.58) * (1 + 0.03 * Math.cos(6 * u));
-        row.push(
-          m.point(
-            [
-              r * Math.cos(u),
-              Math.cos(v * Math.PI * 0.58) * 0.76 + 0.13 * Math.sin(6 * u) * v ** 4,
-              r * Math.sin(u),
-            ],
-            mix(
-              [0.25, 0.16, 0.53, 0.18],
-              [0.56, 0.91, 1, 0.82],
-              v ** 3 * 0.65 + 0.22 * (Math.cos(u * 6) * 0.5 + 0.5)
-            )
-          )
-        );
+      const v=j/rings, row=[];
+      for (let i=0;i<n;i++) {
+        const a=i*TAU/n, r=Math.sin(v*1.88)*(1+0.027*Math.cos(12*a)*v*v);
+        row.push(m.point([r*Math.cos(a),0.65*Math.cos(v*1.88)+0.057*Math.cos(12*a)*v**6,r*Math.sin(a)],
+          [0.32+0.41*v,0.63+0.13*v,0.88,0.12]));
       }
-      if (prev) for (let i = 0; i < n; i++) m.quad(prev[i], prev[(i + 1) % n], row[(i + 1) % n], row[i]);
-      prev = row;
+      if(prev) for(let i=0;i<n;i++)m.quad(prev[i],prev[(i+1)%n],row[(i+1)%n],row[i]);
+      prev=row;
     }
-    for (let i = 0; i < 9; i++) {
-      const a = (i * TAU) / 9,
-        len = 1.2 + Math.abs(Math.sin(a * 7)) * 1.95;
-      const spine = Array.from({ length: 9 }, (_, j) => [
-        0.75 * Math.cos(a) + 0.14 * Math.sin(j * 0.7 + a),
-        (-j / 8) * len,
-        0.75 * Math.sin(a) + (j / 8) * 0.4,
-        0.044 * (1 - j / 11),
-      ]);
-      m.tube(spine, 3, (t) => mix([0.25, 0.41, 0.69, 0.42], [0.25, 0.96, 0.9, 0.75], t));
+    for(let arm=0;arm<4;arm++){
+      const a=arm*TAU/4, cx=0.23*Math.cos(a), cz=0.23*Math.sin(a);
+      const loop=Array.from({length:14},(_,j)=>{
+        const v=a+0.73+(TAU-1.46)*j/13;
+        return [cx+0.17*Math.cos(v),0.43-0.045*Math.cos(v-a),cz+0.17*Math.sin(v),0.043];
+      });
+      m.tube(loop,5,()=>[0.96,0.44,0.69,0.85]);
+      let previous;
+      for(let j=0;j<=13;j++){
+        const t=j/13, yaw=a+2.85*t, r=0.17+0.28*t+0.10*Math.sin(t*9+a);
+        const x=Math.cos(yaw)*r, z=Math.sin(yaw)*r, w=(0.11+0.08*Math.sin(t*36)**2)*(1-0.77*t);
+        const row=[-1,0,1].map(side=>m.point([x+side*w*Math.cos(yaw+1.3),0.12-t*(1.85+0.28*Math.sin(a))-0.05*side*Math.sin(t*48),z+side*w*Math.sin(yaw+1.3)],
+          [0.61,0.46+0.14*(1-t),0.84,0.44+0.10*Math.abs(side)]));
+        if(previous){m.quad(previous[0],previous[1],row[1],row[0]);m.quad(previous[1],previous[2],row[2],row[1]);}
+        previous=row;
+      }
+    }
+    for(let i=0;i<12;i++) {
+      const a=i*TAU/12, len=1.1+1.5*(0.5+0.5*Math.cos(i*2.41));
+      const path=Array.from({length:8},(_,j)=>{
+        const t=j/7;
+        return [0.93*Math.cos(a)+0.16*t*Math.sin(t*5+a),-0.18-t*len,0.93*Math.sin(a)+t*t*0.33,0.018*(1.0-0.72*t)];
+      });
+      m.tube(path,3,()=>[0.64,0.84,0.89,0.52]);
     }
   }
 }
-export function reefSculpture(kind) {
+// A spiralling, two-ranked colony, unlike the branching fans on the sunlit shelf.
+function seaWhip(m, rng) {
+  for (let stem = 0; stem < 5; stem++) {
+    const turn = stem * 2.4,
+      tall = rng.range(2.7, 6.3);
+    const foot = [Math.cos(turn) * 0.72, -0.3, Math.sin(turn) * 0.72];
+    const at = (t) => add(foot, Math.cos(turn) * t * 0.7, t * tall, Math.sin(turn + t * 2.1) * t);
+    const axis = Array.from({ length: 14 }, (_, j) => [...at(j / 13), 0.055 + 0.043 * (1 - j / 13)]);
+    m.tube(axis, 5, (t) => mix([0.2, 0.1, 0.22, 0.02], [0.53, 0.35, 0.47, 0.09], t));
+    for (let j = 2; j < 18; j++) {
+      const t = j / 18,
+        origin = at(t),
+        angle = turn + t * 3.8;
+      const length = Math.sin(t * Math.PI) ** 0.65 * tall * 0.23;
+      for (const side of [-1, 1]) {
+        const dx = Math.cos(angle) * side * length,
+          dz = Math.sin(angle) * side * length;
+        const out = add(origin, dx, length * 0.53, dz);
+        const base = [0.3, 0.12, 0.29, 0.06],
+          tip = [0.97, 0.48, 0.33, 0.32];
+        m.tube(
+          [
+            [...origin, 0.075],
+            [...add(origin, dx * 0.53, length * 0.12, dz * 0.53), 0.12],
+            [...out, 0.037],
+          ],
+          5,
+          (u) => mix(base, tip, u)
+        );
+      }
+    }
+  }
+}
+
+// Narrow meadows of eelgrass make a continuous understory, with small bright
+// leaf ends and darker blades packed together close to the bottom.
+function eelgrass(m, rng) {
+  for (let i = 0; i < 115; i++) {
+    const angle = rng() * TAU,
+      r = Math.sqrt(rng()) * 3.5;
+    const base = [Math.cos(angle) * r, -0.2, Math.sin(angle) * r * 0.68];
+    const tall = rng.range(0.7, 2.5),
+      width = rng.range(0.035, 0.095);
+    const toward = angle + rng.range(-0.6, 0.6),
+      dx = Math.cos(toward),
+      dz = Math.sin(toward);
+    let prev;
+    for (let j = 0; j <= 5; j++) {
+      const t = j / 5,
+        w = width * (1 - t * t),
+        bend = tall * (0.16 * t + 0.54 * t * t);
+      const center = add(base, dx * bend, tall * t, dz * bend);
+      const color = mix([0.046, 0.1, 0.042, 0], [0.35, 0.53, 0.15, 0.007], t);
+      const row = [-1, 1].map((side) => m.point(add(center, -dz * w * side, 0, dx * w * side), color));
+      if (prev) m.quad(prev[0], prev[1], row[1], row[0]);
+      prev = row;
+    }
+  }
+}
+// Rounded growth joints follow the same collision spine. A small lateral ripple
+// breaks the cut-stone regularity of the ribs without narrowing the passage.
+function ribLayers(spine) {
+  const rings = [];
+  for (let j = 0; j < spine.length - 1; j++) {
+    const a = spine[Math.max(j - 1, 0)],
+      b = spine[j],
+      c = spine[j + 1],
+      d = spine[Math.min(j + 2, spine.length - 1)];
+    for (let k = 0; k < 6; k++) {
+      const t = k / 6,
+        t2 = t * t,
+        t3 = t2 * t;
+      const ring = b.map(
+        (v, i) =>
+          0.5 *
+          (2 * v +
+            (-a[i] + c[i]) * t +
+            (2 * a[i] - 5 * v + 4 * c[i] - d[i]) * t2 +
+            (-a[i] + 3 * v - 3 * c[i] + d[i]) * t3)
+      );
+      ring[0] += 0.12 * Math.sin(ring[1] * 0.72 + ring[2] * 0.15);
+      ring[3] *= 1 + 0.094 * Math.cos(ring[1] * 1.64 + ring[2] * 0.27);
+      rings.push(ring);
+    }
+  }
+  rings.push(spine.at(-1));
+  return rings;
+}
+export function reefSculpture(kind, reduced = false) {
   const m = sculpture(),
     rng = createRng(583);
   if (['fan', 'lantern', 'kelp', 'plate', 'sponge'].includes(kind)) {
@@ -337,7 +395,11 @@ export function reefSculpture(kind) {
       13
     );
   }
-  if (kind === 'lantern') {
+  if (kind === 'dropstone') dropstones(m, rng);
+  else if (kind === 'polarKelp') polarKelp(m, rng);
+  else if (kind === 'whip') seaWhip(m, rng);
+  else if (kind === 'eelgrass') eelgrass(m, rng);
+  else if (kind === 'lantern') {
     // Pale stalked sponges bear a collar of glowing pores at their tips.
     for (let i = 0; i < 15; i++) {
       const a = i * 2.4,
@@ -429,14 +491,22 @@ export function reefSculpture(kind) {
   } else if (kind === 'kelp') blades(m, rng);
   else if (seaStoneSpines[kind]) {
     for (const spine of seaStoneSpines[kind]) {
-      const layers = [];
-      for (let j = 0; j < spine.length - 1; j++)
-        for (let n = 0; n < 3; n++) layers.push(mix(spine[j], spine[j + 1], n / 3));
-      layers.push(spine.at(-1));
+      const layers = kind === 'fossilReef' ? ribLayers(spine) : [];
+      if (kind !== 'fossilReef') {
+        for (let j = 0; j < spine.length - 1; j++)
+          for (let n = 0; n < 3; n++) layers.push(mix(spine[j], spine[j + 1], n / 3));
+        layers.push(spine.at(-1));
+      }
       m.tube(
         layers,
         kind === 'reefArch' ? 14 : 12,
         (t, u) => {
+          if (kind === 'fossilReef')
+            return mix(
+              [0.17, 0.18, 0.19, 0],
+              [0.86, 0.62, 0.37, 0.075],
+              0.14 + 0.33 * t + 0.3 * Math.max(0, Math.sin(t * 39 + u * 5))
+            );
           if (kind === 'ventField')
             return mix([0.07, 0.075, 0.105, 0], [0.72, 0.23, 0.055, 0.81], Math.max(0, (t - 0.73) / 0.27) ** 2);
           return mix(
@@ -447,6 +517,68 @@ export function reefSculpture(kind) {
         },
         0.078
       );
+    }
+    if (kind === 'ventField') {
+      // Irregular collars of precipitated mineral, and a dark throat at each mouth.
+      for (const spine of seaStoneSpines.ventField) {
+        const [x, y, z, r] = spine.at(-1);
+        let prior;
+        for (const [dy, radius, col] of [
+          [-0.34, 1.16, [0.33, 0.18, 0.1, 0.06]],
+          [0.03, 1.05, [1.15, 0.53, 0.16, 0.61]],
+          [0.1, 0.79, [0.79, 0.24, 0.07, 0.38]],
+          [0.025, 0.7, [0.044, 0.038, 0.04, 0]],
+        ]) {
+          const ring = [];
+          for (let i = 0; i < 16; i++) {
+            const a = (TAU * i) / 16,
+              edge = r * radius * (1 + 0.055 * Math.sin(a * 5 + x));
+            ring.push(
+              m.point(
+                [x + edge * Math.cos(a), y + dy + 0.11 * r * Math.sin(a * 4) * radius, z + edge * Math.sin(a)],
+                col
+              )
+            );
+          }
+          if (prior)
+            for (let i = 0; i < 16; i++) m.quad(prior[i], prior[(i + 1) % 16], ring[(i + 1) % 16], ring[i]);
+          prior = ring;
+        }
+        const dark = m.point([x, y + 0.025, z], [0.023, 0.029, 0.038, 0]);
+        for (let i = 0; i < 16; i++) m.tri(dark, prior[i], prior[(i + 1) % 16]);
+        for (let j = 0; j < 5; j++) {
+          const angle = j * 2.4,
+            xo = spine[0][0] + Math.cos(angle) * spine[0][3] * 0.49;
+          const zo = spine[0][2] + Math.sin(angle) * spine[0][3] * 0.49;
+          m.ellipsoid(
+            [xo, 1.2 + j * 0.64, zo],
+            [1.3, 1.5, 1.36],
+            (v, u) => mix([0.064, 0.09, 0.1, 0], [0.36, 0.24, 0.12, 0], 0.37 + 0.22 * Math.cos(v * 17 + u * 9)),
+            5,
+            8
+          );
+        }
+      }
+    }
+    if (kind === 'fossilReef') {
+      // The living mouths at the ribs' branching tips are much smaller than the stone.
+      for (const [i, spine] of seaStoneSpines.fossilReef.entries()) {
+        const v = spine[3],
+          rad = 0.42 + rng() * 0.27;
+        fan(m, [v[0] + (i % 2 ? 0.7 : -0.7), v[1] + 0.65, v[2]], rad, rng() * TAU, rng);
+        for (let j = 0; j < 4; j++) {
+          const k = spine[2 + (j % 3)],
+            angle = j * 2.4,
+            size = rng.range(0.32, 0.65);
+          m.ellipsoid(
+            [k[0] + k[3] * Math.cos(angle), k[1] + 0.22 * j, k[2] + k[3] * Math.sin(angle)],
+            [size, size * 0.64, size],
+            (v) => mix([0.2, 0.18, 0.34, 0.06], [0.66, 0.73, 0.82, 0.58], v),
+            5,
+            7
+          );
+        }
+      }
     }
     if (kind === 'reefArch') {
       for (const [x, y, z, r] of [
@@ -461,6 +593,8 @@ export function reefSculpture(kind) {
         plate(m, [x - 0.5, y - 0.22, z], r * 1.5, [0.33, 0.13, 0.13, 0], [0.74, 0.39, 0.25, 0.02], rng);
       }
     }
-  } else animal(m, kind);
+  } else if (kind === 'warmReef') warmReef(m);
+  else if (Object.hasOwn(pelagicKinds, kind)) buildFish(m, kind, reduced);
+  else animal(m, kind);
   return m;
 }

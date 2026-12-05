@@ -4,7 +4,9 @@ import { Bird, OtherBird } from './render/bird.js';
 import { HorseView } from './render/horse.js';
 import { Dolphin } from './render/dolphin.js';
 import { DolphinWake } from './render/dolphin-wake.js';
-import { nearbySeaSites } from './world/sea-sites.js';
+import { nearbyBlueHole } from './world/blue-holes.js';
+import { silverOar } from './world/oarfish.js';
+import { nearbySeaSites, seaObstacleAt } from './world/sea-sites.js';
 import { Effects } from './render/effects.js';
 import { Vegetation } from './render/vegetation.js';
 import { WonderView } from './render/wonders.js';
@@ -180,6 +182,7 @@ async function boot() {
   const log = { flown: 0, walked: 0, swum: 0, deepest: 0, track: [], lands: [], trackTimer: 0 };
   const region = { biome: null, name: '', candidate: null, held: 0, timer: 0 };
   let seaSites = [], soundingAt = -Infinity, seaZone = '';
+  let nearestVent = null;
   const gates = { count: 0, since: 99 };
 
   function resize() {
@@ -223,10 +226,35 @@ async function boot() {
     log.deepest = Math.max(log.deepest, me.depth);
     if (simTime - soundingAt > 0.5) {
       seaSites = nearbySeaSites(seed, me.x, me.z, land);
+      wonders.alignSeaChart(seaSites);
+      nearestVent = null;
+      let nearestDistance = Infinity;
+      for (const site of seaSites) {
+        if (site.kind !== 'ventField') continue;
+        const distance = Math.hypot(site.x - me.x, site.y - me.y, site.z - me.z);
+        if (distance < nearestDistance) {
+          nearestVent = site;
+          nearestDistance = distance;
+        }
+      }
+      const well = nearbyBlueHole(seed, me.x, me.z, land);
+      if (well) seaSites.push(well);
+      const ribbon = silverOar(simTime, land, me.x, me.z);
+      if (ribbon && Math.hypot(ribbon.x - me.x, ribbon.y - me.y, ribbon.z - me.z) < 74) seaSites.push(ribbon);
       soundingAt = simTime;
     }
     for (const site of seaSites) {
       if (wonders.found[site.id] || Math.hypot(me.x - site.x, me.y - site.y, me.z - site.z) > 18) continue;
+      if (site.kind === 'oarfish') {
+        const eye = camera.sample(1), target = [site.x, site.y, site.z];
+        if (V.dot(V.norm(V.sub(target, eye.pos)), eye.forward) < 0.45) continue;
+        // An echo can travel around a shoulder. A sighting in the journal needs an open view.
+        const hidden = [0.2, 0.4, 0.6, 0.8].some((t) => {
+          const [x, y, z] = V.lerp(eye.pos, target, t);
+          return land.heightAt(x, z) > y || !!seaObstacleAt(seed, x, y, z, land);
+        });
+        if (hidden) continue;
+      }
       wonders.discover({ ...site, pos: [site.x, site.y, site.z], depth: Math.round(-site.y) });
     }
     // A little overlap at the boundaries keeps a level swim from renaming the water repeatedly.
@@ -580,7 +608,7 @@ async function boot() {
     const wanderer = shown ? shown.wanderer : null;
     const feet = walking ? [traveller.walker.state.x, traveller.walker.state.y, traveller.walker.state.z] : null;
     const picture = {
-      camera: eye, submerged, calm, echo: submerged ? soundings.pulse : null,
+      camera: eye, submerged, calm, silverOar: submerged ? silverOar(simTime, land, me.x, me.z) : null, echo: submerged ? soundings.pulse : null,
       pose: traveller.pose(mode === 'photo' ? 1 : alpha),
       bird: walking || submerged ? me : flight.state,
       sky,
@@ -616,12 +644,18 @@ async function boot() {
     renderer.render(picture);
     if (immediate || loop.paused || stepped) return;
     const heard = submerged ? { rain: 0, storm: 0, fire: 0 } : living.sounds(me);
+    let ventDistance = 1000, ventPan = 0;
+    if (submerged && nearestVent) {
+      const dx = nearestVent.x - me.x, dy = nearestVent.y - me.y, dz = nearestVent.z - me.z;
+      ventDistance = Math.hypot(dx, dy, dz);
+      ventPan = (dx * eye.right[0] + dy * eye.right[1] + dz * eye.right[2]) / Math.max(ventDistance, 1);
+    }
     audio.update({
       speed: me.speed, dive: me.tuck, flapping: me.flapEffort, agl: me.agl, height: me.pos[1],
       overWater: land.heightAt(me.pos[0], me.pos[2]) < 0, skim: me.skim, cloud: clamp((renderer.insideCloud || 0) * 1.6),
       bank: me.roll, timeOfDay: clock.hours, sunElevation: Math.asin(clamp(sky.sun[1], -1, 1)),
       biome: submerged ? 'lagoon' : region.biome || 'verdant', title: mode === 'title',
-      form: me.form, surface: me.surface, flow: flow.value,
+      form: me.form, surface: me.surface, flow: flow.value, ventDistance, ventPan,
       gust: submerged ? 0 : Math.min(1, windAt(me.pos[0], me.pos[1], me.pos[2], simTime, (x, z) => land.surfaceAt(x, z)).strength / 1.3), rain: heard.rain, storm: heard.storm, fire: heard.fire, dread: submerged ? 0 : strange.dread, hush: submerged ? 0 : mystery.hush,
     }, dt);
     if (mode === 'fly') hud();

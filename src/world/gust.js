@@ -1,3 +1,5 @@
+import { pcg } from '../core/rng.js';
+
 // One wind for the whole world: a steady breeze toward (0.83, 0.56), broken by gust fronts
 // that travel with it, and stilled in the lee of high ground. The same function runs in
 // script (flight, flocks, sound) and in the shaders (grass, trees, water), so what you see
@@ -11,11 +13,6 @@ let calm = false;
 // For judging: a world with no wind at all.
 export function stillAir(on) { calm = on; }
 
-function pcg(v) {
-  const s = (Math.imul(v | 0, 747796405) + 2891336453) >>> 0;
-  const w = Math.imul((s >>> ((s >>> 28) + 4)) ^ s, 277803737) >>> 0;
-  return ((w >>> 22) ^ w) >>> 0;
-}
 const unit = (v) => v / 4294967295;
 const smooth = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));

@@ -1,6 +1,7 @@
 // One traveller through the air, across the ground, and under the sea.
 // Inside, the ground form still answers to 'human'.
 import { createMount, PACE } from './mount.js';
+import { openLead, openWaterAt } from '../world/ice-map.js';
 import { createSwimmer, SWIM_ENTRY } from './swimming.js';
 import { CUT, strokeAt, strokeAhead } from '../world/carving.js';
 import { forwardOf } from './flight.js';
@@ -39,7 +40,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     }
   }
 
-  const ground = (x, z) => land.heightAt(x, z);
+  const ground = (x, z) => land.footingAt?.(x, z) ?? land.heightAt(x, z);
 
   // Somewhere just ahead gentle enough to stand (not to swim), with nothing in the way of
   // reaching it. Failing that, findSpot looks wider, and takes water only for want of land.
@@ -109,6 +110,10 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   function setDown(spot, cmd) {
     const s = flight.state;
     const p0 = [...s.pos];
+    if (spot.h <= SWIM_ENTRY && !openWaterAt(land, spot.x, spot.z)) {
+      const lead = openLead(land, spot.x, spot.z, s.yaw);
+      spot = lead ? { ...lead, h: ground(lead.x, lead.z) } : { ...spot, h: 0 };
+    }
     const wet = spot.h <= SWIM_ENTRY;
     const p1 = [spot.x, wet ? -0.85 : Math.max(spot.h, -1.1) + 1.45, spot.z];
     const d = V.dist(p0, p1);
@@ -127,10 +132,10 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   function comeDown(cmd) {
     // Over open sea, take the water just ahead instead of searching out a distant shore.
     const { pos, yaw, speed } = flight.state;
-    if (ground(pos[0], pos[2]) <= SWIM_ENTRY) {
+    if (land.heightAt(pos[0], pos[2]) <= SWIM_ENTRY) {
       const ahead = clamp(pos[1] * 0.7 + speed * 0.65, 12, 390);
       const x = pos[0] + Math.sin(yaw) * ahead, z = pos[2] - Math.cos(yaw) * ahead;
-      const spot = { x, z, h: ground(x, z) };
+      const spot = { x, z, h: land.heightAt(x, z) };
       if (spot.h <= SWIM_ENTRY && clearTo(spot)) {
         if (pos[1] <= NEAR) setDown(spot, cmd);
         else t.swoop = { spot, t: 0, again: 0, stale: false };
