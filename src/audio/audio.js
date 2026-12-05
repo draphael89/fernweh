@@ -470,37 +470,33 @@ export function createAudio(options = {}) {
 
   function setPaused(p) {
     p = !!p;
-    if (p === paused) return;
+    const hidden = p && typeof document !== 'undefined' && document.hidden;
+    if (p === paused && hidden === hiddenPause) return;
+    const wasHidden = hiddenPause;
     paused = p;
+    hiddenPause = hidden;
     if (!graph) return;
     const now = ctx.currentTime;
     if (suspendTimer) { clearTimeout(suspendTimer); suspendTimer = null; }
-    if (paused) {
-      const hidden = typeof document !== 'undefined' && document.hidden;
-      hiddenPause = !!hidden;
-      if (hidden) {
-        graph.pause.fade(0, now, 0.2);
-        if (own) {
-          suspendTimer = setTimeout(() => {
-            suspendTimer = null;
-            if (paused && ctx.state === 'running') ctx.suspend().catch(() => {});
-          }, 350);
-        }
-      } else {
-        // photo mode: the world holds its breath, softly
-        graph.pause.fade(0.3, now, 0.45);
-        graph.pauseLp.fade(1100, now, 0.45);
+    if (hidden) {
+      graph.pause.fade(0, now, 0.2);
+      if (own) {
+        suspendTimer = setTimeout(() => {
+          suspendTimer = null;
+          if (hiddenPause && ctx.state === 'running') ctx.suspend().catch(() => {});
+        }, 350);
       }
-    } else {
-      hiddenPause = false;
-      const resume = () => {
-        const t = ctx.currentTime;
-        graph.pause.fade(1, t, 0.6);
-        graph.pauseLp.fade(20000, t, 0.6);
-      };
-      if (own && ctx.state === 'suspended') ctx.resume().then(resume, resume);
-      else resume();
+      return;
     }
+    // A photograph keeps its quiet sound when returning from the background.
+    const resume = () => {
+      if (!graph || hiddenPause) return;
+      const t = ctx.currentTime, fade = paused ? 0.45 : 0.6;
+      graph.pause.fade(paused ? 0.3 : 1, t, fade);
+      graph.pauseLp.fade(paused ? 1100 : 20000, t, fade);
+    };
+    if (own && (wasHidden || ctx.state === 'suspended')) ctx.resume().then(resume, resume);
+    else resume();
   }
 
   function dispose() {

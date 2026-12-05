@@ -33,7 +33,22 @@ export class Vegetation {
     this.depth = program(gl, 'plant-shadow', TREE_DEPTH_VS, PLANT_DEPTH_FS);
     this.motes = program(gl, 'fireflies', MOTE_VS, MOTE_FS);
     this.out = [0, 1, 2, 3].map(() => texture(gl, { w: WIDTH, h: ROWS, format: 'rgba32f', filter: 'nearest' }));
-    this.outTarget = target(gl, this.out);
+    // Some tile GPUs accept two RGBA32F outputs per pass but reject four.
+    // Keep full-precision world positions and use the widest complete target.
+    this.outputsPerPass = 4;
+    let firstTarget = target(gl, this.out, { optional: true });
+    if (!firstTarget) {
+      this.outputsPerPass = 2;
+      firstTarget = target(gl, this.out.slice(0, 2), { optional: true });
+    }
+    if (!firstTarget) {
+      this.outputsPerPass = 1;
+      firstTarget = target(gl, [this.out[0]]);
+    }
+    this.outTargets = [firstTarget];
+    for (let first = this.outputsPerPass; first < this.out.length; first += this.outputsPerPass) {
+      this.outTargets.push(target(gl, this.out.slice(first, first + this.outputsPerPass), { first }));
+    }
     this.tileTex = texture(gl, { w: WIDTH, h: 1, format: 'rg32f', filter: 'nearest' });
     // Several batches may be on their way back from the GPU at once.
     this.slots = [0, 1, 2].map(() => {
@@ -61,7 +76,7 @@ export class Vegetation {
     if (this.grove) {
       const hand = (mesh, records, count, centre, reach, shadows) => {
         const kind = this.kind(mesh, count, 12);
-        kind.main.records.set(records);
+        kind.main.records = records;
         this.upload(kind.main, count, 12);
         this.set.push({ kind, count, centre, reach, shadows });
       };
@@ -88,11 +103,8 @@ export class Vegetation {
 
   view(kind) {
     const { gl } = this;
-    const { capacity, stride } = kind;
-    const records = new Float32Array(capacity * stride);
+    const { stride } = kind;
     const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, records.byteLength, gl.DYNAMIC_DRAW);
     const vaoFor = (mesh) => {
       const vao = gl.createVertexArray();
       gl.bindVertexArray(vao);
@@ -110,7 +122,7 @@ export class Vegetation {
       gl.bindVertexArray(null);
       return vao;
     };
-    return { records, buffer, count: 0, vao: vaoFor(kind.shape), altVao: kind.alt ? vaoFor(kind.alt) : null };
+    return { records: new Float32Array(0), buffer, bytes: 0, count: 0, vao: vaoFor(kind.shape), altVao: kind.alt ? vaoFor(kind.alt) : null };
   }
 
   upload(view, count, stride) {
@@ -118,6 +130,10 @@ export class Vegetation {
     view.count = count;
     if (!count) return;
     gl.bindBuffer(gl.ARRAY_BUFFER, view.buffer);
+    if (view.bytes !== view.records.byteLength) {
+      view.bytes = view.records.byteLength;
+      gl.bufferData(gl.ARRAY_BUFFER, view.bytes, gl.DYNAMIC_DRAW);
+    }
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, view.records, 0, count * stride);
   }
 
@@ -129,28 +145,26 @@ export class Vegetation {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tileTex.tex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, tiles.length, 1, gl.RG, gl.FLOAT, list);
-    bindTarget(gl, this.outTarget);
     const rows = Math.ceil((tiles.length * ring.n * ring.n) / WIDTH);
-    gl.viewport(0, 0, WIDTH, rows);
     this.sow.use(this.frame, { uKind: ring.grass ? 1 : ring.clutter ? 2 : 0, uN: ring.n, uCell: ring.cell, uLod: ring.lod, uTiles: this.tileTex });
-    fullscreen(gl);
     const attachments = ring.grass ? 4 : 3;
-    if (!slot) {
-      for (let a = 0; a < attachments; a++) {
+    if (slot) {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, CELLS * 16 * 4, gl.STREAM_READ);
+    }
+    for (let first = 0; first < attachments; first += this.outputsPerPass) {
+      bindTarget(gl, this.outTargets[first / this.outputsPerPass]);
+      gl.viewport(0, 0, WIDTH, rows);
+      fullscreen(gl);
+      for (let a = first; a < Math.min(first + this.outputsPerPass, attachments); a++) {
         gl.readBuffer(gl.COLOR_ATTACHMENT0 + a);
-        gl.readPixels(0, 0, WIDTH, rows, gl.RGBA, gl.FLOAT, this.read[a]);
+        gl.readPixels(0, 0, WIDTH, rows, gl.RGBA, gl.FLOAT, slot ? a * CELLS * 16 : this.read[a]);
       }
-      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    }
+    if (!slot) {
       this.harvest(ring, tiles);
       return;
     }
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
-    gl.bufferData(gl.PIXEL_PACK_BUFFER, CELLS * 16 * 4, gl.STREAM_READ);
-    for (let a = 0; a < attachments; a++) {
-      gl.readBuffer(gl.COLOR_ATTACHMENT0 + a);
-      gl.readPixels(0, 0, WIDTH, rows, gl.RGBA, gl.FLOAT, a * CELLS * 16);
-    }
-    gl.readBuffer(gl.COLOR_ATTACHMENT0);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     for (const t of tiles) t.asked = true;
     slot.job = { ring, tiles, rows, attachments, sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) };
@@ -338,14 +352,27 @@ export class Vegetation {
     for (const v of views) v.count = 0;
     for (const t of tiles) {
       if (!t.data || t.hi < t.lo) continue;
+      // Plant ahead for movement, but skip whole patches beyond the shader's fade.
+      if (ring.grass || ring.clutter) {
+        const dy = Math.max(t.lo - cam[1], cam[1] - t.hi, 0);
+        if (t.near * t.near + dy * dy > (ring.outer + 1) ** 2) continue;
+      }
       if (!boxVisible(planes, t.x - cam[0] - 9, t.lo - 4 - cam[1], t.z - cam[2] - 9, t.x + t.size - cam[0] + 9, t.hi + top - cam[1], t.z + t.size - cam[2] + 9)) continue;
       t.data.forEach((records, s) => {
         if (!records) return;
         const kind = ring.kinds[s], view = views[s];
         const n = records.length / kind.stride;
-        if (view.count + n > kind.capacity) return;
+        const needed = view.count + n;
+        if (needed > kind.capacity) return;
+        // Grow to the visible stand. Most species use a fraction of the safety cap.
+        if (needed * kind.stride > view.records.length) {
+          const capacity = Math.min(kind.capacity, Math.max(needed, 64, 2 * view.records.length / kind.stride));
+          const grown = new Float32Array(capacity * kind.stride);
+          grown.set(view.records.subarray(0, view.count * kind.stride));
+          view.records = grown;
+        }
         view.records.set(records, view.count * kind.stride);
-        view.count += n;
+        view.count = needed;
       });
     }
     views.forEach((v, s) => this.upload(v, v.count, ring.kinds[s].stride));

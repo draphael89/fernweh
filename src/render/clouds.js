@@ -17,6 +17,7 @@ export class Clouds {
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     this.pending = null;
     this.inside = 0;
+    this.sample = new Float32Array(4);
     this.slots = [];
     this.flip = 0;
     this.reset = true;
@@ -42,7 +43,14 @@ export class Clouds {
   // Cloud density at a point, read back a few frames late (or at once when stepping).
   measure(frame, point, immediate) {
     const { gl } = this;
-    const out = new Float32Array(4);
+    // cloudDensity is exactly zero outside this layer. Discard any old in-cloud sample.
+    if (point[1] <= frame.uCloud[1] || point[1] >= frame.uCloud[2]) {
+      if (this.pending) gl.deleteSync(this.pending);
+      this.pending = null;
+      this.inside = 0;
+      return this.inside;
+    }
+    const out = this.sample;
     if (this.pending) {
       const s = gl.clientWaitSync(this.pending, 0, 0);
       if (!immediate && s !== gl.ALREADY_SIGNALED && s !== gl.CONDITION_SATISFIED) return this.inside;

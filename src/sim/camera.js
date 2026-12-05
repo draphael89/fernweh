@@ -19,7 +19,7 @@ function spring(s, to, rate, dt) {
 
 export function createCamera(land) {
   const c = {
-    mode: 'chase', calm: false,
+    mode: 'chase', calm: false, aspect: 1,
     pos: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, -1],
     fov: 1.05, yaw: 0, pitch: 0, roll: 0, dist: 15, time: 0, ready: false,
     look: [0, 0], orbit: 0,
@@ -198,7 +198,8 @@ export function createCamera(land) {
       const far = c.mode === 'wide' ? 15 : 5.7;
       c.dist = damp(c.dist > 22 ? far : c.dist, far + quick * 2.1 - more * 1.5 + aside * 0.7, 3.2, dt);
       const shoulder = c.mode === 'wide' ? 0 : 0.72 * (1 - quick * 0.7) + aside * 1.5;
-      const anchor = V.add(head, V.scale(right, shoulder));
+      // A full shoulder offset can put the horse outside a portrait frame at a stone.
+      const anchor = V.add(head, V.scale(right, shoulder * Math.min(1, c.aspect)));
       // Never under the grass.
       const eye = place(dt, head, V.add(V.mad(anchor, dir, -c.dist), [0, 0.28 + (c.mode === 'wide' ? 2 : 0) - quick * 0.22 - more * 0.3, 0]), solids, 0.6);
       c.pos = eye;
@@ -259,7 +260,9 @@ export function createCamera(land) {
     } else {
       const wide = c.mode === 'wide';
       const wantDist = (wide ? 52 : 12.6) + rush * (wide ? 8 : 3.4) - bird.tuck * 1.6;
-      c.dist = damp(c.dist, wantDist, 2.4, dt);
+      // Keep the wings in the chase frame as horizontal field of view narrows.
+      const room = wide ? 1 : Math.max(1, 0.74 / c.aspect);
+      c.dist = damp(c.dist, wantDist * room, 2.4, dt);
       const dir = forwardOf(c.yaw + c.look[0], clamp(c.pitch + c.look[1], -1.4, 1.4));
       const lift = (wide ? 11 : 3.9) - rush * 0.7;
       // Never let the ground swallow the view.

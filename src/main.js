@@ -20,6 +20,7 @@ import { Wonders, landName } from './world/wonders.js';
 import { createFlight } from './sim/flight.js';
 import { createCamera } from './sim/camera.js';
 import { createInput } from './core/input.js';
+import { createTouch } from './core/touch.js';
 import { createLoop, STEP } from './core/loop.js';
 import { createUi } from './ui/ui.js';
 import { createAudio } from './audio/audio.js';
@@ -44,21 +45,37 @@ const breathe = () => new Promise((r) => setTimeout(r, 30));
 async function boot() {
   const seed = Number(params.get('seed') ?? 42) >>> 0;
   const stepped = params.get('paused') === '1';
+  let loop, audio, pictureLost = false;
+  // A mobile browser can evict the context even while the world is loading.
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    if (pictureLost) return;
+    pictureLost = true;
+    loop?.stop();
+    audio?.dispose();
+    if (window.__fernweh) window.__fernweh.ready = false;
+    document.exitPointerLock?.();
+    ui.lost();
+  });
 
   // For finding one's way by the land alone: ?compass=0, or the N key.
   let needle = params.get('compass') !== '0';
   ui.compass(needle);
   ui.loading('Raising the mountains');
   await breathe();
+  if (pictureLost) return;
   const gl = createContext(canvas);
+  const profile = params.get('profile') === '1' ? (await import('./core/profile.js')).createProfile(gl) : null;
+  if (pictureLost) return;
   const renderer = new Renderer(gl, seed);
   const land = renderer.land;
   const clock = createClock(Number(params.get('time') ?? 17.9));
 
   ui.loading('Finding a place to wake');
   await breathe();
+  if (pictureLost) return;
   const first = clock.state();
-  land.update(0, 0, first.key, { all: true, immediate: true });
+  // The spawn survey queries procedural heights directly. Bake the clipmaps at the destination.
   let spawn = findSpawn(land, first.sun);
   if (params.get('at')) {
     const [x, y, z, yaw = 0] = params.get('at').split(',').map(Number);
@@ -68,13 +85,15 @@ async function boot() {
 
   ui.loading('Scattering wonders');
   await breathe();
+  if (pictureLost) return;
   const flight = createFlight(land);
   flight.place(spawn);
   const camera = createCamera(land);
-  const input = createInput(canvas);
-  const audio = createAudio({ seed, music: params.get('music') });
+  audio = createAudio({ seed, music: params.get('music') });
   const bird = await Bird.load(gl);
+  if (pictureLost) return;
   const horse = await HorseView.load(gl);
+  if (pictureLost) return;
   const effects = new Effects(gl, bird, land, seed);
   const plants = new Vegetation(gl, land);
   const wonders = new Wonders(land, seed, spawn, { persist: !stepped });
@@ -90,6 +109,7 @@ async function boot() {
 
   ui.loading('Waking the creatures');
   await breathe();
+  if (pictureLost) return;
   const traveller = createTraveller({ land, flight, camera, effects, seed });
   const living = createLiving({
     gl, seed, spawn, audio,
@@ -131,6 +151,10 @@ async function boot() {
   // The hunt (docs/wear-what-you-eat.md): a mode, loaded only when asked for. There is one way in, used
   // at boot by ?hunt (or ?hunt=a; ?hunt=b is the runner-up box) and after it by the title's Hunt button.
   // Without either, nothing below changes.
+  let mode = params.get('mode') || (stepped ? 'fly' : 'title');
+  let sheet = null;               // 'journal' | 'help'
+  const touch = createTouch(canvas, { playing: () => mode === 'fly' && !sheet, walking: () => traveller.form === 'human' });
+  const input = createInput(canvas, touch);
   let hunt = null, starting = null;
   const startHunt = (variant) => {
     // ?duel=1 brings the other wizard (docs/wizards.md) with it, and is fetched for nothing else.
@@ -144,6 +168,7 @@ async function boot() {
     return starting;
   };
   if (params.has('hunt')) await startHunt(params.get('hunt'));
+  if (pictureLost) return;
   renderer.veils.push(signs);
   renderer.overlays.unshift(signs.overlay());   // crisper moving leaves, birds and motes
   flight.lifts = (x, y, z) => calls.lift(x, y, z) + sleeper.lift(x, y, z);
@@ -155,16 +180,22 @@ async function boot() {
   let changedAt = -99;
   let changes = 0;
 
-  let mode = params.get('mode') || (stepped ? 'fly' : 'title');
-  let sheet = null;               // 'journal' | 'help'
   let simTime = 0;
   let fade = stepped ? 1 : 0;
   let flash = 0;
-  let quality = Number(params.get('quality') ?? 1);
   let autoQuality = !params.has('quality');
+  const coarsePointer = matchMedia('(pointer: coarse)').matches;
+  const pixelBudget = 2560 * 1440 * 0.9;
+  const nativePixels = Math.min(pixelBudget, innerWidth * innerHeight * devicePixelRatio ** 2);
+  // Allocate a smaller first set of HDR targets on touch screens. Sustained headroom
+  // can then bring the picture up to the same native budget as a desktop display.
+  let quality = autoQuality && coarsePointer
+    ? clamp(Math.sqrt((1280 * 720) / nativePixels), 0.5, 1)
+    : Number(params.get('quality') ?? 1);
   let drifting = false;
   const frameTimes = [];
   const pace = { steady: 0, ceiling: 1, since: 0, climbed: false, resizes: 0 };
+  let resizePending = false;
   const trail = [];
   const wake = new Float32Array(24 * 4);
   let wakeTimer = 0;
@@ -176,11 +207,14 @@ async function boot() {
 
   function resize() {
     const w = Math.max(innerWidth, 16), h = Math.max(innerHeight, 16);
-    const budget = 2560 * 1440 * 0.9;
-    const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(budget / (w * h))) * quality;
-    canvas.width = Math.max(16, Math.round(w * ratio));
-    canvas.height = Math.max(16, Math.round(h * ratio));
+    camera.aspect = w / h;
+    const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(pixelBudget / (w * h))) * quality;
+    const width = Math.max(16, Math.round(w * ratio)), height = Math.max(16, Math.round(h * ratio));
+    if (renderer.width === width && renderer.height === height) return false;
+    canvas.width = width;
+    canvas.height = height;
     renderer.resize(canvas.width, canvas.height);
+    return true;
   }
 
   function watchRegion(dt, climate) {
@@ -391,16 +425,19 @@ async function boot() {
 
   function prompts(me) {
     if (mode !== 'fly' || sheet || traveller.caught) return ui.prompt(null);
-    if (traveller.swoop) return ui.prompt('F — pull out');
+    if (traveller.swoop) return ui.prompt(touch.active ? 'Tap Set down again to pull out' : 'F — pull out');
     const hunted = simTime - dangerAt < 10;
-    const strange = mystery.prompt(me);
+    const stone = mystery.readable(me);
+    if (touch.active) ui.touchForm(traveller.form === 'human', !!stone);
+    const strange = mystery.prompt(me, stone, touch.active);
     if (strange) return ui.prompt(strange);
     if (traveller.form === 'human') {
-      if (hunted) return ui.prompt('F — take wing');
+      if (hunted) return ui.prompt(touch.active ? 'Take wing' : 'F — take wing');
+      if (touch.active) return ui.prompt(null);
       return ui.prompt(simTime - changedAt < 10 && changes < 4 ? 'F take wing  ·  W run, ever faster  ·  Shift spur  ·  S pull up  ·  Space leap  ·  C creep  ·  R call' : null);
     }
     const low = traveller.form === 'bird' && changes < 2 && !drifting && me.agl < 40 && me.speed < 80 && land.heightAt(me.x, me.z) > 0.4;
-    ui.prompt(low ? 'F — set down and run  (hold W to keep your speed, S to halt)' : null);
+    ui.prompt(low ? (touch.active ? 'Set down and run' : 'F — set down and run  (hold W to keep your speed, S to halt)') : null);
   }
 
   function update(dt) {
@@ -430,7 +467,7 @@ async function boot() {
     }
     traveller.update(dt, cmd, {
       look, simTime,
-      locked: document.pointerLockElement === canvas,
+      locked: document.pointerLockElement === canvas || touch.steering,
       blockers: walking ? solidsAround(was) : [],
       obstacles: walking ? [] : standing(previous),
     });
@@ -507,6 +544,12 @@ async function boot() {
   }
 
   function draw(alpha, dt, immediate = loop.paused) {
+    if (!immediate && !loop.paused && !stepped) adapt(dt);
+    // Changing canvas dimensions clears its drawing buffer. Always follow with a full draw.
+    if (resizePending) {
+      resizePending = false;
+      resize();
+    }
     const me = traveller.body();
     const walking = traveller.form === 'human';
     // Photographs hold still: no kick or shake in them.
@@ -565,7 +608,6 @@ async function boot() {
       gust: Math.min(1, windAt(me.pos[0], me.pos[1], me.pos[2], simTime, (x, z) => land.surfaceAt(x, z)).strength / 1.3), rain: heard.rain, storm: heard.storm, fire: heard.fire, dread: strange.dread, hush: mystery.hush,
     }, dt);
     if (mode === 'fly') hud();
-    adapt(dt);
   }
 
   function marks() {
@@ -592,11 +634,11 @@ async function boot() {
 
   // Trade resolution for smoothness when the frame rate sags.
   function adapt(dt) {
+    if (!autoQuality || document.hidden) return;
     frameTimes.push(dt);
     if (frameTimes.length < 80) return;
     const sorted = frameTimes.splice(0).sort((a, b) => a - b);
     const typical = sorted[40];
-    if (!autoQuality || document.hidden) return;
     // Each change rebuilds the picture, so drop quickly and climb back only after a steady spell.
     let next = quality;
     if (++pace.since > 45) pace.ceiling = 1;
@@ -608,18 +650,19 @@ async function boot() {
       next = Math.min(pace.ceiling, quality * 1.16);
       pace.steady = 0;
     } else if (typical >= 0.0172) pace.steady = 0;
-    if (Math.abs(next - quality) > 0.04) {
+    if (Math.abs(next - quality) > 0.04 || (next === 1 && quality < 1)) {
       pace.climbed = next > quality;
       if (!pace.climbed) pace.since = 0;
       quality = next;
       pace.resizes++;
-      resize();
+      resizePending = true;
     }
   }
 
-  const loop = createLoop({ update, draw });
+  loop = createLoop(profile ? { update: profile.wrapUpdate(update), draw: profile.wrapDraw(draw) } : { update, draw });
 
   function lockPointer() {
+    if (touch.active) return;
     try {
       const asked = canvas.requestPointerLock?.();
       asked?.catch?.(() => {});
@@ -654,6 +697,8 @@ async function boot() {
 
   function openSheet(next) {
     sheet = next;
+    input.clearLive();
+    ui.touchSheet(!!next);
     ui.help(next === 'help');
     ui.journal(next === 'journal' ? {
       pos: traveller.body().pos, yaw: traveller.body().yaw, reach: 15000, track: log.track, flown: log.flown, lands: log.lands,
@@ -705,7 +750,7 @@ async function boot() {
     ui.toast('Photograph saved');
   }
 
-  input.onKey((code) => {
+  function command(code) {
     if (mode === 'title') {
       if (code === 'Enter' || code === 'Space') begin();
       return;
@@ -714,6 +759,10 @@ async function boot() {
     if (mode === 'photo') {
       if (code === 'KeyP' || code === 'Escape') setPhoto(false);
       else if (code === 'Enter') shutter();
+      else if (code === 'Equal' || code === 'Minus') {
+        orbit.distance = clamp(orbit.distance * (code === 'Equal' ? 0.8 : 1.25), 2.5, 220);
+        repose();
+      }
       else if (code === 'BracketLeft' || code === 'BracketRight') {
         clock.hours = (clock.hours + (code === 'BracketLeft' ? -0.25 : 0.25) + 24) % 24;
       }
@@ -735,30 +784,40 @@ async function boot() {
     else if (code === 'Minus' || code === 'Equal') {
       autoQuality = false;
       quality = clamp(quality * (code === 'Minus' ? 0.85 : 1.18), 0.4, 1.4);
-      resize();
+      requestResize();
       ui.toast(`Picture ${Math.round(quality * 100)}%`);
     }
-  });
+  }
 
+  input.onKey(command);
+  ui.onCommand(command);
   ui.onBegin(begin);
   ui.onHunt(() => startHunt('a').then(begin, (e) => console.warn('The hunt did not load:', e.message)));
   canvas.addEventListener('click', () => {
     if (mode === 'fly' && !sheet && document.pointerLockElement !== canvas) lockPointer();
   });
   let dragging = null;
-  canvas.addEventListener('pointerdown', (e) => { if (mode === 'photo') dragging = [e.clientX, e.clientY]; });
-  addEventListener('pointerup', () => { dragging = null; });
+  canvas.addEventListener('pointerdown', e => {
+    if (mode !== 'photo' || dragging) return;
+    dragging = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    canvas.setPointerCapture(e.pointerId);
+  });
+  const endDrag = e => { if (dragging?.id === e.pointerId) dragging = null; };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('lostpointercapture', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
   // Without a locked pointer, dragging still turns your head on foot.
   canvas.addEventListener('pointermove', (e) => {
-    if (mode !== 'fly' || traveller.form !== 'human' || document.pointerLockElement === canvas || !(e.buttons & 1)) return;
+    if (e.pointerType === 'touch' || mode !== 'fly' || traveller.form !== 'human' || document.pointerLockElement === canvas || !(e.buttons & 1)) return;
     traveller.look.yaw += e.movementX * 0.004;
     traveller.look.pitch = clamp(traveller.look.pitch - e.movementY * 0.003, -1.2, 1.05);
   });
   addEventListener('pointermove', (e) => {
-    if (mode !== 'photo' || !dragging) return;
-    orbit.yaw += (e.clientX - dragging[0]) * 0.005;
-    orbit.pitch = clamp(orbit.pitch - (e.clientY - dragging[1]) * 0.004, -1.35, 1.35);
-    dragging = [e.clientX, e.clientY];
+    if (mode !== 'photo' || dragging?.id !== e.pointerId) return;
+    orbit.yaw += (e.clientX - dragging.x) * 0.005;
+    orbit.pitch = clamp(orbit.pitch - (e.clientY - dragging.y) * 0.004, -1.35, 1.35);
+    dragging.x = e.clientX;
+    dragging.y = e.clientY;
     repose();
   });
   canvas.addEventListener('wheel', (e) => {
@@ -767,22 +826,27 @@ async function boot() {
     orbit.distance = clamp(orbit.distance * Math.exp(e.deltaY * 0.0012), 2.5, 220);
     repose();
   }, { passive: false });
-  addEventListener('resize', () => {
-    resize();
-    if (loop.paused) draw(1, STEP);
-  });
-  document.addEventListener('visibilitychange', () => audio.setPaused(document.hidden || mode === 'photo'));
+  function requestResize() {
+    if (pictureLost) return;
+    if (loop.paused) {
+      if (resize()) draw(1, STEP);
+    } else resizePending = true;
+  }
+  addEventListener('resize', requestResize);
+  function syncVisibility() {
+    if (pictureLost) return;
+    if (document.hidden) loop.stop();
+    else loop.start();
+    audio.setPaused(document.hidden || mode === 'photo');
+  }
+  document.addEventListener('visibilitychange', syncVisibility);
 
   resize();
   camera.update(STEP, flight.pose(1), flight.state, { title: mode === 'title', sunYaw: Math.atan2(clock.state().sun[0], -clock.state().sun[2]) });
-  canvas.addEventListener('webglcontextlost', (e) => {
-    e.preventDefault();
-    loop.stop();
-    document.getElementById('ui').textContent = 'The picture was lost. Reload the page to fly again.';
-  });
 
   window.__fernweh = {
     ready: false,
+    ...(profile && { profile: { report: profile.report, reset: profile.reset } }),
     get hunt() { return hunt?.debug; },
     info() {
       const b = flight.state;
@@ -886,7 +950,8 @@ async function boot() {
         if (i >= 20) times.push(performance.now() - t0);
       }
       times.sort((a, b) => a - b);
-      return { median: Number(times[times.length >> 1].toFixed(2)), p95: Number(times[Math.floor(times.length * 0.95)].toFixed(2)), size: [canvas.width, canvas.height] };
+      const at = (p) => +times[Math.ceil(times.length * p) - 1].toFixed(2);
+      return { median: at(0.5), p95: at(0.95), p99: at(0.99), size: [canvas.width, canvas.height] };
     },
     // Real frame intervals while the game runs live.
     perf(seconds = 3) {
@@ -900,7 +965,8 @@ async function boot() {
           last = now;
           if (now - t0 < seconds * 1000) return requestAnimationFrame(tick);
           gaps.sort((a, b) => a - b);
-          resolve({ frames: gaps.length, median: gaps[gaps.length >> 1], p95: gaps[Math.floor(gaps.length * 0.95)], size: [canvas.width, canvas.height], quality });
+          const at = (p) => gaps[Math.ceil(gaps.length * p) - 1];
+          resolve({ frames: gaps.length, median: at(0.5), p95: at(0.95), p99: at(0.99), size: [canvas.width, canvas.height], quality });
         };
         requestAnimationFrame(tick);
       });
@@ -912,8 +978,9 @@ async function boot() {
   if (stepped) loop.pause(true);
   if (mode === 'title') ui.title(true);
   else ui.hud(mode === 'fly');
-  loop.start();
+  syncVisibility();
   ui.ready();
+  profile?.ready();
   window.__fernweh.ready = true;
 }
 

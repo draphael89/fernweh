@@ -14,11 +14,21 @@ const MARKUP = `
     <p class="def"><i>noun.</i> An ache for places you have never been.</p>
     <button type="button" id="begin">Take wing</button>
     <button type="button" id="hunt">Hunt</button>
+    <p class="touch-only touch-intro">Drag up on the left to climb, sideways to turn. Hold Beat for speed.</p>
     <p class="small">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and run</p>
   </div>
 </section>
 <div id="hud" hidden>
   <canvas id="compass" width="560" height="54"></canvas>
+  <div id="touch" class="touch-only">
+    <div class="tools"><button data-sheet="help">Ways</button><button data-sheet="journal">Journal</button></div>
+    <div class="rein" aria-hidden="true"><i></i></div>
+    <div class="verbs">
+      <button data-action="rollRight" hidden>Read</button><button data-action="sing" hidden>Call</button>
+      <button data-action="transform">Set down</button>
+      <button data-action="dive">Dive</button><button data-action="flap">Beat</button>
+    </div>
+  </div>
   <div id="gauge"><span id="height"></span><span id="pace"></span></div>
   <div id="clue">F to set down and run &middot; H for all the ways &middot; J for your journal</div>
 </div>
@@ -35,7 +45,12 @@ const MARKUP = `
 <div id="duel"><span><small>You</small><i><b></b></i></span><span><small>The other wizard</small><i><b></b></i></span></div>
 <div id="rival"><i></i></div>
 <div id="keys" class="sheet" hidden>
-  <h2>Ways to fly, ways to run</h2>
+  <button class="touch-only close" data-close>Close</button><h2>Ways to fly, ways to run</h2>
+  <div class="touch-only touch-ways">
+    <p>Drag on the left to bank and climb. Hold Beat for speed or Dive to fold your wings. Swipe sideways on the right to roll.</p>
+    <p>Set down over low ground. Drag on the left to ride, a little to creep. Drag on the right to look. Hold Gallop for speed, tap Leap to jump, or hold Call when still. Read appears near a standing stone.</p>
+    <p><button data-command="KeyV">Change view</button> <button data-command="KeyM">Sound on / off</button> <button data-command="KeyP">Photograph</button></p>
+  </div>
   <dl>
     <dt>Mouse, W A S D, arrows</dt><dd>Steer. Push toward S to sink, W to climb.</dd>
     <dt>Space or left button</dt><dd>Beat your wings. Keep beating to sprint, while your breath lasts.</dd>
@@ -52,10 +67,10 @@ const MARKUP = `
     <dt>&minus; &middot; =</dt><dd>Lighter or sharper picture.</dd>
     <dt>Gamepad</dt><dd>Left stick steers, right trigger beats, left trigger dives. B changes shape; on hooves the right stick looks, A leaps, X reads, the right trigger spurs it on.</dd>
   </dl>
-  <p>The land is alive and does not wait for you. Animals see, hear and smell: creep, and come from downwind. What hunts you on foot cannot follow you into the air. Fly through the golden rings for a gust. Leave the controls alone on the wing and the wind will carry you. H to close.</p>
+  <p class="key-ways">The land is alive and does not wait for you. Animals see, hear and smell: creep, and come from downwind. What hunts you on foot cannot follow you into the air. Fly through the golden rings for a gust. Leave the controls alone on the wing and the wind will carry you. H to close.</p>
 </div>
 <div id="journal" class="sheet" hidden>
-  <h2>Journal</h2>
+  <button class="touch-only close" data-close>Close</button><h2>Journal</h2>
   <p class="tally"></p>
   <div class="spread">
     <canvas id="chart" width="720" height="720"></canvas>
@@ -75,7 +90,7 @@ const MARKUP = `
   <p class="lands"></p>
   <p class="small">J to close</p>
 </div>
-<div id="photo" hidden>Drag to look around &middot; scroll to move &middot; [ ] to turn the sun &middot; Enter to save &middot; P to fly on</div>
+<div id="photo" hidden><span class="touch-only photo-tools"><button data-command="Equal">Closer</button><button data-command="Minus">Farther</button><button data-command="Enter">Save</button><button data-command="KeyP">Return</button></span><span class="key-ways">Drag to look around &middot; scroll to move &middot; [ ] to turn the sun &middot; Enter to save &middot; P to fly on</span></div>
 `;
 
 export function createUi() {
@@ -83,6 +98,9 @@ export function createUi() {
   root.innerHTML = MARKUP;
   const $ = (s) => root.querySelector(s);
   const loading = $('#loading'), title = $('#title'), hud = $('#hud'), compass = $('#compass'), chart = $('#chart');
+  const controls = $('#touch'), read = controls.querySelector('[data-action="rollRight"]');
+  const verbs = [...controls.querySelectorAll('[data-action]')];
+  let onHooves = false;
   const timers = {};
   const flash = (el, ms, key = el.id) => {
     clearTimeout(timers[key]);
@@ -300,6 +318,17 @@ export function createUi() {
     loading(text) { loading.querySelector('p').textContent = text; },
     ready() { loading.classList.add('gone'); setTimeout(() => loading.remove(), 1400); },
     failed(message) { loading.querySelector('p').textContent = message; },
+    lost() {
+      const dialog = document.createElement('dialog');
+      dialog.id = 'recovery';
+      dialog.setAttribute('aria-labelledby', 'recovery-title');
+      dialog.innerHTML = '<h2 id="recovery-title">The picture was lost</h2><p>Start a new flight to return to this world.</p><button type="button" autofocus>Restart Fernweh</button>';
+      dialog.querySelector('button').addEventListener('click', () => location.reload());
+      dialog.addEventListener('cancel', (e) => e.preventDefault());
+      dialog.addEventListener('keydown', (e) => e.stopPropagation());
+      document.body.append(dialog);
+      dialog.showModal();
+    },
     title(show) {
       if (show) {
         title.hidden = false;
@@ -308,6 +337,28 @@ export function createUi() {
         title.classList.add('gone');
         setTimeout(() => { title.hidden = true; }, 1600);
       }
+    },
+    onCommand(fn) {
+      root.addEventListener('click', e => {
+        const button = e.target.closest('button');
+        if (button?.dataset.sheet) fn(button.dataset.sheet === 'help' ? 'KeyH' : 'KeyJ');
+        else if (button?.hasAttribute('data-close')) fn('Escape');
+        else if (button?.dataset.command) fn(button.dataset.command);
+      });
+    },
+    touchSheet(show) { controls.hidden = show; },
+    touchForm(walking, readable) {
+      if (walking !== onHooves) {
+        onHooves = walking;
+        for (const button of verbs) {
+          const action = button.dataset.action;
+          if (action === 'sing') button.hidden = !walking;
+          if (action === 'transform') button.textContent = walking ? 'Take wing' : 'Set down';
+          if (action === 'flap') button.textContent = walking ? 'Leap' : 'Beat';
+          if (action === 'dive') button.textContent = walking ? 'Gallop' : 'Dive';
+        }
+      }
+      if (read.hidden === !!readable) read.hidden = !readable;
     },
     onBegin(fn) { $('#begin').addEventListener('click', fn); },
     onHunt(fn) { $('#hunt').addEventListener('click', fn); },

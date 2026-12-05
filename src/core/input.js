@@ -24,7 +24,7 @@ const HUNT = {
   shed:  { key: ['KeyF'], pad: [1], double: 0.35 },
 };
 
-export function createInput(canvas) {
+export function createInput(canvas, touch) {
   const held = new Set();
   const scripted = new Map();   // action -> ticks left
   const taps = new Set();
@@ -55,10 +55,16 @@ export function createInput(canvas) {
     // Another key may still hold the same action.
     held.delete(action);
   });
-  addEventListener('blur', () => {
+  function clearLive() {
     held.clear();
+    taps.clear();
     mouse.buttons.clear();
-  });
+    mouse.dx = mouse.dy = stick.x = stick.y = 0;
+    touch.reset();
+    hunting?.drop();
+  }
+  addEventListener('blur', clearLive);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clearLive(); });
   addEventListener('mousemove', (e) => {
     if (document.pointerLockElement !== canvas) return;
     mouse.dx += e.movementX;
@@ -72,7 +78,8 @@ export function createInput(canvas) {
   addEventListener('mouseup', (e) => mouse.buttons.delete(e.button));
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  const down = (a) => held.has(a) || scripted.has(a);
+  const down = (a) => held.has(a) || scripted.has(a) || touch.held.has(a) || touch.taps.has(a);
+  const tapped = (a) => taps.has(a) || touch.taps.has(a);
 
   // ---- the hunt's verbs: asleep until the mode calls enableHunt(), with hands of their own
   let hunting = null;
@@ -87,13 +94,12 @@ export function createInput(canvas) {
     });
     addEventListener('keyup', (e) => h.keys.delete(e.code));
     // Losing the window or the pointer drops everything half done, so no press waits to pair with a later one.
-    const drop = () => {
+    h.drop = () => {
       for (const set of [h.keys, h.taps, h.buttons, h.clicks]) set.clear();
       h.wheeled = false;
       Object.assign(h.right, { down: false, held: 0, at: -Infinity, doubled: false });
     };
-    addEventListener('blur', drop);
-    document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== canvas) drop(); });
+    document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== canvas) h.drop(); });
     addEventListener('mousedown', (e) => {
       h.buttons.add(e.button);
       h.clicks.add(e.button);
@@ -133,7 +139,7 @@ export function createInput(canvas) {
       const buttons = foot ? [...(v.button || []), ...(v.foot || [])] : v.button || [];
       verbs[verb] = !!(v.held
         ? down(verb) || v.key.some((k) => h.keys.has(k)) || v.pad.some(pressed) || buttons.some((b) => h.buttons.has(b)) || (foot && v.hold && r.down && r.held >= v.hold)
-        : taps.has(verb) || v.key.some((k) => h.taps.has(k)) || v.pad.some(fresh) || buttons.some((b) => h.clicks.has(b)) || (v.wheel && h.wheeled) || (foot && v.double && r.doubled));
+        : tapped(verb) || v.key.some((k) => h.taps.has(k)) || v.pad.some(fresh) || buttons.some((b) => h.clicks.has(b)) || (v.wheel && h.wheeled) || (foot && v.double && r.doubled));
     }
     h.padWas = pad ? pad.buttons.map((b) => b.pressed) : [];
     h.taps.clear();
@@ -144,6 +150,7 @@ export function createInput(canvas) {
   }
 
   return {
+    clearLive,
     onKey: (fn) => listeners.push(fn),
     enableHunt,
     get idle() { return idle; },
@@ -151,7 +158,8 @@ export function createInput(canvas) {
     toggleInvert() { invert = !invert; return invert; },
     set sensitivity(v) { sensitivity = v; },
     takeLook() {
-      const out = [mouse.dx, mouse.dy];
+      const out = [mouse.dx + touch.dx, mouse.dy + touch.dy];
+      touch.dx = touch.dy = 0;
       mouse.dx = 0;
       mouse.dy = 0;
       return out;
@@ -168,17 +176,17 @@ export function createInput(canvas) {
       const ease = Math.exp(-dt * 1.35);
       stick.x *= ease;
       stick.y *= ease;
-      let x = stick.x + (down('right') ? 1 : 0) - (down('left') ? 1 : 0);
-      let y = stick.y + (down('up') ? 1 : 0) - (down('down') ? 1 : 0) * 1;
+      let x = stick.x + touch.x + (down('right') ? 1 : 0) - (down('left') ? 1 : 0);
+      let y = stick.y + touch.y * (!freeLook && invert ? -1 : 1) + (down('up') ? 1 : 0) - (down('down') ? 1 : 0) * 1;
       let flap = down('flap') || mouse.buttons.has(0);
       let dive = down('dive') || mouse.buttons.has(2);
       let hurry = down('hurry');
-      let rollLeft = taps.has('rollLeft'), rollRight = taps.has('rollRight');
+      let rollLeft = tapped('rollLeft'), rollRight = tapped('rollRight');
       // On foot.
-      let transform = taps.has('transform');
-      let jump = taps.has('flap');
+      let transform = tapped('transform');
+      let jump = tapped('flap');
       let run = down('dive');
-      let crouch = down('crouch');
+      let crouch = down('crouch') || (freeLook && touch.steering && Math.hypot(touch.x, touch.y) < 0.5);
       let sing = down('sing');
       let lookX = 0, lookY = 0;
       const pad = navigator.getGamepads?.().find((p) => p && p.connected);
@@ -214,7 +222,8 @@ export function createInput(canvas) {
         if (pad?.buttons[2]?.pressed && !pad.buttons[5]?.pressed) rollRight = false;
         if (Object.values(hunt).some(Boolean)) idle = 0;
       }
-      if (held.size || mouse.buttons.size || scripted.size) idle = 0;
+      if (held.size || mouse.buttons.size || scripted.size || touch.held.size || touch.x || touch.y || touch.dx || touch.dy || touch.taps.size) idle = 0;
+      touch.taps.clear();
       for (const [a, n] of scripted) {
         if (n <= 1) scripted.delete(a);
         else scripted.set(a, n - 1);

@@ -9,8 +9,7 @@ sky. Nothing is lost when you are taken; you wake on the wing somewhere else.
 
 ## Fly
 
-**Play it online:** <https://draphael89.github.io/fernweh/> in a desktop browser with WebGL2, then
-click **Take wing**.
+**Play it online:** <https://draphael89.github.io/fernweh/>. Choose **Take wing** to start.
 
 Or run it yourself:
 
@@ -18,8 +17,13 @@ Or run it yourself:
 npm run play
 ```
 
-Then open <http://127.0.0.1:4377>.
+Then open <http://127.0.0.1:4377> in a WebGL2 browser.
 Node 22 or later is the only requirement; there are no packages to install and no build step.
+
+On a touch screen, drag on the left to steer. Hold **Beat** or **Dive** while steering,
+or swipe sideways on the right to roll. **Set down** brings you onto the land. On horseback,
+drag on the left to ride, drag on the right to look, and tap **Read** near a standing stone.
+**Ways** lists the other controls.
 
 | Control | Does |
 |---|---|
@@ -108,6 +112,12 @@ picture scale instead of adapting it · `?calm=1` no camera shake, sudden zooms 
 system asks for reduced motion) · `?music=sand` play one piece wherever you are (`fjord`, `steppe`,
 `green`, `sand`, `aurora`) · `?music=off` the generated score only.
 
+For performance measurements, load with `?profile=1` and call `__fernweh.profile.report()`
+in the browser console. It reports up to 1,200 recent draws, including frame intervals,
+simulation and draw submission times, submitted triangles, draw calls, live texture and
+program counts, and JS heap size when available. Touch timing runs from the first pending
+touch event to draw submission. Call `__fernweh.profile.reset()` to start a new sample.
+
 ## How it is made
 
 - `src/shaders/terrain-gen.js` is the one definition of the land. It is rendered into
@@ -139,10 +149,15 @@ must fail. `bench` times frames on this GPU.
 audio offline and verifies that the parts join, that the music follows the land and the gallop,
 that the keys agree and that the game plays on without the recordings.
 
+`node tools/touch-check.mjs` exercises two-finger steering and the flight-to-ground controls.
+`node tools/mobile-bench.mjs` measures p50, p95 and p99 for a fixed route across the bay,
+grove and cloud layer in an 844×390 touch viewport at DPR 3. It uses the host GPU.
+Pass `--quality 1` to hold resolution fixed, `--desktop` for 1600×900 at DPR 1,
+or `--root /path/to/checkout` to compare revisions.
+
 ## Known limits
 
-- Desktop only: there are no touch controls.
-- Tested in Chromium. Safari and Firefox are untried.
+- Tested in Chromium and iPhone Simulator Safari. Sustained performance on physical phones and Firefox compatibility still need verification.
 - Water exists only at sea level, so there are no mountain lakes or rivers.
 - Trees, boulders, the whale and your wingtips do not collide; land, cliffs and the standing
   wonders do.
