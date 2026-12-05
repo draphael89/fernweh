@@ -186,6 +186,47 @@ async function droplets() {
   return { named, steady: served === again, same: served === before, control: served === wet, bytes: served.length };
 }
 
+// Runs in the page. The compass drawn through a full turn with three unfound places on it, two
+// of them on nearly one bearing, and every distance it writes noted with the room it takes.
+function compassLabels() {
+  const ui = __fernweh.debug.ui, c = document.getElementById('compass'), g = c.getContext('2d');
+  const NEAR = 0.5, FAR = 0.53;
+  const marks = [
+    { kind: 'arch', found: false, distance: 1240, bearing: NEAR },
+    { kind: 'stone', found: false, distance: 3460, bearing: FAR },
+    { kind: 'tree', found: false, distance: 2210, bearing: 1.4 },
+  ];
+  const written = [];
+  const fillText = g.fillText.bind(g);
+  g.fillText = (text, x, y) => {
+    if (/ km$/.test(text)) written.push({ text, x, half: g.measureText(text).width / 2 });
+    fillText(text, x, y);
+  };
+  // Where the compass puts a bearing, as src/ui/ui.js does: 0.9π across its width.
+  const w = c.width;
+  const middle = (bearing, yaw) => Math.abs((Math.atan2(Math.sin(bearing - yaw), Math.cos(bearing - yaw)) / (Math.PI * 0.9)) * w) < 34;
+  const r = { turn: 720, touching: 0, worst: 0, due: 0, nearer: 0, times: { '1.2 km': 0, '3.5 km': 0, '2.2 km': 0 } };
+  for (let i = 0; i < r.turn; i++) {
+    const yaw = (i / r.turn) * Math.PI * 2;
+    written.length = 0;
+    ui.frame({ yaw, marks, height: 100, speed: 40, quiet: false });
+    for (const l of written) r.times[l.text]++;
+    for (let a = 0; a < written.length; a++) {
+      for (let b = a + 1; b < written.length; b++) {
+        const over = written[a].half + written[b].half - Math.abs(written[a].x - written[b].x);
+        if (over > 0) { r.touching++; r.worst = Math.max(r.worst, over); }
+      }
+    }
+    // Both of the close pair near enough the middle to be given a distance.
+    if (middle(NEAR, yaw) && middle(FAR, yaw)) {
+      r.due++;
+      if (written.length === 1 && written[0].text === '1.2 km') r.nearer++;
+    }
+  }
+  delete g.fillText;
+  return r;
+}
+
 // Runs in the page. How far the world gets in 120 ticks under the help sheet, and in 120 with
 // it shut: the bird, the clock, and every animal (a sum over where they all stand, so not in
 // metres). F is pressed while the sheet is open, to see that the press is not kept for when it
@@ -322,6 +363,14 @@ try {
     drops.named === 0 && drops.steady && drops.same,
     drops.control,
     `uDroplets is named in ${drops.named} of the 2 post sources (bar 0); the frame with it declared again, as it was, is ${drops.same ? 'the same' : 'different'} pixel for pixel (drawn twice as served: ${drops.steady ? 'the same' : 'different'}); control: a final pass that reads it gives ${drops.control ? 'the same' : 'a different'} frame`);
+
+  // ---- 6. Two places on nearly one bearing, and the distances written under them.
+  const needle = await session(({ evaluate }) => evaluate(inPage(compassLabels)));
+  row('no two distances on the compass are written over each other',
+    needle.touching === 0 && needle.nearer === needle.due && Object.values(needle.times).every((n) => n > 0),
+    needle.due === 0,
+    `through a full turn in ${needle.turn} steps, with places 1.2 km and 3.5 km off on bearings 0.03 apart: ${needle.touching} frames with two distances touching (bar 0${needle.touching ? `, worst by ${needle.worst.toFixed(1)} px` : ''}); `
+      + `of the ${needle.due} frames where both were due one, the nearer alone was written in ${needle.nearer}; each still written at some heading (${Object.entries(needle.times).map(([text, n]) => `${text} in ${n}`).join(', ')}); control: frames where both were due, ${needle.due} (0 would prove nothing)`);
 
   // ---- 7. The help sheet holds the world still and the sound down, as the journal does.
   const help = await session(({ evaluate }) => evaluate(inPage(underHelp)));

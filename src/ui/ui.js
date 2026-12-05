@@ -223,6 +223,18 @@ export function createUi() {
         g.fillText('NESW'[deg / 90], px, 22);
       } else g.fillRect(px - 0.5, 13, 1, deg % 45 === 0 ? 10 : 5);
     }
+    // Two places on nearly one bearing would have their distances written one over the other.
+    // The nearest keeps its distance, and one that would touch a distance already kept goes without.
+    const small = 'italic 12px "Iowan Old Style", Palatino, serif';
+    const kept = [], crowded = new Set();
+    g.font = small;
+    for (const m of [...marks].sort((a, b) => a.distance - b.distance)) {
+      const px = x(m.bearing);
+      if (px === null || m.found || Math.abs(px - w / 2) >= 34) continue;
+      const half = g.measureText(`${(m.distance / 1000).toFixed(1)} km`).width / 2 + 3;
+      if (kept.some((o) => Math.abs(o.px - px) < o.half + half)) crowded.add(m);
+      else kept.push({ px, half });
+    }
     for (const m of marks) {
       const px = x(m.bearing);
       if (px === null) continue;
@@ -234,8 +246,8 @@ export function createUi() {
       const s = m.found ? 3 : 5.2;
       g.fillRect(-s / 2, -s / 2, s, s);
       g.restore();
-      if (!m.found && Math.abs(px - w / 2) < 34) {
-        g.font = 'italic 12px "Iowan Old Style", Palatino, serif';
+      if (!m.found && Math.abs(px - w / 2) < 34 && !crowded.has(m)) {
+        g.font = small;
         g.fillText(`${(m.distance / 1000).toFixed(1)} km`, px, 51);
       }
     }
