@@ -366,16 +366,37 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
     }
   };
 
-  m.prompt = (body) => {
+  m.prompt = (body, touch = false) => {
     if (m.phase === 'watching' && m.attention > 0.16) {
-      if (body.form !== 'human') return m.read.length ? 'F — come down, and be still' : 'It sees you flying';
+      if (body.form !== 'human') {
+        if (touch) return m.read.length ? 'Set down, and be still' : 'It sees you flying';
+        return m.read.length ? 'F — come down, and be still' : 'It sees you flying';
+      }
       return body.speed > 0.35 ? 'Be still' : null;
     }
     if (body.form !== 'human') return null;
     const s = nearest(body, REACH);
     if (!s) return null;
+    if (touch) return null;
     if (m.read[0] === s.id) return m.phase === 'watching' ? 'R (hold) — call to the first stone' : 'E — read  ·  R (hold) — call';
     return 'E — read the stone';
+  };
+
+  m.stoneState = (body) => {
+    if (body.form !== 'human') return null;
+    const s = nearest(body, REACH);
+    const first = heart();
+    const nearFirst = !!(first && Math.hypot(first.x - body.x, first.z - body.z) < REACH + 1.5);
+    const isFirst = !!(s && m.read[0] === s.id);
+    const callProgress = m.phase === 'watching' ? clamp(m.song / 6) : clamp(calling / 4);
+    return {
+      nearStone: !!s,
+      isFirst,
+      nearFirst,
+      watching: m.phase === 'watching',
+      attention: m.attention,
+      callProgress,
+    };
   };
 
   // Places the compass may point to.
