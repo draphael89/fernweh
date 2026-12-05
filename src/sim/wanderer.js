@@ -17,10 +17,10 @@ export function createWanderer(land, gait = {}) {
 
   const snapshot = () => ({ x: w.x, y: w.y, z: w.z, heading: w.heading, phase: w.phase, lean: w.lean });
 
-  const ground = (x, z) => land.heightAt(x, z);
+  const ground = (x, z) => land.footingAt?.(x, z) ?? land.heightAt(x, z);
 
   function surfaceAt(x, z, h) {
-    if (h < 0.12) return 'water';
+    if (h < 0.12) return land.iceDraftAt?.(x, z) ? 'snow' : 'water';
     const info = land.infoAt(x, z);
     if (info.temp < 0.3 || h > 1500) return 'snow';
     if (h < 4.5) return 'sand';

@@ -6,7 +6,7 @@ import { boxVisible } from '../core/math.js';
 import { SPECIES, SPECIES_NAMES } from '../life/species.js';
 import { buildSpecies, QUADRUPEDS, BIRDS } from './creature-mesh.js';
 import { PoseState, poseCreature, skeleton, STRIDE } from './creature-pose.js';
-import { CREATURE_VS, CREATURE_FS, SHADOW_VS, SHADOW_FS } from './creature-shaders.js';
+import { CREATURE_VS, CREATURE_FS, SWIMMER_FS, SHADOW_VS, SHADOW_FS } from './creature-shaders.js';
 import { Wanderer } from './creature-wanderer.js';
 
 const FAR = 2100;          // metres: beyond this nothing is drawn
@@ -96,6 +96,10 @@ function makeBody(gl, data, capacity) {
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
   }
+  if (data.indices) {
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data.indices, gl.STATIC_DRAW);
+  }
   const inst = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, inst);
   gl.bufferData(gl.ARRAY_BUFFER, capacity * STRIDE * 4, gl.DYNAMIC_DRAW);
@@ -105,7 +109,14 @@ function makeBody(gl, data, capacity) {
     gl.vertexAttribDivisor(4 + i, 1);
   }
   gl.bindVertexArray(null);
-  return { vao, inst, count: data.pos.length / 3, capacity, data: new Float32Array(capacity * STRIDE), n: 0 };
+  return { vao, inst, indexed: !!data.indices, count: data.indices?.length ?? data.pos.length / 3,
+    capacity, data: new Float32Array(capacity * STRIDE), n: 0 };
+}
+
+function drawInstances(gl, body, n) {
+  gl.bindVertexArray(body.vao);
+  if (body.indexed) gl.drawElementsInstanced(gl.TRIANGLES, body.count, gl.UNSIGNED_SHORT, 0, n);
+  else gl.drawArraysInstanced(gl.TRIANGLES, 0, body.count, n);
 }
 
 export class CreatureView {
@@ -190,22 +201,23 @@ export class CreatureView {
     for (const c of list) {
       const S = SPECIES[c.sp];
       const entry = this.species[c.sp];
-      if (!S || !entry) continue;
+      if (!S || !entry || (view.submerged && S.realm !== 'water')) continue;
       const dx = c.x - cam.pos[0], dz = c.z - cam.pos[2];
       const d2 = dx * dx + dz * dz;
       if (d2 > FAR * FAR) continue;
       const size = c.size ?? 1;
       const r = Math.max(S.length, S.span || 0, S.height) * size * 0.75 + 2;
       const y = (c.y ?? 0) - cam.pos[1];
-      const grounded = entry.grounded || c.grounded;
+      const grounded = S.realm !== 'water' && (entry.grounded || c.grounded);
       const flat = Math.sqrt(d2);
       const casts = flat < CAST_REACH[2] && S.realm !== 'water' && (grounded || Math.abs(y) < 90);
       const seen = boxVisible(planes, dx - r, grounded ? -4000 : y - r, dz - r, dx + r, grounded ? y + 400 + r : y + r + (c.sp === 'serpent' ? 14 : 0), dz + r);
       if (!seen && !casts) continue;
-      const st = this.state.get(c, time);
-      if (!seen) { casters.push({ c, st, flat, entry, at: null }); continue; }
       const dist = Math.sqrt(d2 + y * y);
       const px = (S.length * size) / (Math.max(dist, 0.5) * pix);
+      if (view.submerged && px < 0.65) continue;
+      const st = this.state.get(c, time);
+      if (!seen) { casters.push({ c, st, flat, entry, at: null }); continue; }
       const lod = px > NEAR_PX ? 0 : 1;
       if (lod === 0) near++;
       const body = entry.lods[lod];
@@ -228,7 +240,7 @@ export class CreatureView {
       }
     }
     const w = view.wanderer;
-    if (w && ns < this.shadowCap && (w.appear ?? 1) > 0.05 && w.anim !== 'swim') {
+    if (!view.submerged && w && ns < this.shadowCap && (w.appear ?? 1) > 0.05 && w.anim !== 'swim') {
       sd.set([w.x, w.z, w.heading, 0.55, 0.55, 1.7, 0.9 * (w.appear ?? 1), w.y], ns * 8);
       ns++;
     }
@@ -265,8 +277,7 @@ export class CreatureView {
         const n = body.upTo?.[cascade];
         if (!n) continue;
         this.depth.use(frame, entry.uniforms, { uLodMin: 0 });
-        gl.bindVertexArray(body.vao);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, body.count, n);
+        drawInstances(gl, body, n);
       }
     }
     const w = view.wanderer;
@@ -310,6 +321,18 @@ export class CreatureView {
       gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     }
 
+    this.drawBodies(frame, this.program, { uLodMin: 6 });
+    if (view.wanderer && cam.mode !== 'eyes') this.wanderer.draw(frame, view, dt, time);
+  }
+
+  drawUnderwater(frame, view, planes, water) {
+    this.waterProgram ??= program(this.gl, 'submerged-wildlife', '#define SUBMERGED\n' + CREATURE_VS, SWIMMER_FS);
+    this.makeReady(frame, view, planes);
+    this.drawBodies(frame, this.waterProgram, { ...water, uLodMin: 0 });
+  }
+
+  drawBodies(frame, material, uniforms) {
+    const { gl } = this;
     let drawn = 0;
     for (const sp in this.species) {
       const entry = this.species[sp];
@@ -317,17 +340,14 @@ export class CreatureView {
       for (const body of entry.lods) {
         if (!body.n) continue;
         if (!used) {
-          this.program.use(frame, entry.uniforms, { uLodMin: 6 });
+          material.use(frame, entry.uniforms, uniforms);
           used = true;
         }
-        gl.bindVertexArray(body.vao);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, body.count, body.n);
+        drawInstances(gl, body, body.n);
         drawn += body.n;
       }
     }
     gl.bindVertexArray(null);
     this.stats.drawn = drawn;
-
-    if (view.wanderer && cam.mode !== 'eyes') this.wanderer.draw(frame, view, dt, time);
   }
 }

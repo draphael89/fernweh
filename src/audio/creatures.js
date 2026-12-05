@@ -267,7 +267,7 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
     const t = now + 0.02;
     // click train
     const n = noiseSrc(noise.white);
-    const hp = filt('highpass', 2500, 0.7);
+    const hp = filt('highpass', d.submerged ? 1200 : 2500, 0.7);
     const cg = gain(0);
     let tt = t;
     const clicks = 12 + Math.floor(rng() * 16);
@@ -285,7 +285,9 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
     const og = gain(0);
     let wt = t + 0.1;
     for (let k = 0; k < 2; k++) {
-      const f = 6000 + rng() * 3000;
+      // From inside the pod the lower contour of the call stays audible
+      // through the water-column filter, even below the sunlit shelf.
+      const f = (6000 + rng() * 3000) * (d.submerged ? 0.24 : 1);
       o.frequency.setValueAtTime(f, wt);
       o.frequency.exponentialRampToValueAtTime(f * 1.5, wt + 0.25);
       o.frequency.exponentialRampToValueAtTime(f * 1.1, wt + 0.45);
@@ -300,6 +302,29 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
     const end = Math.max(tt, wt) + 0.1;
     pl.nodes.push(n, hp, cg, o, og);
     finish('water', end, pl.nodes);
+  }
+
+  function podWhistle(d, now) {
+    if (!room('water', 3)) return;
+    const pl = place(d.distance, d.pan, 0.85);
+    const voice = osc('sine', 1450);
+    const level = gain(0);
+    const t = now + 0.02;
+    // A bent note, a little space, then the shorter answering syllable.
+    for (const [delay, length, low, high] of [[0, 0.46, 1450, 2150], [0.57, 0.27, 1740, 1980]]) {
+      const start = t + delay;
+      voice.frequency.setValueAtTime(low, start);
+      voice.frequency.exponentialRampToValueAtTime(high, start + length * 0.58);
+      voice.frequency.exponentialRampToValueAtTime(low * 0.88, start + length);
+      level.gain.setValueAtTime(0, start);
+      level.gain.linearRampToValueAtTime(0.13, start + 0.045);
+      level.gain.exponentialRampToValueAtTime(0.001, start + length);
+    }
+    voice.connect(level).connect(pl.out);
+    voice.start(t);
+    voice.stop(t + 0.86);
+    pl.nodes.push(voice, level);
+    finish('water', t + 0.90, pl.nodes);
   }
 
   function breach(d, now) {
@@ -493,5 +518,5 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
     voices.add('thunder', end + 0.1, nodes);
   }
 
-  return { howl, growl, roar, alarm, caw, cry, stampede, kill, chitter, serpent, breach, thunder };
+  return { howl, growl, roar, alarm, caw, cry, stampede, kill, chitter, podWhistle, serpent, breach, thunder };
 }

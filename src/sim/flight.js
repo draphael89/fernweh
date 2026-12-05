@@ -49,7 +49,11 @@ export function createFlight(land) {
   const snapshot = () => ({ pos: [...s.pos], yaw: s.yaw, pitch: s.pitch, roll: s.roll + s.spin + leanOf(), flapPhase: s.flapPhase, flapAmp: s.flapAmp, tuck: s.tuck });
   const wind = BREEZE;
   let plunging = false;
-  const surfaceAt = (x, z) => plunging ? Math.max(land.heightAt(x, z), -120) : land.surfaceAt(x, z);
+  const surfaceAt = (x, z) => {
+    if (!plunging) return land.surfaceAt(x, z);
+    const floor = s.pos[1] < 30 && land.footingAt ? land.footingAt(x, z) : land.heightAt(x, z);
+    return Math.max(floor, -120);
+  };
 
   const settle = () => Object.assign(s, { surge: 0, surging: 0, scrub: 0, kick: 0, hop: 0, side: 0, steer: 0, cush: 0, clear: 1 });
 
@@ -194,7 +198,7 @@ export function createFlight(land) {
   }
 
   function strike(touch) {
-    const wet = !touch.solid && land.heightAt(touch.at[0], touch.at[1]) < 0.2;
+    const wet = !touch.solid && land.heightAt(touch.at[0], touch.at[1]) < 0.2 && !land.iceDraftAt?.(touch.at[0], touch.at[1]);
     const { into } = touch;
     // Fast and shallow over water is a skip, not a blow.
     if (wet && s.speed > 55 && into < 26 && s.pitch > -0.45) {
