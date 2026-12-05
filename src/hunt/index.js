@@ -7,7 +7,7 @@
 // The rules are the very files the bots measured (rules/; the bots in tools/hunt-model use them too);
 // this file only joins them to the real game, and gives them hands, eyes and a voice. It wraps the
 // traveller and the animals from outside, so the game's own code does not know.
-import { skinRules } from './rules/skins.js';
+import { skinRules, EATING } from './rules/skins.js';
 import { tableRules } from './rules/table.js';
 import { createLegs, GAIT } from './legs.js';
 import { createFeel } from './feel.js';
@@ -90,8 +90,9 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     if (traveller.caught) raw.update(dt, { x: 0, y: 0 }, { ...opts, look: [0, 0] });
     if (!w.beast) return;
     const L = traveller.look;
-    const strafe = opts.locked || cmd.lookX ? cmd.x : 0;
-    L.yaw += look[0] * 0.0024 + (cmd.lookX || 0) * dt * 2.6 + (opts.locked || cmd.lookX ? 0 : cmd.x * dt * 2.2);
+    const free = opts.locked || cmd.lookX || cmd.analogSteer;
+    const strafe = free ? cmd.x : 0;
+    L.yaw += look[0] * 0.0024 + (cmd.lookX || 0) * dt * 2.6 + (free ? 0 : cmd.x * dt * 2.2);
     L.pitch = clamp(L.pitch - look[1] * 0.002 - (cmd.lookY || 0) * dt * 1.8, -1.2, 1.05);
     w.beast.update(dt, traveller.caught ? { x: 0, y: 0 } : { ...cmd, x: strafe }, L.yaw, opts.blockers || []);
     const quick = clamp((w.beast.speed - 3) / 9);
@@ -291,15 +292,52 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
   }
 
   // A short line where it is needed, and nothing else.
-  function prompt(me) {
+  function prompt(me, touch = false) {
     if (!on || traveller.caught) return null;
     const onFoot = traveller.form === 'human';
-    if (onFoot && rules.nearestBody(me, 3.4)) return R2 ? 'Hold G — eat' : rules.raw ? 'Not until the first skin is yours' : 'Hold G — eat';
+    if (onFoot && rules.nearestBody(me, 3.4)) {
+      if (touch) return !R2 && rules.raw ? 'Not until the first skin is yours' : null;
+      return R2 ? 'Hold G — eat' : rules.raw ? 'Not until the first skin is yours' : 'Hold G — eat';
+    }
     if (R2) return null;
-    if (rules.raw && rules.wearing === rules.raw.kind) return 'Not yet yours — outlast what comes, or F to leave it and fly';
-    if (rules.wearing && w.time - state.wearAt < 20) return 'X — fold it away  ·  F — throw it off and fly';
-    if (onFoot && rules.skins && [...rules.skins.values()].includes('set')) return 'Z — wear another  ·  X — go plain';
+    if (rules.raw && rules.wearing === rules.raw.kind) {
+      return touch ? 'Outlast what comes, or Throw off to fly' : 'Not yet yours — outlast what comes, or F to leave it and fly';
+    }
+    if (rules.wearing && w.time - state.wearAt < 20) {
+      return touch ? 'Go plain to fold away · Throw off to fly' : 'X — fold it away  ·  F — throw it off and fly';
+    }
+    if (onFoot && rules.skins && [...rules.skins.values()].includes('set')) {
+      return touch ? null : 'Z — wear another  ·  X — go plain';
+    }
     return null;
+  }
+
+  function touchState(me) {
+    if (!on || traveller.caught) return null;
+    const flying = !w.beast && traveller.form !== 'human';
+    const onFoot = !flying && traveller.form === 'human';
+    const body = onFoot ? rules.nearestBody(me, 3.4) : null;
+    let mealProgress = 0;
+    if (rules.meal && body && rules.meal.id === body.id) {
+      mealProgress = R2 ? clamp((rules.held?.amount || 0) / 1.5) : clamp(rules.meal.t / (EATING[body.sp] ?? 6));
+    }
+    const setSkins = !R2 && rules.skins ? [...rules.skins.entries()].filter(([, v]) => v === 'set').map(([k]) => k) : [];
+    const wearing = rules.wearing || null;
+    const canStrike = flying || (!!w.beast && !!wearing) || R2 || !!duel;
+    const canJink = onFoot && ((!!w.beast && (wearing === 'hare' || wearing === 'deer')) || (R2 && state.gifts.has('deer')));
+    const skinLabel = wearing || (w.beast?.kind === 'person' ? 'plain' : 'horse');
+    return {
+      variant, R2, flying, onFoot, wearing, raw: !!rules.raw,
+      canStrike, canJink,
+      canEat: !!(body && (!rules.raw || R2)),
+      mealSpecies: body?.sp || null,
+      mealProgress,
+      hasSkins: !R2 && onFoot && (setSkins.length > 0 || !!wearing || !!w.beast),
+      canPlain: !R2 && onFoot && (!!wearing || !w.beast),
+      skinLabel,
+      back: state.back,
+      duel: !!duel,
+    };
   }
 
   // What is drawn in your place.
@@ -340,6 +378,7 @@ export function createHunt(variant, { seed, land, living, traveller, flight, cam
     input,
     after,
     prompt,
+    touchState,
     view,
     debug: {
       get on() { return on; }, set on(v) { on = v; },

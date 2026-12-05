@@ -70,11 +70,12 @@ export class Renderer {
   uniforms(view) {
     const { camera: cam, sky } = view;
     const aspect = this.width / this.height;
-    const tan = Math.tan(cam.fov / 2);
+    const fov = aspect < 1 ? Math.min(cam.fov * clamp(1 / aspect, 1, 1.45), 1.55) : cam.fov;
+    const tan = Math.tan(fov / 2);
     const k = (this.frameCount % 8) + 1;
     const jitter = [((halton(k, 2) - 0.5) * 2) / this.width, ((halton(k, 3) - 0.5) * 2) / this.height];
     const rot = M.viewRotation(cam.right, cam.up, cam.forward);
-    const proj = M.perspective(cam.fov, aspect, NEAR, FAR);
+    const proj = M.perspective(fov, aspect, NEAR, FAR);
     const steady = M.mul(proj, rot);
     const jittered = new Float32Array(proj);
     jittered[8] = -jitter[0];

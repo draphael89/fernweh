@@ -28,6 +28,10 @@ export function createInput(canvas) {
   const held = new Set();
   const scripted = new Map();   // action -> ticks left
   const taps = new Set();
+  const touchHeld = new Set();
+  const touchTaps = new Set();
+  const touchStick = { x: 0, y: 0, active: false };
+  const touchLook = { dx: 0, dy: 0 };
   const padWas = new Set();
   const stick = { x: 0, y: 0 };
   const mouse = { buttons: new Set(), dx: 0, dy: 0 };
@@ -35,8 +39,40 @@ export function createInput(canvas) {
   let idle = 0;
   let invert = false;
   let sensitivity = 1;
+  let lastTouchAt = -Infinity;
+
+  const isSyntheticMouse = (e) => {
+    if (e.sourceCapabilities?.firesTouchEvents) return true;
+    return performance.now() - lastTouchAt < 750;
+  };
 
   const emit = (key) => listeners.forEach((fn) => fn(key));
+
+  addEventListener('touchstart', () => { lastTouchAt = performance.now(); }, { passive: true, capture: true });
+  addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse') lastTouchAt = performance.now();
+  }, { passive: true, capture: true });
+
+  function releaseAllTouch() {
+    touchStick.x = 0;
+    touchStick.y = 0;
+    touchStick.active = false;
+    touchHeld.clear();
+    touchTaps.clear();
+    touchLook.dx = 0;
+    touchLook.dy = 0;
+  }
+
+  function resetAll() {
+    held.clear();
+    taps.clear();
+    mouse.buttons.clear();
+    mouse.dx = 0;
+    mouse.dy = 0;
+    stick.x = 0;
+    stick.y = 0;
+    releaseAllTouch();
+  }
 
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -55,24 +91,31 @@ export function createInput(canvas) {
     // Another key may still hold the same action.
     held.delete(action);
   });
-  addEventListener('blur', () => {
-    held.clear();
-    mouse.buttons.clear();
+  addEventListener('blur', resetAll);
+  addEventListener('pagehide', resetAll);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) resetAll();
   });
   addEventListener('mousemove', (e) => {
+    if (isSyntheticMouse(e)) return;
     if (document.pointerLockElement !== canvas) return;
     mouse.dx += e.movementX;
     mouse.dy += e.movementY;
     idle = 0;
   });
   canvas.addEventListener('mousedown', (e) => {
+    if (isSyntheticMouse(e)) return;
     mouse.buttons.add(e.button);
     idle = 0;
   });
-  addEventListener('mouseup', (e) => mouse.buttons.delete(e.button));
+  addEventListener('mouseup', (e) => {
+    if (isSyntheticMouse(e)) return;
+    mouse.buttons.delete(e.button);
+  });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  const down = (a) => held.has(a) || scripted.has(a);
+  const down = (a) => held.has(a) || scripted.has(a) || touchHeld.has(a);
+  const tapped = (a) => taps.has(a) || touchTaps.has(a);
 
   // ---- the hunt's verbs: asleep until the mode calls enableHunt(), with hands of their own
   let hunting = null;
@@ -93,8 +136,11 @@ export function createInput(canvas) {
       Object.assign(h.right, { down: false, held: 0, at: -Infinity, doubled: false });
     };
     addEventListener('blur', drop);
+    addEventListener('pagehide', drop);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) drop(); });
     document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== canvas) drop(); });
     addEventListener('mousedown', (e) => {
+      if (isSyntheticMouse(e)) return;
       h.buttons.add(e.button);
       h.clicks.add(e.button);
       const r = h.right;
@@ -108,6 +154,7 @@ export function createInput(canvas) {
       }
     });
     addEventListener('mouseup', (e) => {
+      if (isSyntheticMouse(e)) return;
       h.buttons.delete(e.button);
       if (e.button === RIGHT) { h.right.down = false; h.right.held = 0; }
     });
@@ -133,7 +180,7 @@ export function createInput(canvas) {
       const buttons = foot ? [...(v.button || []), ...(v.foot || [])] : v.button || [];
       verbs[verb] = !!(v.held
         ? down(verb) || v.key.some((k) => h.keys.has(k)) || v.pad.some(pressed) || buttons.some((b) => h.buttons.has(b)) || (foot && v.hold && r.down && r.held >= v.hold)
-        : taps.has(verb) || v.key.some((k) => h.taps.has(k)) || v.pad.some(fresh) || buttons.some((b) => h.clicks.has(b)) || (v.wheel && h.wheeled) || (foot && v.double && r.doubled));
+        : tapped(verb) || v.key.some((k) => h.taps.has(k)) || v.pad.some(fresh) || buttons.some((b) => h.clicks.has(b)) || (v.wheel && h.wheeled) || (foot && v.double && r.doubled));
     }
     h.padWas = pad ? pad.buttons.map((b) => b.pressed) : [];
     h.taps.clear();
@@ -147,13 +194,50 @@ export function createInput(canvas) {
     onKey: (fn) => listeners.push(fn),
     enableHunt,
     get idle() { return idle; },
+    get invert() { return invert; },
     wake() { idle = 0; },
     toggleInvert() { invert = !invert; return invert; },
     set sensitivity(v) { sensitivity = v; },
+    setTouchStick(x, y) {
+      touchStick.x = clamp(Number.isFinite(x) ? x : 0, -1, 1);
+      touchStick.y = clamp(Number.isFinite(y) ? y : 0, -1, 1);
+      touchStick.active = Math.abs(touchStick.x) > 0 || Math.abs(touchStick.y) > 0;
+      if (touchStick.active) idle = 0;
+    },
+    setTouchAction(name, active) {
+      if (active) {
+        if (!touchHeld.has(name)) touchTaps.add(name);
+        touchHeld.add(name);
+        idle = 0;
+      } else {
+        touchHeld.delete(name);
+      }
+    },
+    pulseTouchAction(name) {
+      touchTaps.add(name);
+      idle = 0;
+    },
+    addTouchLook(dx, dy) {
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+      touchLook.dx += dx;
+      touchLook.dy += dy;
+      idle = 0;
+    },
+    releaseAllTouch,
+    reset: resetAll,
+    getTouchState() {
+      return {
+        stick: { x: touchStick.x, y: touchStick.y, active: touchStick.active },
+        held: [...touchHeld],
+        taps: [...touchTaps],
+      };
+    },
     takeLook() {
-      const out = [mouse.dx, mouse.dy];
+      const out = [mouse.dx + touchLook.dx, mouse.dy + touchLook.dy];
       mouse.dx = 0;
       mouse.dy = 0;
+      touchLook.dx = 0;
+      touchLook.dy = 0;
       return out;
     },
     // Sampled once per simulation tick.
@@ -164,20 +248,23 @@ export function createInput(canvas) {
         stick.y = clamp(stick.y - mouse.dy * 0.0032 * sensitivity * (invert ? -1 : 1), -1, 1);
         mouse.dx = 0;
         mouse.dy = 0;
+        touchLook.dx = 0;
+        touchLook.dy = 0;
       }
       const ease = Math.exp(-dt * 1.35);
       stick.x *= ease;
       stick.y *= ease;
-      let x = stick.x + (down('right') ? 1 : 0) - (down('left') ? 1 : 0);
-      let y = stick.y + (down('up') ? 1 : 0) - (down('down') ? 1 : 0) * 1;
+      let x = stick.x + (down('right') ? 1 : 0) - (down('left') ? 1 : 0) + touchStick.x;
+      let y = stick.y + (down('up') ? 1 : 0) - (down('down') ? 1 : 0) + touchStick.y * (!freeLook && invert ? -1 : 1);
+      let analogSteer = touchStick.active;
       let flap = down('flap') || mouse.buttons.has(0);
       let dive = down('dive') || mouse.buttons.has(2);
       let hurry = down('hurry');
-      let rollLeft = taps.has('rollLeft'), rollRight = taps.has('rollRight');
+      let rollLeft = tapped('rollLeft'), rollRight = tapped('rollRight');
       // On foot.
-      let transform = taps.has('transform');
-      let jump = taps.has('flap');
-      let run = down('dive');
+      let transform = tapped('transform');
+      let jump = tapped('flap') || tapped('jump');
+      let run = down('dive') || down('run');
       let crouch = down('crouch');
       let sing = down('sing');
       let lookX = 0, lookY = 0;
@@ -185,6 +272,7 @@ export function createInput(canvas) {
       if (pad) {
         const dead = (v) => (Math.abs(v) < 0.14 ? 0 : v);
         const ax = dead(pad.axes[0] || 0), ay = dead(pad.axes[1] || 0);
+        if (ax || ay) analogSteer = true;
         x += ax;
         y += ay * (invert ? 1 : -1);
         flap ||= !!(pad.buttons[0]?.pressed || pad.buttons[7]?.value > 0.3);
@@ -214,13 +302,14 @@ export function createInput(canvas) {
         if (pad?.buttons[2]?.pressed && !pad.buttons[5]?.pressed) rollRight = false;
         if (Object.values(hunt).some(Boolean)) idle = 0;
       }
-      if (held.size || mouse.buttons.size || scripted.size) idle = 0;
+      if (held.size || mouse.buttons.size || scripted.size || touchHeld.size || touchStick.active) idle = 0;
       for (const [a, n] of scripted) {
         if (n <= 1) scripted.delete(a);
         else scripted.set(a, n - 1);
       }
       taps.clear();
-      const cmd = { x: clamp(x, -1, 1), y: clamp(y, -1, 1), flap, dive, hurry, rollLeft, rollRight, transform, jump, run, crouch, sing, lookX, lookY };
+      touchTaps.clear();
+      const cmd = { x: clamp(x, -1, 1), y: clamp(y, -1, 1), analogSteer, flap, dive, hurry, rollLeft, rollRight, transform, jump, run, crouch, sing, lookX, lookY };
       return hunt ? { ...cmd, hunt } : cmd;
     },
     script: {
@@ -237,6 +326,7 @@ export function createInput(canvas) {
         scripted.clear();
         held.clear();
         stick.x = stick.y = 0;
+        releaseAllTouch();
       },
     },
   };

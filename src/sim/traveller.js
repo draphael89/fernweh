@@ -294,12 +294,13 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
       flight.update(dt, wings, obstacles, simTime);
     } else {
       // Look around: the pointer or a stick turns the eyes; without either, A and D do.
-      const strafe = locked || cmd.lookX ? cmd.x : 0;
-      const turnedByHand = Math.abs(look[0]) + Math.abs(look[1]) > 0.5 || cmd.lookX || cmd.lookY || (!locked && Math.abs(cmd.x) > 0.1);
+      const free = locked || cmd.lookX || cmd.analogSteer;
+      const strafe = free ? cmd.x : 0;
+      const turnedByHand = Math.abs(look[0]) + Math.abs(look[1]) > 0.5 || cmd.lookX || cmd.lookY || (!free && Math.abs(cmd.x) > 0.1);
       t.looked = turnedByHand ? 0 : t.looked + dt;
       let within = 0, path = null;        // how far into the carved cut, and which way it runs
       if (!held) {
-        t.look.yaw += look[0] * 0.0024 + (cmd.lookX || 0) * dt * 2.6 + (locked || cmd.lookX ? 0 : cmd.x * dt * 1.9);
+        t.look.yaw += look[0] * 0.0024 + (cmd.lookX || 0) * dt * 2.6 + (free ? 0 : cmd.x * dt * 1.9);
         t.look.pitch = clamp(t.look.pitch - look[1] * 0.002 - (cmd.lookY || 0) * dt * 1.8, -1.2, 1.05);
         // In the carved cut, left alone, the horse keeps to the curve and the eyes go with
         // it; and while the curve comes round near the notch across the water, the eyes
