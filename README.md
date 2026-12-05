@@ -60,8 +60,12 @@ today's game. In it the controls above all work, a catch costs the skin you wear
 Add `&duel=1` to `?hunt` and another wizard is in the sky with you (`docs/wizards.md`). It flies a bird like yours
 in a dark coat, red at the feather tips, and has a hundred health, as you have. Strike it on the wing: the faster
 you close, the harder the blow, and a roll (Q or E) just before a blow lands turns it. A small mark on the screen
-follows it, sits on the edge when it is behind you, and beats when it stoops. On the ground you are left alone, for
-now. This is the first fight of a game still being built, and `tools/duel-check.mjs` holds it to its rules.
+follows it, sits on the edge when it is behind you, and beats when it stoops. Red threads trail from its wingtips,
+and a ring of light opens round it when it turns to stoop and again when it strikes. The view leans a little to keep
+it in the picture and never takes the stick from you; hold look-back and the view is yours alone. Every blow throws
+a spark and has its sound, and only the heaviest hold the world still for a moment. On the ground you are left
+alone, for now. This is the first fight of a game still being built: `tools/duel-check.mjs` holds it to its rules,
+`tools/duel-feel.mjs` the weight of a blow and the rival's marks, and `tools/fight-camera.mjs` the view.
 
 ## Things to find
 
@@ -141,7 +145,13 @@ npm run bench
 and verifies repeatable runs, error-free boot, no graphics errors in live flight, never flying
 under the ground, discovery, the wind rings and island collision, each against a control that
 must fail. `node tools/undersea-check.mjs` swims from the title through the home reef, dives into the
-midnight zone, checks the journal, returns to flight and re-enters the water. `bench` times frames on this GPU.
+midnight zone, checks the journal, returns to flight and re-enters the water. `node tools/trust-check.mjs` holds
+the places where the game once told you one thing and did another: the eye and a bird coming down to land, the
+Sleeper's prompt, the landing hint, music under a duck, distances on the compass, the help sheet, and shadows on
+high ground. `node tools/handoff-check.mjs` holds what the title hands to the flight and the horse to the bird,
+and `node tools/pace-check.mjs` the rule that picks the picture's resolution. `node tools/fight-strips.mjs` lays
+the frames round a blow side by side for the eye, and with `--clip` films a whole fight (needs ffmpeg).
+`bench` times frames on this GPU.
 `npm run capture -- --out out/captures` saves screenshots. `npm run check:music` renders the
 audio offline and verifies that the parts join, that the music follows the land and the gallop,
 that the keys agree and that the game plays on without the recordings.
