@@ -1,10 +1,10 @@
 # Take wing
 
-The game opens on a title over a world already in motion. Beginning takes the title away, shows a gauge with height and speed, and puts the bird in the player's hands: beating climbs and speeds up, steering turns, folding dives.
+The game opens on a title, with the bird held in flight over the water behind it. Beginning takes the title away, shows a gauge with height and speed, and puts the bird in the player's hands: beating climbs and speeds up, steering turns, folding dives.
 
 ## Sub-features
 
-- `wing-title` shows the name, the buttons `Take wing`, `Enter the sea` and `Hunt`, and the bird flying itself behind them.
+- `wing-title` shows the name, the buttons `Take wing`, `Enter the sea` and `Hunt`, and the bird held in flight behind them.
 - `wing-begin-button` begins from the `Take wing` button.
 - `wing-begin-key` begins from Enter or Space on the title.
 - `wing-gauge` shows height in metres and speed in km/h once flying, and not before.
@@ -35,10 +35,10 @@ Preconditions:
   node .claude/skills/verify-fernweh/fernweh.mjs launch wing-1 --query "quality=1"
   ```
 
-- **Title** (`wing-title`). Look before touching anything. The name reads `Fernweh`, the three buttons read `Take wing`, `Enter the sea` and `Hunt`, the gauge is hidden, and over a second of game the bird moves more than 20 m by itself.
+- **Title** (`wing-title`). Look before touching anything. The name reads `Fernweh`, the three buttons read `Take wing`, `Enter the sea` and `Hunt`, the gauge is hidden, and the bird holds its place: over a second of game it moves less than a metre. The title holds the world still until you begin.
 
   ```bash
-  node .claude/skills/verify-fernweh/fernweh.mjs drive wing-1 expect "__fernweh.info().mode === 'title'" , text '#title h1' , expect "last.text === 'Fernweh' && !last.hidden" , text '#begin' , expect "last.text === 'Take wing'" , text '#sea' , expect "last.text === 'Enter the sea'" , text '#hunt' , expect "last.text === 'Hunt'" , text '#height' , expect "last.hidden" , eval "__fernweh.info().pos" , keep before , ticks 120 , expect "Math.hypot(__fernweh.info().pos[0] - kept.before.value[0], __fernweh.info().pos[2] - kept.before.value[2]) > 20" , shot title "the name Fernweh and three buttons over the world, and to the right of them the bird in flight, pale against the sun on the water"
+  node .claude/skills/verify-fernweh/fernweh.mjs drive wing-1 expect "__fernweh.info().mode === 'title'" , text '#title h1' , expect "last.text === 'Fernweh' && !last.hidden" , text '#begin' , expect "last.text === 'Take wing'" , text '#sea' , expect "last.text === 'Enter the sea'" , text '#hunt' , expect "last.text === 'Hunt'" , text '#height' , expect "last.hidden" , eval "__fernweh.info().pos" , keep before , ticks 120 , expect "Math.hypot(__fernweh.info().pos[0] - kept.before.value[0], __fernweh.info().pos[2] - kept.before.value[2]) < 1" , shot title "the name Fernweh and three buttons over the world, and to the right of them the bird in flight, pale against the sun on the water"
   ```
 
 - **Begin by button** (`wing-begin-button`, `wing-gauge`). Choose `Take wing`. The game goes from `title` to `fly`, the title is on its way out, and the gauge shows a height in metres and a speed in km/h.
