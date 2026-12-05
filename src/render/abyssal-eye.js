@@ -97,10 +97,10 @@ export class AbyssalEye {
     this.visible.length = 0;
     this.warp = 0;
     this.turnBend = 0;
-    if (!state) { this.reef.shown = null; return; }
+    if (!state) { this.reef.update(frame,null,[],planes,null); return; }
     this.prepare(frame.uTime);
     const roster = [state, ...(state.kin ?? []), ...(state.neighbours ?? [])];
-    this.reef.update(frame,state.choirReef,roster,planes);
+    this.reef.update(frame,state.choirReef,roster,planes,state.choirRidge);
     if (!this.loaded) return;
     const singers = new Map(roster.filter(animal => animal.choirRole === 0)
       .map(animal => [animal.choirId, animal]));

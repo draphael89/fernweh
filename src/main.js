@@ -233,8 +233,8 @@ async function boot() {
   function hearAbyss(action, creature) {
     const me = traveller.body(), delta = V.sub(action === 'reefBreath' ? creature.choirReef.center : creature.center, me.pos);
     const pan = V.dot(delta, camera.right) / Math.max(1, V.len(delta));
-    audio.event('abyssalEye', { action, pan, choir: creature.choir, role: creature.choirRole, ridge: creature.wake !== undefined });
-    if (action === 'stir' || action === 'choirNote' || action === 'reefBreath') return;
+    audio.event('abyssalEye', { action, pan, range: creature.range, choir: creature.choir, role: creature.choirRole, ridge: creature.wake !== undefined });
+    if (action === 'stir' || action === 'choirNote' || action === 'reefBreath' || action === 'ridgeLift') return;
     if (action === 'sighting') {
       if (wonders.found[creature.id]) return;
       wonders.discover({
@@ -588,7 +588,7 @@ async function boot() {
     camera.swimGarden = gardenContact(glassGarden.roots, renderer.undersea?.garden.ribs, was.pos);
     camera.swimMantle = was.form === 'dolphin' && abyssReady ? abyssalEye.view : null;
     const reefArt = renderer.undersea?.oculus.reef;
-    const reef = choirContact(reefArt?.contactData, camera.swimMantle);
+    const reef = choirContact(reefArt?.contactData, camera.swimMantle, reefArt?.ridgeContacts);
     camera.swimReef = reef;
     traveller.update(dt, cmd, {
       mantle: camera.swimMantle, gardenContact: camera.swimGarden, reef,
@@ -604,7 +604,7 @@ async function boot() {
     if (swimming && me.y <= -115) {
       const sightline = camera.sample(1);
       sightline.aspect = renderer.width / Math.max(1, renderer.height);
-      abyssalEye.step(dt, me, sightline, simTime, abyssReady && mode === 'fly' && !sheet, hearAbyss, !!reefArt?.loaded, reef);
+      abyssalEye.step(dt, me, sightline, simTime, abyssReady && mode === 'fly' && !sheet, hearAbyss, !!reefArt?.loaded, reef, reefArt);
     } else if (abyssalEye.view) abyssalEye.reset();
     const climate = land.infoAt(me.pos[0], me.pos[2]);
     clock.advance(dt, { hurry: cmd.hurry, climate });

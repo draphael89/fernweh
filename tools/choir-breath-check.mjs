@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
+import { swimToChoir } from './choir-route.mjs';
 
 function readWitness() {
   const { abyssalEye, traveller } = window.__fernweh.debug;
@@ -101,36 +102,8 @@ function measureReef() {
 const server = await startServer({ quiet: true });
 try {
   await withPage({ width: 960, height: 540 }, async ({ evaluate, send, waitFor, logs }) => {
-    await send('Page.navigate', { url: server.url+'?mode=title&seed=42&time=16&paused=1&quality=1' });
-    await waitFor('window.__fernweh?.ready', 'public title');
-    const point = await evaluate(`window.game=__fernweh;window.d=game.debug;window.calls=[];
-      const live=d.audio.event.bind(d.audio);d.audio.event=(name,data)=>{
-        if(name==='abyssalEye')calls.push({...data,tick:game.info().tick});return live(name,data)};
-      const box=document.querySelector('#sea').getBoundingClientRect();({x:box.x+box.width/2,y:box.y+box.height/2})`);
-    for (const type of ['mousePressed','mouseReleased'])
-      await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
-    let held = [];
-    async function swim(ticks, ...keys) {
-      for (const code of new Set([...held,...keys])) {
-        if (held.includes(code) !== keys.includes(code))
-          await send('Input.dispatchKeyEvent', { type: keys.includes(code) ? 'keyDown' : 'keyUp', code });
-      }
-      held = keys;
-      await evaluate(`game.step(${ticks});true`);
-    }
+    const swim = await swimToChoir(server.url, {send,evaluate,waitFor});
     const state = () => evaluate(`(${readWitness.toString()})()`);
-    await swim(1); await evaluate('d.renderer.undersea.kelp.ready');
-    // Use the public wide camera. The dolphin provides a constant scale reference.
-    await swim(163); await swim(1,'KeyV'); await swim(1); await swim(1,'KeyV'); await swim(434);
-    await swim(85,'ShiftLeft'); await swim(35); await swim(90,'KeyS');
-    await swim(22,'KeyA','KeyS'); await swim(160,'KeyS'); await swim(140,'ShiftLeft','KeyS'); await swim(86);
-    assert.ok(await evaluate('d.renderer.undersea.garden.ready'));
-    await swim(165,'KeyS'); assert.ok(await evaluate('d.renderer.undersea.oculus.ready'));
-    await swim(62); await swim(2,'KeyD','KeyR'); await swim(30,'KeyD'); await swim(108);
-    await swim(1340,'KeyS'); await swim(4,'KeyD'); await swim(580);
-    assert.ok(await evaluate('d.renderer.undersea.oculus.reef.ready'));
-    await swim(24,'KeyC','KeyW'); await swim(692,'KeyC');
-    assert.ok(await evaluate("game.info().found.includes('oculus-choir')"));
     assert.equal((await state()).reef.phase, -1);
     // Go over the heads, coast through, then look over the left shoulder.
     // After C is down the hull continues on the same bearing for the entire breath.

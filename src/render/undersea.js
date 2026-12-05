@@ -12,6 +12,7 @@ import { updateMantas } from './manta.js';
 import { Lanternfish } from './lanternfish.js';
 import { AbyssalEye } from './abyssal-eye.js';
 import { GlassGarden } from './glass-garden.js';
+import { ChoirSilt } from './choir-silt.js';
 import { GardenSilt } from './garden-silt.js';
 import { GiantKelp, stageKelpPasses } from './giant-kelp.js';
 import { FossilVault } from './fossil-vault.js';
@@ -186,6 +187,7 @@ export class Undersea {
     this.oculus = new AbyssalEye(gl);
     this.garden = new GlassGarden(gl);
     this.gardenSilt = new GardenSilt(gl);
+    this.choirSilt = new ChoirSilt(gl);
     this.schoolGroups = [];
     for (const [batch, kind] of BATCHES) {
       const geometry = pending?.geometry.get(batch) ?? reefBuffers(kind, batch !== kind),
@@ -514,7 +516,7 @@ export class Undersea {
     gl.generateMipmap(gl.TEXTURE_2D);
   }
   draw(frame, view) {
-    this.gardenView = view;
+    this.view = view;
     const { gl } = this,
       [x, y, z] = frame.uCamPos;
     this.shoalUniforms.uSwimmer = view.pose.pos;
@@ -651,7 +653,8 @@ export class Undersea {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.oculus.drawWebs(frame, this.ventUniforms, post.world);
-    if (this.garden.ribs) this.gardenSilt.draw(frame, this.gardenView, post.world, this.viewPlanes);
+    if (this.garden.ribs) this.gardenSilt.draw(frame, this.view, post.world, this.viewPlanes);
+    this.choirSilt.draw(frame, this.view, this.oculus.reef, post.world);
     this.ventClouds.draw(frame, this.viewPlanes, post.world);
     this.silverDescent.drawFins(frame, post.world, this.ventUniforms);
     this.lanternfish.drawFins(frame, this, post.world);

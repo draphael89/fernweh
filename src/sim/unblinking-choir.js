@@ -22,8 +22,9 @@ export function lookBackAtChoir(clock, offset, dt, time, watching, ready) {
 }
 
 export function reefPose(site, clock, time) {
-  const phase = clock?.breathAt != null ? clamp((time-clock.breathAt)/REEF_BREATH_SECONDS, 0, 1) : -1;
-  return { id: site.id, center: [site.x, site.y, site.z], yaw: 0, phase, witnessed: phase >= 0,
+  const waveAge = clock?.breathAt == null ? -1 : time-clock.breathAt;
+  const phase = waveAge < 0 ? -1 : clamp(waveAge/REEF_BREATH_SECONDS, 0, 1);
+  return { id: site.id, center: [site.x, site.y, site.z], yaw: 0, phase, waveAge, witnessed: phase >= 0,
     breath: smoothstep(0, .43, phase) * (1 - smoothstep(.46, 1, phase)) };
 }
 

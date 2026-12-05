@@ -2,7 +2,7 @@
 // the closed Blender shells; the gaps between arches and the soft baleen yield.
 import { V, clamp } from '../core/math.js';
 import { DOLPHIN_SECTIONS } from './sea-sites.js';
-import { poseReefVertex, reefSocketOffsets } from './choir-reef-pose.js';
+import { poseReefVertex, reefSocketOffsets, RIDGE_RELEASE } from './choir-reef-pose.js';
 
 const emptyBox = () => [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
 const CAMERA = [[0, .24]];
@@ -57,29 +57,25 @@ function nearestPoint(p,a,b,c) {
   return nearest;
 }
 
-export function createChoirReefContact() {
-  let mesh, parts, points, faces, reef, sockets, tick = 0;
-
-  function indexMesh(data) {
-    mesh = data;
-    points = Array.from({length: data.position.length/3}, () => [0,0,0]);
-    faces = Array.from({length: data.index.length/3}, emptyBox);
-    parts = data.components.map(({first,count}) => {
-      const ids = [...new Set(data.index.subarray(first, first+count))];
-      const box = emptyBox();
-      for (const i of ids) {
-        // Covers the full breath plus the sweep of the attachment behind the
-        // eyes. This rejects whole solid shells before posing their vertices.
-        const margin = 19 * data.motion[2*i+1];
-        for (let k=0; k<3; k++) {
-          const a = data.position[3*i+k], b = a + data.breathDelta[3*i+k];
-          box[k] = Math.min(box[k], a-margin, b-margin);
-          box[k+3] = Math.max(box[k+3], a+margin, b+margin);
-        }
+function sectionContact(mesh) {
+  let reef, sockets, lastAge, tick = 0;
+  const points = Array.from({length: mesh.position.length/3}, () => [0,0,0]);
+  const faces = Array.from({length: mesh.index.length/3}, emptyBox);
+  const parts = mesh.components.map(({first,count}) => {
+    const ids = [...new Set(mesh.index.subarray(first, first+count))];
+    const box = emptyBox();
+    for (const i of ids) {
+      // Covers the full breath plus the sweep of the attachment behind the
+      // eyes. This rejects whole solid shells before posing their vertices.
+      const margin = 19 * mesh.motion[2*i+1];
+      for (let k=0; k<3; k++) {
+        const a = mesh.position[3*i+k], b = a + mesh.breathDelta[3*i+k];
+        box[k] = Math.min(box[k], a-margin, b-margin);
+        box[k+3] = Math.max(box[k+3], a+margin, b+margin);
       }
-      return { first, end: first+count, ids, box, posedBox: emptyBox(), time: -1 };
-    });
-  }
+    }
+    return { first, end: first+count, ids, box, posedBox: emptyBox(), time: -1 };
+  });
 
   function pose(part) {
     if (part.time === tick) return;
@@ -161,12 +157,53 @@ export function createChoirReefContact() {
       return best;
     },
   };
-  return (data,view) => {
-    if (!data || !view?.choirReef) return null;
-    if (data !== mesh) indexMesh(data);
-    reef = view.choirReef;
-    sockets = reefSocketOffsets(reef,[view,...view.kin,...view.neighbours]);
-    tick++;
+  return (pose,offsets) => {
+    reef = pose;
+    sockets = offsets;
+    // Camera, hull and sonar share these posed triangles. Once the pulse
+    // passes, the long fixed sections can reuse them for the rest of the dive.
+    const age = pose.waveAge >= 0 && pose.waveAge < RIDGE_RELEASE ? pose.waveAge : -1;
+    if (!mesh.axial || age !== lastAge) tick++;
+    lastAge = age;
     return collider;
+  };
+}
+
+export function createChoirReefContact() {
+  const meshes = new WeakMap(), active = [];
+  const fixed = [];
+  function include(data,pose,offsets) {
+    let section = meshes.get(data);
+    if (!section) {
+      section = sectionContact(data);
+      meshes.set(data,section);
+    }
+    active.push(section(pose,offsets));
+  }
+  const whole = {
+    between(from,to) { return active.some(section => section.between(from,to)); },
+    raycast(from,ray,limit) {
+      let nearest = limit;
+      for (const section of active) nearest = section.raycast(from,ray,nearest) ?? nearest;
+      return nearest < limit ? nearest : null;
+    },
+    probe(position,axis) {
+      let best = null;
+      for (const section of active) {
+        const hit = section.probe(position,axis);
+        if (hit && (!best || hit.depth > best.depth)) best = hit;
+      }
+      return best;
+    },
+  };
+  return (core,view,ridgeContacts) => {
+    active.length = 0;
+    if (core && view?.choirReef) {
+      include(core,view.choirReef,reefSocketOffsets(view.choirReef,[view,...view.kin,...view.neighbours]));
+    }
+    if (view?.choirRidge && ridgeContacts) {
+      for (const data of ridgeContacts) if (data) include(data,view.choirRidge,fixed);
+    }
+    return active.length > 1 ? whole : active[0] ?? null;
   };
 }

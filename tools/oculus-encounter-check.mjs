@@ -189,7 +189,7 @@ assert.ok(swimmerMantleContact(pod,approaching,[0,0,-1])?.depth>.2,
 
 // A camera glance is enough after the swimmer crosses the Choir. Its opening
 // eye and the creature's much slower breath are two independent encounters.
-function passTheChoir(rate, reverse, blocked, streamed) {
+function passTheChoir(rate, reverse, blocked, streamed, ridgeAssets) {
   const eye = createAbyssalEye(42,{...land, soundSeabed:()=>null});
   const events=[], phases=[];
   const side = reverse ? -1 : 1;
@@ -203,10 +203,10 @@ function passTheChoir(rate, reverse, blocked, streamed) {
     const up = watching ? [0,1,0] : [0,0,1];
     const camera = {pos,forward,right:V.norm(V.cross(forward,up)),up,aspect:16/9,fov:1.04};
     const obstructed = {between:(from,to)=>blocked && time>8 && to[0]<-132};
-    eye.step(1/rate,body,camera,time,true,(action)=>events.push({action,time}),streamed || time<8,obstructed);
+    eye.step(1/rate,body,camera,time,true,(action,source)=>events.push({action,time,source}),streamed || time<8,obstructed,ridgeAssets?.(time));
     phases.push(eye.view.choirReef.phase);
   }
-  return { phases, breaths: events.filter(e=>e.action==='reefBreath'), events };
+  return { eye, phases, breaths: events.filter(e=>e.action==='reefBreath'), events };
 }
 for (const rate of [60,120]) for (const reverse of [true,false]) {
   const pass=passTheChoir(rate,reverse,false,true);
@@ -217,3 +217,36 @@ for (const rate of [60,120]) for (const reverse of [true,false]) {
   assert.ok(passTheChoir(rate,reverse,false,false).phases.every(p=>p===-1));
 }
 console.log('Across both sides at 60/120 Hz a visible return glance earns one breath; a missing reef or hidden eye stays silent.');
+
+for (const rate of [60,120]) {
+  const delayed = passTheChoir(rate,false,false,true,time=>({ridgeSettled:time>=10,ridgeContacts:[true,true,true]}));
+  assert.equal(delayed.breaths.length,1);
+  assert.ok(delayed.breaths[0].time>=10.30-1/rate-.00001);
+  const echoes = delayed.events.filter(e=>e.action==='ridgeLift');
+  assert.equal(echoes.length,1);
+  assert.ok(Math.abs(echoes[0].time-delayed.breaths[0].time - 402.39/62)<1/rate);
+  assert.deepEqual(echoes[0].source.center,[-323,-445,-292]);
+  assert.ok(echoes[0].source.range>370);
+  const missing = passTheChoir(rate,false,false,true,()=>({ridgeSettled:true,ridgeContacts:[true,true,null]}));
+  assert.equal(missing.breaths.length,1);
+  assert.ok(!missing.events.some(e=>e.action==='ridgeLift'));
+}
+console.log('Slow streaming holds the inhale. A missing crown stays silent, and a loaded one sounds once at its own position.');
+
+{
+  const {eye,breaths} = passTheChoir(60,false,false,true);
+  let time = 20-1/60, away = false;
+  const sounds = [];
+  // Leave the home survey entirely, then return on the same dive. Passing
+  // another pod or unloading the home territory must not restart its clock.
+  for (let i=0; i<=2400; i++) {
+    time += 1/60;
+    const pos = [-108-Math.min(i,2400-i),-371,-594];
+    const body = {form:'dolphin',pos,x:pos[0],y:pos[1],z:pos[2],pitch:0,yaw:-Math.PI/2};
+    eye.step(1/60,body,{pos,forward:[0,0,1]},time,true,e=>sounds.push(e));
+    if (!eye.view?.choirRidge) away = true;
+  }
+  assert.ok(away);
+  assert.equal(eye.view.choirRidge.waveAge,time-breaths[0].time);
+  assert.ok(!sounds.includes('ridgeLift') && !sounds.includes('reefBreath'));
+}

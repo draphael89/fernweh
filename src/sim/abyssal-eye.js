@@ -2,12 +2,16 @@
 // individual collision-tested steps, including bends around canyon walls.
 import { V, clamp, damp, smoothstep } from '../core/math.js';
 import { abyssalPod, nearbyAbyssalTerritories } from '../world/abyssal-eye.js';
+import { RIDGE_SPEED, RIDGE_RELEASE } from '../world/choir-reef-pose.js';
+import { RIDGE_CROWN } from '../world/choir-ridge.js';
 import { seaObstacleAt } from '../world/sea-sites.js';
 import { createOculusAwakening } from './oculus-awakening.js';
 import { approachChoir, choirPose, choirEyeAim, CHOIR_NOTES, lookBackAtChoir, reefPose } from './unblinking-choir.js';
 import { forwardOf } from './flight.js';
 
 const sonarLid = remaining => smoothstep(4.6, 4.39, remaining) * smoothstep(0, .68, remaining);
+// The crown sits on the outside of the bend, 402 m along the sculpt's suture.
+const CROWN_ARRIVAL = RIDGE_CROWN.axial/RIDGE_SPEED;
 
 export function createAbyssalEye(seed, land) {
   let site = null,
@@ -69,7 +73,7 @@ export function createAbyssalEye(seed, land) {
       if (seaObstacleAt(seed, ...V.mad(from, direction, d), land)) return false;
     return true;
   }
-  function step(dt, body, eye, time, ready, emit, reefReady = true, reefCollider = null) {
+  function step(dt, body, eye, time, ready, emit, reefReady = true, reefCollider = null, ridgeArt = null) {
     if (body.form !== 'dolphin' || body.y > -115 || body.airborne || (last && V.dist(last, body.pos) > 28)) {
       reset();
       if (body.form !== 'dolphin' || body.y > -115 || body.airborne) return;
@@ -80,7 +84,8 @@ export function createAbyssalEye(seed, land) {
       survey = 0.45;
       const [next, ...nearby] = nearbyAbyssalTerritories(seed, body, land);
       neighbours = nearby;
-      for (const id of choirs.keys()) {
+      for (const [id,clock] of choirs) {
+        if (clock.keepRidgeBreath) continue;
         if (id !== next?.id && !nearby.some(other => other.id === id)) choirs.delete(id);
       }
       if (next?.id !== site?.id) {
@@ -177,13 +182,19 @@ export function createAbyssalEye(seed, land) {
       const watching = clearEyes.every(Boolean) && closed.every(lid => lid <= 0);
       const framed = metrics.filter(m => m.inFrame).length;
       const enoughInFrame = framed === 3 || (eye.aspect < 1 && framed >= 2);
+      const ridgeSettled = !site.canyonRidge || !ridgeArt || ridgeArt.ridgeSettled;
       firstBreath = lookBackAtChoir(choirClock, offset, dt, time,
-        choirAge >= 3.65 && !folding && watching && enoughInFrame && first.sight > .58, ready && reefReady);
+        choirAge >= 3.65 && !folding && watching && enoughInFrame && first.sight > .58, ready && reefReady && ridgeSettled);
+      if (firstBreath && site.canyonRidge) choirClock.keepRidgeBreath = true;
       for (let i = 0; i < animals.length; i++) Object.assign(animals[i], choirPose(site.id, i, choirAge));
     }
     const deepBasin = site.choir ? site : neighbours.find(other => other.choir);
     const choirReef = deepBasin ? reefPose(deepBasin, choirs.get(deepBasin.id), time) : null;
-    const breathing = site.choir && choirReef.phase >= 0 && choirReef.phase < 1;
+    const fork = site.canyonRidge ? site : neighbours.find(other => other.canyonRidge);
+    const forkClock = fork && choirs.get(fork.id);
+    const choirRidge = !fork ? null : fork === deepBasin ? choirReef : reefPose(fork, forkClock, time);
+    const breathing = site.choir && choirReef.witnessed &&
+      (site.canyonRidge ? choirReef.waveAge < RIDGE_RELEASE : choirReef.phase < 1);
     // Pick an actual visible, open eye. The first light belongs to the
     // middle singer even if one of the watchers happens to be nearer.
     let active = 0, best = -Infinity;
@@ -227,6 +238,7 @@ export function createAbyssalEye(seed, land) {
       ...shots[active],
       choirBasin: choirReef?.center ?? null,
       choirReef,
+      choirRidge,
       id: site.id,
       name: site.choir ? 'The Unblinking Choir' : 'The Oculus Below',
       kind: 'abyssalEye',
@@ -259,6 +271,13 @@ export function createAbyssalEye(seed, land) {
     };
     if (!ready) return;
     if (firstBreath) emit('reefBreath', view);
+    if (choirRidge && choirRidge.waveAge >= CROWN_ARRIVAL && !forkClock.crownHeard) {
+      forkClock.crownHeard = true;
+      const center = V.add(choirRidge.center,RIDGE_CROWN.position), range = V.dist(body.pos,center);
+      if (choirRidge.waveAge < CROWN_ARRIVAL + .18 && range < 520 && ridgeArt?.ridgeContacts?.[2]) {
+        emit('ridgeLift', { center, choir: true, range });
+      }
+    }
     if (site.choir) {
       for (let i = 0; i < shots.length; i++) {
         const bit = 1 << i;

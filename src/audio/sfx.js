@@ -321,6 +321,29 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('reefBreath', end + .3, [...nodes, wash, throat, gust, side]);
   }
 
+  // The far valve carries the same low A as the first breath. Its thin shell
+  // brings out the upper partials as it lifts, audible even on small speakers.
+  function ridgeLift(now, direction, range) {
+    if (voices.count('ridgeLift')) return;
+    const strength = (1-smoothstep(400,520,range))/(1+range/260);
+    const output = pan(direction), nodes = [output];
+    output.connect(buses.far);
+    const end = now + 5.6;
+    for (const [i,hz] of [55.2,137.4,220.8,222.3].entries()) {
+      const voice = ctx.createOscillator(), gain = ctx.createGain();
+      const start = now+.14*i, peak = [.12,.083,.051,.028][i]*strength;
+      voice.frequency.setValueAtTime(hz*.987,start);
+      voice.frequency.exponentialRampToValueAtTime(hz,now+2.8);
+      gain.gain.setValueAtTime(.00001,start);
+      gain.gain.linearRampToValueAtTime(peak,now+2.4+.12*i);
+      gain.gain.exponentialRampToValueAtTime(.00001,end);
+      voice.connect(gain).connect(output);
+      voice.start(start); voice.stop(end);
+      nodes.push(voice,gain);
+    }
+    voices.add('ridgeLift',end+.25,nodes);
+  }
+
   // Close, slightly beating partials rise apart when the eye fixes on the
   // swimmer and collapse toward a single low note as the route folds.
   function abyssalEye(now, action, direction, choir) {
@@ -572,5 +595,5 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('ui', end + 0.05, [n, hp, g, o, og]);
   }
 
-  return { flap, gate, roll, splash, dolphinClick, abyssalEye, choirNote, reefBreath, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
+  return { flap, gate, roll, splash, dolphinClick, abyssalEye, choirNote, reefBreath, ridgeLift, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
 }

@@ -7,17 +7,21 @@ ${PROJECT_GLSL}
 ${REEF_BREATH_GLSL}
 uniform vec3 uCamPos,uReefCenter,uSockets[3];
 uniform vec2 uBreath;
+uniform float uRidge,uWaveAge;
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
 layout(location=2) in vec4 aPaint;
 layout(location=3) in vec2 aMotion;
 layout(location=4) in vec3 aDelta;
 layout(location=5) in vec3 aInhaleNormal;
+layout(location=6) in float aAxial;
 out vec3 vLocal,vRay,vNormal;
 out vec4 vPaint;
 out float vBreath,vOcular;
+out vec2 vRidge; // distance along the spine, height gained by this part of the gill
 void main() {
   vBreath=reefBreath(aPos.xz,uBreath);
+  if(uRidge>.5) vBreath=ridgeBreath(aAxial,uWaveAge,vBreath);
   vec3 p=aPos+aDelta*vBreath;
   if(aMotion.x>=0.) p+=uSockets[clamp(int(aMotion.x+.5),0,2)]*aMotion.y;
   vec3 cantor=p-(vec3(0,1.03,-5.15)+uSockets[0]);
@@ -29,15 +33,17 @@ void main() {
   vNormal=dot(blend,blend)>.00001 ? blend : aNormal;
   vLocal=aPos;
   vPaint=aPaint;
+  vRidge=vec2(aAxial,aDelta.y);
   gl_Position=project(vRay);
 }`;
 
 export const CHOIR_REEF_FS = `
 ${COMMON}
-uniform float uPresence,uSong;
+uniform float uPresence,uSong,uRidge;
 in vec3 vLocal,vRay,vNormal;
 in vec4 vPaint;
 in float vBreath,vOcular;
+in vec2 vRidge;
 layout(location=0) out vec4 oColor;
 layout(location=1) out float oDist;
 void main() {
@@ -122,6 +128,37 @@ void main() {
     vec3 lymph=mix(vec3(.10,.54,.48),vec3(.91,.47,.18),pearl*pearl);
     emission=finish*(.13+.13*uSong+.55*vBreath*(.53+.47*back));
     color+=lymph*emission*(.46+.48*finish)+vec3(.90,.44,.15)*uSong*vOcular*finish*.38;
+  }
+  if(uRidge>.5) {
+    // Along the distant ridge the reflective material follows the sedimentary
+    // growth lines. Pressure exposes their opal undersides and amber margins.
+    float mobile=smoothstep(2.,20.,vRidge.y);
+    float radial=.095*vRidge.x+.062*vLocal.y+.021*vLocal.x+.88*sin(.057*vRidge.x);
+    float lamina=sin(2.9*radial+1.7*sin(radial+.058*vLocal.y)+.43*growth);
+    float seam=smoothstep(.65,.97,lamina)*(.17+.83*smoothstep(-.24,.36,growth+.36*grain));
+    float fine=smoothstep(.53,.91,cos(7.0*radial+1.3*sin(.11*vRidge.x)+.70*growth));
+    float aspect=smoothstep(-.61,.81,dot(n,normalize(vec3(.44,.70,-.56))));
+    float frost=(.13+.87*aspect)*(.54+.46*smoothstep(-.53,.38,vNormal.y));
+    vec3 verdigris=mix(vec3(.29,.49,.36),vec3(.43,.55,.51),smoothstep(-.3,.4,broad));
+    vec3 pearl=mix(verdigris,vec3(.91,.55,.33),vBreath*(.61+.39*skim));
+    if(tissue<.5) {
+      color+=mobile*frost*(vec3(.053,.109,.14)*(.26+.67*aspect)+
+             pearl*seam*(.09+.15*aspect+.18*skim+.23*vBreath)+verdigris*fine*.046);
+      emission+=mobile*seam*(.035+.21*vBreath);
+    } else if(tissue<1.5) {
+      // Outer shell beds are laid down in broad sheets. Only the worn tips
+      // reveal bright nacre; sheltered parts weather back to the host rock.
+      float chipped=smoothstep(-.09,.34,.73*growth+.48*grain+.12*lamina);
+      float polish=chipped*(.24+.39*wet+.27*skim*skim);
+      vec3 rind=mix(vec3(.043,.077,.094),vPaint.rgb*.37,.47);
+      color=rind*(.33+.64*sky)*(.74+.20*pores+.10*ridge);
+      color+=verdigris*(.027+.10*aspect)*(.49+.51*finish);
+      color+=pearl*polish*(.19+.32*finish+.13*vBreath);
+      emission=(.042+.16*vBreath)*polish;
+    } else if(tissue>2.5) {
+      color+=pearl*(.13+.51*aspect+.21*wet)*(.4+.6*finish)*(1.+.54*vBreath);
+      emission+=(.17+.37*vBreath)*(.51+.49*finish);
+    }
   }
   oColor=vec4(color,1.+clamp(emission,0.,.86));
   oDist=range;

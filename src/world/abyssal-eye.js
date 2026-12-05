@@ -3,14 +3,28 @@
 import { createRng, hashInts } from '../core/rng.js';
 import { TAU, V } from '../core/math.js';
 import { DOLPHIN_SECTIONS } from './sea-sites.js';
+import { RIDGE_BOUNDS } from './choir-ridge.js';
 
 const HOME = [
   { id: 'oculus-home', onRidge: true, x: -68, y: -285, z: -313, phase: 0.65, choir: false },
-  { id: 'oculus-choir', x: -112, y: -373, z: -508, phase: 2.14, choir: true },
+  { id: 'oculus-choir', x: -112, y: -373, z: -508, phase: 2.14, choir: true, surveyedFork: true },
 ];
 // The cantor sits in front. Staggering the sisters in depth and height keeps
 // their long arms clear of the first iris on the descent from the garden.
 const CHOIR_STATIONS = [[0, 0, 0, 1.03], [-35, 16, -17, .78], [29, -7, -19, .87]];
+const homeBeds = new WeakMap();
+
+// The pressure chambers turn down the western fork of the surveyed home canyon.
+// Origin and extent are in the same basin-local metres as the Blender export.
+export function choirRidgeDistance(site, pos) {
+  const x = pos[0]-site.x, y = pos[1]-site.y, z = pos[2]-site.z;
+  let nearest = Infinity;
+  for (const {min,max} of RIDGE_BOUNDS) {
+    nearest = Math.min(nearest, Math.hypot(Math.max(0,min[0]-x,x-max[0]),
+      Math.max(0,min[1]-y,y-max[1]),Math.max(0,min[2]-z,z-max[2])));
+  }
+  return nearest;
+}
 // The buried western flank continues over 300 m from the eye stations.
 // Stream the extended body by its occupied volume, including the full inhale.
 export function choirReefDistance(site, pos) {
@@ -22,23 +36,26 @@ export function nearbyAbyssalTerritories(seed, body, land) {
   const sites = [];
   function consider(site) {
     const flat = Math.hypot(body.x - site.x, body.z - site.z);
-    if (flat > (site.choir ? 445 : 236)) return;
+    const pos = [body.x,body.y,body.z];
+    const homeRidge = seed === 42 && site.surveyedFork;
+    // Allow for the wide camera and movement between territory surveys.
+    const nearFork = homeRidge && body.y < -231 && choirRidgeDistance(site,pos) < 558;
+    if (!nearFork && flat > (site.choir ? 445 : 236)) return;
     // Sample the bed beneath the arms as well as the hovering bell.
     const span = site.choir ? 40 : 23;
-    const bed = Math.max(
-      ...[
-        [0, 0],
-        [span, 0],
-        [-span, 0],
-        [0, span],
-        [0, -span],
-      ].map(([dx, dz]) => land.heightAt(site.x + dx, site.z + dz)),
-    );
+    let bed = homeRidge ? homeBeds.get(land) : undefined;
+    if (bed === undefined) {
+      // Keep the far ridge anchored as the swimmer's fine terrain window moves.
+      const height = homeRidge && land.readBedPatch ? land.readBedPatch(site.x,site.z) : (x,z) => land.heightAt(x,z);
+      bed = Math.max(height(site.x,site.z), height(site.x+span,site.z), height(site.x-span,site.z),
+        height(site.x,site.z+span), height(site.x,site.z-span));
+      if (homeRidge) homeBeds.set(land,bed);
+    }
     if (bed > (site.choir ? -322 : -235)) return;
     const y = Math.max(site.y, bed + 36);
     const distance = Math.hypot(flat, body.y - y);
-    const territory = { ...site, y, distance };
-    if (distance < 236 || (site.choir && choirReefDistance(territory,[body.x,body.y,body.z]) < 165)) sites.push(territory);
+    const territory = { ...site, y, distance, canyonRidge: nearFork };
+    if (nearFork || distance < 236 || (site.choir && choirReefDistance(territory,pos) < 165)) sites.push(territory);
   }
   HOME.forEach(consider);
   const span = 440,
