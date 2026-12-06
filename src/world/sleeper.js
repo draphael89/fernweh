@@ -1132,8 +1132,8 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
     journal: () => (enabled ? [...(state.woken ? [DEEDS.risen] : []), ...clues.filter((c) => c.understood).map((c) => FIGURES[c.type])] : EMPTY),
     // A word for the one thing that is asked of hooves.
     prompt: (b) => (enabled && state.phase === 'stirring' && b.form === 'human' && Math.hypot(b.x - call[0], b.z - call[1]) < CALL_WITHIN ? 'R (hold) — call' : null),
-    // For judges and pictures: the walk's line, its pace and how the site was judged.
-    survey: { path: loopAt, length, stride, pace, call, snout, tier: site.tier ?? TIERS, cost: site.cost, walkCost: site.walkCost, loop: site.loop, ground },
+    // For judges and pictures: the walk's line, where each foot falls, its pace and how the site was judged.
+    survey: { path: loopAt, plants, length, stride, pace, call, snout, tier: site.tier ?? TIERS, cost: site.cost, walkCost: site.walkCost, loop: site.loop, ground },
     get enabled() { return enabled; },
     set enabled(v) {
       enabled = !!v;

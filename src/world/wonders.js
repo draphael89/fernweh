@@ -3,7 +3,7 @@ import { createRng, hashInts } from '../core/rng.js';
 import { V, TAU, clamp } from '../core/math.js';
 import { dominantBiome } from './biomes.js';
 
-const CELL = 6200;
+export const CELL = 6200;
 
 const FIRST = ['Pale', 'Sleeping', 'Gilded', 'Weeping', 'Elder', 'Silent', 'Hollow', 'Singing', 'Drowned', 'Wandering', 'Patient', 'Far', 'Morrow', 'Lantern', 'Salt', 'Ember', 'Thousand-Year', 'Last'];
 const NOUN = {
