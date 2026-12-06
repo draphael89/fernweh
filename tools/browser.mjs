@@ -20,12 +20,13 @@ export function findBrowser() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function withPage({ width = 1600, height = 900 } = {}, run) {
+// scale and mobile shape the page like a phone's (and turn on touch); flags go to the browser as given.
+export async function withPage({ width = 1600, height = 900, scale = 1, mobile = false, flags = [] } = {}, run) {
   const profile = mkdtempSync(join(tmpdir(), 'fernweh-'));
   const gpu = process.platform === 'darwin' ? ['--use-angle=metal'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
   const browser = spawn(findBrowser(), [
     '--headless', ...gpu, '--enable-gpu', '--ignore-gpu-blocklist', '--hide-scrollbars', '--mute-audio',
-    '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, 'about:blank',
+    '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--window-size=${width},${height}`, ...flags, 'about:blank',
   ], { stdio: 'ignore' });
   const logs = [];
   let ws;
@@ -81,7 +82,8 @@ export async function withPage({ width = 1600, height = 900 } = {}, run) {
     await send('Page.enable');
     await send('Runtime.enable');
     await send('Log.enable');
-    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile });
+    if (mobile) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     const result = await run({ send, evaluate, waitFor, logs, sleep });
     send('Browser.close').catch(() => {});
     await sleep(150);

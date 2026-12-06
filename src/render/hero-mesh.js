@@ -3,7 +3,7 @@
 // whose origin the drawing code chooses (the animal's feet), which keeps precision far out.
 import { texture } from '../gl/gl.js';
 
-export const MAX_BONES = 64;
+export const MAX_BONES = 256;  // Joint indices are unsigned bytes.
 
 export const SKIN_GLSL = `
 uniform highp sampler2D uBones;          // a bone to a row: the four columns of its matrix
@@ -58,7 +58,8 @@ export class HeroMesh {
       gl.bufferData(target, bytes.slice(base + from, base + from + length), gl.STATIC_DRAW);
       return b;
     };
-    ['position', 'normal', 'color', 'extra', 'joints', 'weights'].forEach((key, loc) => {
+    ['position', 'normal', 'color', 'extra', 'joints', 'weights', 'loom'].forEach((key, loc) => {
+      if (key === 'loom' && !header.attributes.loom) return;
       const a = header.attributes[key];
       const width = a.type === 'f32' ? 4 : 1;
       buffer(gl.ARRAY_BUFFER, a.offset, header.vertices * a.size * width);
@@ -68,9 +69,9 @@ export class HeroMesh {
     });
     buffer(gl.ELEMENT_ARRAY_BUFFER, header.index.offset, header.indices * 4);
     gl.bindVertexArray(null);
-    this.matrices = new Float32Array(MAX_BONES * 16);
-    for (let i = 0; i < MAX_BONES; i++) this.matrices.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], i * 16);
-    this.bones = texture(gl, { w: 4, h: MAX_BONES, format: 'rgba32f', filter: 'nearest', data: this.matrices });
+    this.matrices = new Float32Array(header.bones.length * 16);
+    for (let i = 0; i < header.bones.length; i++) this.matrices.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], i * 16);
+    this.bones = texture(gl, { w: 4, h: header.bones.length, format: 'rgba32f', filter: 'nearest', data: this.matrices });
   }
 
   // matrices: column-major, 16 numbers a bone, in the order of header.bones.
@@ -79,7 +80,7 @@ export class HeroMesh {
     this.matrices.set(matrices.subarray(0, this.header.bones.length * 16));
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.bones.tex);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, MAX_BONES, gl.RGBA, gl.FLOAT, this.matrices);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, this.header.bones.length, gl.RGBA, gl.FLOAT, this.matrices);
   }
 
   // The program in use must have been given { uBones: this.bones }.

@@ -32,6 +32,8 @@ const LEAF = 64;
 const TOP = 8;
 const REACH = 4.5;
 const MAX_NODES = 2048;
+// Says only which is nearer: a whole number, where the difference would be a new one each time.
+const nearer = (a, b) => (a[4] < b[4] ? -1 : a[4] > b[4] ? 1 : 0);
 
 export class Ground {
   constructor(gl, seed) {
@@ -53,16 +55,21 @@ export class Ground {
       { loc: 1, data: this.nodes, size: 4, divisor: 1, dynamic: true },
     ], new Uint32Array(idx));
     this.count = 0;
+    this.found = [];      // this frame's patches, each [x, z, size, level, distance]
+    this.spare = [];      // the same records, kept to be filled again
+    this.used = 0;
   }
 
   select(cam, planes) {
     this.count = 0;
     const size = LEAF * 2 ** TOP;
     const cx = Math.floor(cam[0] / size), cz = Math.floor(cam[2] / size);
-    this.found = [];
+    // Filled from the front and cut to length after: emptied first, an array gives its room back.
+    this.used = 0;
     for (let j = -5; j <= 5; j++) for (let i = -5; i <= 5; i++) this.visit((cx + i) * size, (cz + j) * size, TOP, cam, planes);
+    this.found.length = this.used;
     // Nearest first, so the depth test can spare the hidden ground behind.
-    this.found.sort((a, b) => a[4] - b[4]);
+    this.found.sort(nearer);
     this.count = Math.min(this.found.length, MAX_NODES);
     for (let k = 0; k < this.count; k++) {
       const n = this.found[k];
@@ -90,7 +97,9 @@ export class Ground {
       this.visit(x, z + h, level - 1, cam, planes);
       this.visit(x + h, z + h, level - 1, cam, planes);
     } else {
-      this.found.push([x, z, size, level, d]);
+      const n = this.spare[this.used] ||= [0, 0, 0, 0, 0];
+      n[0] = x; n[1] = z; n[2] = size; n[3] = level; n[4] = d;
+      this.found[this.used++] = n;
     }
   }
 

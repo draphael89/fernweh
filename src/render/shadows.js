@@ -4,16 +4,17 @@
 import { texture } from '../gl/gl.js';
 import { V, clamp, smoothstep, frustumPlanes } from '../core/math.js';
 
-export const SHADOW_SIZE = 2048;
+export const SHADOW_SIZE = 2048;      // texels across each map, unless the maker asks for fewer
 const REACH = [13, 48, 190];          // half-width of each map, metres
 const AHEAD = [0.62, 0.62, 0.5];      // how far each is pushed along the view, in half-widths
 const EVERY = [1, 2, 4];              // how often each is redrawn, in frames
 const DEPTH = 420;                    // metres either side of the centre along the light
 
 export class Shadows {
-  constructor(gl) {
+  constructor(gl, size = SHADOW_SIZE) {
     this.gl = gl;
-    this.map = texture(gl, { w: SHADOW_SIZE, h: SHADOW_SIZE, d: 3, array: true, format: 'depth32f', filter: 'linear' });
+    this.size = size;
+    this.map = texture(gl, { w: size, h: size, d: 3, array: true, format: 'depth32f', filter: 'linear' });
     this.empty = texture(gl, { w: 1, h: 1, d: 3, array: true, format: 'depth32f', filter: 'linear' });
     this.fbs = [0, 1, 2].map((layer) => {
       const fb = gl.createFramebuffer();
@@ -56,7 +57,7 @@ export class Shadows {
     const right = V.norm(V.cross(Math.abs(light[1]) > 0.99 ? [1, 0, 0] : [0, 1, 0], light));
     const up = V.cross(light, right);
     // Move only by whole texels, so shadow edges do not crawl.
-    const texel = (2 * h) / SHADOW_SIZE;
+    const texel = (2 * h) / this.size;
     const x = V.dot(centre, right), y = V.dot(centre, up);
     centre = V.mad(V.mad(centre, right, Math.round(x / texel) * texel - x), up, Math.round(y / texel) * texel - y);
     this.centres[k] = centre;
@@ -69,7 +70,7 @@ export class Shadows {
       uSunMat0: this.centres[0] ? this.matrix(0, cam) : this.mats[0],
       uSunMat1: this.centres[1] ? this.matrix(1, cam) : this.mats[1],
       uSunMat2: this.centres[2] ? this.matrix(2, cam) : this.mats[2],
-      uSunReach: [REACH[2], DEPTH, SHADOW_SIZE, strength],
+      uSunReach: [REACH[2], DEPTH, this.size, strength],
       uOrtho: 0,
     };
   }
@@ -103,7 +104,7 @@ export class Shadows {
       this.place(k, view, light);
       const m = this.matrix(k, view.camera.pos);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbs[k]);
-      gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+      gl.viewport(0, 0, this.size, this.size);
       gl.clearDepth(1);
       gl.clear(gl.DEPTH_BUFFER_BIT);
       const seen = {

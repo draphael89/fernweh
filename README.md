@@ -17,8 +17,8 @@ you are taken; you wake on the wing somewhere else.
 
 ## Fly
 
-**Play it online:** <https://draphael89.github.io/fernweh/> in a desktop browser with WebGL2, then
-click **Take wing** or **Enter the sea**. On a controller, choose with the D-pad or left stick and press A or Start.
+**Play it online:** <https://draphael89.github.io/fernweh/> in a browser with WebGL2, on a desk or
+in the hand, then choose **Take wing** or **Enter the sea**. On a controller, choose with the D-pad or left stick and press A or Start.
 
 Or run it yourself:
 
@@ -49,6 +49,14 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | `-` `=` | Lighter or sharper picture |
 | Gamepad | Left stick steers and B changes shape. In flight the right trigger beats and the left trigger dives. Underwater either trigger sprints, A rises, and View/Back sounds ahead. |
 
+On a phone or tablet there are no keys to learn. The left thumb steers wherever it comes down:
+up to climb on the wing, up to run on hooves. Under the right thumb are the things to hold, named
+for what they do: **Beat**, **Dive** and **Land** on the wing; **Spur**, **Leap**, **Creep**,
+**Call** and **Fly** on hooves, with **Read** when a stone is near. On hooves, drag anywhere on the
+right to look around; on the wing, flick sideways there to roll. The three bars open the journal,
+the view, photo mode and the rest. Turn the phone on its side for a wider sky; kept on the home
+screen, the game opens with no browser bars.
+
 ### Hunt
 
 The **Hunt** button on the title screen, or `?hunt` in the address, starts a mode where you eat what you
@@ -63,6 +71,10 @@ today's game. In it the controls above all work, a catch costs the skin you wear
 | Go plain (person) | X | side button, on foot | d-pad left |
 | Throw off the skin and take wing | F | two right clicks, on foot | B |
 | Look back | hold Y | hold right, on foot | hold d-pad down |
+
+In person form, **W** walks and **Shift + W** runs. Watch the long corner of the shoulder cloak
+as you turn or release the keys. Stand still and hold **R** to sing. The Sun-Reader opens the falcon
+mantle and the shutter over the captive sun. Release **R** to fold them again.
 
 Add `&duel=1` to `?hunt` and another wizard is in the sky with you (`docs/wizards.md`). It flies a bird like yours
 in a dark coat, red at the feather tips, and has a hundred health, as you have. Strike it on the wing: the faster
@@ -196,7 +208,8 @@ its key.
 ## Link options
 
 `?compass=0` find your way by the land · `?seed=7` another world (the default is 42) · `?time=6.3` start hour · `?quality=1` fix the
-picture scale instead of adapting it · `?calm=1` no camera shake, sudden zooms or bending of the picture at a run (also on when the
+picture scale instead of adapting it · `?perf=1` write where each frame's time goes in a corner (frame times and their
+worst, draws, triangles, memory, thumb to frame) · `?calm=1` no camera shake, sudden zooms or bending of the picture at a run (also on when the
 system asks for reduced motion) · `?reveal=0` keep the usual chase lens on the approach to the home arch · `?music=sand` play one piece wherever you are (`fjord`, `steppe`,
 `green`, `sand`, `aurora`) · `?music=off` the generated score only · `?room=…` a companion's world (the link L makes; it sets the
 world and the hour itself) · `?server=wss://…` another relay than the usual one.
@@ -284,15 +297,25 @@ coming back, and how much the two send (it needs `npm install` in `server/` once
 audio offline and verifies that the parts join, that the music follows the land and the gallop,
 that the keys agree and that the game plays on without the recordings.
 
+`node tools/touch.mjs` sends real touches to a page shaped like a phone and judges the thumb
+controls; `node tools/pace.mjs` judges how the picture is sized to the machine, against the way it
+was sized before; `node tools/away.mjs` judges what happens when the page is hidden, thrown out
+or loses its picture; `node tools/mobile-cost.mjs` measures what a phone-shaped page costs.
+`docs/mobile.md` is the log of that work.
+
 ## Known limits
 
-- Desktop only: there are no touch controls.
+- Phones and tablets: built and judged in a phone-shaped Chromium, not yet on a real phone.
+  `docs/mobile.md` lists what to check on one. By touch the sea has nothing to sound with yet, and
+  the Wizard Duel has Bite and the roll but no Skybolt or Ward.
 - Together: two travellers to a room. Both games must lay out the same land, and that has only been tried with both on
   one machine; two different graphics cards may place a landmark differently, and the console says so if they do. Animals
   kept by different travellers do not notice each other. A companion's animals within 250 m of you are told five times a
   second and those farther off once a second, so a far herd is drawn about a second behind where its keeper has it, and
   hares and fish beyond 350 m are not shown at all. A companion's change of shape is sudden, and in the water they are
-  drawn as the wild dolphins are. The relay has only been run on this machine, not yet on Cloudflare.
+  drawn as the wild dolphins are. A room is opened with the L key, so not yet from a phone, and following an invitation
+  by touch has not been tried. A page taken away while in a room comes back to the title, not to where it was. The relay
+  has only been run on this machine, not yet on Cloudflare.
 - Tested in Chromium. Safari and Firefox are untried.
 - Water exists only at sea level, so there are no mountain lakes or rivers.
 - Trees, boulders, the whale and your wingtips do not collide; land, cliffs and the standing
