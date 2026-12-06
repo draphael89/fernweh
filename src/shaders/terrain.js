@@ -301,7 +301,7 @@ void main() {
   }
 
   // Forest: dark moss under the near trees, a lumpy canopy far away.
-  float forest = forestDensity(p, h, steep, clim);
+  float forest = treeStands(p, t, steep, b);
   float canopyAmount = 0.0;
   if (forest > 0.001) {
     float farT = smoothstep(uTreeFade * 0.62, uTreeFade, dist);

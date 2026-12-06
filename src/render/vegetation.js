@@ -23,8 +23,8 @@ const GRASS_RINGS = [
 const CLEAR = { uClear: 1 };
 
 export class Vegetation {
-  constructor(gl, land) {
-    Object.assign(this, { gl, land });
+  constructor(gl, land, groveGap) {
+    Object.assign(this, { gl, land, groveGap });
     this.felled = [];             // trees run down, by where they stood
     this.sow = program(gl, 'planting', null, PLANT_PASS_FS);
     this.tree = program(gl, 'tree', TREE_VS, plantFs(false, false));
@@ -33,7 +33,22 @@ export class Vegetation {
     this.depth = program(gl, 'plant-shadow', TREE_DEPTH_VS, PLANT_DEPTH_FS);
     this.motes = program(gl, 'fireflies', MOTE_VS, MOTE_FS);
     this.out = [0, 1, 2, 3].map(() => texture(gl, { w: WIDTH, h: ROWS, format: 'rgba32f', filter: 'nearest' }));
-    this.outTarget = target(gl, this.out);
+    // Some tile GPUs accept two RGBA32F outputs per pass but reject four.
+    // Keep full-precision world positions and use the widest complete target.
+    this.outputsPerPass = 4;
+    let firstTarget = target(gl, this.out, { optional: true });
+    if (!firstTarget) {
+      this.outputsPerPass = 2;
+      firstTarget = target(gl, this.out.slice(0, 2), { optional: true });
+    }
+    if (!firstTarget) {
+      this.outputsPerPass = 1;
+      firstTarget = target(gl, [this.out[0]]);
+    }
+    this.outTargets = [firstTarget];
+    for (let first = this.outputsPerPass; first < this.out.length; first += this.outputsPerPass) {
+      this.outTargets.push(target(gl, this.out.slice(first, first + this.outputsPerPass), { first }));
+    }
     this.tileTex = texture(gl, { w: WIDTH, h: 1, format: 'rg32f', filter: 'nearest' });
     // Several batches may be on their way back from the GPU at once.
     this.slots = [0, 1, 2].map(() => {
@@ -50,12 +65,16 @@ export class Vegetation {
       let kinds;
       if (spec.grass) kinds = [this.kind(grassClump(spec.fine), spec.fine ? 12000 : 24000, 16)];
       else if (spec.clutter) kinds = CLUTTER.map((f) => this.kind(f(), 6000, 12));
-      else kinds = SPECIES.map((s) => this.kind(s[spec.detail](), spec.detail === 'far' ? 60000 : 16000, 12, spec.alt ? s[spec.alt]() : null));
+      else kinds = SPECIES.map((s, i) => {
+        // Coastal pines and flowering trees are local to particular stands.
+        const capacity = spec.detail === 'far' ? 60000 : 16000;
+        return this.kind(s[spec.detail](), capacity, 12, spec.alt ? s[spec.alt]() : null, i >= 5 ? 128 : capacity);
+      });
       return { ...spec, index, kinds, cache: new Map() };
     });
     this.clutterRing = this.rings.findIndex((r) => r.clutter);
     // The journey's grove: trees, undergrowth and roots set by hand.
-    this.grove = land.seed === 42 ? layGrove(land) : null;
+    this.grove = land.seed === 42 ? layGrove(land, groveGap) : null;
     // Things set by hand that are drawn on their own: the grove's roots and the ford's stones.
     this.set = [];
     if (this.grove) {
@@ -74,7 +93,7 @@ export class Vegetation {
 
   // A mesh drawn many times. Each way of looking at it (the eye, and each shadow map) keeps
   // its own buffer of plant records.
-  kind(data, capacity, stride, alt = null) {
+  kind(data, capacity, stride, alt = null, initial = capacity) {
     const { gl } = this;
     const shape = (mesh) => {
       const buffer = gl.createBuffer();
@@ -82,15 +101,15 @@ export class Vegetation {
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mesh), gl.STATIC_DRAW);
       return { buffer, vertices: mesh.length / FLOATS };
     };
-    const kind = { capacity, stride, shape: shape(data), alt: alt ? shape(alt) : null, shadow: [null, null, null] };
+    const kind = { capacity, initial, stride, shape: shape(data), alt: alt ? shape(alt) : null, shadow: [null, null, null] };
     kind.main = this.view(kind);
     return kind;
   }
 
   view(kind) {
     const { gl } = this;
-    const { capacity, stride } = kind;
-    const records = new Float32Array(capacity * stride);
+    const records = new Float32Array(kind.initial * kind.stride);
+    const stride = kind.stride;
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, records.byteLength, gl.DYNAMIC_DRAW);
@@ -130,28 +149,26 @@ export class Vegetation {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tileTex.tex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, tiles.length, 1, gl.RG, gl.FLOAT, list);
-    bindTarget(gl, this.outTarget);
     const rows = Math.ceil((tiles.length * ring.n * ring.n) / WIDTH);
-    gl.viewport(0, 0, WIDTH, rows);
     this.sow.use(this.frame, { uKind: ring.grass ? 1 : ring.clutter ? 2 : 0, uN: ring.n, uCell: ring.cell, uLod: ring.lod, uTiles: this.tileTex });
-    fullscreen(gl);
     const attachments = ring.grass ? 4 : 3;
-    if (!slot) {
-      for (let a = 0; a < attachments; a++) {
+    if (slot) {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, CELLS * 16 * 4, gl.STREAM_READ);
+    }
+    for (let first = 0; first < attachments; first += this.outputsPerPass) {
+      bindTarget(gl, this.outTargets[first / this.outputsPerPass]);
+      gl.viewport(0, 0, WIDTH, rows);
+      fullscreen(gl);
+      for (let a = first; a < Math.min(first + this.outputsPerPass, attachments); a++) {
         gl.readBuffer(gl.COLOR_ATTACHMENT0 + a);
-        gl.readPixels(0, 0, WIDTH, rows, gl.RGBA, gl.FLOAT, this.read[a]);
+        gl.readPixels(0, 0, WIDTH, rows, gl.RGBA, gl.FLOAT, slot ? a * CELLS * 16 : this.read[a]);
       }
-      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    }
+    if (!slot) {
       this.harvest(ring, tiles);
       return;
     }
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
-    gl.bufferData(gl.PIXEL_PACK_BUFFER, CELLS * 16 * 4, gl.STREAM_READ);
-    for (let a = 0; a < attachments; a++) {
-      gl.readBuffer(gl.COLOR_ATTACHMENT0 + a);
-      gl.readPixels(0, 0, WIDTH, rows, gl.RGBA, gl.FLOAT, a * CELLS * 16);
-    }
-    gl.readBuffer(gl.COLOR_ATTACHMENT0);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     for (const t of tiles) t.asked = true;
     slot.job = { ring, tiles, rows, attachments, sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) };
@@ -306,7 +323,7 @@ export class Vegetation {
   makeReady(frame, view) {
     const { gl } = this;
     const cam = view.camera.pos;
-    this.frame = { uSeed: frame.uSeed, uHeight: frame.uHeight, uClip: frame.uClip };
+    this.frame = { uGroveGap: this.groveGap, uSeed: frame.uSeed, uHeight: frame.uHeight, uClip: frame.uClip };
     this.clock++;
     const was = gl.getParameter(gl.FRAMEBUFFER_BINDING);
     const viewport = gl.getParameter(gl.VIEWPORT);
@@ -358,6 +375,15 @@ export class Vegetation {
         const kind = ring.kinds[s], view = views[s];
         const n = records.length / kind.stride;
         if (view.count + n > kind.capacity) return;
+        const required = (view.count + n) * kind.stride;
+        if (required > view.records.length) {
+          const size = Math.min(kind.capacity * kind.stride, Math.max(required, view.records.length * 2));
+          const grown = new Float32Array(size);
+          grown.set(view.records);
+          view.records = grown;
+          this.gl.bindBuffer(this.gl.ARRAY_BUFFER, view.buffer);
+          this.gl.bufferData(this.gl.ARRAY_BUFFER, grown.byteLength, this.gl.DYNAMIC_DRAW);
+        }
         view.records.set(records, view.count * kind.stride);
         view.count += n;
       });

@@ -44,21 +44,22 @@ float ventGlow(vec3 p) {
 export const LIGHT = `
 uniform vec3 uCamPos;
 uniform float uTime, uNight;
+uniform vec4 uWaterKey;
 ${VENT_LIGHT}
 // Bent sun focuses into moving networks across everything on the shallow shelf.
 float caustic(vec3 p) {
-  vec2 q=p.xz*1.17+p.y*vec2(0.17,0.09);
+  vec2 q=(p.xz-p.y*uWaterKey.xz/uWaterKey.y)*1.17;
   q+=vec2(sin(q.y*0.90+uTime*0.68),sin(q.x*0.77-uTime*0.49))*0.79;
   float a=sin(q.x*1.51+q.y*0.23+uTime*0.73)+0.88*sin(q.y*1.58-q.x*0.27-uTime*0.49);
   float b=sin(q.y*1.32+q.x*0.76-uTime*0.56)+0.64*cos(q.x*1.47+uTime*0.38);
   float thin=min(abs(a),abs(b));
-  return exp(-thin*thin*87.0)*(0.53+0.28*sin(p.z*0.27+sin(p.x*0.19)))*exp(min(0.0,p.y)*0.027)*(1.0-uNight*0.86);
+  return exp(-thin*thin*87.0)*(0.53+0.28*sin(p.z*0.27+sin(p.x*0.19)))*uWaterKey.w*exp(min(0.0,p.y)*0.027)*(1.0-uNight*0.86);
 }
 vec3 waterLight(vec3 albedo,vec3 n,vec3 p,float glow) {
   float depth=max(-p.y,0.0), daylight=exp(-depth*0.011)*(1.0-uNight*0.80);
-  float key=max(0.0,dot(n,normalize(vec3(-0.61,0.86,-0.35))));
+  float key=max(0.0,dot(n,uWaterKey.xyz));
   vec3 shadow=mix(vec3(0.14,0.23,0.50),vec3(0.24,0.41,0.54),daylight);
-  vec3 light=shadow+(0.16+1.05*daylight)*key*vec3(1.0,0.98,0.72);
+  vec3 light=shadow+(0.16+1.05*daylight)*uWaterKey.w*key*vec3(1.0,0.98,0.72);
   light+=caustic(p)*max(0.0,n.y*0.55+0.45)*vec3(1.48,1.55,0.86);
   float hot = ventGlow(p);
   float firelight = max(0.0,dot(n,normalize(hearth()-p+vec3(0.0,0.01,0.0))));
@@ -292,8 +293,8 @@ void main(){
   }
   vec3 light=waterLight(col,n,vWorld,uKind==6 ? 0.0 : max(0.0,vPaint.a));
   if(uKind==6){
-    vec3 eye=normalize(uCamPos-vWorld),halfVec=normalize(eye+normalize(vec3(-.61,.86,-.35)));
-    float sun=(1.-.85*uNight)*exp(min(vWorld.y,0.)*.023);
+    vec3 eye=normalize(uCamPos-vWorld),halfVec=normalize(eye+uWaterKey.xyz);
+    float sun=uWaterKey.w*(1.-.85*uNight)*exp(min(vWorld.y,0.)*.023);
     float facing=max(dot(eye,n),0.), sky=smoothstep(-.2,.82,reflect(-eye,n).y);
     float rough=clamp(vPaint.a,.1,.62), highlights=max(dot(n,halfVec),0.);
     float wet=.021+.30*pow(1.-facing,3.8);
@@ -337,6 +338,7 @@ ${VENT_LIGHT}
 uniform sampler2D uColor,uDist,uSurfaceSky;
 uniform sampler2D uDryView,uDryDist;
 uniform vec3 uSplit;
+uniform vec4 uWaterKey;
 uniform sampler2DArrayShadow uReefShadow;
 uniform mat4 uReefLight;
 in vec2 vUv;
@@ -536,8 +538,8 @@ void main(){
   float up=smoothstep(-0.7,0.8,rd.y);
   // The ceiling of the ocean is brightest toward the refracted sun. The light
   // narrows into an aquamarine window as the last warm wavelengths fall away.
-  vec3 waterSun=normalize(vec3(uSunDir.x*0.50,0.75,uSunDir.z*0.50));
-  float toward=max(dot(rd,waterSun),0.0);
+  vec3 key=uWaterKey.xyz;
+  float toward=max(dot(rd,key),0.0);
   float twilight=smoothstep(40.0,140.0,depth)*(1.0-smoothstep(165.0,340.0,depth));
   vec3 shallow=mix(vec3(0.002,0.036,0.077),vec3(0.033,0.40,0.53),up);
   shallow+=vec3(0.095,0.22,0.16)*pow(toward,5.0);
@@ -553,15 +555,13 @@ void main(){
   water+=vec3(0.0025,0.06,0.091)*twilight*pow(toward,2.0);
   // Look across a dark shelf and the open water is indigo. Look back toward
   // the refracted moon and a band of scattered silver picks out the canopy.
-  vec3 waterMoon=-refract(-uMoonDir,vec3(0,1,0),1.0/1.333);
   float moonUp=smoothstep(-.018,.21,uMoonDir.y);
-  float towardMoon=max(dot(rd,waterMoon),0.);
   vec3 nightSea=mix(vec3(.0017,.005,.021),vec3(.007,.046,.098),up);
-  nightSea+=vec3(.011,.035,.047)*pow(towardMoon,5.)*moonUp;
+  nightSea+=vec3(.011,.035,.047)*pow(toward,5.)*moonUp;
   water=mix(water,nightSea,uNight*(1.-deep));
   // Once light has scattered many times, only its broad blue bearing remains.
   // This fills the column in front of distant terrain as well as the open sea.
-  float daylight=smoothstep(-0.10,0.20,uSunDir.y)*(1.0-uNight);
+  float daylight=smoothstep(-0.10,0.20,uSunDir.y)*(1.0-uNight)*uWaterKey.w;
   float downwelling=smoothstep(24.0,112.0,depth)*exp(-0.0047*depth)*daylight;
   water+=vec3(0.005,0.079,0.152)*downwelling*up*pow(toward,4.0);
   vec4 opaque=texture(uColor,vUv);
@@ -569,7 +569,7 @@ void main(){
   if (opaqueHit && uNight>0.) {
     vec3 hit=uCamPos+rd*dist;
     float shelf=smoothstep(-92.,-22.,hit.y);
-    vec2 surface=hit.xz-hit.y*waterMoon.xz/max(.35,waterMoon.y);
+    vec2 surface=hit.xz-hit.y*key.xz/key.y;
     vec2 ripple=surface*.39+vec2(.19,-.11)*uTime;
     float wave=sin(ripple.x+.75*sin(ripple.y*.71))+.80*sin(ripple.y+sin(ripple.x*.78));
     float caustic=exp(-8.*wave*wave)*exp(min(hit.y,0.)*.063)*moonUp;
@@ -591,7 +591,9 @@ void main(){
         shadow+=texture(uReefShadow,vec4(uvz.xy+tap*0.0022,0.0,uvz.z-bias))*0.25;
       }
       shadow=mix(shadow,1.0,smoothstep(0.43,0.50,edge));
-      lit*=mix(vec3(0.21,0.32,0.43),vec3(1.0),shadow);
+      float direct=uWaterKey.w*exp(min(0.,uCamPos.y+rd.y*dist)*.008);
+      float emission=clamp(opaque.a-1.,0.,1.);
+      lit*=mix(vec3(1.),vec3(.21,.32,.43),(1.-shadow)*direct*(1.-emission));
     }
   }
   // Extinction of an image is faster than absorption of blue light. Angular
@@ -664,7 +666,7 @@ void main(){
   float transmitted=1.0;
   if(uPolar>0.001 && depth<145.0 && opaqueHit && dist<190.0) {
     vec3 p=uCamPos+rd*dist;
-    vec2 above=p.xz-p.y*waterSun.xz/waterSun.y;
+    vec2 above=p.xz-p.y*key.xz/key.y;
     float cover=iceAt(above,dist).x;
     transmitted=1.0-0.70*cover*(1.0-smoothstep(39.0,150.0,-p.y));
     lit*=mix(vec3(0.41,0.67,0.89),vec3(1.0),transmitted);
@@ -700,12 +702,11 @@ void main(){
   float reach=min(dist,185.0), shafts=0.0;
   float penetration=1.0-smoothstep(75.0,180.0,depth);
   vec3 shaftLight=mix(vec3(.30,.36,.22),vec3(.014,.038,.069)*moonUp,uNight);
-  vec3 shaftAxis=normalize(mix(waterSun,waterMoon,uNight));
   if (penetration>0.0 && shaftLight.b>.001) {
     for(int i=0;i<9;i++){
       vec3 rel=rd*reach*(float(i)+0.5)/9.0;
       vec3 sampleP=uCamPos+rel;
-      vec2 q=sampleP.xz-sampleP.y*shaftAxis.xz/shaftAxis.y;
+      vec2 q=sampleP.xz-sampleP.y*key.xz/key.y;
       float filament=sin(q.x*0.33+q.y*0.12+sin(q.y*0.075+uTime*0.12)*2.0);
       float banks=sin(q.x*0.083+q.y*0.042+sin(q.y*0.03+uTime*0.08)*1.6)+0.53*sin(q.y*0.065-q.x*0.026);
       float openWater=1.;
@@ -719,8 +720,8 @@ void main(){
       }
       shafts+=openWater*smoothstep(0.23,1.28,banks)*(0.53+0.47*filament)*exp(min(sampleP.y,0.0)*0.017);
     }
-    result+=shaftLight*shafts/9.0*(1.0-exp(-reach*0.033))*
-      penetration*(0.52+1.22*pow(max(dot(rd,shaftAxis),0.),2.0))*transmitted;
+    result+=uWaterKey.w*shaftLight*shafts/9.0*(1.0-exp(-reach*0.033))*
+      penetration*(0.52+1.22*toward*toward)*transmitted;
   }
   // Warm suspended minerals light a volume, with the silhouette of a chimney in front.
   if(uVent.w>0.0) {

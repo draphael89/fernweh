@@ -140,13 +140,32 @@ void main() {
   oColor = vec4(s / total, 1.0);
 }`;
 
+// Exposure depends only on the coarsest bloom texture and the frame lighting.
+// Evaluate it at the three screen-triangle vertices and share it with every pixel.
+export const FINAL_VS = `
+uniform sampler2D uGlance;
+uniform float uExposure, uNight;
+out vec2 vUv;
+flat out float vAdapt;
+void main() {
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  vUv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+  float seen = 0.0;
+  for (int j = 0; j < 3; j++) for (int i = 0; i < 5; i++) {
+    vec3 s = textureLod(uGlance, (vec2(float(i), float(j)) + 0.5) / vec2(5.0, 3.0), 0.0).rgb;
+    seen += log(dot(s, vec3(0.2126, 0.7152, 0.0722)) + 0.002);
+  }
+  vAdapt = clamp(pow(0.2 / max(exp(seen / 15.0) * uExposure, 0.001), 0.42), 0.78, mix(1.9, 1.15, uNight));
+}`;
+
 export const FINAL_FS = `
 ${COMMON}
 uniform sampler2D uColor;
 uniform sampler2D uBloom;
 uniform sampler2D uShafts;
 uniform float uExposure;
-uniform sampler2D uGlance;
+flat in float vAdapt;
 uniform float uShaftAmount;
 uniform float uRush;        // 0..1 sense of speed
 uniform float uFade;        // 0 black, 1 clear
@@ -236,13 +255,8 @@ void main() {
   vec3 bloom = texture(uBloom, uv).rgb;
   col = mix(col, bloom, 0.045);
   col += texture(uShafts, uv).rgb * uShaftAmount;
-  float seen = 0.0;
-  for (int j = 0; j < 3; j++) for (int i = 0; i < 5; i++) {
-    vec3 s = texture(uGlance, (vec2(float(i), float(j)) + 0.5) / vec2(5.0, 3.0)).rgb;
-    seen += log(dot(s, vec3(0.2126, 0.7152, 0.0722)) + 0.002);
-  }
-  float adapt = clamp(pow(0.2 / max(exp(seen / 15.0) * uExposure, 0.001), 0.42), 0.78, mix(1.9, 1.15, uNight));
-  col *= uExposure * adapt;
+
+  col *= uExposure * vAdapt;
   col *= 1.0 - edge * mix(0.34, 0.75, max(uRush, uWarp * 0.8));
   vec3 out_ = display(col);
   // A little more life in the quieter colours, and a touch more bite between light and shade.

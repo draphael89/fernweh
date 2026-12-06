@@ -1,13 +1,15 @@
 // The journey's grove on the headland between the bay and the gorge (seed 42 only): where the
 // wood stands, where the path comes up from the ford, the opening round the stone and the gap
-// to the north-west that frames the arch. The same picture is read by the planting pass and the
+// that frames this departure’s home arch. The same picture is read by the planting pass and the
 // ground; the authored trees are placed from the list below. Render only: the land, the forest
 // density and the ecology are untouched.
 
 export const GROVE_STONE = [1548, 5352];
-const ARCH = [929, 4896];
-const gx = ARCH[0] - GROVE_STONE[0], gz = ARCH[1] - GROVE_STONE[1], gl = Math.hypot(gx, gz);
-export const GROVE_GAP = [gx / gl, gz / gl];
+export function groveSightline(arch) {
+  const dx = arch[0] - GROVE_STONE[0], dz = arch[2] - GROVE_STONE[1];
+  const length = Math.hypot(dx, dz) || 1;
+  return [dx / length, dz / length];
+}
 
 // The way up: from the ford shore in the south-east to the stone.
 export const GROVE_PATH = [[1548.6, 5352.4], [1562, 5353.4], [1580, 5356.2], [1595, 5358.6], [1610, 5360.4], [1634, 5369], [1660, 5380], [1672, 5392]];
@@ -23,10 +25,10 @@ export function pathDistance(x, z) {
 }
 
 // How far outside the view gap a point lies: negative inside it.
-export function gapMiss(x, z) {
+export function gapMiss(x, z, gap) {
   const sx = x - GROVE_STONE[0], sz = z - GROVE_STONE[1];
-  const along = sx * GROVE_GAP[0] + sz * GROVE_GAP[1];
-  const across = Math.abs(GROVE_GAP[0] * sz - GROVE_GAP[1] * sx);
+  const along = sx * gap[0] + sz * gap[1];
+  const across = Math.abs(gap[0] * sz - gap[1] * sx);
   if (along < 0 || along > 150) return 99;
   return across - 3.5 - along * 0.27;
 }
@@ -56,7 +58,7 @@ const v2 = (p) => `vec2(${p[0].toFixed(2)}, ${p[1].toFixed(2)})`;
 // round the stone, w the view gap. Needs COMMON.
 export const GROVE_GLSL = `
 const vec2 GROVE_STONE = ${v2(GROVE_STONE)};
-const vec2 GROVE_GAP = vec2(${GROVE_GAP[0].toFixed(5)}, ${GROVE_GAP[1].toFixed(5)});
+uniform vec2 uGroveGap;
 const vec2 GROVE_PATH[${GROVE_PATH.length}] = vec2[${GROVE_PATH.length}](${GROVE_PATH.map(v2).join(', ')});
 vec4 groveAt(vec2 p) {
   vec4 none = vec4(0.0, 99.0, 0.0, 0.0);
@@ -74,7 +76,7 @@ vec4 groveAt(vec2 p) {
   float inside = 1.0 - smoothstep(33.0, 47.0, body);
   vec2 s = p - GROVE_STONE;
   float glade = 1.0 - smoothstep(4.5, 9.5, length(s * vec2(0.92, 1.08)) + wob * 0.28);
-  float along = dot(s, GROVE_GAP), across = abs(GROVE_GAP.x * s.y - GROVE_GAP.y * s.x);
+  float along = dot(s, uGroveGap), across = abs(uGroveGap.x * s.y - uGroveGap.y * s.x);
   float gap = smoothstep(-1.0, 3.0, along) * (1.0 - smoothstep(0.0, 3.0, across - 3.5 - along * 0.27)) * (1.0 - smoothstep(130.0, 165.0, along));
   return vec4(inside, path, glade, gap);
 }

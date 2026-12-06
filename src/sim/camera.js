@@ -366,10 +366,29 @@ export function createCamera(land) {
     prev = before || snap();
   }
 
-  // Places the eye for the bird, and says how hard the air is buffeting it.
-  // `foe` is the other wizard while a fight is on (hunt/duel.js foe()), or null: the view from
-  // behind leans to keep it in the picture (frame, above). Your own eyes and the title do not.
-  function move(dt, pose, bird, { title = false, sunYaw = null, solids = null, foe = null } = {}) {
+  let reveal = 0;
+  function archApproach(pose, bird, arch) {
+    if (!arch || c.calm || c.looking || bird.spinDir || Math.abs(bird.roll) > 0.42 ||
+        Math.abs(c.look[0]) + Math.abs(c.look[1]) > 0.06) return 0;
+    const dx = arch[0] - pose.pos[0], dz = arch[2] - pose.pos[2];
+    const distance = Math.hypot(dx, dz);
+    if (distance < 130 || distance > 1030) return 0;
+    const dy = arch[1] + 80 - pose.pos[1];
+    const ahead = (dx * Math.sin(pose.yaw) - dz * Math.cos(pose.yaw)) / distance;
+    const alignment = smoothstep(0.92, 0.985, ahead) *
+      (1 - smoothstep(0.13, 0.32, Math.abs(Math.atan2(dy, distance) - pose.pitch)));
+    if (!alignment) return 0;
+    // A ridge between the traveller and the opening should keep the normal lens.
+    for (let k = 1; k <= 6; k++) {
+      const t = k / 7;
+      if (land.surfaceAt(pose.pos[0] + dx * t, pose.pos[2] + dz * t) + 3 > pose.pos[1] + dy * t) return 0;
+    }
+    return alignment * smoothstep(130, 350, distance) * (1 - smoothstep(710, 1030, distance));
+  }
+
+  // Place the flight camera and return the strength of the air buffeting the bird.
+  // In a duel the chase view leans to keep the other wizard in the picture.
+  function move(dt, pose, bird, { title = false, sunYaw = null, solids = null, foe = null, arch = null } = {}) {
     c.time += dt;
     const speed = bird.speed;
     const rush = smoothstep(45, 160, speed);
@@ -383,6 +402,7 @@ export function createCamera(land) {
     c.pitch = damp(c.pitch, pose.pitch * 0.86, 3.6, dt);
 
     if (title) {
+      reveal = 0;
       // Looking partway toward the low sun, with the bird off to the right of the words.
       c.orbit += dt * 0.06;
       const toSun = sunYaw === null ? 0.7 : Math.atan2(Math.sin(sunYaw - pose.yaw), Math.cos(sunYaw - pose.yaw));
@@ -398,6 +418,7 @@ export function createCamera(land) {
     }
 
     if (c.mode === 'eyes') {
+      reveal = 0;
       // A calm view keeps its own horizon through a barrel roll.
       const quat = c.calm ? Q.euler(pose.yaw, pose.pitch, bird.roll) : pose.quat;
       const head = V.add(pose.pos, Q.rotate(quat, [0, 0.75, -2.1]));
@@ -414,13 +435,27 @@ export function createCamera(land) {
       c.dist = damp(c.dist, wantDist, 2.4, dt);
       const dir = forwardOf(c.yaw + c.look[0], clamp(c.pitch + c.look[1], -1.4, 1.4));
       const lift = (wide ? 11 : 3.9) - rush * 0.7;
-      // Never let the ground swallow the view.
-      const eye = place(dt, pose.pos, V.add(V.mad(pose.pos, dir, -c.dist), [0, lift, 0]), solids, 1.7);
-      const target = V.add(V.mad(pose.pos, forwardOf(c.yaw, c.pitch), wide ? 26 : 13), [0, wide ? 1 : 2.15, 0]);
-      c.pos = eye;
+      const baseFov = 0.98 + rush * 0.46 + bird.skim * 0.09;
+      const wanted = wide || foe ? 0 : archApproach(pose, bird, arch);
+      reveal = wide || c.calm ? 0 : damp(reveal, wanted, wanted > reveal ? 1.8 : 5.5, dt);
+      if (reveal < 0.001) reveal = 0;
+      const fov = baseFov + (44 * Math.PI / 180 - baseFov) * reveal;
+      let eye = V.add(V.mad(pose.pos, dir, -c.dist), [0, lift, 0]);
+      let target = V.add(V.mad(pose.pos, forwardOf(c.yaw, c.pitch), wide ? 26 : 13), [0, wide ? 1 : 2.15, 0]);
+      if (reveal) {
+        // Dolly back with the tighter lens to keep the wingspan in frame. The bird
+        // stays left of the opening and can still bank away under the player's hand.
+        const right = [Math.cos(c.yaw), 0, Math.sin(c.yaw)];
+        const sight = V.sub(target, eye), length = V.len(sight);
+        const scale = Math.tan(baseFov * 0.5) / Math.tan(fov * 0.5);
+        eye = V.mad(V.mad(pose.pos, V.sub(eye, pose.pos), scale), right, 3.65 * reveal);
+        target = V.mad(V.add(eye, sight), right, length * 0.018 * reveal);
+        target[1] -= length * 0.061 * reveal;
+      }
+      c.pos = place(dt, pose.pos, eye, solids, 1.7);
       c.roll = damp(c.roll, clamp(bird.roll, -1.3, 1.3) * 0.3, 3.2, dt);
-      aim(eye, target, c.roll);
-      c.fov = damp(c.fov, 0.98 + rush * 0.46 + bird.skim * 0.09, 2.6, dt);
+      aim(c.pos, target, c.roll);
+      c.fov = damp(c.fov, fov, 2.6, dt);
       frame(dt, pose, foe, turn, solids);
     }
 
@@ -638,6 +673,7 @@ export function createCamera(land) {
   // A passage from the view as it is now to whatever comes next: a movement, not a cut.
   c.blend = (seconds, crossing = false) => {
     mix = { from: snap(), fromWater: underwater, crossing, rel: null, t: 0, seconds };
+    reveal = 0;
     cut = false;
   };
   c.cycle = () => {
@@ -645,6 +681,6 @@ export function createCamera(land) {
     c.blend(0.45);
     return c.mode;
   };
-  c.snap = () => { c.ready = false; c.dist = 13.2; c.roll = 0; mix = null; cut = true; unlean(); };
+  c.snap = () => { c.ready = false; c.dist = 13.2; c.roll = 0; mix = null; cut = true; reveal = 0; unlean(); };
   return c;
 }

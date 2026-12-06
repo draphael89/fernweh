@@ -377,9 +377,9 @@ void main() {
   vec3 n = normalize(vNormal);
   if (dot(n, eye) < 0.0) n = -n;
   vec3 col = waterLight(vColor, n, p, 0.0);
-  float day = (1.0 - uNight * 0.85) * exp(min(0.0, p.y) * 0.026);
+  float day = uWaterKey.w * (1.0 - uNight * 0.85) * exp(min(0.0, p.y) * 0.026);
   float rim = pow(1.0 - max(dot(n, eye), 0.0), 3.0);
-  vec3 halfVec = normalize(eye + normalize(vec3(-0.61, 0.86, -0.35)));
+  vec3 halfVec = normalize(eye + uWaterKey.xyz);
   float glint = pow(max(dot(n, halfVec), 0.0), 46.0);
   if (vLight.y < 0.0) {
     float rough = -vLight.y;

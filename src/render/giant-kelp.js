@@ -130,8 +130,11 @@ export class GiantKelp {
       const x = plant.x - cx, z = plant.z - cz, y = plant.floor - cy;
       const radius = 17 * plant.width + 2, height = 22 * plant.height;
       const range = Math.hypot(x, z, y + height * 0.5);
-      if (range > 150 || !boxVisible(planes, x - radius, y - 2, z - radius,
-          x + radius, y + height + 1, z + radius)) continue;
+      const key = frame.uWaterKey;
+      const shadowX = -height * key[0] / key[1], shadowZ = -height * key[2] / key[1];
+      if (range > 150 || !boxVisible(planes,
+          x - radius + Math.min(0, shadowX), y - 2, z - radius + Math.min(0, shadowZ),
+          x + radius + Math.max(0, shadowX), y + height + 1, z + radius + Math.max(0, shadowZ))) continue;
       const batch = this.batches[plant.variety * 2 + (range > 29 ? 1 : 0)];
       if (batch.count >= LIMIT) continue;
       const i = batch.count++ * 4;

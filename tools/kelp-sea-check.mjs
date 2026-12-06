@@ -55,6 +55,36 @@ try {
     };
 
     await evaluate('game.setTime(14);game.step(155);true');
+    const lighting = await evaluate(`(() => {
+      const { renderer, clock, living } = game.debug;
+      const reef = renderer.undersea, gl = renderer.gl;
+      const samples = [];
+      for (const [hour, storm] of [[6.4, 0], [15, 0], [.5, 0], [15, 1]]) {
+        game.setTime(hour);
+        living.weather.gloom = storm;
+        game.capture(1);
+        const sky = clock.state(), source = sky.night === 1 ? sky.moon : sky.sun;
+        const x = source[0] / 1.333, z = source[2] / 1.333;
+        const expected = [x, Math.sqrt(1 - x*x - z*z), z];
+        const axis = [2, 6, 10].map(i => reef.shadowMatrix[i] * -192);
+        const passKeys = [reef.floorPaint, reef.kelp.paint, renderer.dolphin.shader, reef.water].map(pass => {
+          pass.use();
+          const shader = gl.getParameter(gl.CURRENT_PROGRAM);
+          return Array.from(gl.getUniform(shader, gl.getUniformLocation(shader, 'uWaterKey')));
+        });
+        samples.push({ axis, expected, passKeys, storm });
+      }
+      living.weather.gloom = 0;
+      game.setTime(14);
+      return samples;
+    })()`);
+    for (const { axis, expected, passKeys, storm } of lighting) {
+      assert.ok(Math.hypot(...axis.map((x, i) => x - expected[i])) < .00001, 'refraction sets the shadow axis');
+      for (const key of passKeys) {
+        assert.ok(Math.hypot(...axis.map((x, i) => x - key[i])) < .00001, 'floor, blades, dolphin and shafts share the shadow axis');
+        assert.ok(Math.abs(key[3] - (storm ? .28 : 1)) < .00001, 'storm over the shelf dims the submerged key');
+      }
+    }
     const kelp = await check('forest');
     assert.ok(kelp.visible > kelp.pixels * .035, 'the entry view must show the kelp banks');
     await evaluate('game.setTime(.5);game.step(150);true');
