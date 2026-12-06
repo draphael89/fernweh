@@ -2,6 +2,7 @@
 //   node tools/land-edits.mjs find [--pick N]      ridges fit to cut, far from anything placed
 //   node tools/land-edits.mjs shots --out DIR [--time 11]   the ridge before and after, near and far, at two widths
 //   node tools/land-edits.mjs judge [--time H]     is anything stale after the refresh? (and the control: before it)
+//   node tools/land-edits.mjs slabs --out DIR [--width 40] [--reach 420] [--time 10.5] [--clip]   the cast as it would be seen: slabs leaving, the heap landing
 //   node tools/land-edits.mjs probe                what collision makes of the slot from 300 m out
 //   node tools/land-edits.mjs time [--out DIR]     what the refresh costs, whole and in slices, beside plain frames
 // The game is booted with ?edits, the only way the edited shader is ever compiled. The page's
@@ -144,7 +145,72 @@ try {
         console.log(`  control, the probes step left out (must differ): ${noProbes.stale.join('  ') || 'NOTHING DIFFERS'}`);
         console.log(`  control, the animals' map left out (must differ): ${noHabitat.stale.join('  ') || 'NOTHING DIFFERS'}`);
         console.log(live.stale.length || !live.settled || !noProbes.stale.length || !noHabitat.stale.length ? 'LIVE: FAILED' : 'LIVE: nothing stale');
+        const casts = await evaluate(`__spike.judgeCasts(${width})`);
+        console.log('the calls the game makes, each left to the land\'s own pace and judged once it has settled:');
+        for (const c of casts) console.log(`  ${c.name}: ${c.frames} frames; the land holds ${c.list}; ${c.stale.join('  ') || 'nothing stale'}`);
+        const castsBad = casts.some((c) => c.list !== c.expect || c.frames >= 240 || (c.control ? !c.stale.length : c.stale.length));
+        console.log(castsBad ? 'CASTS: FAILED' : 'CASTS: nothing stale');
       }
+    }
+
+    // The cast as it would be seen. Stills of each view at chosen moments, the heap's arrival
+    // frame by frame, the far view before and after, and with --clip the frames of a film.
+    if (stage === 'slabs') {
+      mkdirSync(out, { recursive: true });
+      const width = Number(arg('--width', 40));
+      const save = (name, url) => writeFileSync(join(out, `${name}.png`), Buffer.from(url.split(',')[1], 'base64'));
+      const reach = Number(arg('--reach', 420)), side = Number(arg('--side', 1));
+      await evaluate(`__spike.sun(${Number(arg('--time', 10.5))}), __spike.edits.set([]), __spike.rebuild(), true`);
+      const fits = await evaluate(`__spike.planSlabs(${width}, ${reach}, ${side})`);
+      if (fits !== true) throw new Error(`the planner refuses this line: ${fits}`);
+      await evaluate(`__spike.view('far'), true`);
+      save('far--before', await evaluate('__fernweh.capture(24)'));
+      await evaluate(`__spike.view('over'), true`);
+      save('over--before', await evaluate('__fernweh.capture(24)'));
+      await evaluate(`__spike.view('side'), true`);
+      save('side--before', await evaluate('__fernweh.capture(24)'));
+      await evaluate(`__spike.view('through'), true`);
+      save('through--before', await evaluate('__fernweh.capture(24)'));
+      const info = await evaluate(`__spike.castSlabs(${width}, ${reach})`);
+      console.log(JSON.stringify(info));
+      writeFileSync(join(out, 'cast.json'), JSON.stringify(info, null, 2));
+      const lands = info.lands;
+      const moments = [0, 1, 2, 3.5, 5, 7, 9, 11, 13, 15, 17, 19].filter((t) => t * 120 < lands);
+      if (!process.argv.includes('--clip-only')) {
+        for (const v of ['side', 'over', 'through']) {
+          await evaluate(`__spike.view('${v}'), true`);
+          for (const sec of moments) {
+            const where = await evaluate(`__spike.slabsTick(${Math.round(sec * 120)})`);
+            save(`${v}--${sec.toFixed(1).padStart(4, '0')}s`, await evaluate('__fernweh.capture(12)'));
+            if (v === 'side') console.log(`${sec.toFixed(1)} s: slabs have gone ${where.join(', ')} m`);
+          }
+        }
+      }
+      if (process.argv.includes('--clip')) {
+        const v = arg('--clip-view', 'side'), every = 5;
+        mkdirSync(join(out, `clip-${v}`), { recursive: true });
+        await evaluate(`__spike.view('${v}'), true`);
+        let n = 0, landed = false;
+        for (let tick = 0; tick <= lands + 360; tick += every, n++) {
+          await evaluate(`__spike.slabsTick(${tick}), true`);
+          if (tick >= lands && !landed) { landed = true; await evaluate('__spike.slabsLand()'); }
+          writeFileSync(join(out, `clip-${v}`, `${String(n).padStart(4, '0')}.png`), Buffer.from((await evaluate('__spike.shotPaced(2)')).split(',')[1], 'base64'));
+        }
+        console.log(`clip-${v}: ${n} frames, one every ${every} ticks (24 to the second)`);
+        await evaluate(`__spike.uncast(), __spike.castSlabs(${width}, ${reach}).then(() => true)`);
+      }
+      // The heap's arrival, a frame at a time, at the pace the land keeps in play.
+      await evaluate(`__spike.view('over'), __spike.slabsTick(${lands}), true`);
+      save('land--0-before', await evaluate('__fernweh.capture(12)'));
+      await evaluate('__spike.slabsLand()');
+      for (let f = 1; f <= 8; f++) save(`land--${f}`, await evaluate('__spike.shotPaced(1)'));
+      save('over--after', await evaluate('__fernweh.capture(24)'));
+      await evaluate(`__spike.view('side'), true`);
+      save('side--after', await evaluate('__fernweh.capture(24)'));
+      await evaluate(`__spike.view('through'), true`);
+      save('through--after', await evaluate('__fernweh.capture(24)'));
+      await evaluate(`__spike.view('far'), true`);
+      save('far--after', await evaluate('__fernweh.capture(24)'));
     }
 
     if (stage === 'probe') {

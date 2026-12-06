@@ -1,7 +1,7 @@
 // The page's side of tools/land-edits.mjs. It is imported into the running game (booted with
 // ?edits), where it shares the game's own list of edits, and hangs its tools on window.__spike.
 import { edits, boundsOf as editBounds, union } from '../src/world/edits.js';
-import { planCleave, heapVolume } from '../src/world/cleave.js';
+import { planCleave, heapVolume, slabAt, landsAt, CLEAVE } from '../src/world/cleave.js';
 
 const F = window.__fernweh, land = F.debug.land, gl = land.gl, habitat = F.debug.living.habitat, plants = F.debug.plants;
 const key = () => [...F.debug.clock.state().key];
@@ -37,7 +37,8 @@ function cleft(width, shift = 0) {
 }
 
 // The cast the game would make of the spike's line at this width: the cleft, and the heap of its rock.
-const planned = (width = 40, shift = 0, guarded = []) => planCleave(land, along(FLOOR.from, shift), along(FLOOR.to, shift), { half: width / 2, guarded });
+// `reach` is how far the line runs to each side of the crest.
+const planned = (width = 40, shift = 0, guarded = [], reach = FLOOR.from) => planCleave(land, along(reach, shift), along(-reach, shift), { half: width / 2, guarded });
 
 // Ridges: high ground that falls away on both sides one way and carries on the other.
 function find(reach = 12000, step = 200) {
@@ -431,4 +432,121 @@ async function judgeLive(width = 40, skip = null) {
   return { steps, worked, frames, settled: frames < 240, stale: Object.entries(c).filter(([, v]) => v.differ).map(([k, v]) => `${k}: ${v.differ} (worst ${v.worst} m)`) };
 }
 
-window.__spike = { F, land, gl, habitat, plants, edits, key, sun, RIDGE, FLOOR, along, cleft, planned, heights, find, profile, boundsOf, vantage, compare, rebuild, evictPlants, plantsMissing, cutNow, runQueue, judge, judgeMoving, judgeLive, probeView, time };
+// --- the calls the game itself makes: cast, settle, undo, each left to the land's own pace ---
+
+async function drain(limit = 240) {
+  let frames = 0;
+  for (; frames < limit && !(edits.settled && settled()); frames++) { await breathe(); frame(); }
+  return frames;
+}
+const staleNow = () => Object.entries(compare(key(), false)).filter(([, v]) => v.differ).map(([k, v]) => `${k}: ${v.differ}`);
+
+async function judgeCasts(width = 40) {
+  sun();
+  edits.set([]);
+  rebuild();
+  F.teleport(vantage({ out: -40, up: FLOOR.fa + 30 }));
+  for (let i = 0; i < 12; i++) { await breathe(); frame(); }
+  const plan = planned(width), out = [];
+  const stage = async (name, act, expect, control = false) => {
+    act();
+    const frames = await drain();
+    out.push({ name, frames, list: edits.list.map((e) => e.kind).join('+') || 'nothing', expect, control, stale: staleNow() });
+  };
+  let cast;
+  await stage('cast', () => { cast = edits.cast([plan.cleft], [plan.heap]); }, 'cleft');
+  await stage('settle', () => edits.settle(cast.id), 'cleft+heap');
+  await stage('undo', () => edits.undo(), 'nothing');
+  await stage('cast once more', () => { edits.cast([plan.cleft], [plan.heap]); }, 'cleft');
+  await stage('undo before its rock has landed', () => edits.undo(), 'nothing');
+  // The next ones do not wait: a frame or two of one refresh, then the next call on top of it.
+  cast = edits.cast([plan.cleft], [plan.heap]);
+  await breathe(); frame(); await breathe(); frame();
+  const midway = edits.queue.length;
+  await stage(`settle with ${midway} steps of its cast still queued`, () => edits.settle(cast.id), 'cleft+heap');
+  edits.undo();
+  await breathe(); frame();
+  const left = edits.queue.length;
+  await stage(`cast and settle with ${left} steps of an undo still queued`, () => { cast = edits.cast([plan.cleft], [plan.heap]); edits.settle(cast.id); }, 'cleft+heap');
+  await stage('undo, to end as it began', () => edits.undo(), 'nothing');
+  await stage('CONTROL: cast, and its refresh thrown away', () => { edits.cast([plan.cleft], [plan.heap]); edits.queue.length = 0; }, 'cleft', true);
+  edits.set([]);
+  rebuild();
+  return out;
+}
+
+// --- the cast as it would be seen: the gap's rock as slabs, leaving by the lower mouth ---
+
+let slabView = null, casting = null;
+const canvas = document.querySelector('canvas');
+
+// The traveller put at one place, looking at another: [x, y, z] each. Never nearer the ground than 60 m.
+function look(from, to) {
+  const y = Math.max(from[1], heights([[from[0], from[2]]], 8, true)[0] + 60);
+  const flat = Math.hypot(to[0] - from[0], to[2] - from[2]);
+  const v = { x: from[0], y, z: from[2], yaw: Math.atan2(to[0] - from[0], -(to[2] - from[2])), pitch: Math.atan2(to[1] - y, flat) };
+  F.teleport(v);
+  return v;
+}
+// Where to watch a cast from, by its own measures: the lower mouth, the way out of it, how long
+// the cut is and how deep. `side` is +1 or -1: which side of the cut to stand on.
+function views(plan, side = 1) {
+  const { mouth, out, length: L, deepest: D, cleft, heap } = plan;
+  const low = Math.min(cleft.fa, cleft.fb), high = Math.max(cleft.fa, cleft.fb);
+  const at = (o, d, y) => [mouth[0] + out[0] * o - out[1] * d * side, y, mouth[1] + out[1] * o + out[0] * d * side];
+  return {
+    side: [at(0.25 * L, 0.5 * L + 280, low + 0.45 * D + 120), at(-0.3 * L, 0, low + 0.42 * D)],          // beside the lower mouth, looking back at it
+    over: [at(0.45 * L + heap.long * 0.5, 0.9 * L + 500, low + D + 0.9 * L + 250), at(heap.long * 0.3 - 0.15 * L, 0, low + 0.2 * D)],   // high up, the notch and the heap's ground both in view
+    through: [at(-L - 90, 0, high + 60), at(0, 0, low + 25)],                                               // in at the upper mouth, down the floor
+    far: [at(2900, 3900, low + 700), at(-0.5 * L, 0, low + 0.5 * D)],                                       // five kilometres off
+  };
+}
+let watching = null;
+const view = (name) => look(...watching[name]);
+
+// The cut made and its refresh run to the end, as it will be inside the hold; then its rock
+// put back in the gap as slabs, at the tick of the cast.
+const planSlabs = (width = 40, reach = FLOOR.from, side = 1) => {
+  const plan = planned(width, 0, [], reach);
+  if (plan.ok) watching = views(plan, side);
+  return plan.ok ? true : plan.why;
+};
+async function castSlabs(width = 40, reach = FLOOR.from) {
+  const plan = planned(width, 0, [], reach);
+  if (!plan.ok) return { refused: plan.why };
+  if (!slabView) {
+    const { SlabView } = await import('../src/render/slab-view.js');
+    slabView = new SlabView(gl);
+    F.debug.renderer.solids.push(slabView);
+  }
+  slabView.clear();
+  const cast = edits.cast([plan.cleft], [plan.heap]);
+  edits.run(true);
+  const made = slabView.add(plan, 0);
+  slabView.tick = 0;
+  casting = { plan, cast };
+  const r = Math.round;
+  return { slabs: plan.slabs.map((sl, k) => ({ from: r(sl.s0), to: r(sl.s1), tall: r(made.slabs[k].tall), triangles: made.slabs[k].triangles })),
+    lands: landsAt(plan), gap: CLEAVE.gap, push: CLEAVE.push, speed: CLEAVE.speed, floor: [r(plan.cleft.fa), r(plan.cleft.fb)], deepest: r(plan.deepest),
+    volume: r(plan.volume), heap: { long: r(plan.heap.long * 2), wide: r(plan.heap.wide * 2), high: r(plan.heap.high) } };
+}
+const slabsTick = (tick) => { slabView.tick = tick; return casting.plan.slabs.map((_, k) => { const a = slabAt(casting.plan, k, tick); return a.gone ? 'gone' : Math.round(a.moved); }); };
+const slabsLand = () => edits.settle(casting.cast.id);
+// One picture with the land doing a frame's share of what is queued and no more, as in play.
+// (A capture draws as a stepped run does, which would finish the whole queue at once.)
+function shotPaced(settle = 1) {
+  edits.run(false);
+  const queue = edits.queue;
+  edits.queue = [];
+  const url = F.capture(settle);
+  edits.queue = queue;
+  return url;
+}
+function uncast() {
+  slabView?.clear();
+  casting = null;
+  edits.set([]);
+  rebuild();
+}
+
+window.__spike = { F, land, gl, habitat, plants, edits, key, sun, RIDGE, FLOOR, along, cleft, planned, heights, find, profile, boundsOf, vantage, compare, rebuild, evictPlants, plantsMissing, cutNow, runQueue, drain, judgeCasts, look, views, view, planSlabs, castSlabs, slabsTick, slabsLand, shotPaced, uncast, judge, judgeMoving, judgeLive, probeView, time };
