@@ -1,7 +1,7 @@
 // Protected ground, judged in the running game (src/world/guarded.js). No cast may cut or bury
 // what is set apart: the seed-42 journey, the wonders and their rings, the Sleeper and the sea's
 // sites.
-//   node tools/land-guards.mjs [--seeds 42,7] [--n 40] [--rings 120] [--share 150] [--far 8] [--sea 24] [--seaControl 8] [--salt 1]
+//   node tools/land-guards.mjs [--seeds 42,7] [--n 40] [--rings 120] [--side 60] [--share 150] [--far 8] [--sea 24] [--seaControl 8] [--salt 1]
 // On each seed lines are aimed at each kind of landmark and kept where the planner would take them
 // with nothing guarded. What each would do to the ground is measured at the landmarks' own shapes,
 // from their own modules (tools/land-guards-page.js), and set against what the planner refuses:
@@ -11,7 +11,10 @@
 // away: the judge must then see such lines taken.
 // Lines drawn about the waking place, as a traveller draws them, give what each kind refuses
 // there, how much of that would harm nothing, and what guarding costs the planner, the two arms
-// alternating. Lines planned far off are set against the wonders laid later.
+// alternating. Lines planned far off are set against the wonders laid later. Lines aimed beside the
+// rings, their heaps' middles between the points round a ring's edge, are judged apart, with a
+// control that asks those eight points alone. Every line the planner takes is asked again at each
+// ring it comes near, on a 2 m grid between the points the ring's guard asks.
 // The sea's sites are laid on the bed as it was made: the casts taken whose changed ground comes
 // nearest their stones, and casts the sea's guards refuse, are made for real and the sites laid
 // again. As the game lays them none may move; the control lays them on the bed as it stands, and
@@ -57,6 +60,8 @@ try {
       const far = await evaluate(`__guards.farWonders(${Number(arg('--far', 8))})`);
       console.log(`  far off: ${far.lines} lines planned before the country about them was laid, the first in each place in ${far.first.join(', ')} ms guarded; wonders laid later within their reach: ${far.unknown.length ? far.unknown.slice(0, 3).map((u) => `${u.wonder} by ${line(u.line)}`).join('; ') : 'none'}`);
       if (far.unknown.length) fail(`seed ${seed}: ${far.unknown.length} wonders turned up within reach of lines planned without them`);
+      const ts = at.gates ? await evaluate(`__guards.takeSide(${Number(arg('--side', 60))}, ${Number(arg('--side', 60)) * 200})`) : null;
+      if (ts) console.log(`  aimed beside the rings, between the points round each one's edge that its guard asks: ${ts.got} lines the free planner takes, of ${ts.asked} asked`);
 
       const m = await evaluate('__guards.measure()');
       const beyond = Object.entries(m.wonders).filter(([, [kind, reach]]) => reach > WONDER[kind]);
@@ -95,6 +100,33 @@ try {
           console.log(`      CONTROL (each line asked without the guards over the ground it harms): ${c.misses} of ${c.harmful} taken; ${c.misses ? 'the judge catches it' : 'the judge MISSES it'}`);
           if (!c.misses) fail(`seed ${seed}: with the guards over what they harm taken away, no line that harms the ${kind} is taken, so the judge proves nothing for it`);
         }
+      }
+      // Beside the rings: lines a guard asking only under a ring and at the heap's middle would take.
+      if (ts) {
+        const r = await evaluate('__guards.ringSide()');
+        console.log(`  BESIDE THE RINGS, ${r.lines} lines with the heap's middle 26 to 60 m off a ring, between the points round its edge: ${r.harmful} harm a ring; the game's planner refuses ${r.refused}, the rings' guards alone ${r.alone}`);
+        for (const x of r.taken) console.log(`      taken by the rings' guards: ${line(x.line)}: ${x.harm.points} points of ${x.harm.what.join(', ')}, by up to ${x.harm.worst} m`);
+        if (r.harmful > r.refused) fail(`seed ${seed}: ${r.harmful - r.refused} lines beside the rings that harm one are taken by the game's planner`);
+        if (r.harmful > r.alone) fail(`seed ${seed}: ${r.harmful - r.alone} lines beside the rings that harm one are taken by the rings' guards`);
+        if (!r.edge) console.log('    none harms a ring from beside it, the heap\'s middle beyond its guard and the ground under the ring\'s middle left below the height held: UNTESTED');
+        else {
+          const eight = r.margins.filter((m) => m <= 0).length;
+          console.log(`    ${r.edge} of them harm a ring from beside it, the heap's middle beyond its guard and the ground under the ring's middle left below the height held: ${r.edgeRefused} refused, the ground rising ${r.into.join(', ')} m into the pass`);
+          console.log(`      CONTROL (the eight points round the ring's edge alone, as the guard asked before): ${eight} of ${r.edge} taken, the highest of them ${r.margins.join(', ')} m over the height held; ${eight ? 'the judge catches it' : 'none slips between them on this seed'}`);
+        }
+      }
+
+      // Every line the planner takes, at each ring it comes near, on points the ring's guard never asks.
+      if (at.gates) {
+        const f = await evaluate('__guards.ringFine()');
+        if (!f.raised) {
+          console.log(`  RINGS ON A FINER GRID: none of the ${f.taken} lines the game's planner takes raises the ground within a ring's pass: UNTESTED`);
+          fail(`seed ${seed}: no line taken raises the ground under a ring, so the finer grid proves nothing`);
+        } else console.log(`  RINGS ON A FINER GRID (2 m, between the points the ring's guard asks): of the ${f.taken} lines the game's planner takes, ${f.raised} raise the ground within a ring's pass; ${f.into.length ? `${f.into.length} raise it into the pass: ${f.into.slice(0, 5).map((x) => `${line(x.line)} at ${x.ring} by ${x.by} m`).join('; ')}` : `none into it, the highest ${-f.nearest} m below`}`);
+        if (f.into.length) fail(`seed ${seed}: ${f.into.length} lines the game's planner takes raise the ground into a ring's pass between the points its guard asks`);
+        const c = await evaluate('__guards.ringFine(true)');
+        console.log(`    CONTROL (the ${c.taken} lines that harm a ring, asked on the same grid): ${c.into.length} seen rising into the pass; ${c.into.length === c.taken && c.taken ? 'the judge catches them all' : 'the judge MISSES some'}`);
+        if (!c.taken || c.into.length < c.taken) fail(`seed ${seed}: the finer grid sees ${c.into.length} of the ${c.taken} lines that harm a ring`);
       }
 
       // The sea's sites, laid again after casts made for real.

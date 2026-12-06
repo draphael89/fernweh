@@ -24,6 +24,7 @@ const KINDS = ['journey', 'wonder', 'ring', 'sleeper', 'sea'];
 const GUARD_OF = { journey: 'journey', wonder: 'wonder', ring: 'wonder', sleeper: 'sleeper', sea: 'sea' };
 const HARM = 0.1;               // metres the ground may move under a landmark before it is harmed
 const round = (v, k = 1) => Math.round(v * k) / k;
+const said = (l) => ({ from: l.from.map((v) => round(v)), to: l.to.map((v) => round(v)), half: round(l.half, 10) });
 const toSegment = (p, a, b) => {
   const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1)));
   return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dz * t);
@@ -206,6 +207,27 @@ function aimRing() {
   }
   return { l, plan };
 }
+// A line laid to bring its rock down beside a ring rather than under it, on a bearing half way
+// between two of the eight points round its edge that its guard asks (src/world/cleave.js): the
+// heap's middle 26 to 60 m from the ring, the line along that bearing so that the heap points at
+// it. Planned, then moved there, up to four times; given up unless it comes within 4 m.
+function aimRingSide(rng) {
+  const pool = lowRings.length ? lowRings : D.wonders.gates;
+  const g = pool[Math.floor(rng() * pool.length)];
+  if (!g) return null;
+  const b = (2 * Math.floor(rng() * 8) + 1) * Math.PI / 8, off = 26 + rng() * 34, way = rng() < 0.5 ? 1 : -1;
+  const want = [g.pos[0] + Math.cos(b) * off, g.pos[2] + Math.sin(b) * off], d = [way * Math.cos(b), way * Math.sin(b)];
+  const len = 200 + rng() * 900, half = 8 + rng() * 12, to = [want[0] - d[0] * 150, want[1] - d[1] * 150];
+  let l = { from: [to[0] - d[0] * len, to[1] - d[1] * len], to, half }, plan = free(l);
+  for (let k = 0; plan.ok; k++) {
+    const dx = want[0] - plan.heap.at[0], dz = want[1] - plan.heap.at[1];
+    if (Math.hypot(dx, dz) < 4) return { l, plan };
+    if (k === 4) break;
+    l = { from: [l.from[0] + dx, l.from[1] + dz], to: [l.to[0] + dx, l.to[1] + dz], half };
+    plan = free(l);
+  }
+  return { l, plan: { ok: false } };
+}
 
 // Where lines are aimed for each kind: somewhere a cast could reach it.
 function aims(kind) {
@@ -252,6 +274,23 @@ function take(kind, n, tries = 600) {
     got++;
   }
   return { kind, got, asked };
+}
+// The lines aimed beside the rings, kept apart from the rest and drawn from a draw of their own,
+// so that the lines aimed at each kind are the same with them or without.
+const side = [];
+let drawn = 1;
+function takeSide(n, tries) {
+  const rng = createRng(drawn * 7919 + 4099);
+  let asked = 0;
+  while (side.length < n && asked < tries) {
+    asked++;
+    const aimed = aimRingSide(rng);
+    if (!aimed) break;
+    if (!aimed.plan.ok) continue;
+    const guarded = held(aimed.l);
+    side.push({ aimed: 'ring side', line: aimed.l, plan: aimed.plan, guarded: guarded.ok ? null : { why: guarded.why, guard: guarded.guard || null } });
+  }
+  return { got: side.length, asked };
 }
 
 // The lines the planner takes with nothing guarded near the waking place, as tools/land-bars.mjs
@@ -420,6 +459,7 @@ function seaControl(n) {
 window.__guards = {
   async begin(salt = 1) {
     rand = createRng(salt * 7919 + 13);
+    drawn = salt;
     edits.set([]);
     if (seed === 42) coastal = await loadHomeArch().catch(() => null);
     surveyFixed();
@@ -435,6 +475,7 @@ window.__guards = {
     return { seed, spawn: [round(spawn.x), round(spawn.z)], protectors: [...edits.protectors.keys()], guards: by, cold, wide, coastal: !!coastal, gates: D.wonders.gates.length, low: lowRings.length, sleeper: !!D.sleeper?.enabled, fixed: { journey: fixed.journey.length, sleeper: fixed.sleeper.length } };
   },
   take: (kind, n, tries) => take(kind, n, tries),
+  takeSide: (n, tries) => takeSide(n, tries),
   share: (n) => share(n),
   farWonders: (n) => farWonders(n),
   seaAgain: (n) => seaAgain(n),
@@ -442,7 +483,7 @@ window.__guards = {
   // Every kept line's harm, measured once the plans are all taken.
   measure() {
     surveyRings();
-    for (const k of kept) k.harm = harmOf(k.plan);
+    for (const k of [...kept, ...side]) k.harm = harmOf(k.plan);
     const reaches = {};
     for (const [id, b] of built) reaches[id] = [D.wonders.list.find((w) => w.id === id)?.kind, round(b.reach)];
     return { lines: kept.length, wonders: reaches, seaSites: seaSeen.size, rings: D.wonders.gates.length };
@@ -481,10 +522,79 @@ window.__guards = {
         if (!kinds.includes(kind)) continue;
         row.harmful++;
         if (shut) row.refused++;
-        else if (row.missed.length < 5) row.missed.push({ aimed: k.aimed, line: { from: k.line.from.map(round), to: k.line.to.map(round), half: round(k.line.half, 10) }, harm: { ...k.harm[kind], at: undefined } });
+        else if (row.missed.length < 5) row.missed.push({ aimed: k.aimed, line: said(k.line), harm: { ...k.harm[kind], at: undefined } });
       }
     }
     for (const row of Object.values(rows)) row.misses = row.harmful - row.refused;
     return { lines: kept.length, harmless, refused, refusedHarmless, spared, refusedSpared, refusedBy: why, near, rows };
+  },
+  // The lines aimed beside the rings, asked as the game asks and with the rings' guards alone. A
+  // line that harms a ring with the heap's middle more than 25 m from it, while the ground it would
+  // leave under the ring's middle stays below the height the guard holds there (src/world/guarded.js:
+  // 6 m under the 19 m a pass is counted in, and 6 m wider), harms it from beside: a guard asking
+  // only those two places would take it. Its control asks the eight points round the ring's edge
+  // alone, as the guard asked them before.
+  ringSide() {
+    const gates = new Map(D.wonders.gates.map((g) => [g.id, g]));
+    const rings = (rect) => edits.guarded(rect).filter((g) => g.above != null);
+    const out = { lines: side.length, harmful: 0, refused: 0, alone: 0, edge: 0, edgeRefused: 0, taken: [], margins: [], into: [] };
+    for (const k of side) {
+      const harm = k.harm?.ring;
+      if (!harm) continue;
+      out.harmful++;
+      if (k.guarded) out.refused++;
+      const alone = !held(k.line, rings).ok;
+      if (alone) out.alone++;
+      else if (out.taken.length < 5) out.taken.push({ line: said(k.line), harm: { ...harm, at: undefined } });
+      const e = k.plan.heap, beside = harm.what.map((id) => gates.get(id)).filter((g) => g && Math.hypot(e.at[0] - g.pos[0], e.at[1] - g.pos[2]) > 25);
+      if (!beside.length) continue;
+      const h = land.query(beside.map((g) => [g.pos[0], g.pos[2]]), 4, true);
+      const g = beside.find((g, i) => h[i].h + heapRise(e, g.pos[0], g.pos[2]) <= g.pos[1] - 25);
+      if (!g) continue;
+      out.edge++;
+      if (alone) out.edgeRefused++;
+      // How near it came: the highest of the eight points round the edge over the height held, and
+      // how far into the pass the ground would rise.
+      const edge = Array.from({ length: 8 }, (_, i) => [g.pos[0] + 25 * Math.cos(i * Math.PI / 4), g.pos[2] + 25 * Math.sin(i * Math.PI / 4)]);
+      const eh = land.query(edge, 4, true);
+      out.margins.push(round(Math.max(...edge.map((p, i) => eh[i].h + heapRise(e, p[0], p[1]))) - (g.pos[1] - 25), 10));
+      const pass = [];
+      disc(pass, g.pos[0], g.pos[2], 19, 2, g.id);
+      const at = pass.map((q) => [q.x, q.z]), was = land.query(at, 2), is = withEdits([k.plan.cleft, k.plan.heap], () => land.query(at, 2, true));
+      out.into.push(round(Math.max(...is.map((p, i) => (p.h - was[i].h > HARM ? p.h - (g.pos[1] - 19) : -Infinity))), 10));
+    }
+    return out;
+  },
+  // Every line the game's planner takes, at each ring its cast comes within reach of, asked on a
+  // grid of 2 m whose points all lie between those the ring's guard asks (src/world/cleave.js asks
+  // whole multiples of 4 m from the ring's middle; these lie at odd ones). No ground may rise into
+  // the pass; how far below it the highest ground raised came is the guard's margin, measured.
+  // The control asks the lines that harm a ring, whatever the planner made of them: the 4 m grid
+  // they were found on (surveyRings) lies within this one, so this grid must see every one.
+  ringFine(control = false) {
+    const out = { taken: 0, raised: 0, into: [], nearest: -Infinity };
+    for (const k of [...kept, ...side]) {
+      if (control ? !k.harm?.ring : k.guarded) continue;
+      out.taken++;
+      const r = reachOf(k.plan);
+      let top = -Infinity, hit = null;
+      for (const g of D.wonders.gates) {
+        const dx = Math.max(r[0] - g.pos[0], 0, g.pos[0] - r[2]), dz = Math.max(r[1] - g.pos[2], 0, g.pos[2] - r[3]);
+        if (Math.hypot(dx, dz) > 19) continue;
+        const pass = [];
+        disc(pass, g.pos[0], g.pos[2], 19, 2, g.id);
+        const at = pass.map((q) => [q.x, q.z]), was = land.query(at, 2), is = withEdits([k.plan.cleft, k.plan.heap], () => land.query(at, 2, true));
+        is.forEach((p, i) => {
+          const over = p.h - (g.pos[1] - 19);
+          if (p.h - was[i].h > HARM && over > top) { top = over; hit = { line: said(k.line), ring: g.id }; }
+        });
+      }
+      if (top === -Infinity) continue;
+      out.raised++;
+      if (top > 0) out.into.push({ ...hit, by: round(top, 10) });
+      out.nearest = Math.max(out.nearest, top);
+    }
+    out.nearest = round(out.nearest, 10);
+    return out;
   },
 };

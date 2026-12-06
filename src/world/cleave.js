@@ -73,7 +73,7 @@ function between(a, b, c, d) {
 // floor and walls stand below it, and within NEAR of them, where ground finer than its columns
 // may stand above. Each column found so stands for the ground within PAD of it. A heap changes
 // the ground inside its rectangle, and raises it there, which is how it reaches one in the air.
-const PAD = 10, NEAR = 3;
+const PAD = 10, NEAR = 3, GRID = 4;
 function harmed(land, guards, changed, heap) {
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   for (const [x, z] of changed) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
@@ -94,18 +94,29 @@ function harmed(land, guards, changed, heap) {
     if (touches(box, cut) && changed.some((p) => toSegment(p, g.a, g.b) < g.r + PAD)) return g;
     if (meetsHeap(g)) return g;
   }
-  // Ground raised into what hangs over it: at the guard's middle, round its edge, and at the
-  // heap's highest if that lies within it.
+  // Ground a heap raises into what hangs over it, asked on a grid of GRID metres over all the
+  // guard holds, round its edge, and at the heap's highest if that lies within it. Eight points
+  // round the edge alone let a heap beside a ring rise between them (tools/land-guards.mjs).
   const ask = [], whose = [];
   for (const g of air) {
-    const [x, z] = g.a, top = Math.hypot(heap.at[0] - x, heap.at[1] - z) < g.r;
-    const pts = [[x, z], ...Array.from({ length: 8 }, (_, k) => [x + g.r * Math.cos(k * Math.PI / 4), z + g.r * Math.sin(k * Math.PI / 4)])];
-    if (top) pts.push([...heap.at]);
+    if (!meetsHeap(g)) continue;
+    const [ax, az] = g.a, pts = [];
+    const i0 = Math.floor((Math.min(ax, g.b[0]) - g.r - ax) / GRID), i1 = Math.ceil((Math.max(ax, g.b[0]) + g.r - ax) / GRID);
+    const j0 = Math.floor((Math.min(az, g.b[1]) - g.r - az) / GRID), j1 = Math.ceil((Math.max(az, g.b[1]) + g.r - az) / GRID);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const p = [ax + i * GRID, az + j * GRID];
+      if (toSegment(p, g.a, g.b) <= g.r) pts.push(p);
+    }
+    for (const [x, z] of g.b[0] === ax && g.b[1] === az ? [g.a] : [g.a, g.b]) for (let k = 0; k < 8; k++) pts.push([x + g.r * Math.cos(k * Math.PI / 4), z + g.r * Math.sin(k * Math.PI / 4)]);
+    if (toSegment(heap.at, g.a, g.b) < g.r) pts.push([...heap.at]);
     for (const p of pts) { ask.push(p); whose.push(g); }
   }
   if (!ask.length) return null;
   const h = land.query(ask, 4, true);
-  for (let k = 0; k < ask.length; k++) if (h[k].h + heapRise(heap, ask[k][0], ask[k][1]) > whose[k].above) return whose[k];
+  for (let k = 0; k < ask.length; k++) {
+    const rise = heapRise(heap, ask[k][0], ask[k][1]);
+    if (rise > 0 && h[k].h + rise > whose[k].above) return whose[k];
+  }
   return null;
 }
 
