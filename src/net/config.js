@@ -3,7 +3,7 @@
 // The relay's address once it has been put on Cloudflare (`npm run deploy` in server/ prints it),
 // as wss://<name>.<account>.workers.dev. While this is empty the live site has nowhere to meet,
 // and the invitation key says so.
-const DEPLOYED = '';
+const DEPLOYED = 'wss://fernweh-rooms.david-68b.workers.dev';
 
 const HERE = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
