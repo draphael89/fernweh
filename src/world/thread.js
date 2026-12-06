@@ -33,7 +33,7 @@ export function createThread(land) {
       const u = i / n, s = Math.sin(Math.PI * u) * bend;
       pts.push([a[0] + dx * u - (dz / flat) * s, lerp(a[1], b[1], u), a[2] + dz * u + (dx / flat) * s]);
     }
-    const floor = land.query(pts.map((p) => [p[0], p[2]]), 8).map((s) => Math.max(s.h, 0) + CLEAR);
+    const floor = land.query(pts.map((p) => [p[0], p[2]]), 8, true).map((s) => Math.max(s.h, 0) + CLEAR);
     // Rise early for a ridge ahead, and settle gently behind it.
     let y = pts.map((p, i) => Math.max(p[1], ...floor.slice(Math.max(0, i - 3), i + 4)));
     for (let k = 0; k < 4; k++) y = y.map((v, i) => (y[Math.max(0, i - 1)] + v * 2 + y[Math.min(n, i + 1)]) / 4);

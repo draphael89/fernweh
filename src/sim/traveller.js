@@ -105,7 +105,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
       }
     }
     const asks = places.flatMap(([x, z]) => [[x, z], [x + 1.5, z], [x - 1.5, z], [x, z + 1.5], [x, z - 1.5]]);
-    const heights = land.query(asks, 2).map((q, i) => q.h - (land.cutAt?.(asks[i][0], asks[i][1]) ?? 0));
+    const heights = land.query(asks, 2, true).map((q, i) => q.h - (land.cutAt?.(asks[i][0], asks[i][1]) ?? 0));
     let best = null;
     places.forEach(([x, z, r], i) => {
       const [h, e, w, n, o] = heights.slice(i * 5, i * 5 + 5);

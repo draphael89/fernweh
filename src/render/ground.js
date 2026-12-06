@@ -4,6 +4,7 @@ import { TERRAIN_VS, TERRAIN_FS } from '../shaders/terrain.js';
 import { DETAIL_BAKE_FS } from '../shaders/detail.js';
 import { boxVisible } from '../core/math.js';
 import { nearCut } from '../world/carving.js';
+import { EDITS_ON, edits, markedTerrain, firstDraw } from '../world/edits.js';
 
 const DETAIL = 512;
 
@@ -40,6 +41,8 @@ export class Ground {
     this.gl = gl;
     this.detail = bakeDetail(gl, seed);
     this.program = program(gl, 'terrain', TERRAIN_VS, TERRAIN_FS);
+    // Once the land has an edit, ground laid bare is drawn as bare (src/world/edits.js).
+    this.programMarked = EDITS_ON ? program(gl, 'terrain-marked', TERRAIN_VS, markedTerrain(TERRAIN_FS)) : null;
     const grid = new Float32Array((GRID + 1) * (GRID + 1) * 2);
     for (let j = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) grid.set([i, j], (j * (GRID + 1) + i) * 2);
     const idx = [];
@@ -104,7 +107,18 @@ export class Ground {
   }
 
   draw(frame) {
-    this.program.use(frame, { uGroveGap: this.groveGap, uRange0: LEAF * REACH });
+    const mine = { uGroveGap: this.groveGap, uRange0: LEAF * REACH };
+    if (this.programMarked && !this.markedDrawn) {
+      // The marked shader's first draw, in the first frame (src/world/edits.js): the ground as it
+      // is about to be drawn, with every fragment failing its depth test.
+      const { gl } = this, func = gl.getParameter(gl.DEPTH_FUNC);
+      this.markedDrawn = true;
+      gl.depthFunc(gl.NEVER);
+      this.programMarked.use(frame, mine);
+      firstDraw(gl, () => this.mesh.draw(this.count));
+      gl.depthFunc(func);
+    }
+    (this.programMarked && edits.count ? this.programMarked : this.program).use(frame, mine);
     this.mesh.draw(this.count);
   }
 }

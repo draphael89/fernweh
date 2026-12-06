@@ -17,7 +17,8 @@ const MARKS = 4;
 
 export function createMystery({ land, life, weather, seed, spawn, persist = true }) {
   const rng = createRng(hashInts(seed, 0x3e7e));
-  const sites = createSites(land, seed, spawn);
+  // Where the stones and figures stand is decided from the land as it was made (src/world/habitat.js).
+  const sites = createSites(land.asMade || land, seed, spawn);
   const key = `fernweh:${seed}:signs`;
   const m = {
     phase: 'quiet', t: 0, next: rng.range(330, 430), waited: 0,

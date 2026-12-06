@@ -5,6 +5,8 @@ import { program, texture, target, bindTarget, fullscreen } from '../gl/gl.js';
 import { PLANT_PASS_FS, TREE_VS, TREE_DEPTH_VS, GRASS_VS, PLANT_DEPTH_FS, plantFs, BATCH_WIDTH, MOTE_VS, MOTE_FS, MOTE_SIDE } from '../shaders/plants.js';
 import { boxVisible } from '../core/math.js';
 import { SPECIES, CLUTTER, TRUNK_RADIUS, FLOATS, grassClump, layGrove } from './plant-meshes.js';
+import { EDITS_ON, edits, markedPlanting, firstDraw } from '../world/edits.js';
+import { BREEZE, UPWIND } from '../world/gust.js';
 
 const WIDTH = BATCH_WIDTH, ROWS = 16;     // one planting batch: this many cells
 const CELLS = WIDTH * ROWS;
@@ -40,6 +42,8 @@ export class Vegetation {
     Object.assign(this, { gl, land, groveGap });
     this.felled = [];             // trees run down, by where they stood
     this.sow = program(gl, 'planting', null, PLANT_PASS_FS);
+    // Once the land has an edit, nothing is planted where it laid the ground bare (src/world/edits.js).
+    this.sowMarked = EDITS_ON ? program(gl, 'planting-marked', null, markedPlanting(PLANT_PASS_FS)) : null;
     this.tree = program(gl, 'tree', TREE_VS, plantFs(false, false));
     this.nearTree = program(gl, 'near-tree', TREE_VS, plantFs(true, true));
     this.grass = program(gl, 'grass', GRASS_VS, plantFs(true, false));
@@ -106,6 +110,34 @@ export class Vegetation {
     }
     this.stats = { trees: 0, grass: 0, clutter: 0 };
     this.grassReach = this.grassTarget = 1;
+    // Planted ground is kept. Where the land changes it is planted again, once the heights
+    // the planting reads have been made again (src/world/edits.js). A plant reads the ground a
+    // texel or two past its own place, and as far upwind as the wind's shelter is looked for
+    // (src/world/gust.js), so the ground planted again reaches that much further downwind.
+    if (EDITS_ON) {
+      const far = Math.max(...UPWIND), past = 16;
+      const sx = BREEZE[0] * far, sz = BREEZE[1] * far;
+      edits.watch(({ rect }) => [{ order: 40, name: 'plants', run: () => this.evict([
+        rect[0] + Math.min(sx, 0) - past, rect[1] + Math.min(sz, 0) - past, rect[2] + Math.max(sx, 0) + past, rect[3] + Math.max(sz, 0) + past,
+      ]) }]);
+    }
+  }
+
+  // The land changed inside a rectangle [x0, z0, x1, z1]: forget what was planted there, so it is
+  // planted again on the ground as it now is. A patch whose planting is still on its way back
+  // from the GPU was planted on the old ground, and is thrown away when it arrives.
+  evict(rect) {
+    let n = 0;
+    for (const ring of this.rings) {
+      for (const t of ring.cache.values()) {
+        if (t.x + t.size < rect[0] || t.z + t.size < rect[1] || t.x > rect[2] || t.z > rect[3]) continue;
+        if (t.data) n++;
+        else if (t.asked) t.again = true;
+        t.data = null;
+        if (!t.again) t.asked = false;
+      }
+    }
+    return n;
   }
 
   // A mesh drawn many times. Each way of looking at it (the eye, and each shadow map) keeps
@@ -167,7 +199,15 @@ export class Vegetation {
     gl.bindTexture(gl.TEXTURE_2D, this.tileTex.tex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, tiles.length, 1, gl.RG, gl.FLOAT, list);
     const rows = Math.ceil((tiles.length * ring.n * ring.n) / WIDTH);
-    this.sow.use(this.frame, { uKind: ring.grass ? 1 : ring.clutter ? 2 : 0, uN: ring.n, uCell: ring.cell, uLod: ring.lod, uTiles: this.tileTex });
+    const mine = { uKind: ring.grass ? 1 : ring.clutter ? 2 : 0, uN: ring.n, uCell: ring.cell, uLod: ring.lod, uTiles: this.tileTex };
+    if (this.sowMarked && !this.sownMarked) {
+      // The marked planting's first draw, with the first tiles planted (src/world/edits.js): into
+      // each sheet a planting is written on, all of which are written again before they are read.
+      this.sownMarked = true;
+      this.sowMarked.use(this.frame, mine);
+      firstDraw(gl, () => this.outTargets.forEach((sheet) => { bindTarget(gl, sheet); fullscreen(gl); }));
+    }
+    (this.sowMarked && edits.count ? this.sowMarked : this.sow).use(this.frame, mine);
     const attachments = ring.grass ? 4 : 3;
     if (slot) {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
@@ -221,6 +261,10 @@ export class Vegetation {
     const kindOf = (k) => (ring.grass ? 0 : Math.floor(B[k * 4 + 3]) - 1);
     const hand = !this.grove || ring.grass ? null : ring.clutter ? this.grove.clutter : this.grove.trees;
     tiles.forEach((tile, t) => {
+      if (tile.again) {
+        tile.again = tile.asked = false;
+        return;
+      }
       const mine = hand ? hand.filter((r) => r.x >= tile.x && r.x < tile.x + tile.size && r.z >= tile.z && r.z < tile.z + tile.size) : [];
       const counts = ring.kinds.map(() => 0);
       let lo = 1e9, hi = -1e9;
