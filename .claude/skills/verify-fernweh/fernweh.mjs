@@ -256,8 +256,11 @@ const CODES = /^(Key[A-Z]|Digit\d|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Sp
 const keyOf = (code) => (code === 'Space' ? ' ' : /^Key/.test(code) ? code[3].toLowerCase() : /^Digit/.test(code) ? code[5] : code);
 const BUTTONS = { left: ['left', 1], right: ['right', 2], middle: ['middle', 4], side: ['back', 8] };
 // The handle's setters arrange a scene. They are never the action a proof is about.
-const SETTERS = /\b(teleport|setMode|setTime|begin|openSheet|walk|visit|input\.(hold|tap|release|releaseAll)|drive|place|reset)\s*\(/;
-const PAUSERS = /\b(step|tick|frame|capture|bench|pause)\s*\(/;
+// `debug.input` and `debug.touch` are the hands themselves: what they press, no player pressed.
+const SETTERS = /\b(teleport|setMode|setTime|begin|openSheet|walk|visit|input\.(hold|tap|release|releaseAll|press|steer|look|key|letGo|clear)|touch\.update|drive|place|reset)\s*\(/;
+const PAUSERS = /\b(step|tick|frame|capture|bench|pause|profile)\s*\(/;
+// An expectation that writes (`=`, `+=`, `++`) changes what it claims to read. Words in quotes may hold an `=`.
+const WRITES = (expression) => /(?:^|[^=!<>])=(?![=>])|\+\+|--/.test(expression.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, "''"));
 
 async function drive(inst, steps) {
   if (!steps.length) fail('Nothing to do. Example: fernweh.mjs drive ' + inst.run + " click '#begin' , until \"__fernweh.info().mode === 'fly'\" , shot flying");
@@ -376,7 +379,7 @@ async function drive(inst, steps) {
       const expression = words.join(' ');
       if (!inst.stepped && PAUSERS.test(expression)) throw new Error('that call pauses the game, and this run is live. Use `ticks <n>` for game time and `shot <name>` for a picture');
       const value = await page.evaluate(expression);
-      return SETTERS.test(expression) ? { value, arranged: true, note: 'this used a setter of the debug handle: it can arrange a scene, and is not proof of anything a player did' } : { value };
+      return SETTERS.test(expression) || WRITES(expression) ? { value, arranged: true, note: 'this used a setter of the debug handle or wrote to the game: it can arrange a scene, and is not proof of anything a player did' } : { value };
     },
     // What the step before saw, under a name, for a later `expect` to compare with. It outlives the call.
     async keep([name]) {
@@ -391,7 +394,7 @@ async function drive(inst, steps) {
     async expect(words) {
       const expression = words.join(' ');
       if (!expression) throw new Error('expect "<js>": true when the claim holds. It sees last, kept.<name> and num(s)');
-      if (SETTERS.test(expression) || PAUSERS.test(expression)) throw new Error('an expectation only looks: it may not call a setter of the debug handle, or anything that pauses the game');
+      if (SETTERS.test(expression) || PAUSERS.test(expression) || WRITES(expression)) throw new Error('an expectation only looks: it may not call a setter of the debug handle, write to the game, or pause it');
       const used = Object.fromEntries([...expression.matchAll(/\bkept\.([A-Za-z_]\w*)/g)].map((m) => [m[1], (inst.kept || {})[m[1]]]));
       const holds = await page.evaluate(`((last, kept, num) => (${expression}))(${JSON.stringify(last ?? null)}, ${JSON.stringify(inst.kept || {})}, (s) => Number((String(s).match(/-?\\d+(?:\\.\\d+)?/) || [NaN])[0]))`);
       if (!holds) throw new Error(`it is not so${last === undefined ? '' : `\n      last: ${JSON.stringify(last)}`}${Object.keys(used).length ? `\n      kept: ${JSON.stringify(used)}` : ''}`);

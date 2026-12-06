@@ -86,7 +86,7 @@ Steps that look, and the two that turn a look into a claim:
 | `shot <name> ["what an eye must find"]` | A PNG of the whole page, picture and words, as `NN-<name>.png`. With words after the name, the picture carries a claim only an eye can judge. |
 | `downloaded [ms] ["what an eye must find"]` | Waits for a file the page saved, and gives its name, size and, for a PNG, its width and height as `png`. |
 | `keep <name>` | Saves what the step before it saw, to compare with later as `kept.<name>`. It lasts for the life of the run. |
-| `expect "<js>"` | Fails unless the expression is true in the page. It sees `last` (what the step before saw), `kept.<name>`, and `num(s)`, which reads the first number in a string such as `149 km/h`. It may only look: setters and anything that pauses the game are refused. |
+| `expect "<js>"` | Fails unless the expression is true in the page. It sees `last` (what the step before saw), `kept.<name>`, and `num(s)`, which reads the first number in a string such as `149 km/h`. It may only look: setters, writing to the game (`=`, `+=`, `++`) and anything that pauses the game are refused. |
 
 Keys are `KeyboardEvent.code` names. The ones the game listens to:
 
@@ -121,7 +121,7 @@ The state line printed after each acting step reads: `tick`, `mode` (`title`, `f
 - **Looking.** `text`, `info`, `eval` of a read, `shot`, `downloaded`, `keep` and `expect` are observation. Use them freely.
 - **Claiming.** A step proves something only when an `expect` or an `until` could have failed. A picture proves something only to whoever looks at it: give it words (`shot held "no gauge and no compass"`) and report it as judged by eye, or not yet judged.
 - **Arranging.** Set a scene through the address, at `launch` or `reload`: `seed`, `time`, `at=x,y,z,yaw`. That is where a player with that link would start.
-- **Never the action under proof.** The debug handle's setters skip the path a player takes: `__fernweh.teleport`, `setMode`, `setTime`, `begin`, `openSheet`, `walk`, `visit`, `input.hold` / `tap` / `release`, and the duel's `drive` / `place` / `reset`. `eval` allows them, marks the step `"arranged": true` in the log and says so. A journey whose decisive step is one of these proves nothing about the player's path.
+- **Never the action under proof.** The debug handle's setters skip the path a player takes: `__fernweh.teleport`, `setMode`, `setTime`, `begin`, `openSheet`, `walk`, `visit`, `input.hold` / `tap` / `release`, the hands under `debug.input` (`press`, `steer`, `look`, `key`, `letGo`, `clear`) and `debug.touch.update`, and the duel's `drive` / `place` / `reset`. `eval` allows them, and writes to the game, but marks the step `"arranged": true` in the log and says so. A journey whose decisive step is one of these proves nothing about the player's path.
 - **Never in a live run.** `__fernweh.capture`, `step`, `tick`, `frame`, `bench` and `pause` stop the game's clock. `eval` refuses them in a live run. Use `ticks` and `shot`.
 
 ## Evidence
