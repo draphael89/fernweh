@@ -3,7 +3,8 @@
 Two travellers in one Fernweh world find each other here. It is a relay and nothing else: a
 Cloudflare Worker (`src/index.js`) that hands each room to one Durable Object, which seats two
 travellers, remembers which world the room is (its seed, where it wakes and the hour it was
-opened), and passes every message from one to the other. It runs no game, keeps no timers, and
+opened; the first whole telling is kept, and half a one is refused), and passes every message
+from one to the other. It runs no game, keeps no timers, and
 sleeps whenever nobody is talking. The game's side of it is `src/net/` in the project above.
 
 ## On this machine

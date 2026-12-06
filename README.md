@@ -292,7 +292,9 @@ the frames round a blow side by side for the eye, and with `--clip` films a whol
 an invitation, and checks what each sees of the other: the same world and hour, each other's bird, horse and dolphin in
 the picture, one sky (the hour, a storm, lightning, falling stars, the whale), a companion's animals where they are when
 they are near, land kept by one game at a time, herds that flee a companion and are heard to, either game going quiet and
-coming back, and how much the two send (it needs `npm install` in `server/` once).
+coming back, the sky staying with its keeper when that game draws slowly, a page brought back by the Back button taking
+its seat again, L pressed twice opening one room, the relay refusing half a world, and how much the two send (it needs
+`npm install` in `server/` once).
 `npm run capture -- --out out/captures` saves screenshots. `npm run check:music` renders the
 audio offline and verifies that the parts join, that the music follows the land and the gallop,
 that the keys agree and that the game plays on without the recordings.

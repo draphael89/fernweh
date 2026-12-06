@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { startServer } from './serve.mjs';
 import { startRooms } from './rooms.mjs';
 import { withPage } from './browser.mjs';
+import { worldOf } from '../src/net/config.js';
 
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
 const SEED = Number(arg('--seed') ?? 42);
@@ -121,17 +122,54 @@ const lands = (page) => run(page, `const i = C.info(); return { claims: i.claims
 const rooms = await startRooms();
 const site = await startServer({ quiet: true });
 const errors = [];
+let fetched = 0;
 try {
+  // ---- the relay keeps only a whole world. Asked from here, as a hand-made client would: the
+  // game itself never tells of half a one.
+  {
+    const name = Array.from({ length: 16 }, () => 'abcdefghijklmnopqrstuvwxyz234567'[Math.floor(Math.random() * 32)]).join('');
+    const seat = () => new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${rooms.url}/room/${name}`), heard = [];
+      ws.onmessage = (m) => {
+        if (typeof m.data === 'string') heard.push(JSON.parse(m.data));
+        if (heard.length === 1) resolve({ ws, heard });
+      };
+      ws.onerror = () => reject(new Error('the relay did not answer'));
+    });
+    const tell = (to, meta) => to.ws.send(JSON.stringify({ t: 'meta', meta }));
+    const one = await seat();
+    tell(one, { seed: SEED, hours: 9 });
+    tell(one, { seed: SEED, hours: 9, spawn: { x: 1, y: 'high', z: 3, yaw: 0 } });
+    await sleep(400);
+    const two = await seat();
+    const whole = { seed: SEED, hours: 9.5, spawn: { x: 10, y: 62, z: -20, yaw: 1 }, more: 'and something else' };
+    tell(one, whole);
+    await sleep(400);
+    const kept = two.heard.find((m) => m.t === 'meta')?.meta ?? null;
+    one.ws.close();
+    two.ws.close();
+    claim('the relay keeps only a whole world, and the game wakes in no other', two.heard[0].meta === null && kept && JSON.stringify(kept) === JSON.stringify(worldOf(whole)) && !('more' in kept) && worldOf({ seed: SEED, hours: 9 }) === null && worldOf(null) === null,
+      one.heard[0].meta !== null,
+      `told of a world with no place to wake and one whose height is a word, the room still had ${JSON.stringify(two.heard[0].meta)}; told of a whole one it keeps ${JSON.stringify(kept)}`);
+  }
+
   await withPage(SIZE, async (A) => {
     await A.send('Page.navigate', { url: `${site.url}index.html?seed=${SEED}&server=${encodeURIComponent(rooms.url)}&quality=0.6` });
     await A.waitFor(READY, 'the first traveller to boot');
     await run(A, 'F.setTime(9); F.begin(); return true;');
-    // The L key, as it is pressed: a room is opened, its name goes into the address, and the game says so.
-    await run(A, "dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyL' })); dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyL' })); return true;");
+    // Before there is a room: how many bodies this game can draw, and a count of the ways it opens out of the page.
+    const bodies = await run(A, 'window.__ways = 0; const W = WebSocket; window.WebSocket = class extends W { constructor(...a) { super(...a); window.__ways++; } }; return D.renderer.solids.length;');
+    // The L key, as it is pressed, and pressed again before the room has answered: a room is
+    // opened, one room, its name goes into the address, and the game says so.
+    await run(A, "for (let i = 0; i < 2; i++) { dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyL' })); dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyL' })); } return true;");
     await until(A, "new URLSearchParams(location.search).get('room') && /nvitation/.test(document.querySelector('#toast').textContent)", 'the L key to open a room');
     const said = await run(A, "return document.querySelector('#toast').textContent;");
     const made = await run(A, 'return F.invite();');
     if (!made.ok || !made.link.includes(await run(A, "return new URLSearchParams(location.search).get('room');"))) throw new Error(`no invitation: ${JSON.stringify(made)}`);
+    const opened = await run(A, 'return { ways: window.__ways, bodies: D.renderer.solids.length };');
+    fetched = opened.bodies - bodies;
+    claim('L pressed twice before the room answers opens one room', opened.ways === 1, opened.ways < 1,
+      `two presses, ${opened.ways} way${opened.ways === 1 ? '' : 's'} opened to the meeting place`);
     // Far enough from where a traveller starts that arriving beside them is plain.
     await until(A, 'Math.hypot(D.traveller.body().x - D.wonders.departure.x, D.traveller.body().z - D.wonders.departure.z) > 500', 'the first to fly on', 60000);
 
@@ -226,8 +264,11 @@ try {
           if (n > most) { most = n; best = c; }
         }
         return best && { x: best.x, y: best.y, z: best.z, n: most };`);
-      await run(B, `F.teleport({ x: ${herd.x}, y: ${herd.y + 80}, z: ${herd.z + 170}, yaw: 0, pitch: 0, speed: 24 }); return true;`);
+      const overHerd = `F.teleport({ x: ${herd.x}, y: ${herd.y + 80}, z: ${herd.z + 170}, yaw: 0, pitch: 0, speed: 24 }); return true;`;
+      await run(B, overHerd);
       await until(B, 'C.info().friends[0]?.animals > 5', 'the invited one to be told of the herd');
+      // However long the telling took, the look is taken from the same place: over the herd, not past it.
+      await run(B, overHerd);
       await sleep(1600);
       const over = await body(B);
       const ids = await run(A, `const b = ${JSON.stringify(over)}, near = [], far = [];
@@ -352,6 +393,31 @@ try {
         shared(hb.claims, ha.claims).length > 0 || shared(hb.homes, ha.claims).length > 0,
         `the first, who came to the room before the other (${wa.order} and ${wb.order}), kept ${ha.claims.length} cells and was held still for ${away.toFixed(1)} s; the invited one, standing beside, woke ${took.length} of them (the sleeper still held ${both}) and keeps ${shared(qb.claims, took).length} afterwards; the first, back, let go of all but ${atOnce} at once and now keeps ${qa.claims.length} cells (${shared(qa.claims, took).length} of those) with ${qa.own} animals; the two skies have run ${Math.abs(skies[0].age - skies[1].age).toFixed(1)} s apart, the hours are ${Math.abs(skies[0].hours - skies[1].hours).toFixed(4)} apart, and the first keeps the sky again`);
 
+      // ---- the one keeping the sky draws slowly (a phone beside a desk): about ten pictures a
+      // second, at which the game takes only two thirds of a second's steps in a second. Its sky
+      // must stay its own to keep: a storm it brews stands, and reaches the quicker one.
+      const SKY = 'D.living.weather';
+      const cleared = () => until(B, `${SKY}.phase === 'clear'`, 'both skies to clear', 8000).then(() => true, () => false);
+      await run(A, `${SKY}.clear(); return true;`);
+      await cleared();
+      const slow0 = await run(A, `
+        window.__adopts = 0;
+        const adopt = window.__adopt = ${SKY}.adopt;
+        ${SKY}.adopt = (s) => { window.__adopts++; return adopt(s); };
+        const raf = window.__raf = window.requestAnimationFrame;
+        window.requestAnimationFrame = (f) => setTimeout(() => raf(f), 90);
+        return { steps: L.steps, at: performance.now() };`);
+      await sleep(5000);
+      const brewedSlow = await run(A, `return ${SKY}.brew(0.9, 'director');`);
+      await sleep(6000);
+      const [slowA, slowB] = await Promise.all([A, B].map((p) => run(p, `const w = ${SKY}, i = C.info(); return { phase: w.phase, target: w.target, age: i.age, keeper: i.keeper, steps: L.steps, at: performance.now(), adopts: window.__adopts ?? null };`)));
+      await run(A, `window.requestAnimationFrame = window.__raf; ${SKY}.adopt = window.__adopt; ${SKY}.clear(); return true;`);
+      await cleared();
+      const pace = (slowA.steps - slow0.steps) / ((slowA.at - slow0.at) / 1000) / 15;
+      claim('the one keeping the sky keeps it however slowly it draws', brewedSlow && slowA.keeper && !slowB.keeper && slowA.adopts === 0 && slowA.phase === 'gathering' && slowB.phase === 'gathering' && Math.abs(slowA.target - slowB.target) < 0.01 && Math.abs(slowA.age - slowB.age) < 1,
+        pace > 0.85,
+        `over eleven seconds the first took ${pace.toFixed(2)} of a second's steps each second and was made to take the sky back ${slowA.adopts} times; the storm it brewed is ${slowA.phase} there and ${slowB.phase} for the other; the two skies have run ${Math.abs(slowA.age - slowB.age).toFixed(1)} s apart`);
+
       // ---- a room holds two: a third who follows the link wakes in a world of their own, and is told why
       const third = await withPage(SIZE, async (T) => {
         await T.send('Page.navigate', { url: `${made.link}&quality=0.6` });
@@ -364,6 +430,23 @@ try {
       claim('a third traveller is turned away and told why', /two travellers/.test(third.note || '') && !third.active && still.every(Boolean),
         third.friends > 0,
         `the third was told “${third.note}” and flies alone; the two are still together`);
+
+      // ---- the Back button: the invited one's page is put away whole and brought back as it was.
+      // The events are made here, as a browser sends them; no page is really put away.
+      await run(B, "window.__said = []; const toast = D.ui.toast; D.ui.toast = (t) => { window.__said.push(String(t?.text ?? t)); return toast(t); }; dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })); return true;");
+      const parted = await until(A, 'C.info().friends.length === 0 && L.guests.length === 0', 'the first to see the page put away', 8000).then(() => true, () => false);
+      const shut = await run(B, 'return { open: C.info().open };');
+      await run(B, "dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); return true;");
+      const met = await Promise.all([
+        until(A, 'C.info().friends.length === 1 && C.info().friends[0].present && L.guests.length === 1', 'the first to see the invited one back', 12000),
+        until(B, 'C.info().open && C.info().friends.length === 1 && C.info().friends[0].present && L.guests.length === 1', 'the invited one to be back in the room', 12000),
+      ]).then(() => true, () => false);
+      await sleep(1500);
+      const again = await run(B, 'const made = await F.invite(); const i = C.info(); return { ok: made.ok, link: made.link || "", open: i.open, room: i.room, said: window.__said };');
+      const seats = await run(A, 'return C.info().friends.filter((f) => f.live).length;');
+      claim('a page put away and brought back by the Back button takes its seat again', parted && !shut.open && met && seats === 1 && again.ok && again.open && again.room === wb.room && again.link.includes(wb.room) && !again.said.some((t) => /closed/.test(t)),
+        shut.open,
+        `put away, the first saw it go${parted ? '' : ' (it did not)'}; brought back, ${met ? 'the two see each other again' : 'they do not see each other'}, the first counts ${seats} companion, and L there says “${again.said.at(-1)}”`);
 
       errors.push(...B.logs.filter((l) => /^(exception|error)/.test(l)).map((l) => `invited: ${l}`));
       return { journal, photo, backToFlying };
@@ -381,6 +464,17 @@ try {
     });
     errors.push(...A.logs.filter((l) => /^(exception|error)/.test(l)).map((l) => `first: ${l}`));
   });
+  // ---- no way to a companion (the meeting place cannot be reached): L says so, and nothing of
+  // a companion's is fetched to draw them with.
+  const lone = await withPage(SIZE, async (U) => {
+    await U.send('Page.navigate', { url: `${site.url}index.html?seed=${SEED}&server=${encodeURIComponent('ws://127.0.0.1:1')}&quality=0.6` });
+    await U.waitFor(READY, 'a traveller with no meeting place to boot');
+    return run(U, 'F.begin(); const before = D.renderer.solids.length; const made = await F.invite(); await new Promise((r) => setTimeout(r, 1200)); return { before, after: D.renderer.solids.length, ok: made.ok, active: C.active, said: document.querySelector("#toast").textContent };');
+  });
+  claim('with no way to a companion, nothing of theirs is fetched', !lone.ok && !lone.active && lone.after === lone.before,
+    fetched < 1,
+    `L said “${lone.said}” and the game can draw ${lone.after - lone.before} more bodies than before; where the room opened it could draw ${fetched} more`);
+
   claim('two games run together without page errors', errors.length === 0, false, errors.slice(0, 4).join(' | ') || 'none');
 } finally {
   await site.close();

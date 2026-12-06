@@ -13,6 +13,15 @@ function allowed(origin, env) {
   return String(env.ORIGINS || '').split(',').map((o) => o.trim()).includes(origin);
 }
 
+// The world a room is: a seed, the place it wakes, and the hour it was opened at. Null for
+// anything else: what is kept here is kept for good, and told to everyone who comes after.
+// src/net/config.js judges what it is told the same way.
+function worldOf(m) {
+  const s = m?.spawn;
+  if (!s || ![m.seed, m.hours, s.x, s.y, s.z, s.yaw].every(Number.isFinite)) return null;
+  return { seed: m.seed, hours: m.hours, spawn: { x: s.x, y: s.y, z: s.z, yaw: s.yaw } };
+}
+
 export default {
   async fetch(request, env) {
     const room = ROOM.exec(new URL(request.url).pathname);
@@ -73,8 +82,9 @@ export class Room extends DurableObject {
       if (message.length > 2048) return;
       let said;
       try { said = JSON.parse(message); } catch { return; }
-      if (said?.t !== 'meta' || !said.meta || this.meta()) return;
-      this.ctx.storage.sql.exec('INSERT OR IGNORE INTO world (id, meta) VALUES (1, ?)', JSON.stringify(said.meta));
+      const world = said?.t === 'meta' ? worldOf(said.meta) : null;
+      if (!world || this.meta()) return;
+      this.ctx.storage.sql.exec('INSERT OR IGNORE INTO world (id, meta) VALUES (1, ?)', JSON.stringify(world));
       const told = JSON.stringify({ t: 'meta', meta: this.meta() });
       for (const p of this.seated()) p.ws.send(told);
       return;

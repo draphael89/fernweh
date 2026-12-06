@@ -4,7 +4,7 @@
 // One game keeps the sky (the hour, the weather, the bolts, the falling stars, the whale) and the
 // others follow it. The relay in server/ only passes the frames along.
 import { joinRoom } from './room.js';
-import { inviteLink, meetingPlace, roomName, validRoom } from './config.js';
+import { inviteLink, meetingPlace, roomName, validRoom, worldOf } from './config.js';
 import { animName, gaitName, pack, PACE_SPAN, phaseStep, POSE, poseSlots, unpack } from './wire.js';
 import { SPECIES } from '../life/species.js';
 import { clamp, Q, TAU } from '../core/math.js';
@@ -28,6 +28,7 @@ export function createCoop({ params, say = () => {} }) {
   const pool = [], poolFar = [], company = [];
   const slots = new Float32Array(16);
   let room = null, world = null, note = null;
+  let opening = null;           // a room on its way to being opened: its name, and the way to it
   let life = null, living = null, population = null, weather = null, director = null, clock = null, wonders = null, traveller = null, flight = null;
   let onSkyJump = null;
   let age = 0;                  // seconds this sky has been running, in whichever game has kept it going
@@ -234,8 +235,9 @@ export function createCoop({ params, say = () => {} }) {
       return null;
     }
     if (!room.meta && room.peers.size) await room.world(3000);
-    if (!room.meta) {
-      if (!room.peers.size) return null;      // the first one here: this room becomes this game's world
+    const m = worldOf(room.meta);
+    if (!m) {
+      if (!room.meta && !room.peers.size) return null;      // the first one here: this room becomes this game's world
       note = 'Could not learn which world your companion is in';
       room.close();
       room = null;
@@ -245,7 +247,6 @@ export function createCoop({ params, say = () => {} }) {
     // Somebody is here already: a moment for their sky, and the land they hold, to arrive.
     if (room.peers.size) await until(() => [...friends.values()].some((f) => f.sky && f.claimsAt), 1500);
     const sky = [...friends.values()].map((f) => f.sky).filter(Boolean).sort((p, q) => q.a - p.a)[0];
-    const m = room.meta;
     return { seed: m.seed >>> 0, spawn: m.spawn, hours: Number.isFinite(sky?.h) ? sky.h : m.hours };
   }
 
@@ -285,24 +286,31 @@ export function createCoop({ params, say = () => {} }) {
   }
 
   // Opens a room on this world if there is none, and puts its address on the clipboard. A room's
-  // name is made here, so its address is known, and copied, before the way to it is open.
+  // name is made here, so its address is known, and copied, before the way to it is open. Asked
+  // again before it is open, it is the same room that is waited for, not another.
   async function invite() {
     if (!base) return { ok: false, text: 'No meeting place has been set up yet' };
     if (!world) return { ok: false, text: 'Not yet' };
-    const name = room ? room.name : roomName();
-    const link = inviteLink(name, params);
+    const mine = { ...world, hours: clock.hours };
+    if (!worldOf(mine)) return { ok: false, text: 'This world has no place for a companion to wake' };
+    if (!room && !opening) {
+      const name = roomName();
+      const way = joinRoom(base, name).then((r) => {
+        wire(r);
+        r.found(mine);
+        const q = new URLSearchParams(location.search);
+        q.set('room', r.name);
+        history.replaceState(null, '', `${location.pathname}?${q}`);
+      }).finally(() => { opening = null; });
+      opening = { name, way };
+    }
+    const link = inviteLink(room ? room.name : opening.name, params);
     const copying = copy(link);
-    if (!room) {
-      try {
-        wire(await joinRoom(base, name));
-      } catch {
-        room = null;
-        return { ok: false, text: 'Could not reach the meeting place' };
-      }
-      room.found({ ...world, hours: clock.hours });
-      const q = new URLSearchParams(location.search);
-      q.set('room', room.name);
-      history.replaceState(null, '', `${location.pathname}?${q}`);
+    const way = room ? (room.open ? null : room.reopen().then((ok) => { if (!ok) throw new Error('shut'); })) : opening.way;
+    try {
+      await way;
+    } catch {
+      return { ok: false, text: 'Could not reach the meeting place' };
     }
     const copied = await copying;
     return { ok: true, link, copied, text: copied ? 'Invitation copied. Send it to a friend' : 'Your invitation is in the address bar' };
@@ -325,7 +333,12 @@ export function createCoop({ params, say = () => {} }) {
     if (!room) return;
     const now = clock0();
     simMs += dt * 1000;
-    age += dt;
+    // The sky's age is counted by the clock on the wall, not by the steps taken. A game drawing
+    // slowly takes less than a second of steps in a second; counted in steps its sky would seem to
+    // a quicker companion to have fallen behind, as one does that slept, and the one keeping the
+    // sky would be made to take it back from the one following. Only a real silence is left out.
+    const since = now - lastTick;
+    age += lastTick && since <= 2500 ? since / 1000 : dt;
     // Back from being away (a hidden tab holds the whole game still): the others carried on, and
     // what they did while this game slept stands. Land they woke meanwhile is theirs from now.
     if (lastTick && now - lastTick > 2500) {
@@ -487,7 +500,14 @@ export function createCoop({ params, say = () => {} }) {
 
   return {
     join, attach, invite, update, view, marks, beside, held,
-    leave: () => room?.close(),
+    // The page is going. Nothing is said of the companions it leaves.
+    leave() {
+      room?.close();
+      friends.clear();
+    },
+    // The page was put away whole and has been brought back as it was (the Back button): the seat
+    // given up on the way out is taken again.
+    back: () => (room && !room.open ? room.reopen() : Promise.resolve(!!room?.open)),
     // Why an invitation could not be taken up, to be said once the world is on the screen.
     get note() { return note; },
     // In a room at all.

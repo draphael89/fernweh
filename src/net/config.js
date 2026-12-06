@@ -29,3 +29,12 @@ export function inviteLink(room, params, at = location) {
   if (params.get('server')) q.set('server', params.get('server'));
   return `${at.origin}${at.pathname}?${q}`;
 }
+
+// The world a room is, as the relay keeps it and tells it: a seed, the place it wakes, and the
+// hour it was opened at. Null for anything else, so that nothing is made of half a world. The
+// relay (server/src/index.js) judges what it is told the same way before keeping it.
+export function worldOf(m) {
+  const s = m?.spawn;
+  if (!s || ![m.seed, m.hours, s.x, s.y, s.z, s.yaw].every(Number.isFinite)) return null;
+  return { seed: m.seed, hours: m.hours, spawn: { x: s.x, y: s.y, z: s.z, yaw: s.yaw } };
+}

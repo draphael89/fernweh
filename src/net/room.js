@@ -27,15 +27,43 @@ export function joinRoom(base, name, { wait = WAIT } = {}) {
     close() {
       closing = true;
       room.open = false;
-      try { socket?.close(1000); } catch { /* already shut */ }
+      left++;
+      // Its closing is this seat's own doing: nothing is to be made of it when it comes.
+      const ws = socket;
+      socket = null;
+      try { ws?.close(1000); } catch { /* already shut */ }
+    },
+    // Takes a seat again: after close() (a page put away, and brought back as it was), or when
+    // every try to mend a dropped line has been spent. Resolves with whether there is a seat.
+    reopen() {
+      if (room.open) return Promise.resolve(true);
+      if (!closing) {
+        // The line dropped by itself and is being tried already; if the tries ran out, begin again.
+        if (tries >= 6) { tries = 0; retry(); }
+        return Promise.resolve(false);
+      }
+      closing = false;
+      tries = 0;
+      const attempt = (more) => connect().then(() => { room.onBack?.(); return true; }, (e) => {
+        if (e.message === 'left') return false;
+        // The seat this one left may not have been cleared away yet: a moment, and again.
+        if (e.message === 'full' && more > 0) return new Promise((r) => setTimeout(r, 400)).then(() => (closing ? false : attempt(more - 1)));
+        room.onLost?.();
+        if (e.message !== 'full') retry();
+        return false;
+      });
+      return attempt(4);
     },
   };
-  let socket = null, told = null, closing = false, tries = 0;
+  // left: how many times this seat has been given up. A way in that was being opened before the
+  // last of them is not taken when it answers.
+  let socket = null, told = null, closing = false, tries = 0, left = 0;
 
   function connect() {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(`${base}/room/${name}`);
       ws.binaryType = 'arraybuffer';
+      const begun = left;
       let settled = false;
       const timer = setTimeout(() => fail(new Error('no answer')), wait);
       const fail = (e) => {
@@ -51,6 +79,7 @@ export function joinRoom(base, name, { wait = WAIT } = {}) {
         let said;
         try { said = JSON.parse(m.data); } catch { return; }
         if (said.t === 'welcome') {
+          if (begun !== left) return fail(new Error('left'));
           socket = ws;
           Object.assign(room, { seat: said.seat, order: said.order, meta: said.meta ?? room.meta, open: true });
           const before = [...room.peers.keys()];
@@ -91,9 +120,11 @@ export function joinRoom(base, name, { wait = WAIT } = {}) {
 
   function retry() {
     if (closing || tries >= 6) return;
+    const begun = left;
     setTimeout(() => {
-      if (closing) return;
-      connect().then(() => { tries = 0; room.onBack?.(); }, (e) => { if (e.message !== 'full') retry(); });
+      // Given up since, and perhaps taken again by reopen(): that is no longer this try's to mend.
+      if (closing || begun !== left) return;
+      connect().then(() => { tries = 0; room.onBack?.(); }, (e) => { if (e.message !== 'full' && e.message !== 'left') retry(); });
     }, Math.min(8000, 800 * 2 ** tries++));
   }
 

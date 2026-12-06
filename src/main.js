@@ -1098,7 +1098,10 @@ async function boot() {
       return { ok: false };
     }
     try {
-      const [made] = await Promise.all([coop.invite(), bringCompany()]);
+      // Asked at once, while the key is still being handled: only then may the clipboard be written.
+      // A companion's body is fetched only when there is a way for one to come.
+      const made = await coop.invite();
+      if (made.ok) await bringCompany();
       ui.toast(made.text);
       return made;
     } catch (e) {
@@ -1338,7 +1341,11 @@ async function boot() {
     leaving = true;
     forget();
   });
-  addEventListener('pageshow', () => { leaving = false; });
+  addEventListener('pageshow', (e) => {
+    leaving = false;
+    // Put away whole and brought back by the Back button: the room was left on the way out.
+    if (e.persisted) coop.back();
+  });
 
   resize();
   camera.update(STEP, flight.pose(1), flight.state, { title: mode === 'title', sunYaw: Math.atan2(clock.state().sun[0], -clock.state().sun[2]) });
