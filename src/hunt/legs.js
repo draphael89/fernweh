@@ -5,7 +5,7 @@ import { clamp } from '../core/math.js';
 
 // run: m/s; stamina: seconds of running; turn: how fast the body comes round.
 export const GAIT = {
-  person: { walk: 3.1, run: 7.6, stamina: 40, turn: 10 },
+  person: { walk: 3.1, run: 7.6, stamina: 40, turn: 10, person: true },
   hare: { walk: 3.4, run: 14.5, stamina: 14, turn: 14, leap: 5 },
   deer: { walk: 3.4, run: 16.5, stamina: 22, turn: 7, leap: 8.5 },
   wolf: { walk: 3.4, run: 15.5, stamina: 40, turn: 7 },
@@ -35,13 +35,13 @@ export function createLegs(land, kind, from) {
       breath = clamp(breath);
       if (breath <= 0.02) winded = true;
       else if (breath > 0.35) winded = false;
-      man.update(dt, { x: cmd.x, y: cmd.y, run: cmd.run && !winded, jump: cmd.jump, crouch: cmd.crouch }, yaw, blockers);
+      man.update(dt, { x: cmd.x, y: cmd.y, run: cmd.run && !winded, jump: cmd.jump, crouch: cmd.crouch, sing: kind === 'person' && cmd.sing }, yaw, blockers);
     },
     body(look, appear = 1) {
       return {
         form: 'human', pos: [s.x, s.y + 1.4, s.z], x: s.x, y: s.y, z: s.z, yaw: look.yaw, heading: s.heading, pitch: look.pitch,
         speed: s.speed, agl: 2, roll: s.lean, skim: 0, tuck: 0, flapEffort: 0, crouch: s.crouch, swimming: s.swimming, surface: s.surface,
-        gait: null, breath, winded, airborne: !s.onGround && !s.swimming, singing: false, appear,
+        gait: null, breath, winded, airborne: !s.onGround && !s.swimming, singing: s.anim === 'sing', appear,
       };
     },
   };
