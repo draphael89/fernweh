@@ -246,6 +246,13 @@ async function boot() {
     }
   }
   if (params.has('hunt') && !coop.active) await loadHunt();
+  // ?sandbox: the Cleave under a key (src/spell/sandbox.js). Without the flag none of it is fetched.
+  // A companion's land is not this page's to cut: the list of edits is one page's own.
+  const spells = params.has('sandbox') && !coop.active ? (await import('./spell/sandbox.js')).createSandbox({
+    gl, land, renderer, bird: () => flight.state,
+    free: () => mode === 'fly' && !sheet && !traveller.caught && traveller.form === 'bird' && !coop.company,
+    drop: () => input.takeLook(), say: (line) => say(line), toast: (text) => ui.toast(text),
+  }) : null;
   renderer.veils.push(signs);
   renderer.overlays.unshift(signs.overlay());   // crisper moving leaves, birds and motes
   flight.lifts = (x, y, z) => {
@@ -855,6 +862,8 @@ async function boot() {
       const line = hunt.prompt(traveller.body());
       if (line) say(line);
     }
+    const marked = spells?.each();
+    if (marked) say(marked);
   }
 
   // What the world last sounded like. Under a sheet the world holds still, so its sound is held
@@ -1021,7 +1030,7 @@ async function boot() {
   }
 
   // The picture can be gone a frame or two before the page is told so (webglcontextlost, below).
-  const loop = createLoop({ update, draw, probe, halted: () => gl.isContextLost() });
+  const loop = createLoop({ update, draw, probe, halted: () => gl.isContextLost(), rate: spells && (() => spells.rate()) });
 
   function lockPointer() {
     try {
@@ -1451,7 +1460,7 @@ async function boot() {
       probe.enable(was);
       return out;
     },
-    debug: { glassGarden, abyssalEye, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects, input, touch, coop },
+    debug: { glassGarden, abyssalEye, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects, input, touch, coop, spells },
     // Cost of one 60 Hz frame (two ticks and a draw), waiting for the GPU each time.
     bench(frames = 90) {
       loop.pause(true);

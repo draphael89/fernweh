@@ -3,7 +3,9 @@ export const STEP = 1 / 120;
 
 // probe: src/core/probe.js, told how each frame went while it is awake.
 // halted: asked each frame; while it says yes nothing is stepped or drawn (the picture is lost).
-export function createLoop({ update, draw, probe = null, halted = null }) {
+// rate: asked each frame for how much of real time to let through (1 when there is none). Steps
+// stay a 120th of a second, so a slowed world is the same world.
+export function createLoop({ update, draw, probe = null, halted = null, rate = null }) {
   let paused = false, acc = 0, last = null, tick = 0, raf = 0;
   const run = () => {
     update(STEP);
@@ -15,7 +17,7 @@ export function createLoop({ update, draw, probe = null, halted = null }) {
     last = now;
     if (paused || halted?.()) return;
     const timed = probe?.on, t0 = timed ? performance.now() : 0;
-    acc += dt;
+    acc += rate ? dt * rate() : dt;
     let n = 0;
     while (acc >= STEP && n < 8) {
       run();

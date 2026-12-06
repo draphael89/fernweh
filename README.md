@@ -86,6 +86,18 @@ a spark and has its sound, and only the heaviest hold the world still for a mome
 alone, for now. This is the first fight of a game still being built: `tools/duel-check.mjs` holds it to its rules,
 `tools/duel-feel.mjs` the weight of a blow and the rival's marks, and `tools/fight-camera.mjs` the view.
 
+Add `?sandbox` to the address and the land itself can be cut. On the wing, hold **B**: the world all but stops and
+a line of light is laid straight ahead of you, through whatever stands as high as you fly. The rock that would go
+is lit between its two sides, arrows run the way it would leave, and the place it would come to lie is ringed
+beyond. Let go and the mountain is cut through: the rock slides out of the far mouth and heaps below it. **U** takes
+the last cut back, or leaves a mark uncast. A grey line will not be cut, and the words under it say why: the
+wonders, the journey's places, the Sleeper and the sea's sites are not to be cut or buried, and a mountain met low
+is too wide to cross in one cut. Cuts are kept with their world from one visit to the next. You aim with the bird,
+by where it heads and how high it flies: the floor of the cut lies a little under you. This is the first of the
+spells that break the world, with no sound or shake to it yet. Its rock does not stop you in the air, and a cut
+taken back around you leaves you inside the hill for a moment, until the land lifts you out. `npm run check:sandbox`
+holds it to the rest of this with the keys themselves.
+
 ## Things to find
 
 Colossal stone arches, world trees, floating islands with waterfalls, beacon towers and a
@@ -207,7 +219,7 @@ its key.
 
 ## Link options
 
-`?compass=0` find your way by the land · `?seed=7` another world (the default is 42) · `?time=6.3` start hour · `?quality=1` fix the
+`?compass=0` find your way by the land · `?seed=7` another world (the default is 42) · `?time=6.3` start hour · `?sandbox` cut the land with B and U (above) · `?quality=1` fix the
 picture scale instead of adapting it · `?perf=1` write where each frame's time goes in a corner (frame times and their
 worst, draws, triangles, memory, thumb to frame) · `?calm=1` no camera shake, sudden zooms or bending of the picture at a run (also on when the
 system asks for reduced motion) · `?reveal=0` keep the usual chase lens on the approach to the home arch · `?music=sand` play one piece wherever you are (`fjord`, `steppe`,
