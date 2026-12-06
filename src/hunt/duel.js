@@ -12,10 +12,10 @@ import { idle, bearing, steerTo } from './pilot.js';
 import { TUNE } from './duel-tune.js';
 import { SEATS } from './duel-seats.js';
 import { SPARK } from '../render/effects.js';
+import { DUEL_TITLES as TITLES } from './duel-switch.js';
 
 const NEAR = 120;          // metres from you within which the ground is known finely
 const FALL = 4;            // seconds a beaten rival is seen falling
-const TITLES = ['The Ash-Wing', 'The Storm-Talon', 'Sovereign of Cinders'];
 const TIER_HP = [100, 120, 145];
 const GOLD = [1.0, 0.84, 0.36];
 const CRIMSON = [1.0, 0.24, 0.12];
