@@ -1,12 +1,12 @@
 # Take wing
 
-The game opens on a title, with the bird held in flight over the water behind it. Beginning takes the title away, shows a gauge with height and speed, and puts the bird in the player's hands: beating climbs and speeds up, steering turns, folding dives.
+The game opens on a title of four buttons, with the bird held in flight over the water behind it. Beginning takes the title away, shows a gauge with height and speed, and puts the bird in the player's hands: beating climbs and speeds up, steering turns, folding dives.
 
 ## Sub-features
 
-- `wing-title` shows the name, the buttons `Take wing`, `Enter the sea` and `Hunt`, and the bird held in flight behind them.
+- `wing-title` shows the name, the buttons `Take wing`, `Enter the sea`, `Hunt` and `Wizard Duel`, and the bird held in flight behind them.
 - `wing-begin-button` begins from the `Take wing` button.
-- `wing-begin-key` begins from Enter or Space on the title.
+- `wing-begin-key` begins from Enter or Space on the title, and the key that begins does not also beat the wings.
 - `wing-gauge` shows height in metres and speed in km/h once flying, and not before.
 - `wing-beat` beats the wings on Space: one short beat speeds the bird.
 - `wing-sprint` deepens into a sprint while Space stays held: far faster, and higher.
@@ -35,10 +35,10 @@ Preconditions:
   node .claude/skills/verify-fernweh/fernweh.mjs launch wing-1 --query "quality=1"
   ```
 
-- **Title** (`wing-title`). Look before touching anything. The name reads `Fernweh`, the three buttons read `Take wing`, `Enter the sea` and `Hunt`, the gauge is hidden, and the bird holds its place: over a second of game it moves less than a metre. The title holds the world still until you begin.
+- **Title** (`wing-title`). Look before touching anything. The name reads `Fernweh`, the four buttons read `Take wing`, `Enter the sea`, `Hunt` and `Wizard Duel`, the gauge is hidden, and the bird holds its place: over a second of game it moves less than a metre. The title holds the world still until you begin.
 
   ```bash
-  node .claude/skills/verify-fernweh/fernweh.mjs drive wing-1 expect "__fernweh.info().mode === 'title'" , text '#title h1' , expect "last.text === 'Fernweh' && !last.hidden" , text '#begin' , expect "last.text === 'Take wing'" , text '#sea' , expect "last.text === 'Enter the sea'" , text '#hunt' , expect "last.text === 'Hunt'" , text '#height' , expect "last.hidden" , eval "__fernweh.info().pos" , keep before , ticks 120 , expect "Math.hypot(__fernweh.info().pos[0] - kept.before.value[0], __fernweh.info().pos[2] - kept.before.value[2]) < 1" , shot title "the name Fernweh and three buttons over the world, and to the right of them the bird in flight, pale against the sun on the water"
+  node .claude/skills/verify-fernweh/fernweh.mjs drive wing-1 expect "__fernweh.info().mode === 'title'" , text '#title h1' , expect "last.text === 'Fernweh' && !last.hidden" , text '#begin' , expect "last.text === 'Take wing'" , text '#sea' , expect "last.text === 'Enter the sea'" , text '#hunt' , expect "last.text === 'Hunt'" , text '#duel-btn' , expect "last.text === 'Wizard Duel'" , text '#height' , expect "last.hidden" , eval "__fernweh.info().pos" , keep before , ticks 120 , expect "Math.hypot(__fernweh.info().pos[0] - kept.before.value[0], __fernweh.info().pos[2] - kept.before.value[2]) < 1" , shot title "the name Fernweh and four buttons over the world, and to the right of them the bird in flight, pale against the sun on the water"
   ```
 
 - **Begin by button** (`wing-begin-button`, `wing-gauge`). Choose `Take wing`. The game goes from `title` to `fly`, the title is on its way out, and the gauge shows a height in metres and a speed in km/h.
@@ -77,10 +77,10 @@ Preconditions:
   node .claude/skills/verify-fernweh/fernweh.mjs drive wing-1 expect "__fernweh.debug.flight.state.beating === 0" , mouse down left , ticks 240 , expect "__fernweh.debug.flight.state.beating > 1.5 && __fernweh.debug.flight.state.flapEffort > 0.8" , mouse up left , ticks 60 , expect "__fernweh.debug.flight.state.beating === 0" , mouse down right , ticks 180 , expect "__fernweh.debug.flight.state.tuck > 0.9" , mouse up right , shot flying
   ```
 
-- **Begin by key** (`wing-begin-key`). Load the title again and press Enter, then again and press Space. Each time the game goes from `title` to `fly`.
+- **Begin by key** (`wing-begin-key`). Load the title again and press Enter, then again and hold Space down. Each time the game goes from `title` to `fly`. The Space that began is spent: half a second later, still held, it has not beaten the wings (`beating` is 0).
 
   ```bash
-  node .claude/skills/verify-fernweh/fernweh.mjs drive wing-1 reload , expect "__fernweh.info().mode === 'title'" , press Enter , until "__fernweh.info().mode === 'fly'" 5000 , reload , expect "__fernweh.info().mode === 'title'" , press Space , until "__fernweh.info().mode === 'fly'" 5000
+  node .claude/skills/verify-fernweh/fernweh.mjs drive wing-1 reload , expect "__fernweh.info().mode === 'title'" , press Enter , until "__fernweh.info().mode === 'fly'" 5000 , reload , expect "__fernweh.info().mode === 'title'" , down Space , until "__fernweh.info().mode === 'fly'" 5000 , ticks 60 , expect "__fernweh.debug.flight.state.beating === 0" , up Space
   ```
 
 - **Not driven** (`wing-mouse-steer`). Steering by moving the mouse needs pointer lock, which a headless browser refuses.
@@ -94,7 +94,7 @@ Preconditions:
 
 ## Gotchas
 
-- In a live run the bird flies itself behind the title, so where it is when you begin differs from run to run. Assert changes (higher, faster, turned), never exact positions. A stepped run starts from the same place every time.
+- The title holds the world still, so every run from the same address begins from the same place. After that a live run's timing differs from run to run: assert changes (higher, faster, turned), never exact positions.
 - The title's words take 1.6 seconds of wall clock to leave. A `shot` straight after beginning still shows them fading. Go by `mode`, or `wait 1700` first.
 - A beat held for a little over half a second becomes a sprint, and the sprint adds far more speed than the beat. A long hold therefore says nothing about the beat itself: `Beat with Space` holds for 0.2 seconds, which adds 10 to 19 km/h, where a beat with no thrust adds nothing.
 - On a busy machine the game can run more ticks than `ticks` asked for before the key is released: 63 for 48 has been seen. The sprint needs 66 ticks of holding, so keep a short beat far below that.

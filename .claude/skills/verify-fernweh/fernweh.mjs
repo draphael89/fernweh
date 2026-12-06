@@ -9,7 +9,8 @@
 //   fernweh.mjs list
 //   fernweh.mjs prove-all [feature...] [--check] [--verbose]   every recipe in features/, in one report
 // Steps: click <selector> [left|middle|right] · press <Code>... · down <Code>... · up <Code>...
-//        mouse down|up <left|middle|right|side> · mouse wheel · fly <x> <z> [within-m] [height]
+//        mouse down|up <left|middle|right|side> · mouse wheel · drag <dx> <dy> [left|middle|right]
+//        fly <x> <z> [within-m] [height]
 //        ticks <n> (game time) · wait <ms> (wall clock) · until "<js>" [ms] · reload [query]
 //        text <selector> · info · eval <js> · shot <name> ["what an eye must find"] · downloaded [ms] ["..."]
 //        keep <name> (what the step before saw) · expect "<js>" (fails unless true; sees last, kept, num)
@@ -255,8 +256,11 @@ const CODES = /^(Key[A-Z]|Digit\d|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Sp
 const keyOf = (code) => (code === 'Space' ? ' ' : /^Key/.test(code) ? code[3].toLowerCase() : /^Digit/.test(code) ? code[5] : code);
 const BUTTONS = { left: ['left', 1], right: ['right', 2], middle: ['middle', 4], side: ['back', 8] };
 // The handle's setters arrange a scene. They are never the action a proof is about.
-const SETTERS = /\b(teleport|setMode|setTime|begin|openSheet|walk|visit|input\.(hold|tap|release|releaseAll)|drive|place|reset)\s*\(/;
-const PAUSERS = /\b(step|tick|frame|capture|bench|pause)\s*\(/;
+// `debug.input` and `debug.touch` are the hands themselves: what they press, no player pressed.
+const SETTERS = /\b(teleport|setMode|setTime|begin|openSheet|walk|visit|input\.(hold|tap|release|releaseAll|press|steer|look|key|letGo|clear)|touch\.update|drive|place|reset)\s*\(/;
+const PAUSERS = /\b(step|tick|frame|capture|bench|pause|profile)\s*\(/;
+// An expectation that writes (`=`, `+=`, `++`) changes what it claims to read. Words in quotes may hold an `=`.
+const WRITES = (expression) => /(?:^|[^=!<>])=(?![=>])|\+\+|--/.test(expression.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, "''"));
 
 async function drive(inst, steps) {
   if (!steps.length) fail('Nothing to do. Example: fernweh.mjs drive ' + inst.run + " click '#begin' , until \"__fernweh.info().mode === 'fly'\" , shot flying");
@@ -297,6 +301,20 @@ async function drive(inst, steps) {
       await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
       await page.send('Input.dispatchMouseEvent', { type: what === 'down' ? 'mousePressed' : 'mouseReleased', x, y, button: BUTTONS[button][0], buttons: what === 'down' ? BUTTONS[button][1] : 0, clickCount: 1 });
       hold(`mouse-${button}`, what === 'down');
+    },
+    // A drag across the picture with a button held, from its middle, in small moves as a hand makes it.
+    async drag([dx, dy, button = 'left']) {
+      [dx, dy] = [dx, dy].map(Number);
+      if (![dx, dy].every(Number.isFinite) || !BUTTONS[button] || button === 'side') throw new Error('drag <dx> <dy> [left|middle|right]  (pixels across and down)');
+      const [x, y] = await centre(), [name, bit] = BUTTONS[button], moves = 12;
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+      await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: name, buttons: bit, clickCount: 1 });
+      for (let i = 1; i <= moves; i++) {
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + (dx * i) / moves, y: y + (dy * i) / moves, button: name, buttons: bit });
+        await sleep(16);
+      }
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + dx, y: y + dy, button: name, buttons: 0, clickCount: 1 });
+      return { from: [Math.round(x), Math.round(y)], to: [Math.round(x + dx), Math.round(y + dy)] };
     },
     // The wall clock, for what runs on it: the fading of words, the saving of a file. Game time is `ticks`.
     async wait([ms]) {
@@ -361,7 +379,7 @@ async function drive(inst, steps) {
       const expression = words.join(' ');
       if (!inst.stepped && PAUSERS.test(expression)) throw new Error('that call pauses the game, and this run is live. Use `ticks <n>` for game time and `shot <name>` for a picture');
       const value = await page.evaluate(expression);
-      return SETTERS.test(expression) ? { value, arranged: true, note: 'this used a setter of the debug handle: it can arrange a scene, and is not proof of anything a player did' } : { value };
+      return SETTERS.test(expression) || WRITES(expression) ? { value, arranged: true, note: 'this used a setter of the debug handle or wrote to the game: it can arrange a scene, and is not proof of anything a player did' } : { value };
     },
     // What the step before saw, under a name, for a later `expect` to compare with. It outlives the call.
     async keep([name]) {
@@ -376,7 +394,7 @@ async function drive(inst, steps) {
     async expect(words) {
       const expression = words.join(' ');
       if (!expression) throw new Error('expect "<js>": true when the claim holds. It sees last, kept.<name> and num(s)');
-      if (SETTERS.test(expression) || PAUSERS.test(expression)) throw new Error('an expectation only looks: it may not call a setter of the debug handle, or anything that pauses the game');
+      if (SETTERS.test(expression) || PAUSERS.test(expression) || WRITES(expression)) throw new Error('an expectation only looks: it may not call a setter of the debug handle, write to the game, or pause it');
       const used = Object.fromEntries([...expression.matchAll(/\bkept\.([A-Za-z_]\w*)/g)].map((m) => [m[1], (inst.kept || {})[m[1]]]));
       const holds = await page.evaluate(`((last, kept, num) => (${expression}))(${JSON.stringify(last ?? null)}, ${JSON.stringify(inst.kept || {})}, (s) => Number((String(s).match(/-?\\d+(?:\\.\\d+)?/) || [NaN])[0]))`);
       if (!holds) throw new Error(`it is not so${last === undefined ? '' : `\n      last: ${JSON.stringify(last)}`}${Object.keys(used).length ? `\n      kept: ${JSON.stringify(used)}` : ''}`);
@@ -529,4 +547,4 @@ else if (command === 'stop') {
   else await stop(load(run, { running: false }));
 } else if (command === 'list') list();
 else if (command === 'prove-all') await (await import('./prove.mjs')).proveAll({ ROOT, OUT, helper: fileURLToPath(import.meta.url), argv });
-else fail(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 16).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+else fail(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1).filter((l, i, all) => all.slice(0, i + 1).every((m) => m.startsWith('//'))).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));

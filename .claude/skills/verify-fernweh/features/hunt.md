@@ -1,6 +1,6 @@
 # The hunt and the duel
 
-The title's `Hunt` button starts a mode in which you strike animals, eat them and wear their skins, and the world hunts you as what you wear. Its code is fetched only when asked for. With `duel=1` in the address another wizard is in the sky: a dark bird with a hundred health, as you have, whose stoop costs you health, shown by two bars and a mark that follows it.
+The title's `Hunt` button starts a mode in which you strike animals, eat them and wear their skins, and the world hunts you as what you wear. Its code is fetched only when asked for. The `Wizard Duel` button, or `duel=1` in the address, puts another wizard in the sky: a dark bird named for its rank, with a hundred health, as you have, whose stoop costs you health, shown by two bars and a mark that follows it.
 
 ## Sub-features
 
@@ -9,7 +9,7 @@ The title's `Hunt` button starts a mode in which you strike animals, eat them an
 - `hunt-enter-address` loads the hunt at boot from `?hunt` in the address, and begins from `Take wing`.
 - `hunt-look-back` shows the view from the other side while Y is held.
 - `hunt-loop` finds, strikes, eats, wears a skin, and escapes what comes for it, by keys.
-- `duel-start` shows the other wizard, both health bars full, and its mark, by address and by the `Hunt` button.
+- `duel-start` shows the other wizard, both health bars full, and its mark, by address, by the `Hunt` button, and by the `Wizard Duel` button.
 - `duel-blow` takes health from you when the other wizard's stoop lands, and shows it in your bar.
 - `duel-rules` holds the fight to its rules: warning before a blow, a roll that saves you, a strike of your own, an end and a fresh start.
 - `hunt-mouse` reaches the hunt's verbs by mouse: strike, wear, go plain, throw off the skin, look back.
@@ -21,6 +21,7 @@ The title's `Hunt` button starts a mode in which you strike animals, eat them an
 - Open the game with `?hunt` in the address and choose `Take wing`.
 - Open the game with `?hunt=a&duel=1` in the address and choose `Take wing`.
 - Open the game with `?duel=1` in the address and choose `Hunt`.
+- Open the game and choose `Wizard Duel`.
 - In the hunt: G strikes, and held beside a body eats; Z wears the next skin; X goes plain; F throws off the skin and takes wing; Y held looks back.
 - In the hunt, by mouse: the middle button strikes, the wheel wears the next skin, and on foot the left button strikes and eats, the side button goes plain, two right clicks throw off the skin, and the right button held looks back.
 - In the hunt, by gamepad: X strikes and eats, the d-pad changes skins and looks back, B throws off the skin.
@@ -65,7 +66,7 @@ Preconditions:
   node .claude/skills/verify-fernweh/fernweh.mjs judge hunt-1 hunt-loop -- node tools/hunt-loop.mjs --via title
   ```
 
-- **Duel start** (`duel-start`). Stop the first run and launch one with the other wizard. Begin. At once the fight is on with both wizards at 100, both bars are `100%`, and `#duel` and the mark `#rival` are up. The words read `You` and `The other wizard`.
+- **Duel start** (`duel-start`). Stop the first run and launch one with the other wizard. Begin. At once the fight is on with both wizards at 100, both bars are `100%`, and `#duel` and the mark `#rival` are up. The words read `You` and the other wizard's name, which every run, starting on an empty profile, meets as `The Ash-Wing`.
 
   ```bash
   node .claude/skills/verify-fernweh/fernweh.mjs stop hunt-1
@@ -76,19 +77,25 @@ Preconditions:
   ```
 
   ```bash
-  node .claude/skills/verify-fernweh/fernweh.mjs drive duel-1 click '#begin' , until "__fernweh.hunt.duel.state === 'fighting'" 5000 , expect "__fernweh.hunt.duel.wizards.every((z) => z.hp === 100) && [...document.querySelectorAll('#duel b')].every((b) => b.style.width === '100%') && document.getElementById('duel').classList.contains('show') && document.getElementById('rival').classList.contains('show')" , text '#duel' , expect "last.text.includes('You') && last.text.includes('The other wizard')" , shot duel
+  node .claude/skills/verify-fernweh/fernweh.mjs drive duel-1 click '#begin' , until "__fernweh.hunt.duel.state === 'fighting'" 5000 , expect "__fernweh.hunt.duel.wizards.every((z) => z.hp === 100) && [...document.querySelectorAll('#duel b')].every((b) => b.style.width === '100%') && document.getElementById('duel').classList.contains('show') && document.getElementById('rival').classList.contains('show')" , text '#duel' , expect "last.text.includes('You') && last.text.includes('The Ash-Wing')" , shot duel
   ```
 
 - **A blow lands** (`duel-blow`). Fly on without steering. The other wizard stoops and strikes. Your health is under 100, the fight's record holds a `hit` by wizard 1 on wizard 0, and your bar, the first, is narrower than `100%` while the other is still full.
 
   ```bash
-  node .claude/skills/verify-fernweh/fernweh.mjs drive duel-1 until "__fernweh.hunt.duel.wizards[0].hp < 100" 120000 , expect "__fernweh.hunt.duel.events.some((e) => e.type === 'hit' && e.by === 1 && e.on === 0 && e.damage > 0)" , ticks 24 , expect "parseFloat(document.querySelectorAll('#duel b')[0].style.width) < 100 && document.querySelectorAll('#duel b')[1].style.width === '100%'" , shot blow "two health bars under the compass, named You and The other wizard, the first shorter than the second"
+  node .claude/skills/verify-fernweh/fernweh.mjs drive duel-1 until "__fernweh.hunt.duel.wizards[0].hp < 100" 120000 , expect "__fernweh.hunt.duel.events.some((e) => e.type === 'hit' && e.by === 1 && e.on === 0 && e.damage > 0)" , ticks 24 , expect "parseFloat(document.querySelectorAll('#duel b')[0].style.width) < 100 && document.querySelectorAll('#duel b')[1].style.width === '100%'" , shot blow "two health bars under the compass, named You and The Ash-Wing, the first shorter than the second"
   ```
 
-- **Duel by the button** (`duel-start`). Load the page with `duel=1` alone: the hunt is not loaded. Choose `Hunt`. The fight starts the same way.
+- **Duel by the Hunt button** (`duel-start`). Load the page with `duel=1` alone: the hunt is not loaded. Choose `Hunt`. The fight starts the same way.
 
   ```bash
   node .claude/skills/verify-fernweh/fernweh.mjs drive duel-1 reload "duel=1&quality=1" , expect "typeof __fernweh.hunt === 'undefined'" , click '#hunt' , until "__fernweh.hunt && __fernweh.hunt.duel && __fernweh.hunt.duel.state === 'fighting'" 20000 , expect "__fernweh.hunt.duel.wizards.length === 2 && document.getElementById('duel').classList.contains('show')"
+  ```
+
+- **Duel by its own button** (`duel-start`). Load the page with nothing about the hunt in the address: the hunt is not loaded. Choose `Wizard Duel`. The fight starts the same way.
+
+  ```bash
+  node .claude/skills/verify-fernweh/fernweh.mjs drive duel-1 reload "quality=1" , expect "typeof __fernweh.hunt === 'undefined'" , click '#duel-btn' , until "__fernweh.hunt && __fernweh.hunt.duel && __fernweh.hunt.duel.state === 'fighting'" 30000 , expect "__fernweh.hunt.duel.wizards.length === 2 && document.getElementById('duel').classList.contains('show')"
   ```
 
 - **The rules** (`duel-rules`). The repository's judge for the duel, in browsers of its own. Fifteen rows must each start `ok`, and it exits 0 only if they all do.
@@ -108,11 +115,12 @@ Preconditions:
 
 ## Gotchas
 
-- Striking, eating and wearing are not driven step by step here: catching an animal needs a pilot, and the helper has only `fly`. `hunt-loop` rests on the repository's bot, which uses real key events. Your own strike in the duel is not driven by keys at all: `duel-check` judges it by seating a bot through the debug handle. Say so in the report.
+- Striking, eating and wearing are not driven step by step here: catching an animal needs a pilot, and the helper has only `fly`. `hunt-loop` rests on the repository's bot, which uses real key events. Your own strike in the duel is not driven by keys at all: `duel-check` judges it by seating a bot through the debug handle. Say so in the report. The spells, the dash, the Riposte and the ground duel are not mapped yet: see the index.
 - Without a skin, G, Z and X change nothing you can read. Do not take their silence for a fault, or for proof.
 - The side mouse button goes plain only once the hunt is on. Before that it is the browser's Back: `mouse down side` at the title or in plain flight leaves the game, and `doctor` then shows the page as `about:blank`.
-- `duel=1` alone changes nothing until the hunt starts, and there is no button for the duel itself.
+- `duel=1` alone changes nothing until the hunt starts. The `Wizard Duel` button needs nothing in the address: it loads the hunt with the duel and begins.
 - The `hunt` part of `info` and the `duel` part are `null` when that mode is off. A recipe that reads `__fernweh.hunt.duel` in a run without `duel=1` throws.
-- The first blow comes under a second of game after beginning from the default start. Read the full bars in the same call as the click, as the recipe does. The title takes longer than that to leave, so in the picture of the full bars the title is still up and the bars are barely there. That picture carries no claim for an eye: the full bars rest on the checks, and the bars are judged by eye in the picture of the blow.
-- The other wizard leaves you alone on the ground. Set down and no blow will ever land.
-- A lost duel ends with you taken and woken elsewhere, and the fight starts fresh at 100 and 100. An `until` on your health falling can then miss it: read `events` for what happened.
+- The first blow comes a few seconds of game after beginning from the default start (447 ticks in one run): the other wizard is set down 400 m off, to one side of where you are heading, and climbs before it stoops. Read the full bars in the same call as the click, as the recipe does. The bars fade in as the title leaves, so in the picture of the full bars the title is still up and the bars are barely there. That picture carries no claim for an eye: the full bars rest on the checks, and the bars are judged by eye in the picture of the blow.
+- The other wizard leaves you alone on the ground unless you press R there, which calls it down to fight you on foot. Set down, leave R alone, and no blow will ever land.
+- The other wizard's name is its rank, and beating it raises the rank: The Ash-Wing (100 health), The Storm-Talon (120), Sovereign of Cinders (145). Below half health it adds `· Fury` to its name.
+- A lost duel ends with you taken and woken elsewhere, and the fight starts fresh: you at 100, the other wizard at its rank's health. An `until` on your health falling can then miss it: read `events` for what happened.
