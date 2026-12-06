@@ -14,6 +14,7 @@ const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? pro
 const SEED = Number(arg('--seed') ?? 42);
 const SHOTS = arg('--shots');
 const SIZE = { width: 800, height: 450 };
+const STAND = 704;              // metres along the first one's flight: where the two set down
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
 const results = [];
@@ -100,9 +101,13 @@ async function picture(A, B, arrange) {
   return { ...shot, url };
 }
 
-// Ground to stand on, or water to swim in, near where this traveller is.
-const place = (page, wet) => run(page, `
-  const me = D.traveller.body(), H = D.living.habitat, ok = (x, z) => H.covers(x, z) && (${wet ? 'H.height(x, z) < -14' : 'H.height(x, z) > 5 && H.height(x, z) < 400'});
+// Ground to stand on, or water to swim in, near where this traveller is. With `along`, near the
+// point that many metres along the straight line it has flown from where the world wakes: how
+// far it has got by now depends on how quick the machine is, and twenty metres on can be a steep
+// bank where the one who rides up to look sees sky and sea and no horse.
+const place = (page, wet, along = 0) => run(page, `
+  const o = D.wonders.departure, b = D.traveller.body(), far = Math.hypot(b.x - o.x, b.z - o.z) || 1, k = ${along} ? ${along} / far : 1;
+  const me = { x: o.x + (b.x - o.x) * k, z: o.z + (b.z - o.z) * k }, H = D.living.habitat, ok = (x, z) => H.covers(x, z) && (${wet ? 'H.height(x, z) < -14' : 'H.height(x, z) > 5 && H.height(x, z) < 400'});
   for (let r = 60; r < 2400; r += 60) for (let a = 0; a < 6.28; a += 0.3) {
     const x = me.x + Math.cos(a) * r, z = me.z + Math.sin(a) * r;
     if (ok(x, z) && ok(x + 30, z) && ok(x - 30, z) && ok(x, z + 30) && ok(x, z - 30)) return { x, z };
@@ -200,7 +205,7 @@ try {
       save('companion-bird.png', flying.url);
 
       // ---- on hooves: the first sets down and stands; the other rides up to look
-      const ground = await place(A, false);
+      const ground = await place(A, false, STAND);
       await run(A, `F.walk({ x: ${ground.x}, z: ${ground.z} }); return true;`);
       await until(B, "C.info().friends[0]?.form === 'human'", 'the invited one to see a horse');
       await sleep(400);
@@ -253,17 +258,18 @@ try {
       await until(A, '!C.info().humble && C.info().claims.length > 4', 'the first to settle');
       await sleep(2500);
       const [la, lb] = await Promise.all([lands(A), lands(B)]);
-      // The invited one takes wing and passes over a herd the first one keeps.
+      // The invited one takes wing and passes over a herd the first one keeps: the largest
+      // gathering anywhere on the land it has awake, however far across it that has wandered.
       const herd = await run(A, `const me = D.traveller.body(), land = L.creatures.filter((c) => !c.gone && c.alive && !(c.hidden > L.time) && c.S.realm === 'land' && c.group.home);
         let best = null, most = 0;
         for (const c of land) {
           const d = Math.hypot(c.x - me.x, c.z - me.z);
-          if (d < 120 || d > 900) continue;
+          if (d < 120 || d > 1400) continue;
           let n = 0;
           for (const o of land) if ((o.x - c.x) ** 2 + (o.z - c.z) ** 2 < 150 * 150) n++;
           if (n > most) { most = n; best = c; }
         }
-        return best && { x: best.x, y: best.y, z: best.z, n: most };`);
+        return best && { x: best.x, y: best.y, z: best.z, n: most, sp: best.sp, from: Math.round(Math.hypot(best.x - me.x, best.z - me.z)) };`);
       const overHerd = `F.teleport({ x: ${herd.x}, y: ${herd.y + 80}, z: ${herd.z + 170}, yaw: 0, pitch: 0, speed: 24 }); return true;`;
       await run(B, overHerd);
       await until(B, 'C.info().friends[0]?.animals > 5', 'the invited one to be told of the herd');
@@ -289,7 +295,7 @@ try {
       const likeness = pairs.every(([t, s]) => t[3] === s[3] && s[4]);
       claim('the invited one is shown the first one’s animals, where they are', pairs.length >= ids.near.length * 0.8 && pairs.length >= 4 && median(off) < 4 && likeness && drawnAnimals > 0,
         !ids.far.length || seen.far >= ids.far.length * 0.8,
-        `flying over a herd, the invited one knows ${pairs.length} of the first one’s ${ids.near.length} animals within 230 m, the middle one ${median(off).toFixed(2)} m from where it is, and ${drawnAnimals} are in their picture; of ${ids.far.length} hares and fish far off, too small to see, they are told of ${seen.far}`);
+        `flying over a gathering of ${herd.n} about a ${herd.sp}, ${herd.from} m from the first, the invited one knows ${pairs.length} of the first one’s ${ids.near.length} animals within 230 m, the middle one ${median(off).toFixed(2)} m from where it is, and ${drawnAnimals} are in their picture; of ${ids.far.length} hares and fish far off, too small to see, they are told of ${seen.far}`);
       claim('land is kept by whoever woke it first, and no animal lives twice', shared(la.claims, lb.claims).length === 0 && shared(lb.homes, la.claims).length === 0 && la.claims.length > 0,
         shared(lb.want, la.claims).length === 0,
         `the first keeps ${la.claims.length} cells with ${la.own} animals; the invited one, standing 46 m away, wants ${lb.want.length} cells, ${shared(lb.want, la.claims).length} of them the first one’s, and keeps ${lb.claims.length} with ${lb.own} animals of its own`);

@@ -160,10 +160,15 @@ export function createCoop({ params, say = () => {} }) {
 
   // Takes the sky from its keeper, a little at a time. A sky that has been running longer than
   // this one (this game slept, or has only just arrived) is taken whole, whoever tells of it.
+  // Awake, that means a clear second longer, which no awake game's sky can be. Asleep or only just
+  // back it means any longer at all, so that this game wakes level with the other: left most of a
+  // second short, it would cross that line some seconds later, awake, on nothing but the rounding
+  // of a telling, and take back a sky that was by then its own to keep.
   function followSky(fr) {
     const k = fr.sky;
     if (!k || !Array.isArray(k.w) || !Array.isArray(k.o) || ![k.a, k.h, k.e, ...k.o].every(Number.isFinite)) return;
-    const ahead = k.a > age + 1;
+    const away = !lastTick || clock0() - lastTick > 2500 || humble();
+    const ahead = k.a > age + (away ? 0 : 1);
     // A keeper whose sky has run for less time than this one has been away, and is about to take
     // this one up: its own is not followed until it has.
     if (!ahead && (fr.seat !== keeper() || k.a < age - 1)) return;
