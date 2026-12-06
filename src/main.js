@@ -144,6 +144,7 @@ async function boot() {
   const wonderView = new WonderView(gl, wonders, land, seed, coastalArch);
   const creatureView = new CreatureView(gl);
   renderer.solids.push(plants, wonderView, creatureView, bird, horse);
+  if (params.has('zoo')) await creatureView.loadWizard();
   const zoo = params.has('zoo') ? makeZoo(spawn, (x, z) => land.surfaceAt(x, z)) : null;
   renderer.veils.push(wonderView.veil());
   renderer.overlays.push(effects, new Elements(gl));
@@ -207,6 +208,7 @@ async function boot() {
     if (hunt && !addDuel) return;
     const [{ createHunt }, duel, other] = await Promise.all([
       import('./hunt/index.js'), addDuel ? import('./hunt/duel.js') : null, addDuel ? OtherBird.load(gl) : null,
+      creatureView.loadWizard(),
     ]);
     if (!hunt) {
       // The hunt's own notices name keys too. Where thumbs are the hands they are said for fingers.

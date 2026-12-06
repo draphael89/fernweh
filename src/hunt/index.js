@@ -50,6 +50,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
   w.seize = (by) => traveller.seize(by);
   w.become = (kind) => {
     const b = here();
+    traveller.setSinging(false);
     w.beast = createLegs(land, kind, b);
     traveller.form = 'human';
     traveller.landing = traveller.swoop = null;
@@ -59,6 +60,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
   };
   w.hooves = () => {
     const b = here();
+    traveller.setSinging(false);
     traveller.walker.place({ x: b.x, z: b.z, heading: b.heading ?? b.yaw, speed: b.speed });
     traveller.form = 'human';
     w.beast = null;
@@ -111,11 +113,12 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     const strafe = opts.locked || cmd.lookX ? cmd.x : 0;
     L.yaw += look[0] * 0.0024 + (cmd.lookX || 0) * dt * 2.6 + (opts.locked || cmd.lookX ? 0 : cmd.x * dt * 2.2);
     L.pitch = clamp(L.pitch - look[1] * 0.002 - (cmd.lookY || 0) * dt * 1.8, -1.2, 1.05);
-    w.beast.update(dt, traveller.caught ? { x: 0, y: 0 } : { ...cmd, x: strafe }, L.yaw, opts.blockers || []);
+    w.beast.update(dt, traveller.caught ? { x: 0, y: 0 } : { ...cmd, x: strafe, sing: cmd.sing && !state.cmd.eat }, L.yaw, opts.blockers || []);
     const quick = clamp((w.beast.speed - 3) / 9);
     if (Math.abs(look[0]) + Math.abs(look[1]) < 0.5 && !cmd.lookX && quick > 0) L.yaw += Math.atan2(Math.sin(w.beast.heading - L.yaw), Math.cos(w.beast.heading - L.yaw)) * Math.min(1, dt * 1.4 * quick);
     for (const [name, data] of w.beast.man.drain()) if (name === 'step' || name === 'jump' || name === 'land' || name === 'splash') audio.event(name, data || {});
     const s = w.beast.man.state;
+    traveller.setSinging(s.anim === 'sing');
     if (!traveller.caught && s.swimming && traveller.dive({ x: s.x, z: s.z, yaw: s.heading, speed: Math.max(s.speed, 8) })) return;
     Object.assign(traveller.walker.state, { x: s.x, y: s.y, z: s.z, heading: s.heading, speed: s.speed, vy: 0 });
   };
@@ -126,7 +129,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
   };
   traveller.figure = (alpha, breeze) => (w.beast ? null : raw.figure(alpha, breeze));
   traveller.aim = (dt, opts = {}) => (w.beast ? camera.follow(dt, w.beast.man.pose(1), traveller.look, opts) : raw.aim(dt, opts));
-  traveller.wake = (spot) => { shoreSkin = null; w.beast = null; raw.wake(spot); };
+  traveller.wake = (spot) => { shoreSkin = null; w.beast = null; traveller.setSinging(false); raw.wake(spot); };
   traveller.reset = () => { shoreSkin = null; w.beast = null; spells.clear(); duel?.leaveGround?.(); raw.reset(); };
 
   // ------------------------------------------------------------ the rules over the world
@@ -551,7 +554,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     if (w.beast) {
       const p = w.beast.man.pose(alpha);
       if (camera.mode !== 'eyes') {
-        if (w.beast.kind === 'person') v.wanderer = { x: p.x, y: p.y, z: p.z, heading: p.heading, speed: p.speed, phase: p.phase, lean: p.lean, anim: state.cmd.eat ? 'read' : p.anim, t: p.t, wind: [life.wind[0] * 3, life.wind[1] * 3], appear: 1 };
+        if (w.beast.kind === 'person') v.wanderer = { ...p, anim: state.cmd.eat ? 'read' : p.anim, wind: [life.wind[0] * 3, life.wind[1] * 3], appear: 1 };
         else v.creatures = v.creatures.concat({ id: 1e9, sp: w.beast.kind, x: p.x, y: p.y, z: p.z, grounded: true, heading: p.heading, pitch: 0, speed: p.speed, phase: p.phase, anim: state.cmd.eat ? 'eat' : p.speed > 0.4 ? 'move' : 'idle', t: p.t, size: 1, tint: 0.5, coat: 0 });
       }
       v.mount = null;

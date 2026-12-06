@@ -5,11 +5,15 @@ const WALK = 3.1, RUN = 7.6, CREEP = 1.35, SWIM = 2.1;
 const GRAVITY = 19, LEAP = 6.6;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
+// Metres per full left-to-left cycle in the two Blender actions.
+export const PERSON_STRIDES = { walk: 1.8, run: 3.15 };
+export const personRunMix = speed => smoothstep(WALK, 6.35, speed);
+
 // `gait` lets the same legs walk at another animal's pace (?hunt); unnamed, it is the person.
 export function createWanderer(land, gait = {}) {
   const { walk = WALK, run = RUN, creep = CREEP, turn = 10, leap = LEAP } = gait;
   const w = {
-    x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, heading: 0, speed: 0, phase: 0, lean: 0,
+    x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, heading: 0, speed: 0, phase: gait.person ? 0.275 : 0, lean: 0,
     anim: 'idle', t: 0, onGround: true, swimming: false, crouch: false, surface: 'grass',
     hurt: 0, busy: 0, busyAnim: null, events: [], prev: null,
   };
@@ -50,6 +54,8 @@ export function createWanderer(land, gait = {}) {
   }
 
   function update(dt, cmd, camYaw, blockers = []) {
+    const beforeSpeed = w.speed;
+    const wasAirborne = !w.onGround && !w.swimming;
     w.prev = snapshot();
     w.t += dt;
     w.busy = Math.max(0, w.busy - dt);
@@ -132,7 +138,20 @@ export function createWanderer(land, gait = {}) {
       }
     }
 
-    w.phase += moved / (w.swimming ? 1.8 : w.speed > 4.5 ? 2.5 : 1.5);
+    const stride = gait.person ? PERSON_STRIDES.walk + (PERSON_STRIDES.run - PERSON_STRIDES.walk) * personRunMix(w.speed)
+      : w.speed > 4.5 ? 2.5 : 1.5;
+    // Standing soles begin under the hips, midway through support. Let the first
+    // free leg swing ahead from there instead of pinning an entire stride behind.
+    if (gait.person && beforeSpeed < 0.04 && moving && w.onGround) {
+      w.phase = (Math.floor(w.phase * 2) + 0.55) / 2;
+      w.prev.phase = w.phase;
+      lastHalf = Math.floor(w.phase * 2);
+    }
+    if (gait.person && wasAirborne && w.onGround && w.speed > 0.8) {
+      w.phase = Math.round(w.phase * 2) / 2;
+      w.prev.phase = w.phase;
+      lastHalf = Math.floor(w.phase * 2);
+    } else w.phase += moved / (w.swimming ? 1.8 : stride);
     w.surface = surfaceAt(w.x, w.z, floor);
     const half = Math.floor(w.phase * 2);
     if (half !== lastHalf && w.speed > 0.8 && (w.onGround || w.swimming)) {
@@ -151,7 +170,7 @@ export function createWanderer(land, gait = {}) {
   function pose(alpha) {
     const a = w.prev || snapshot(), b = snapshot();
     const mix = (k) => a[k] + (b[k] - a[k]) * alpha;
-    return { x: mix('x'), y: mix('y'), z: mix('z'), heading: a.heading + wrap(b.heading - a.heading) * alpha, phase: mix('phase'), lean: mix('lean'), speed: w.speed, anim: w.anim, t: w.t };
+    return { x: mix('x'), y: mix('y'), z: mix('z'), heading: a.heading + wrap(b.heading - a.heading) * alpha, phase: mix('phase'), lean: mix('lean'), speed: w.speed, anim: w.anim, t: w.t, groundAt: gait.person ? ground : undefined, vx: w.vx, vy: w.vy, vz: w.vz };
   }
 
   return { state: w, update, place, pose, hold, drain: () => w.events.splice(0) };

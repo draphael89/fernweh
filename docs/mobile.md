@@ -423,11 +423,12 @@ page: 305 MB of graphics memory (not 288), 88 programs (not 86), and 1.1M to 2.2
 across the four scenes (not 3.2M to 5.9M), most of the fall being main's own lighter grass. Main itself
 still opens at 3.01 MP on that page; the merge at 1.34 MP.
 
-## 6. Merged with main again (2026-12-05, main at f78348c)
+## 6. Merged with main again (2026-12-05, main at b96126e)
 
-Main had moved on by three merges (the home arch, the regional stands, the kelp sea, the Wizard
-Duel) and, among them, its own answers to two things this work had answered. Two answers to one
-question is one too many, so the merge keeps main's and removes ours.
+Main had moved on by four merges (the home arch, the regional stands, the kelp sea, the Wizard
+Duel and, while this was being checked, the Sun-Reader on foot in the Hunt) and, among them, its
+own answers to two things this work had answered. Two answers to one question is one too many,
+so the merge keeps main's and removes ours.
 
 **Taken from main, ours removed.**
 - **Land without float blending (was I1).** Main makes the land's textures as half floats
@@ -469,18 +470,21 @@ still for a real phone to say (section 4).
 - **The sea by touch is as it was:** steered and swum, nothing to sound with.
 
 **Checked after this merge.**
-- 52 of main's 53 checks pass on the merge and the same 52 on main; their output differs only
-  in timings. The one that fails, `tools/trust-check.mjs`, fails the same way on main itself
-  (its own test shader does not link).
+- 55 of main's 56 checks pass on the merge and the same 55 on main, the three for the
+  Sun-Reader among them; their output differs only in timings and in what follows the wall
+  clock. The one that fails, `tools/trust-check.mjs`, fails the same way on main itself (its
+  own test shader does not link).
 - The `npm run check` hash is identical to main's: 3513b283e0bd.
 - Pictures identical to main, pixel for pixel: six desk views at 1280×720; six at one fixed
   phone size with shadows made equal; six with float blending refused in both; the regional
   stands and under the sea in world 42; and six with the far grass drawn in to 65%.
-- The cached gather held exactly what a plain gather would over about 18 million records, with
+- The cached gather held exactly what a plain gather would over about 22 million records, with
   the reach of the grass moving and with every buffer forced to grow. With the fix for growing
   taken out, the same test finds 868 stale buffers.
 - This work's own suites pass: touch (36/36), pace (10/10), away (12/12).
 - In Safari on a simulated iPhone 17: the title upright and on its side, a Wizard Duel begun and
-  flown by touch, and with `?filter=0` the title and the sea as a dolphin.
-- Counts on the phone-shaped page are as after the first merge: 305 MB of graphics memory, 88
-  programs, 1.1M to 2.2M triangles a frame, opening at 1.34 MP where main opens at 3.01 MP.
+  flown by touch, the Hunt landed in and the Sun-Reader walked out as, and with `?filter=0` the
+  title and the sea as a dolphin.
+- Counts on the phone-shaped page: 305 MB of graphics memory, 87 programs (main now loads the
+  Sun-Reader only for the Hunt), 1.1M to 2.2M triangles a frame, opening at 1.34 MP where main
+  opens at 3.01 MP.
