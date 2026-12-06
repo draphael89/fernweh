@@ -494,15 +494,23 @@ function views(plan, side = 1) {
   const { mouth, out, length: L, deepest: D, cleft, heap } = plan;
   const low = Math.min(cleft.fa, cleft.fb), high = Math.max(cleft.fa, cleft.fb);
   const at = (o, d, y) => [mouth[0] + out[0] * o - out[1] * d * side, y, mouth[1] + out[1] * o + out[0] * d * side];
+  const far = 2 * heap.long + 12, span = L + far;       // the heap's far end, and the whole of the cast from end to end
   return {
     side: [at(0.25 * L, 0.5 * L + 280, low + 0.45 * D + 120), at(-0.3 * L, 0, low + 0.42 * D)],          // beside the lower mouth, looking back at it
-    over: [at(0.45 * L + heap.long * 0.5, 0.9 * L + 500, low + D + 0.9 * L + 250), at(heap.long * 0.3 - 0.15 * L, 0, low + 0.2 * D)],   // high up, the notch and the heap's ground both in view
+    over: [at(far + 0.4 * span, 0.3 * span, low + 0.58 * span), at(0.3 * far, 0, low)],                     // high over the heap's far end: the notch, the way out and the heap's ground
     through: [at(-L - 90, 0, high + 60), at(0, 0, low + 25)],                                               // in at the upper mouth, down the floor
-    far: [at(2900, 3900, low + 700), at(-0.5 * L, 0, low + 0.5 * D)],                                       // five kilometres off
+    far: [at(2900, 3900, low + 700), at(-0.5 * L, 0, low + 0.5 * D)],                                       // five kilometres off, from one side
+    along: [at(4600, 0, low + 0.35 * D), at(-0.5 * L, 0, low + 0.55 * D)],                                  // five kilometres off, on the cut's own line
   };
 }
 let watching = null;
 const view = (name) => look(...watching[name]);
+// The traveller's own bird sits wherever the camera looks; these pictures are of the land.
+const hideBird = (hidden = true) => {
+  const i = F.debug.renderer.solids.findIndex((s) => /bird/i.test(s.constructor.name));
+  if (i >= 0) F.debug.renderer.skip[`solid${i}`] = hidden;
+  return i;
+};
 
 // The cut made and its refresh run to the end, as it will be inside the hold; then its rock
 // put back in the gap as slabs, at the tick of the cast.
@@ -549,4 +557,4 @@ function uncast() {
   rebuild();
 }
 
-window.__spike = { F, land, gl, habitat, plants, edits, key, sun, RIDGE, FLOOR, along, cleft, planned, heights, find, profile, boundsOf, vantage, compare, rebuild, evictPlants, plantsMissing, cutNow, runQueue, drain, judgeCasts, look, views, view, planSlabs, castSlabs, slabsTick, slabsLand, shotPaced, uncast, judge, judgeMoving, judgeLive, probeView, time };
+window.__spike = { F, land, gl, habitat, plants, edits, key, sun, RIDGE, FLOOR, along, cleft, planned, heights, find, profile, boundsOf, vantage, compare, rebuild, evictPlants, plantsMissing, cutNow, runQueue, drain, judgeCasts, look, views, view, hideBird, planSlabs, castSlabs, slabsTick, slabsLand, shotPaced, uncast, judge, judgeMoving, judgeLive, probeView, time };

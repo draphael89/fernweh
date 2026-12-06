@@ -163,8 +163,11 @@ try {
       await evaluate(`__spike.sun(${Number(arg('--time', 10.5))}), __spike.edits.set([]), __spike.rebuild(), true`);
       const fits = await evaluate(`__spike.planSlabs(${width}, ${reach}, ${side})`);
       if (fits !== true) throw new Error(`the planner refuses this line: ${fits}`);
+      if ((await evaluate('__spike.hideBird()')) < 0) console.log('the bird could not be found to hide');
       await evaluate(`__spike.view('far'), true`);
       save('far--before', await evaluate('__fernweh.capture(24)'));
+      await evaluate(`__spike.view('along'), true`);
+      save('along--before', await evaluate('__fernweh.capture(24)'));
       await evaluate(`__spike.view('over'), true`);
       save('over--before', await evaluate('__fernweh.capture(24)'));
       await evaluate(`__spike.view('side'), true`);
@@ -176,7 +179,7 @@ try {
       writeFileSync(join(out, 'cast.json'), JSON.stringify(info, null, 2));
       const lands = info.lands;
       const moments = [0, 1, 2, 3.5, 5, 7, 9, 11, 13, 15, 17, 19].filter((t) => t * 120 < lands);
-      if (!process.argv.includes('--clip-only')) {
+      if (!process.argv.includes('--clip-only') && !process.argv.includes('--ends-only')) {
         for (const v of ['side', 'over', 'through']) {
           await evaluate(`__spike.view('${v}'), true`);
           for (const sec of moments) {
@@ -211,6 +214,8 @@ try {
       save('through--after', await evaluate('__fernweh.capture(24)'));
       await evaluate(`__spike.view('far'), true`);
       save('far--after', await evaluate('__fernweh.capture(24)'));
+      await evaluate(`__spike.view('along'), true`);
+      save('along--after', await evaluate('__fernweh.capture(24)'));
     }
 
     if (stage === 'probe') {
