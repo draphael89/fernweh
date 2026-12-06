@@ -7,6 +7,7 @@
     "check": "node tools/check.mjs",
     "check:cinematic": "node tools/home-arch-check.mjs && node tools/arch-camera-check.mjs && node tools/horse-haunch-check.mjs && node tools/regional-stands-check.mjs && node tools/kelp-sea-check.mjs && node tools/portable-planting-check.mjs",
     "check:music": "node tools/music-check.mjs",
+    "check:coop": "node tools/coop-check.mjs",
     "capture": "node tools/capture.mjs",
     "bench": "node tools/bench.mjs"
   }

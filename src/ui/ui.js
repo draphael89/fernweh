@@ -6,7 +6,7 @@ import { SHAPES, STARS, NEED, BEGINS, WHOLE } from '../world/constellations.js';
 // The places the calls add, which have no banner of their own (src/world/calls.js).
 const NEWFOUND = { breath: 'Where the air rises', spout: 'A spout', wisp: 'A wandering light', choir: 'A singing ring' };
 const KIND = { arch: 'Stone arch', tree: 'World tree', isles: 'Floating isles', spire: 'Beacon tower', whale: 'Sky singer', stone: 'Standing stone', heart: 'The first stone', reefArch: 'Reef arch', ventField: 'Vent field', choirPillars: 'Basalt pillars', fossilReef: 'Fossil vault', abyssalEye: 'Abyssal beast', glassGarden: 'Glass sponge garden', oarfish: 'Oarfish', blueHole: 'Blue hole' };
-const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff', stone: '#8ff0cf', heart: '#ffd27a', reefArch: '#ffae92', ventField: '#97eedb', choirPillars: '#ceb3ff', fossilReef: '#dbba94', abyssalEye: '#b7b389', glassGarden: '#b4e3dd', oarfish: '#efaaa0', blueHole: '#83cedd' };
+const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff', stone: '#8ff0cf', heart: '#ffd27a', reefArch: '#ffae92', ventField: '#97eedb', choirPillars: '#ceb3ff', fossilReef: '#dbba94', abyssalEye: '#b7b389', glassGarden: '#b4e3dd', oarfish: '#efaaa0', blueHole: '#83cedd', friend: '#ff9ec2' };
 
 const MARKUP = `
 <div id="loading"><p></p></div>
@@ -74,6 +74,7 @@ const MARKUP = `
     <dt>V</dt><dd>Change the view.</dd>
     <dt>P</dt><dd>Hold the moment and photograph it.</dd>
     <dt>J</dt><dd>Journal and chart.</dd>
+    <dt>L</dt><dd>Invite a companion: copies a link that brings a friend into this world beside you.</dd>
     <dt>I &middot; M &middot; N</dt><dd>Invert pitch &middot; silence &middot; hide the compass.</dd>
     <dt>&minus; &middot; =</dt><dd>Lighter or sharper picture.</dd>
     <dt>Gamepad</dt><dd>Left stick steers and B changes shape. In the air, the right trigger beats and the left trigger dives. In water, either trigger sprints, A rises and B surfaces. On hooves the right stick looks, A leaps, X reads and the right trigger spurs it on.</dd>

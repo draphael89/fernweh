@@ -332,11 +332,14 @@ export class Bird {
   }
 }
 
-// The same bird as somebody else (the other wizard, src/hunt/duel.js): drawn where view.rival puts
-// it and in the coat that names, whatever the traveller is doing or hiding.
+// The same bird as somebody else: drawn where the picture puts them and in the coat that names,
+// whatever the traveller is doing or hiding. `who` is where in the picture to look: view.rival for
+// the other wizard (src/hunt/duel.js), view.friend for a companion (src/net/coop.js).
 export class OtherBird extends Bird {
-  static async load(gl) {
-    return new OtherBird(gl, await fetchHero(URL_HERO), true);
+  static async load(gl, who = 'rival') {
+    const bird = new OtherBird(gl, await fetchHero(URL_HERO), true);
+    bird.who = who;
+    return bird;
   }
 
   render(shader, frame, view, extra) {
@@ -344,14 +347,16 @@ export class OtherBird extends Bird {
   }
 
   draw(frame, view) {
-    if (!view.rival) return;
-    this.prepare(view.rival);
-    this.render(this.program, frame, view.rival, { uBirdShade: 0, uFlow: view.rival.fury || 0 });
+    const other = view[this.who];
+    if (!other) return;
+    this.prepare(other);
+    this.render(this.program, frame, other, { uBirdShade: 0, uFlow: other.fury || 0 });
   }
 
   drawShadow(frame, view) {
-    if (!view.rival) return;
-    this.prepare(view.rival);
-    this.render(this.depth, frame, view.rival, {});
+    const other = view[this.who];
+    if (!other) return;
+    this.prepare(other);
+    this.render(this.depth, frame, other, {});
   }
 }

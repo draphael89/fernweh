@@ -1,0 +1,11 @@
+// The meeting place for two travellers in one world: a relay, and nothing else.
+// `npm run dev` runs it on this machine; `npm run deploy` puts it on Cloudflare.
+{
+  "name": "fernweh-rooms",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  // Pages that may open a room. Any port on this machine is always allowed.
+  "vars": { "ORIGINS": "https://draphael89.github.io" },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+}

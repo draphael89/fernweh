@@ -80,6 +80,18 @@ export function createPopulation(life, land, seed) {
     cell.awake = false;
   }
 
+  // Gives a waking cell up to somebody else who holds it (src/net/coop.js): its animals go, and
+  // what it held is remembered as it was.
+  function give(key) {
+    const cell = cells.get(key);
+    if (!cell?.awake) return false;
+    for (const c of life.creatures) if (!c.gone && c.group.home === key) life.remove(c);
+    cell.awake = false;
+    life.groups = life.groups.filter((g) => g.members.length);
+    caps();
+    return true;
+  }
+
   function caps() {
     const total = {};
     for (const cell of cells.values()) {
@@ -89,8 +101,13 @@ export function createPopulation(life, land, seed) {
     for (const [sp, n] of Object.entries(total)) life.caps[sp] = Math.ceil(n * (sp === 'serpent' ? 1 : 1.45));
   }
 
-  return {
+  const population = {
     cells,
+    // In a shared world: (key) => true for a cell another traveller's game is keeping. Such a
+    // cell is left asleep here, and its animals are drawn from theirs.
+    held: null,
+    give,
+    awake: () => [...cells.values()].filter((c) => c.awake).map((c) => c.key),
     // Wakes and rests cells around (x, z); at most `budget` wakings a call to spread the cost.
     update(x, z, budget = 1) {
       let woke = 0, changed = false;
@@ -108,6 +125,7 @@ export function createPopulation(life, land, seed) {
         const key = `${i},${j}`;
         let cell = cells.get(key);
         if (cell?.awake) continue;
+        if (population.held?.(key)) continue;
         if (woke >= budget) break;
         if (!land.covers((i + 0.05) * CELL, (j + 0.05) * CELL) || !land.covers((i + 0.95) * CELL, (j + 0.95) * CELL)) continue;
         if (!cell) cells.set(key, (cell = { key, i, j, counts: null, awake: false }));
@@ -132,4 +150,5 @@ export function createPopulation(life, land, seed) {
       return woke;
     },
   };
+  return population;
 }

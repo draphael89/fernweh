@@ -24,11 +24,12 @@ const VOICES = {
 
 const HUNTING = new Set(['hunt', 'charge', 'stoop', 'rise']);
 
-export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefAt, onStory, onCaught, onDanger, onMoment }) {
+export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefAt, onStory, onCaught, onDanger, onMoment, held = null }) {
   const habitat = new Habitat(gl, seed);
   habitat.update(spawn.x, spawn.z, true);
   const life = new Life({ seed, land: habitat, seafloor, iceDraft, reefAt });
   const population = createPopulation(life, habitat, seed);
+  population.held = held;       // in a shared world, the land a companion's game is keeping
   population.update(spawn.x, spawn.z, 99);
   const rng = createRng(hashInts(seed, 0xf17e));
   const fire = new Fire(rng, habitat);
@@ -44,6 +45,9 @@ export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefA
   const heard = {};
   const records = [];
   const stories = [];
+  // A shared world (src/net/coop.js) sets this while a companion is here; alone it stays null and
+  // nothing below is any different. { keeper, herds, guests, onBolt, onMeteor, onVoice }
+  let shared = null;
 
   const sound = (name, x, z, extra = {}, height = listener.y, range = Infinity) => {
     if (listener.submerged && name !== 'chitter' && name !== 'serpent' && name !== 'podWhistle') return false;
@@ -108,13 +112,19 @@ export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefA
       return;
     }
     if (e.who.length > 1 && e.who[1] === 0 && HUNTING.has(e.type)) onDanger?.(e.sp[0]);
-    const v = VOICES[e.type];
-    if (!v) return;
-    const [name, range, gap] = v;
-    if (clock - (heard[name] ?? -99) < gap) return;
-    const height = life.byId.get(e.who[0])?.y;
-    if (sound(name, e.x, e.z, { sp: e.sp[0], pack: 3, size: clamp((e.data?.n || 16) / 30) }, height, range)) heard[name] = clock;
+    if (!VOICES[e.type]) return;
+    const voiced = { type: e.type, x: e.x, z: e.z, sp: e.sp[0], n: e.data?.n || 16, y: life.byId.get(e.who[0])?.y };
+    shared?.onVoice?.(voiced);
+    hear(voiced);
   });
+
+  // The cry of a happening, if it is near enough and that cry has not just been heard. A
+  // companion's animals are heard through this too.
+  function hear({ type, x, z, sp, n, y }) {
+    const [name, range, gap] = VOICES[type] || [];
+    if (!name || clock - (heard[name] ?? -99) < gap) return;
+    if (sound(name, x, z, { sp, pack: 3, size: clamp(n / 30) }, y ?? undefined, range)) heard[name] = clock;
+  }
 
   let burning = 0;
 
@@ -135,20 +145,23 @@ export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefA
       life.mercy = life.time + 150;
       onCaught?.('fire');
     }
+    weather.follow = !!shared && !shared.keeper;
     weather.update(dt, body);
     for (const [name, bolt] of weather.drain()) {
       if (name !== 'lightning') continue;
       const ev = life.emit('lightning', [], { x: bolt.x, z: bolt.z, by: weather.by === 'director' ? 'director' : 'weather' });
       life.lightning(bolt.x, bolt.z, ev);
-      if (habitat.covers(bolt.x, bolt.z) && fire.fuel(bolt.x, bolt.z) > 0.15 && rng() < 0.55) {
-        fire.ignite(bolt.x, bolt.z, life.emit('ignite', [], { cause: ev, x: bolt.x, z: bolt.z }), 1);
-      }
+      // A bolt told of by the sky's keeper lights a fire only where theirs did.
+      const lit = bolt.told ? bolt.told.lit && habitat.covers(bolt.x, bolt.z) : habitat.covers(bolt.x, bolt.z) && fire.fuel(bolt.x, bolt.z) > 0.15 && rng() < 0.55;
+      if (lit) fire.ignite(bolt.x, bolt.z, life.emit('ignite', [], { cause: ev, x: bolt.x, z: bolt.z }), 1);
+      if (!bolt.told) shared?.onBolt?.({ x: bolt.x, z: bolt.z, seed: bolt.seed, lit });
       sound('thunder', bolt.x, bolt.z);
     }
     fire.update(dt, { wind: life.wind, rain: weather.rain, gust: weather.storm });
-    director.update(dt, { x: body.x, z: body.z, night: sky.night });
+    director.update(dt, { x: body.x, z: body.z, night: sky.night, sky: !shared || shared.keeper, herds: !shared || shared.herds });
     for (const [name] of director.drain()) {
       if (name === 'meteor') {
+        shared?.onMeteor?.(director.meteors);
         audio.event('meteor', {});
         onMoment?.('Stars are falling');
       }
@@ -157,6 +170,7 @@ export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefA
     life.rain = weather.rain;
     life.fog = weather.rain * 0.45;
     life.setPlayer(present ? body : null);
+    if (shared || life.guests.length) life.setGuests(shared?.guests || []);
     if (ticks % 120 === 0) habitat.update(body.x, body.z, immediate);
     if (ticks % 60 === 30) population.update(body.x, body.z, 1);
     if (immediate) habitat.update(body.x, body.z, true);
@@ -204,5 +218,21 @@ export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefA
     return { rain: weather.rain, storm: weather.gloom, fire: f ? clamp(1 - f.d / 240) : 0 };
   }
 
-  return { life, habitat, weather, fire, director, sifter, population, stories, update, relocate, view, sounds, sound };
+  // A bolt the sky's keeper threw, and whether it lit anything there.
+  function strike({ x, z, seed, lit }) {
+    weather.strikeAt(x, z, seed).told = { lit };
+    weather.flash = Math.max(weather.flash, clamp(1.1 - Math.hypot(x - listener.x, z - listener.z) / 1100, 0.12, 1));
+  }
+
+  // Stars the keeper saw begin to fall.
+  function starfall(seconds) {
+    director.meteors = seconds;
+    audio.event('meteor', {});
+    onMoment?.('Stars are falling');
+  }
+
+  return {
+    life, habitat, weather, fire, director, sifter, population, stories, update, relocate, view, sounds, sound,
+    hear, strike, starfall, share: (with_) => { shared = with_ || null; },
+  };
 }

@@ -502,3 +502,40 @@ export class HorseView {
     this.render(this.depth, frame, view, {});
   }
 }
+
+// The same horse as somebody else (a companion, src/net/coop.js): posed from view.friendMount.
+// It leaves the ground's contact shade alone, which follows the traveller's own hooves.
+export class OtherHorse extends HorseView {
+  static async load(gl) {
+    return new OtherHorse(gl, await fetchHero(URL_HERO));
+  }
+
+  // The picture as this horse reads it, made once a frame.
+  theirs(view) {
+    if (this.asked !== view) {
+      this.asked = view;
+      this.seenAs = view.friendMount ? { ...view, mount: view.friendMount } : null;
+    }
+    return this.seenAs;
+  }
+
+  makeReady(frame, view) {
+    const v = this.theirs(view);
+    if (v) this.prepare(v);
+    else if (this.posed) this.snap();
+  }
+
+  draw(frame, view, planes) {
+    const v = this.theirs(view);
+    this.makeReady(frame, view);
+    if (!v || !this.seen(v, planes)) return;
+    this.render(this.program, frame, v, { uBirdShade: 0, uBellyOn: 0, uHooves: NONE });
+  }
+
+  drawShadow(frame, view) {
+    const v = this.theirs(view);
+    if (!v) return;
+    this.prepare(v);
+    this.render(this.depth, frame, v, {});
+  }
+}

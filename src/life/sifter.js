@@ -5,7 +5,7 @@
 const NAMES = {
   hare: 'a hare', deer: 'a deer', aurochs: 'one of the great horned beasts', wolf: 'a wolf', bear: 'a bear',
   eagle: 'an eagle', raven: 'a raven', flamingo: 'a flamingo', fish: 'a fish', dolphin: 'a dolphin',
-  serpent: 'the thing in the deep', human: 'you', bird: 'you',
+  serpent: 'the thing in the deep', human: 'you', bird: 'you', friend: 'your companion',
 };
 const n = (e, i) => NAMES[e.sp[i]] || 'something';
 const Cap = (s) => s[0].toUpperCase() + s.slice(1);

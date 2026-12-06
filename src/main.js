@@ -1,7 +1,7 @@
 import { createContext } from './gl/gl.js';
 import { Renderer } from './render/renderer.js';
 import { Bird, OtherBird } from './render/bird.js';
-import { HorseView } from './render/horse.js';
+import { HorseView, OtherHorse } from './render/horse.js';
 import { Dolphin } from './render/dolphin.js';
 import { DolphinWake } from './render/dolphin-wake.js';
 import { prepareGiantKelp } from './render/giant-kelp.js';
@@ -18,6 +18,7 @@ import { groveSightline } from './shaders/grove.js';
 import { CreatureView } from './render/creatures.js';
 import { Elements } from './render/elements.js';
 import { createLiving } from './life/living.js';
+import { createCoop } from './net/coop.js';
 import { createAbyssalEye } from './sim/abyssal-eye.js';
 import { createChoirReefContact } from './world/choir-reef-contact.js';
 import { createEcholocation } from './sim/echolocation.js';
@@ -75,9 +76,16 @@ function pickUp(seed) {
 }
 
 async function boot() {
-  const seed = Number(params.get('seed') ?? 42) >>> 0;
   const stepped = params.get('paused') === '1';
-  const left = stepped || params.has('at') ? null : pickUp(seed);
+  // An invitation (?room=) names a companion's world: which one to wake in, and its hour.
+  const coop = createCoop({ params, say: (text) => ui.toast(text) });
+  if (params.has('room')) ui.loading('Looking for your companion');
+  const theirs = await coop.join();
+  const seed = theirs ? theirs.seed : Number(params.get('seed') ?? 42) >>> 0;
+  // A page taken away is picked up where it was. One taken from a companion's world is not: it
+  // comes back the way the invitation brings anyone, at their hour and beside them.
+  const kept = stepped || params.has('at') ? null : pickUp(seed);
+  const left = theirs ? null : kept;
 
   // For finding one's way by the land alone: ?compass=0, or the N key.
   let needle = params.get('compass') !== '0';
@@ -93,13 +101,13 @@ async function boot() {
   const probe = renderer.probe = createProbe(gl, canvas);
   if (params.get('perf') === '1') probe.enable(true, { overlay: true });
   const land = renderer.land;
-  const clock = createClock(Number(params.get('time') ?? left?.hours ?? 17.9));
+  const clock = createClock(theirs ? theirs.hours : Number(params.get('time') ?? left?.hours ?? 17.9));
 
   ui.loading('Finding a place to wake');
   await breathe();
   const first = clock.state();
-  let spawn = findSpawn(land, first.sun);
-  if (params.get('at')) {
+  let spawn = theirs ? theirs.spawn : findSpawn(land, first.sun);
+  if (!theirs && params.get('at')) {
     const [x, y, z, yaw = 0] = params.get('at').split(',').map(Number);
     spawn = { x, y, z, yaw };
   }
@@ -154,7 +162,7 @@ async function boot() {
   await breathe();
   const traveller = createTraveller({ land, flight, camera, effects, seed });
   const living = createLiving({
-    gl, seed, spawn, audio,
+    gl, seed, spawn, audio, held: coop.held,
     seafloor: (x, z) => land.heightAt(x, z),
     iceDraft: (x, z) => land.iceDraftAt(x, z),
     reefAt: (x, y, z) => seaObstacleAt(seed, x, y, z, land),
@@ -170,6 +178,20 @@ async function boot() {
       for (const k of JSON.parse(localStorage.getItem(`${talesKey}:burns`) || '[]')) living.fire.scars.add(k);
     } catch { /* a fresh page */ }
   }
+  coop.attach({
+    living, clock, wonders, traveller, flight, seed, spawn,
+    // The hour was taken whole from a companion: the land is lit for it at once.
+    onSkyJump: () => {
+      const b = traveller.body();
+      land.update(b.x, b.z, clock.state().key, { all: true, immediate: true });
+      renderer.resetHistory();
+    },
+  });
+  // A companion is drawn with a second bird and a second horse, fetched when there is a room.
+  let companyViews = null;
+  const bringCompany = () => (companyViews ||= Promise.all([OtherBird.load(gl, 'friend'), OtherHorse.load(gl)])
+    .then((views) => { renderer.solids.push(...views); }));
+  if (coop.active) await bringCompany();
   const mystery = createMystery({ land: living.habitat, life: living.life, weather: living.weather, seed, spawn, persist: !stepped });
   for (let i = 0; i < 30; i++) mystery.sites.update(spawn.x, spawn.z, 1);
   // The tall one, asleep as a hill (docs/sleeper.md). It keeps clear of what is already there.
@@ -221,7 +243,7 @@ async function boot() {
       renderer.solids.push(other);
     }
   }
-  if (params.has('hunt')) await loadHunt();
+  if (params.has('hunt') && !coop.active) await loadHunt();
   renderer.veils.push(signs);
   renderer.overlays.unshift(signs.overlay());   // crisper moving leaves, birds and motes
   flight.lifts = (x, y, z) => {
@@ -470,7 +492,9 @@ async function boot() {
     const where = region.name || 'the open country';
     const a = chance() * Math.PI * 2, d = 2900 + chance() * 1700;
     const x = from[0] + Math.cos(a) * d, z = from[2] + Math.sin(a) * d;
-    clock.hours = (clock.hours + 1.5 + chance() * 2) % 24;
+    // With a companion the hour is the one you share, and stays.
+    const later = 1.5 + chance() * 2;
+    if (!coop.company) clock.hours = (clock.hours + later) % 24;
     const sky = clock.state();
     land.update(x, z, sky.key, { all: true, immediate: true });
     traveller.wake({ x, y: land.surfaceAt(x, z) + 380, z, yaw: Math.atan2(sky.sun[0], -sky.sun[2]), pitch: -0.05, speed: 43 });
@@ -652,7 +676,10 @@ async function boot() {
   function update(dt) {
     // An open sheet holds the world still. Under the help sheet the keys are still read and
     // let go, as they were when the world went on beneath it, so none waits for it to close.
-    if (mode === 'photo' || sheet) {
+    // With a companion the world is not one traveller's to hold: it goes on under the sheet,
+    // with nobody at the controls.
+    const away = mode === 'photo' || !!sheet;
+    if (away && !coop.company) {
       if (sheet === 'help') input.sample(dt);
       return;
     }
@@ -677,12 +704,12 @@ async function boot() {
       if (mode !== 'title') return;
     }
     let look = walking ? input.takeLook() : [0, 0];
-    if (mode !== 'fly') {
+    if (mode !== 'fly' || away) {
       cmd = { ...cmd, x: 0, y: 0, flap: false, dive: false, jump: false, run: false, transform: false, rollRight: false, sing: false, lookX: 0, lookY: 0, glance: null };
       look = [0, 0];
     }
-    const drift = !walking && traveller.form === 'bird' && !stepped && input.idle > 45;
-    if (drift && !drifting && mode === 'fly') ui.toast('The wind takes you');
+    const drift = !walking && traveller.form === 'bird' && !stepped && (away || input.idle > 45);
+    if (drift && !drifting && mode === 'fly' && !away) ui.toast('The wind takes you');
     drifting = drift;
     if (drift) cmd = { ...flight.autopilot(simTime), hurry: cmd.hurry, transform: cmd.transform };
     if (hunt && mode === 'fly' && traveller.form !== 'dolphin') cmd = hunt.input(cmd, dt);
@@ -718,7 +745,7 @@ async function boot() {
       abyssalEye.step(dt, me, sightline, simTime, abyssReady && mode === 'fly' && !sheet, hearAbyss, !!reefArt?.loaded, reef, reefArt);
     } else if (abyssalEye.view) abyssalEye.reset();
     const climate = land.infoAt(me.pos[0], me.pos[2]);
-    clock.advance(dt, { hurry: cmd.hurry, climate });
+    clock.advance(dt, { hurry: cmd.hurry && !coop.company, climate });   // the sun is not one companion's to hurry
     const sky = clock.state();
     const moved = V.dist(previous, me.pos);
     if (swimming) {
@@ -739,9 +766,11 @@ async function boot() {
     if (swimming || soundings.pulse || was.form === 'dolphin') {
       soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding, wonders.found, simTime, sky.night, abyssalEye.view, renderer.undersea?.garden.ribs ? glassGarden : null, reef);
     }
-    const present = mode === 'fly' && !traveller.caught;
-    const active = present && !swimming;
-    living.update(dt, { body: me, sky, immediate: loop.paused, present });
+    // In the world to be seen: by a companion always, by the creatures only while at the controls.
+    const present = (mode === 'fly' || mode === 'photo') && !traveller.caught;
+    const active = present && !swimming && !away;
+    living.update(dt, { body: me, sky, immediate: loop.paused, present: present && !away });
+    coop.update(dt, { me, present });
     if (swimming && me.swimming) renderer.dolphinWake.update(dt, traveller.pose(1), simTime, sky.night, land, living.life);
     else if (was.form === 'dolphin' && was.swimming) renderer.dolphinWake.clear();
     mystery.update(dt, { body: me, sky, active });
@@ -766,7 +795,8 @@ async function boot() {
       wake.set([p.x, p.z, p.age, p.strength * Math.max(0, 1 - p.age / 2.6)], i * 4);
     });
 
-    traveller.aim(dt, {
+    if (mode === 'photo') repose();
+    else traveller.aim(dt, {
       title: mode === 'title', sunYaw: Math.atan2(sky.sun[0], -sky.sun[2]),
       solids: swimming ? [] : wonders.obstacles(camera.pos), focus: human ? mystery.focus(me) : null,
       foe: hunt?.foe() ?? null,
@@ -817,7 +847,7 @@ async function boot() {
     for (const [name, data] of flow.drain()) { juice.event(name, data); audio.event(name, data); }
     flight.state.flow = flow.value;
     juice.update(dt, body, flow.value);
-    prompts(me);
+    if (!away) prompts(me);
     if (hunt && mode === 'fly' && !swimming) {
       hunt.after(dt);
       const line = hunt.prompt(traveller.body());
@@ -907,6 +937,7 @@ async function boot() {
       sleeper: submerged ? null : { skeleton: sleeper.skeleton(), state: sleeper.state, enabled: sleeper.enabled },
     };
     if (!submerged) hunt?.view(picture, alpha);
+    if (!shown) coop.view(picture, { submerged, wind: living.life.wind });
     renderer.render(picture);
     if (immediate || loop.paused || stepped) return;
     // Under a sheet the world holds still and so does its sound, but the music is still fed.
@@ -953,7 +984,7 @@ async function boot() {
     const horse = traveller.form === 'human';
     // Past a gallop there are no more gaits, only names for how fast.
     const pace = !horse ? null : me.gait === 'stand' ? 'at rest' : me.speed > 343 ? 'outrunning sound' : me.speed > 150 ? 'storming' : me.speed > 60 ? 'flying' : me.speed > 26 ? 'flat out' : me.gait;
-    ui.frame({ yaw: me.yaw + waver, marks: marks(), height: me.pos[1], speed: me.speed, quiet: drifting || input.idle > 12, walking: horse, depth: me.form === 'dolphin' ? me.depth : null, pace });
+    ui.frame({ yaw: me.yaw + waver, marks: coop.company ? marks().concat(coop.marks(me.x, me.z)) : marks(), height: me.pos[1], speed: me.speed, quiet: drifting || input.idle > 12, walking: horse, depth: me.form === 'dolphin' ? me.depth : null, pace });
     // Only the bird has breath to run out of.
     ui.breath(me.form === 'bird' && me.breath < 0.97 ? me.breath : null, !horse && me.winded);
   }
@@ -1017,7 +1048,12 @@ async function boot() {
       changedAt = simTime;
       living.relocate(10, 48);
       renderer.resetHistory();
-    } else ui.clue();
+    } else {
+      ui.clue();
+      // Invited: you arrive on the wing beside the one who asked you.
+      const friend = coop.beside();
+      if (friend) arriveBeside(friend);
+    }
     living.life.mercy = living.life.time + 60;
     input.wake();
     // The title never samples the keys, so whatever was pressed there is still waiting. None of
@@ -1028,6 +1064,51 @@ async function boot() {
     renderer.resetHistory();
     if (!input.touch) lockPointer();
     else if (innerHeight > innerWidth) ui.toast('Turn it on its side for a wider sky');
+  }
+
+  // Puts the bird somewhere at once, with the land, the creatures and the eye already there.
+  function goTo(to) {
+    crossings.length = 0;
+    traveller.reset();
+    const p = flight.state.pos;
+    flight.place({ x: p[0], y: p[1], z: p[2], ...to });
+    effects.clear();
+    trail.length = 0;
+    const q = flight.state.pos;
+    land.update(q[0], q[2], clock.state().key, { all: true, immediate: true });
+    wonderView.stream(q, true);
+    living.relocate(q[0], q[2]);
+    camera.snap();
+    for (let i = 0; i < 90; i++) camera.update(STEP * 4, flight.pose(1), flight.state, { title: mode === 'title', sunYaw: Math.atan2(clock.state().sun[0], -clock.state().sun[2]) });
+    renderer.resetHistory();
+  }
+
+  // A little behind a companion and above them, flying the way they are going.
+  function arriveBeside(b) {
+    const back = b.heading + Math.PI + 0.5;
+    const x = b.x + Math.sin(back) * 70, z = b.z - Math.cos(back) * 70;
+    land.update(x, z, clock.state().key, { all: true, immediate: true });
+    goTo({ x, y: Math.max(b.y + 12, land.surfaceAt(x, z) + 60, 40), z, yaw: b.heading, pitch: 0 });
+  }
+
+  // L: opens this world to one companion, and puts the way in on the clipboard.
+  async function invite() {
+    if (hunt) {
+      ui.toast('A hunt is for one traveller');
+      return { ok: false };
+    }
+    try {
+      // Asked at once, while the key is still being handled: only then may the clipboard be written.
+      // A companion's body is fetched only when there is a way for one to come.
+      const made = await coop.invite();
+      if (made.ok) await bringCompany();
+      ui.toast(made.text);
+      return made;
+    } catch (e) {
+      console.warn('No invitation:', e.message);
+      ui.toast('Could not open the way to a companion');
+      return { ok: false };
+    }
   }
 
   // Where a remembered thing happened, from where you are now.
@@ -1133,7 +1214,7 @@ async function boot() {
     if (mode === 'photo') {
       if (code === 'KeyP' || code === 'Escape') setPhoto(false);
       else if (code === 'Enter') shutter();
-      else if (code === 'BracketLeft' || code === 'BracketRight') {
+      else if ((code === 'BracketLeft' || code === 'BracketRight') && !coop.company) {
         clock.hours = (clock.hours + (code === 'BracketLeft' ? -0.25 : 0.25) + 24) % 24;
       }
       return;
@@ -1145,6 +1226,7 @@ async function boot() {
     else if (code === 'Menu') openSheet(sheet === 'menu' ? null : 'menu');
     else if (code === 'Screen') fill();
     else if (sheet === 'journal') return;
+    else if (code === 'KeyL') invite();
     else if (code === 'KeyV') ui.toast({ chase: 'Following', eyes: 'Through your own eyes', wide: 'From afar' }[camera.cycle()]);
     else if (code === 'KeyN') {
       needle = !needle;
@@ -1177,6 +1259,7 @@ async function boot() {
   });
   async function beginHunt(wantDuel) {
     if (mode !== 'title' || choosingHunt) return;
+    if (coop.active) return ui.toast('The hunt is for one traveller. Take wing together instead');
     choosingHunt = true;
     try {
       await loadHunt(wantDuel);
@@ -1245,6 +1328,7 @@ async function boot() {
     try { sessionStorage.removeItem(LEFT); } catch { /* private window */ }
   };
   addEventListener('pagehide', survey.save);
+  addEventListener('pagehide', () => coop.leave());
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) survey.save();
     audio.setPaused(document.hidden || mode === 'photo' || !!sheet);
@@ -1257,7 +1341,11 @@ async function boot() {
     leaving = true;
     forget();
   });
-  addEventListener('pageshow', () => { leaving = false; });
+  addEventListener('pageshow', (e) => {
+    leaving = false;
+    // Put away whole and brought back by the Back button: the room was left on the way out.
+    if (e.persisted) coop.back();
+  });
 
   resize();
   camera.update(STEP, flight.pose(1), flight.state, { title: mode === 'title', sunYaw: Math.atan2(clock.state().sun[0], -clock.state().sun[2]) });
@@ -1344,21 +1432,8 @@ async function boot() {
       land.update(traveller.body().x, traveller.body().z, clock.state().key, { all: true, immediate: true });
       renderer.resetHistory();
     },
-    teleport(to) {
-      crossings.length = 0;
-      traveller.reset();
-      const p = flight.state.pos;
-      flight.place({ x: p[0], y: p[1], z: p[2], ...to });
-      effects.clear();
-      trail.length = 0;
-      const q = flight.state.pos;
-      land.update(q[0], q[2], clock.state().key, { all: true, immediate: true });
-      wonderView.stream(q, true);
-      living.relocate(q[0], q[2]);
-      camera.snap();
-      for (let i = 0; i < 90; i++) camera.update(STEP * 4, flight.pose(1), flight.state, { title: mode === 'title', sunYaw: Math.atan2(clock.state().sun[0], -clock.state().sun[2]) });
-      renderer.resetHistory();
-    },
+    teleport: goTo,
+    invite,
     setMode(next) {
       if (next === 'photo') return setPhoto(true);
       mode = next;
@@ -1393,7 +1468,7 @@ async function boot() {
       probe.enable(was);
       return out;
     },
-    debug: { glassGarden, abyssalEye, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects, input, touch },
+    debug: { glassGarden, abyssalEye, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects, input, touch, coop },
     // Cost of one 60 Hz frame (two ticks and a draw), waiting for the GPU each time.
     bench(frames = 90) {
       loop.pause(true);
@@ -1461,6 +1536,7 @@ async function boot() {
   else ui.hud(mode === 'fly');
   loop.start();
   ui.ready();
+  if (coop.note) setTimeout(() => ui.toast(coop.note), 900);
   window.__fernweh.ready = true;
 }
 

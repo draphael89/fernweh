@@ -71,20 +71,24 @@ export function createDirector({ life, weather, seed }) {
     for (const w of best.members) w.hunger = Math.max(w.hunger, 0.5);
   }
 
-  d.update = (dt, { x, z, night = 0 }) => {
+  // `sky` and `herds`: in a shared world only one traveller's game brews the storms and drops the
+  // stars, and only one sends a herd across when two are together (src/net/coop.js).
+  d.update = (dt, { x, z, night = 0, sky = true, herds = true }) => {
     d.quiet += dt;
     d.tension = Math.max(0, d.tension - dt / 40);
-    d.nextMigration -= dt;
-    d.nextStorm -= dt;
-    d.nextMeteors -= dt;
-    if (d.nextMigration <= 0) {
+    if (herds) d.nextMigration -= dt;
+    if (sky) {
+      d.nextStorm -= dt;
+      d.nextMeteors -= dt;
+    }
+    if (herds && d.nextMigration <= 0) {
       d.nextMigration = d.migrate(x, z) ? rng.range(260, 420) : 40;
     }
-    if (d.nextStorm <= 0 && d.tension < 0.3) {
+    if (sky && d.nextStorm <= 0 && d.tension < 0.3) {
       d.nextStorm = rng.range(380, 640);
       weather.brew(rng.range(0.7, 1), 'director');
     }
-    if (night > 0.7 && d.nextMeteors <= 0 && weather.gloom < 0.3) {
+    if (sky && night > 0.7 && d.nextMeteors <= 0 && weather.gloom < 0.3) {
       d.nextMeteors = rng.range(120, 260);
       d.meteors = rng.range(18, 34);
       d.events.push(['meteor']);
