@@ -160,7 +160,7 @@ export class TerrainMap {
       // placed by the seed asks query(), which answers for the land as it was made.
       edits.attach(gl, texture);
       edits.load(storageKey(this.seed));
-      edits.watch((change) => this.refreshSteps(change.rect, change.top));
+      edits.watch((change) => this.refreshSteps(change.rect, change.over));
     }
     this.bake = program(gl, 'terrain-shade', null, SHADE_FS);
     // Safari can filter half-float graphics clipmaps. The exact nearest-filtered
@@ -211,12 +211,12 @@ export class TerrainMap {
     return i1 > i0 && j1 > j0 ? [i0, j0, i1 - i0, j1 - j0] : null;
   }
 
-  // What brings this map's stores up to date after the land changed inside `rect`, where the
-  // ground stood no higher than `top`. In order: the heights of every level first, because
+  // What brings this map's stores up to date after the land changed inside `rect`, about which
+  // the ground stands no higher than `over`. In order: the heights of every level first, because
   // one level's shadows are cast by the others; then the shadows; then the two windows
   // collision reads. Each step says how many texels it made again. The list of edits runs
   // them a few a frame (src/world/edits.js); invalidate() runs them all at once.
-  refreshSteps(rect, top) {
+  refreshSteps(rect, over) {
     const { gl } = this;
     const steps = [];
     const within = (box, draw) => {
@@ -240,13 +240,15 @@ export class TerrainMap {
       const texel = TEXEL0 * 2 ** l;
       steps.push({ order: 10, name: `shade ${l}`, run: () => {
         if (!this.centers[l]) return 0;
-        // A shadow lies downsun of what cast it, as far as its height over the sun's rise. The
+        // A shadow lies downsun of what cast it, as far as its height over the sun's rise. What
+        // casts it is whatever the bake reads through a changed texel, and far off that is a
+        // blend with the ground beside the change, which may stand higher: hence `over`. The
         // sky a texel sees is cut off by ground up to 18 texels (or 430 m) away. And every
         // height the bake reads is a blend of texels: up to two levels coarser for the sky,
         // and coarser with distance along the line to the sun (about a seventh of it).
         const keyDir = this.keyDir;
         const flat = Math.max(Math.hypot(keyDir[0], keyDir[2]), 1e-4);
-        const far = Math.min(24000, Math.max(top, 0) / Math.max(Math.max(keyDir[1], 0) / flat, 1e-4));
+        const far = Math.min(24000, Math.max(over, 0) / Math.max(Math.max(keyDir[1], 0) / flat, 1e-4));
         const sx = -keyDir[0] / flat * far, sz = -keyDir[2] / flat * far;
         const cast = [Math.min(rect[0], rect[0] + sx), Math.min(rect[1], rect[1] + sz), Math.max(rect[2], rect[2] + sx), Math.max(rect[3], rect[3] + sz)];
         const coarse = TEXEL0 * 2 ** Math.min(l + 2, LEVELS - 1);

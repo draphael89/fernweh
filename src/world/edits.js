@@ -98,6 +98,12 @@ export function editedLand(landGlsl) {
   return landGlsl.replace(made, 'vec4 landMade(vec2 p, float texel) {') + EDITS_GLSL;
 }
 
+// Every edit also says how high the land stands about it (`over`): no higher than that anywhere
+// within ABOUT metres of its bounds, itself included. A shadow is as long as what casts it is
+// high, and the far levels blend an edit's texels with the ground beside them, so it is this
+// height, and not the edit's own, that says how far downsun the shadows must be made again.
+export const ABOUT = 400;
+
 // The rectangle [x0, z0, x1, z1] outside which an edit changes nothing. A cleft's walls reach
 // out by their height over their rise, so it must say how high the ground it meets stands (`top`).
 export function boundsOf(e) {
@@ -113,9 +119,9 @@ export const union = (rects) => rects.reduce((u, r) => (u ? [Math.min(u[0], r[0]
 export const touches = (a, b) => !(a[2] < b[0] || a[0] > b[2] || a[3] < b[1] || a[1] > b[3]);
 
 const tidy = (e) => (e.kind === 'heap'
-  ? { kind: 'heap', at: [...e.at], dir: [...e.dir], long: e.long, wide: e.wide, high: e.high, top: e.top }
-  : { kind: 'cleft', a: [...e.a], b: [...e.b], fa: e.fa, fb: e.fb, half: e.half, wall: e.wall, top: e.top });
-const sound = (e) => [...(e.kind === 'heap' ? [...e.at, ...e.dir, e.long, e.wide, e.high] : [...e.a, ...e.b, e.fa, e.fb, e.half, e.wall]), e.top].every(Number.isFinite);
+  ? { kind: 'heap', at: [...e.at], dir: [...e.dir], long: e.long, wide: e.wide, high: e.high, top: e.top, over: e.over ?? e.top }
+  : { kind: 'cleft', a: [...e.a], b: [...e.b], fa: e.fa, fb: e.fb, half: e.half, wall: e.wall, top: e.top, over: e.over ?? e.top });
+const sound = (e) => [...(e.kind === 'heap' ? [...e.at, ...e.dir, e.long, e.wide, e.high] : [...e.a, ...e.b, e.fa, e.fb, e.half, e.wall]), e.top, e.over ?? e.top].every(Number.isFinite);
 
 export const edits = {
   // What has been cast on this world, oldest first: [{ id, edits: [...], pending: [...] }].
@@ -213,8 +219,9 @@ export const edits = {
   },
 
   // Whoever keeps a copy of the land says here what it must do when the land changes inside a
-  // rectangle: fn({ rect, top }) returns steps, each { order, name, run(immediate) }. A step
-  // returns how many texels it made again, or false if it must wait and be asked again.
+  // rectangle, about which it stands no higher than `over`: fn({ rect, over }) returns steps,
+  // each { order, name, run(immediate) }. A step returns how many texels it made again, or
+  // false if it must wait and be asked again.
   watch(fn) {
     this.watchers.add(fn);
     return () => this.watchers.delete(fn);
@@ -224,7 +231,7 @@ export const edits = {
   // because one level's shadows are cast by the others, then the shadows, then the rest.
   changed(touched) {
     if (!touched.length) return;
-    const change = { rect: union(touched.map(boundsOf)), top: Math.max(...touched.map((e) => e.top)) };
+    const change = { rect: union(touched.map(boundsOf)), over: Math.max(...touched.map((e) => e.over ?? e.top)) };
     const steps = [];
     for (const fn of this.watchers) steps.push(...(fn(change) || []));
     steps.sort((a, b) => a.order - b.order);

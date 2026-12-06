@@ -1,7 +1,7 @@
 // The Cleave, from the line drawn to what it does to the land: a cleft through whatever stands
 // between the line's two ends, and the heap its rock makes below the lower mouth. Everything
 // about the cut is decided here, before anything moves, so it can be shown before it is cast.
-import { boundsOf, union, touches } from './edits.js';
+import { boundsOf, union, touches, ABOUT } from './edits.js';
 
 export const CLEAVE = {
   half: 20,          // half the floor's width, m
@@ -110,6 +110,15 @@ export function planCleave(land, from, to, { half = CLEAVE.half, wall = CLEAVE.w
   const under = boundsOf(heap), bed = [];
   for (let z = under[1]; z <= under[3]; z += 24) for (let x = under[0]; x <= under[2]; x += 24) bed.push([x, z]);
   heap.top = Math.max(...land.query(bed, 4, true).map((p) => p.h)) + high + 20;
+
+  // How high the land stands about each of them, which says how far their shadows can change.
+  const about = (rect) => {
+    const pts = [];
+    for (let z = rect[1] - ABOUT; z <= rect[3] + ABOUT; z += 32) for (let x = rect[0] - ABOUT; x <= rect[2] + ABOUT; x += 32) pts.push([x, z]);
+    return land.query(pts, 8, true).reduce((top, p) => Math.max(top, p.h), -Infinity) + 30;
+  };
+  cleft.over = about(boundsOf(cleft));
+  heap.over = Math.max(about(boundsOf(heap)), heap.top);
 
   const reachOf = union([boundsOf(cleft), boundsOf(heap)]);
   for (const g of guarded) {

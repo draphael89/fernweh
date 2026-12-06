@@ -38,9 +38,13 @@ export class Habitat {
     if (EDITS_ON && !made) {
       this.programEdited = program(gl, 'habitat-edited', null, FS.replace(LAND_GLSL, () => editedLand(LAND_GLSL)));
       // When the land changes under the map it is made again where it lies, after the land's own stores.
+      // So it is when the list of edits gains its first or loses its last: the two shaders agree
+      // on the land's height to the bit, but not on the last bit of how much forest stands on it,
+      // and a map is all of one making.
       edits.watch(({ rect }) => [{ order: 30, name: 'habitat', run: (immediate) => {
         const origin = (this.pending || this).origin;
-        if (!origin || !touches(rect, [origin[0], origin[1], origin[0] + HAB_SIZE * HAB_TEXEL, origin[1] + HAB_SIZE * HAB_TEXEL])) return 0;
+        if (!origin) return 0;
+        if (this.made === this.maker() && !touches(rect, [origin[0], origin[1], origin[0] + HAB_SIZE * HAB_TEXEL, origin[1] + HAB_SIZE * HAB_TEXEL])) return 0;
         this.refresh(immediate);
         return HAB_SIZE * HAB_SIZE;
       } }]);
@@ -52,6 +56,7 @@ export class Habitat {
     this.origin = null;
     this.centre = null;
     this.pending = null;
+    this.made = null;       // the shader that made the map as it stands
     this.version = 0;
   }
 
@@ -63,7 +68,8 @@ export class Habitat {
     const centre = [Math.round(x / HAB_TEXEL) * HAB_TEXEL, Math.round(z / HAB_TEXEL) * HAB_TEXEL];
     const origin = [centre[0] - (HAB_SIZE / 2 + 0.5) * HAB_TEXEL, centre[1] - (HAB_SIZE / 2 + 0.5) * HAB_TEXEL];
     bindTarget(gl, this.target);
-    this.maker().use({ uSeed: this.seed, uHabOrigin: origin }, edits.uniforms);
+    this.made = this.maker();
+    this.made.use({ uSeed: this.seed, uHabOrigin: origin }, edits.uniforms);
     fullscreen(gl);
     if (immediate || !this.origin) {
       gl.readPixels(0, 0, HAB_SIZE, HAB_SIZE, gl.RGBA, gl.FLOAT, this.data);
@@ -105,7 +111,8 @@ export class Habitat {
     if (this.pending) gl.deleteSync(this.pending.sync);
     this.pending = null;
     bindTarget(gl, this.target);
-    this.maker().use({ uSeed: this.seed, uHabOrigin: origin }, edits.uniforms);
+    this.made = this.maker();
+    this.made.use({ uSeed: this.seed, uHabOrigin: origin }, edits.uniforms);
     fullscreen(gl);
     if (immediate) {
       gl.readPixels(0, 0, HAB_SIZE, HAB_SIZE, gl.RGBA, gl.FLOAT, this.data);
