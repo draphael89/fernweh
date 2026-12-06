@@ -172,18 +172,33 @@ const LIB = `(() => {
     },
     // From anywhere, however high: ask to set down, and see whether you get there.
     refuse(n) {
-      let down = 0, refused = 0;
+      let down = 0, water = 0, refused = 0;
+      function arrival() {
+        const t = D.traveller, b = t.body();
+        if (t.landing || t.swoop || t.caught || b.airborne) return null;
+        if (b.form === 'human' && (t.walker.state.onGround || b.swimming)) {
+          const ground = H.footingAt?.(b.x, b.z) ?? H.heightAt(b.x, b.z);
+          if (Math.abs(b.y - ground) < 2) return 'land';
+        }
+        if (b.form === 'dolphin' && b.swimming && b.y <= 0 && b.y > H.heightAt(b.x, b.z)) return 'water';
+        return null;
+      }
       for (let k = 0; k < n; k++) {
         const s = spot(rnd() < 0.3);
         F.input.releaseAll();
         F.teleport({ x: s.x, y: s.h + 5 + rnd() * rnd() * 500, z: s.z, yaw: rnd() * 6.283, pitch: 0, speed: 30 + rnd() * 40 });
         const before = refusals.length;
         F.input.tap('transform', 2);
-        for (let t = 0; t < 40 && D.traveller.form !== 'human'; t++) (F.tick || F.step)(60);
+        let surface = null;
+        for (let t = 0; t < 40 && !surface; t++) {
+          (F.tick || F.step)(60);
+          surface = arrival();
+        }
         if (refusals.length > before) refused++;
-        if (D.traveller.form === 'human') down++;
+        if (surface) down++;
+        if (surface === 'water') water++;
       }
-      return { n, down, refused };
+      return { n, down, water, refused };
     },
     // On the camera the renderer is given: shake (tick-to-tick jitter) and sudden zoom.
     shake() {
@@ -244,7 +259,7 @@ const open = async (world, extra, run) => withPage({ width: 320, height: 200 }, 
   if (bad.length) { console.log('page reported:\n  ' + [...new Set(bad)].slice(0, 6).join('\n  ')); failed++; }
 });
 const fold = (list) => list.reduce((a, o) => {
-  for (const k of Object.keys(o)) if (k !== 'why') a[k] = k === 'n' || k === 'bad' || k === 'down' || k === 'refused' || k === 'blows' ? (a[k] || 0) + o[k] : k === 'jolt' ? Math.min(a[k] ?? 1e9, o[k]) : Math.max(a[k] || 0, o[k]);
+  for (const k of Object.keys(o)) if (k !== 'why') a[k] = k === 'n' || k === 'bad' || k === 'down' || k === 'water' || k === 'refused' || k === 'blows' ? (a[k] || 0) + o[k] : k === 'jolt' ? Math.min(a[k] ?? 1e9, o[k]) : Math.max(a[k] || 0, o[k]);
   return a;
 }, {});
 const fmt = (w) => `speed step ${w.dv.toFixed(2)} m/s  turn ${w.turn.toFixed(0)}°/s${w.under !== undefined ? `  under ground ${w.under.toFixed(2)} m` : ''}  (${w.bad} of ${w.n} scenes break)`;
@@ -277,7 +292,14 @@ try {
     say('control: a jolt with no blow is caught', w.jolt > 1, `${(w.jolt * 100).toFixed(0)}% of the allowed step`);
   }
   if (got.land.length) { const w = fold(got.land); say('landing never snaps after the handoff', w.dv <= 1.5 && w.turn <= 360, `${fmt(w)}  ${w.down} of ${w.n} down`); }
-  if (got.refuse.length) { const w = fold(got.refuse); say('F sets you down from anywhere', w.refused === 0 && w.down === w.n, `${w.down} of ${w.n} down, ${w.refused} refused`); }
+  if (got.refuse.length) {
+    const w = fold(got.refuse);
+    // Earlier rows advance the scene generator. The full default route includes both surfaces.
+    const defaultRoute = seed === 977 && ['flight', 'horse', 'land'].every(row => only.has(row));
+    const bothSurfaces = w.water > 0 && w.water < w.down;
+    say('F sets you down from anywhere', w.refused === 0 && w.down === w.n && (!defaultRoute || bothSurfaces),
+      `${w.down} of ${w.n} down (${w.down - w.water} on land, ${w.water} in water), ${w.refused} refused`);
+  }
   if (only.has('calm')) {
     let loud, still;
     await open(WORLDS[0], '', async ({ evaluate }) => { loud = await evaluate('smooth.shake()'); });
