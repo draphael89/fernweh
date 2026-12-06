@@ -80,7 +80,7 @@ async function boot() {
   const stepped = params.get('paused') === '1';
   // An invitation (?room=) names a companion's world: which one to wake in, and its hour.
   const coop = createCoop({ params, say: (text) => ui.toast(text) });
-  if (params.has('room')) ui.loading('Looking for your companion');
+  if (params.has('room')) ui.loading('Looking for your companion', 0.14);
   const theirs = await coop.join();
   const seed = theirs ? theirs.seed : Number(params.get('seed') ?? 42) >>> 0;
   // A page taken away is picked up where it was. One taken from a companion's world is not: it
@@ -91,7 +91,7 @@ async function boot() {
   // For finding one's way by the land alone: ?compass=0, or the N key.
   let needle = params.get('compass') !== '0';
   ui.compass(needle);
-  ui.loading('Raising the mountains');
+  ui.loading('Raising the mountains', 0.24);
   await breathe();
   // ?filter=0 draws as a GPU that will not blend float texels must, which is most phones.
   const gl = createContext(canvas, { filter: params.get('filter') !== '0' });
@@ -104,7 +104,7 @@ async function boot() {
   const land = renderer.land;
   const clock = createClock(theirs ? theirs.hours : Number(params.get('time') ?? left?.hours ?? 17.9));
 
-  ui.loading('Finding a place to wake');
+  ui.loading('Finding a place to wake', 0.44);
   await breathe();
   const first = clock.state();
   let spawn = theirs ? theirs.spawn : findSpawn(land, first.sun);
@@ -113,7 +113,7 @@ async function boot() {
     spawn = { x, y, z, yaw };
   }
 
-  ui.loading('Scattering wonders');
+  ui.loading('Scattering wonders', 0.66);
   await breathe();
   const wonders = new Wonders(land, seed, spawn, { persist: !stepped });
   const homeArch = wonders.list.find(w => w.id === 'home-arch');
@@ -159,7 +159,7 @@ async function boot() {
   renderer.overlays.push(effects, new Elements(gl));
   wonderView.stream(flight.state.pos, true);
 
-  ui.loading('Waking the creatures');
+  ui.loading('Waking the creatures', 0.88);
   await breathe();
   const traveller = createTraveller({ land, flight, camera, effects, seed });
   const living = createLiving({
@@ -225,8 +225,8 @@ async function boot() {
   const choirContact = createChoirReefContact();
   const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped, clues: sleeper.clues });
   const signs = new Signs(gl, land, seed);
-  // ?hunt preloads the same Hunt that the title offers. Wizard Duel can add a rival to it.
-  let hunt = null, choosingHunt = false;
+  // ?hunt preloads Hunt mode from the address bar; &duel=1 adds a rival to it.
+  let hunt = null;
   async function loadHunt(wantDuel = false) {
     const addDuel = (wantDuel || params.get('duel') === '1') && !hunt?.hasDuel;
     if (hunt && !addDuel) return;
@@ -1033,8 +1033,7 @@ async function boot() {
   const sound = () => audio.start().catch((e) => console.warn('No sound:', e.message));
 
   function begin(inSea = false) {
-    // While the hunt is loading the choice is made: Take wing must not start today's game under it.
-    if (mode !== 'title' || choosingHunt) return;
+    if (mode !== 'title') return;
     crossings.length = 0;
     renderer.crossing.prepare(simTime);
     mode = 'fly';
@@ -1259,25 +1258,7 @@ async function boot() {
     if (sheet === 'menu') openSheet(null);
     input.key(code);
   });
-  async function beginHunt(wantDuel) {
-    if (mode !== 'title' || choosingHunt) return;
-    if (coop.active) return ui.toast('The hunt is for one traveller. Take wing together instead');
-    choosingHunt = true;
-    try {
-      await loadHunt(wantDuel);
-    } catch (e) {
-      console.warn('The hunt did not load:', e.message);
-      ui.toast('Could not load this mode. Please try again.');
-      return;
-    } finally {
-      choosingHunt = false;
-    }
-    begin();
-  }
   ui.onBegin(() => begin());
-  ui.onSea(() => begin(true));
-  ui.onHunt(() => beginHunt(false));
-  ui.onDuel(() => beginHunt(true));
   canvas.addEventListener('click', () => {
     if (mode !== 'fly' || sheet) return;
     sound();

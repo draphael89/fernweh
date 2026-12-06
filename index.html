@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Fernweh</title>
   <!-- A phone's own bars take the colour of the dark behind the picture; kept on its home screen, the page opens with no bars at all (the only whole screen an iPhone gives a page). -->
-  <meta name="theme-color" content="#0b1018">
+  <meta name="theme-color" content="#0a1320">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,7 +16,286 @@
 </head>
 <body>
   <canvas id="world"></canvas>
-  <div id="ui"></div>
+  <div id="ui">
+    <div id="loading" role="status" aria-live="polite" data-stage="0" style="--progress: 0.08">
+      <div class="loading-sky" aria-hidden="true"></div>
+      <svg class="loading-vista" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+        <defs>
+          <radialGradient id="ld-sun-bloom" cx="76%" cy="74%" r="48%" fx="76%" fy="74%">
+            <stop offset="0%" stop-color="#ffe7ba" stop-opacity="0.62"/>
+            <stop offset="18%" stop-color="#f0b978" stop-opacity="0.34"/>
+            <stop offset="44%" stop-color="#b57a54" stop-opacity="0.14"/>
+            <stop offset="76%" stop-color="#3c4d61" stop-opacity="0.04"/>
+            <stop offset="100%" stop-color="#0b1522" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="ld-horizon-warmth" cx="56%" cy="76%" r="54%" fx="56%" fy="76%">
+            <stop offset="0%" stop-color="#f3c486" stop-opacity="0.28"/>
+            <stop offset="38%" stop-color="#b9865f" stop-opacity="0.12"/>
+            <stop offset="100%" stop-color="#132234" stop-opacity="0"/>
+          </radialGradient>
+          <linearGradient id="ld-ridge-far" x1="0" y1="0" x2="1" y2="0.25">
+            <stop offset="0%" stop-color="#1b2c40" stop-opacity="0.88"/>
+            <stop offset="45%" stop-color="#25394f" stop-opacity="0.82"/>
+            <stop offset="76%" stop-color="#4e525c" stop-opacity="0.78"/>
+            <stop offset="100%" stop-color="#766055" stop-opacity="0.78"/>
+          </linearGradient>
+          <linearGradient id="ld-ridge-mid" x1="0" y1="0" x2="1" y2="0.15">
+            <stop offset="0%" stop-color="#132234" stop-opacity="0.96"/>
+            <stop offset="52%" stop-color="#192a3d" stop-opacity="0.95"/>
+            <stop offset="80%" stop-color="#293645" stop-opacity="0.92"/>
+            <stop offset="100%" stop-color="#454147" stop-opacity="0.94"/>
+          </linearGradient>
+          <linearGradient id="ld-ridge-near" x1="0" y1="0" x2="1" y2="0.1">
+            <stop offset="0%" stop-color="#0c1623"/>
+            <stop offset="50%" stop-color="#0f1c2b"/>
+            <stop offset="100%" stop-color="#1f2836"/>
+          </linearGradient>
+          <linearGradient id="ld-ridge-rim" x1="0.35" y1="0" x2="1" y2="0.5">
+            <stop offset="0%" stop-color="#ffd9a0" stop-opacity="0"/>
+            <stop offset="55%" stop-color="#ffd9a0" stop-opacity="0.34"/>
+            <stop offset="100%" stop-color="#fff1d4" stop-opacity="0.68"/>
+          </linearGradient>
+          <linearGradient id="ld-mist-band" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#f2dec1" stop-opacity="0"/>
+            <stop offset="52%" stop-color="#e3ceb2" stop-opacity="0.18"/>
+            <stop offset="100%" stop-color="#17283a" stop-opacity="0"/>
+          </linearGradient>
+          <linearGradient id="ld-sea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#1a2c40"/>
+            <stop offset="22%" stop-color="#122133"/>
+            <stop offset="68%" stop-color="#0c1725"/>
+            <stop offset="100%" stop-color="#08101a"/>
+          </linearGradient>
+          <radialGradient id="ld-water-glow" cx="76%" cy="0%" r="52%" fx="76%" fy="0%">
+            <stop offset="0%" stop-color="#ffe6b5" stop-opacity="0.5"/>
+            <stop offset="28%" stop-color="#dfa569" stop-opacity="0.22"/>
+            <stop offset="64%" stop-color="#5d6f82" stop-opacity="0.06"/>
+            <stop offset="100%" stop-color="#0b1522" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="ld-water-center" cx="52%" cy="0%" r="44%" fx="52%" fy="0%">
+            <stop offset="0%" stop-color="#f6d29d" stop-opacity="0.22"/>
+            <stop offset="48%" stop-color="#9e7f63" stop-opacity="0.08"/>
+            <stop offset="100%" stop-color="#0b1522" stop-opacity="0"/>
+          </radialGradient>
+          <linearGradient id="ld-waterfall" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#f6efe2" stop-opacity="0.48"/>
+            <stop offset="70%" stop-color="#e8dcc8" stop-opacity="0.16"/>
+            <stop offset="100%" stop-color="#e8dcc8" stop-opacity="0"/>
+          </linearGradient>
+          <filter id="ld-soft-glow" x="-40%" y="-40%" width="180%" height="180%">
+            <feGaussianBlur stdDeviation="2.2" result="blur"/>
+            <feMerge>
+              <feMergeNode in="blur"/>
+              <feMergeNode in="SourceGraphic"/>
+            </feMerge>
+          </filter>
+          <filter id="ld-cloud-blur" x="-20%" y="-40%" width="140%" height="180%">
+            <feGaussianBlur stdDeviation="24"/>
+          </filter>
+          <filter id="ld-mist-blur" x="-10%" y="-30%" width="120%" height="160%">
+            <feGaussianBlur stdDeviation="14"/>
+          </filter>
+          <filter id="ld-water-blur" x="-10%" y="-30%" width="120%" height="160%">
+            <feGaussianBlur stdDeviation="3.2"/>
+          </filter>
+        </defs>
+
+        <!-- Horizon solar radiance locked to the landscape -->
+        <g class="loading-sun-group">
+          <rect x="0" y="0" width="1600" height="682" fill="url(#ld-horizon-warmth)"/>
+          <rect x="0" y="0" width="1600" height="682" fill="url(#ld-sun-bloom)"/>
+          <circle cx="1216" cy="656" r="24" fill="#fff2d2" opacity="0.26" filter="url(#ld-mist-blur)"/>
+        </g>
+
+        <!-- Upper twilight starfield and Fernweh's three constellations -->
+        <g class="loading-stars">
+          <!-- The Heron constellation (upper left) -->
+          <g class="constellation" stroke="#d8e4ff" stroke-opacity="0.22" stroke-width="0.9" fill="none">
+            <path d="M188 264 L224 214 L264 183 L316 176 M264 183 L282 134 L305 94 L352 109"/>
+          </g>
+          <g fill="#eef3ff" filter="url(#ld-soft-glow)">
+            <circle class="star s1" cx="188" cy="264" r="1.4"/>
+            <circle class="star s2" cx="224" cy="214" r="1.7"/>
+            <circle class="star s3" cx="264" cy="183" r="2.1"/>
+            <circle class="star s1" cx="316" cy="176" r="1.4"/>
+            <circle class="star s2" cx="282" cy="134" r="1.6"/>
+            <circle class="star s3" cx="305" cy="94" r="1.9"/>
+            <circle class="star s1" cx="352" cy="109" r="1.5"/>
+          </g>
+          <!-- The Eye constellation (high zenith, visible on desktop and portrait mobile) -->
+          <g class="constellation" stroke="#d8e4ff" stroke-opacity="0.16" stroke-width="0.8" fill="none">
+            <path d="M726 98 L766 74 L834 74 L874 98 L834 122 L766 122 Z"/>
+          </g>
+          <g fill="#eef3ff">
+            <circle class="star s2" cx="726" cy="98" r="1.2"/>
+            <circle class="star s1" cx="766" cy="74" r="1.3"/>
+            <circle class="star s3" cx="834" cy="74" r="1.3"/>
+            <circle class="star s2" cx="874" cy="98" r="1.2"/>
+            <circle class="star s1" cx="834" cy="122" r="1.1"/>
+            <circle class="star s3" cx="766" cy="122" r="1.1"/>
+            <circle class="star s2" cx="800" cy="98" r="1.5"/>
+          </g>
+          <!-- The Horse constellation (upper right) -->
+          <g class="constellation" stroke="#d8e4ff" stroke-opacity="0.18" stroke-width="0.85" fill="none">
+            <path d="M1214 218 L1230 152 L1196 128 M1230 152 L1286 146 L1316 100 L1352 120 M1286 146 L1306 214"/>
+          </g>
+          <g fill="#f6efe2">
+            <circle class="star s2" cx="1214" cy="218" r="1.2"/>
+            <circle class="star s1" cx="1230" cy="152" r="1.6"/>
+            <circle class="star s3" cx="1196" cy="128" r="1.2"/>
+            <circle class="star s2" cx="1286" cy="146" r="1.7"/>
+            <circle class="star s1" cx="1316" cy="100" r="1.5"/>
+            <circle class="star s3" cx="1352" cy="120" r="1.3"/>
+            <circle class="star s2" cx="1306" cy="214" r="1.2"/>
+          </g>
+          <!-- Ambient zenith stars spanning center and wings -->
+          <g fill="#e8eefc" opacity="0.72">
+            <circle class="star s1" cx="108" cy="118" r="1.1"/>
+            <circle class="star s3" cx="468" cy="76" r="1.1"/>
+            <circle class="star s2" cx="554" cy="154" r="0.9"/>
+            <circle class="star s1" cx="638" cy="64" r="1.2"/>
+            <circle class="star s3" cx="674" cy="148" r="1.0"/>
+            <circle class="star s2" cx="712" cy="48" r="0.9"/>
+            <circle class="star s1" cx="924" cy="62" r="1.2"/>
+            <circle class="star s3" cx="964" cy="136" r="1.0"/>
+            <circle class="star s2" cx="1044" cy="72" r="1.3"/>
+            <circle class="star s1" cx="1098" cy="166" r="0.9"/>
+            <circle class="star s3" cx="1444" cy="92" r="1.2"/>
+            <circle class="star s2" cx="1498" cy="186" r="1.0"/>
+            <circle class="star s1" cx="92" cy="292" r="0.9"/>
+            <circle class="star s2" cx="426" cy="242" r="0.9"/>
+            <circle class="star s3" cx="1142" cy="252" r="0.8"/>
+          </g>
+        </g>
+
+        <!-- Soft painterly twilight clouds (blurred, organic, backlit near horizon) -->
+        <g class="loading-clouds" filter="url(#ld-cloud-blur)">
+          <ellipse cx="280" cy="498" rx="280" ry="32" fill="#8998a8" opacity="0.14"/>
+          <ellipse cx="1180" cy="482" rx="340" ry="38" fill="#f1c78e" opacity="0.17"/>
+          <ellipse cx="1360" cy="542" rx="260" ry="28" fill="#ffd9a0" opacity="0.22"/>
+          <ellipse cx="640" cy="568" rx="290" ry="26" fill="#d9c6b0" opacity="0.12"/>
+        </g>
+
+        <!-- Distant floating archipelago and golden wind rings (left-center vista) -->
+        <g class="loading-wonders">
+          <g fill="#2b4056" opacity="0.88">
+            <path d="M446 450 L460 443 L478 446 L491 452 L482 464 L471 482 L463 466 L452 460 Z"/>
+            <path d="M416 462 L426 458 L434 463 L427 472 L421 469 Z"/>
+            <path d="M503 468 L512 465 L519 470 L513 477 L507 475 Z"/>
+          </g>
+          <path d="M460 443 L478 446 L491 452" fill="none" stroke="#ffe1ae" stroke-opacity="0.34" stroke-width="1"/>
+          <line x1="471" y1="480" x2="471" y2="554" stroke="url(#ld-waterfall)" stroke-width="1.3"/>
+          <g class="loading-rings" fill="none" stroke="#ffd9a0">
+            <circle cx="516" cy="442" r="11" stroke-width="1.2" stroke-opacity="0.34"/>
+            <circle cx="558" cy="422" r="8.5" stroke-width="1.05" stroke-opacity="0.28"/>
+            <circle cx="1058" cy="518" r="15" stroke-width="1.35" stroke-opacity="0.38"/>
+            <circle cx="1102" cy="492" r="10.5" stroke-width="1.15" stroke-opacity="0.28"/>
+          </g>
+        </g>
+
+        <!-- Far alpine fjord range (organic multi-crest silhouette) -->
+        <g class="loading-layer-far">
+          <path d="M-20 682 L-20 634 L28 622 L66 604 L104 614 L148 588 L194 606 L246 574 L284 562 L322 586 L364 594 L408 572 L456 588 L508 558 L548 564 L594 592 L646 616 L706 628 L764 612 L818 624 L874 594 L924 574 L972 582 L1022 548 L1068 560 L1122 528 L1164 536 L1218 504 L1264 518 L1312 496 L1368 476 L1418 498 L1472 478 L1528 508 L1582 492 L1620 502 L1620 692 L-20 692 Z" fill="url(#ld-ridge-far)"/>
+          <path d="M972 582 L1022 548 L1068 560 L1122 528 L1164 536 L1218 504 L1264 518 L1312 496 L1368 476 L1418 498 L1472 478" fill="none" stroke="url(#ld-ridge-rim)" stroke-width="1.5"/>
+        </g>
+
+        <!-- Luminous coastal valley mist drifting between mountain layers -->
+        <g class="loading-mist" filter="url(#ld-mist-blur)">
+          <ellipse cx="480" cy="642" rx="440" ry="38" fill="#d8cbb8" opacity="0.16"/>
+          <ellipse cx="1080" cy="634" rx="480" ry="44" fill="#f4cf99" opacity="0.22"/>
+          <rect x="0" y="616" width="1600" height="72" fill="url(#ld-mist-band)"/>
+        </g>
+
+        <!-- Mid fjord headlands rising into backlit capes -->
+        <g class="loading-layer-mid">
+          <path d="M-20 686 L-20 618 L48 614 L118 626 L194 644 L298 662 L418 668 L544 674 L676 664 L742 648 L806 658 L898 666 L996 652 L1082 628 L1158 604 L1224 584 L1288 576 L1356 544 L1428 524 L1494 536 L1564 514 L1620 526 L1620 690 L-20 690 Z" fill="url(#ld-ridge-mid)"/>
+          <path d="M1082 628 L1158 604 L1224 584 L1288 576 L1356 544 L1428 524 L1494 536 L1564 514" fill="none" stroke="#ffd9a0" stroke-opacity="0.34" stroke-width="1.2"/>
+        </g>
+
+        <!-- Foreground sculpted coastal Stone Arch (left) and dark cliff footing -->
+        <g class="loading-layer-near">
+          <path fill="url(#ld-ridge-near)" fill-rule="evenodd" d="M-20 684 L-20 578 L14 574 L48 566 L82 554 L112 544 L144 548 L178 542 L208 558 L234 578 L254 612 L276 644 L318 668 L374 678 L-20 684 Z M92 678 L98 636 L112 602 L134 586 L164 582 L190 594 L206 624 L214 678 Z"/>
+          <path d="M82 554 L112 544 L144 548 L178 542 L208 558" fill="none" stroke="#ffe1ae" stroke-opacity="0.2" stroke-width="1"/>
+        </g>
+
+        <!-- Shimmering fjord sea and sunlit reflection plane -->
+        <rect x="0" y="676" width="1600" height="224" fill="url(#ld-sea)"/>
+        <rect x="0" y="676" width="1600" height="224" fill="url(#ld-water-glow)"/>
+        <rect x="0" y="676" width="1600" height="224" fill="url(#ld-water-center)"/>
+
+        <!-- Soft mirrored mountain reflection on dark water -->
+        <g opacity="0.24" filter="url(#ld-water-blur)">
+          <path d="M-20 676 L374 676 L276 708 L208 756 L144 762 L48 748 L-20 742 Z" fill="#060c14"/>
+          <path d="M996 676 L1620 676 L1620 762 L1494 754 L1428 764 L1356 750 L1224 726 L1082 702 Z" fill="#070e18"/>
+        </g>
+
+        <!-- Horizon gleam -->
+        <line x1="0" y1="676" x2="1600" y2="676" stroke="#f5d5a3" stroke-opacity="0.28" stroke-width="1"/>
+
+        <!-- Organic shimmering golden water glints along the sun path and center bay -->
+        <g class="loading-ripples" fill="#ffe4b5" filter="url(#ld-water-blur)">
+          <ellipse cx="1218" cy="686" rx="136" ry="2.4" opacity="0.46"/>
+          <ellipse cx="1226" cy="698" rx="108" ry="2.2" opacity="0.34"/>
+          <ellipse cx="1202" cy="712" rx="146" ry="2.1" opacity="0.26"/>
+          <ellipse cx="1238" cy="728" rx="92" ry="1.9" opacity="0.22"/>
+          <ellipse cx="1194" cy="748" rx="116" ry="1.8" opacity="0.16"/>
+          <ellipse cx="1244" cy="772" rx="82" ry="1.7" opacity="0.13"/>
+          <ellipse cx="1212" cy="804" rx="68" ry="1.5" opacity="0.1"/>
+          <ellipse cx="812" cy="688" rx="110" ry="1.8" opacity="0.18"/>
+          <ellipse cx="792" cy="706" rx="86" ry="1.6" opacity="0.13"/>
+          <ellipse cx="826" cy="728" rx="68" ry="1.4" opacity="0.1"/>
+          <ellipse cx="804" cy="756" rx="52" ry="1.2" opacity="0.08"/>
+        </g>
+
+        <!-- Distant pale bird gliding toward the golden headland -->
+        <g class="loading-horizon-bird" transform="translate(1062 630)">
+          <path d="M-28 -2 Q-12 -10 -2 -2 Q9 -9 26 -1 Q12 -4 2 4 Q-2 7 -4 11 Q-7 6 -12 2 Q-20 -1 -28 -2 Z" fill="#f6efe2" fill-opacity="0.78"/>
+          <path d="M-2 3 Q14 14 34 19 M0 4 Q16 11 30 14" fill="none" stroke="#ffe1ae" stroke-opacity="0.42" stroke-width="0.9" stroke-linecap="round"/>
+        </g>
+      </svg>
+
+      <div class="loading-core">
+        <div class="loading-crest" aria-hidden="true">
+          <svg viewBox="0 0 120 120">
+            <!-- Outer cartographic compass ring -->
+            <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(246, 239, 226, 0.16)" stroke-width="1"/>
+            <g class="crest-ticks" stroke="rgba(246, 239, 226, 0.36)" stroke-width="1">
+              <line x1="60" y1="4" x2="60" y2="11"/>
+              <line x1="60" y1="109" x2="60" y2="116"/>
+              <line x1="4" y1="60" x2="11" y2="60"/>
+              <line x1="109" y1="60" x2="116" y2="60"/>
+              <line x1="20.4" y1="20.4" x2="24.2" y2="24.2" stroke-opacity="0.55"/>
+              <line x1="99.6" y1="20.4" x2="95.8" y2="24.2" stroke-opacity="0.55"/>
+              <line x1="20.4" y1="99.6" x2="24.2" y2="95.8" stroke-opacity="0.55"/>
+              <line x1="99.6" y1="99.6" x2="95.8" y2="95.8" stroke-opacity="0.55"/>
+            </g>
+            <!-- Inner slow-turning celestial arc -->
+            <g class="crest-orbit">
+              <circle cx="60" cy="60" r="41" fill="none" stroke="rgba(255, 217, 160, 0.24)" stroke-width="0.85" stroke-dasharray="3 7"/>
+              <polygon points="60,16.5 62.4,19 60,21.5 57.6,19" fill="#ffd9a0" fill-opacity="0.78"/>
+            </g>
+            <!-- Progress arc sweeping clockwise from North -->
+            <circle class="crest-progress" cx="60" cy="60" r="52" fill="none" stroke="#ffd9a0" stroke-width="1.5" stroke-linecap="round" transform="rotate(-90 60 60)"/>
+            <!-- Soaring pale bird emblem -->
+            <g class="crest-bird">
+              <path d="M27 58 C38 45, 50 47, 59 55 C68 45, 81 43, 94 55 C82 51, 71 53, 61 64 C59 66, 56 66, 54 63 C46 54, 37 54, 27 58 Z" fill="#f6efe2"/>
+              <path d="M58 63 C63 72, 70 81, 79 87 M55 63 C59 73, 64 82, 71 89" fill="none" stroke="#ffd9a0" stroke-width="1.1" stroke-opacity="0.75" stroke-linecap="round"/>
+            </g>
+          </svg>
+        </div>
+        <div class="loading-wordmark">Fernweh</div>
+        <div class="loading-subtitle"><i>noun.</i> An ache for places you have never been.</div>
+        <div class="loading-track" aria-hidden="true">
+          <i class="track-cap"></i>
+          <div class="track-rail">
+            <div class="track-fill"></div>
+          </div>
+          <i class="track-cap"></i>
+        </div>
+        <p class="loading-status">Gathering the sky</p>
+      </div>
+    </div>
+  </div>
   <script type="module" src="src/main.js"></script>
 </body>
 </html>
