@@ -27,10 +27,10 @@ Preconditions:
   node .claude/skills/verify-fernweh/fernweh.mjs launch photo-1 --query "quality=1"
   ```
 
-- **Enter** (`photo-enter`). Begin and fly two seconds: the game's words are showing. Press P. The game is in `photo`, the photo line reads its instructions, and the game's words are hidden.
+- **Enter** (`photo-enter`). Begin and fly two seconds: the game's words are showing. Press P. The game is in `photo`, the photo line reads its instructions for a keyboard, its words for touch are not shown, and the game's words are hidden.
 
   ```bash
-  node .claude/skills/verify-fernweh/fernweh.mjs drive photo-1 click '#begin' , until "__fernweh.info().mode === 'fly'" 5000 , ticks 240 , expect "!document.getElementById('ui').classList.contains('bare')" , press KeyP , expect "__fernweh.info().mode === 'photo'" , text '#photo' , expect "!last.hidden && last.text === 'Drag to look around · scroll to move · [ ] to turn the sun · Enter to save · P to fly on'" , expect "document.getElementById('ui').classList.contains('bare')" , shot held "the bird and the world with no gauge and no compass, and one line of instructions at the foot"
+  node .claude/skills/verify-fernweh/fernweh.mjs drive photo-1 click '#begin' , until "__fernweh.info().mode === 'fly'" 5000 , ticks 240 , expect "!document.getElementById('ui').classList.contains('bare')" , press KeyP , expect "__fernweh.info().mode === 'photo'" , text '#photo .keys' , expect "!last.hidden && last.text === 'Drag to look around · scroll to move · [ ] to turn the sun · Enter to save · P to fly on'" , text '#photo .fingers' , expect "last.hidden" , expect "document.getElementById('ui').classList.contains('bare')" , shot held "the bird and the world with no gauge and no compass, and one line of instructions at the foot"
   ```
 
 - **Still** (`photo-still`). Let two seconds of game pass. The bird's place and the hour are the same before and after.
@@ -77,6 +77,7 @@ Preconditions:
 
 ## Gotchas
 
+- The photo line holds two sets of words: `#photo .keys` for a keyboard, and `#photo .fingers` (with buttons for Earlier, Later, Save and Fly on) for touch, which a desktop page hides. `text '#photo'` reads both run together.
 - Without `quality=1` the saved file is smaller than the window whenever the game has lowered its picture scale. Its size is then not a fault.
 - `shot` is the page with its words, which in photo mode is the photo line. The saved file is the picture alone. They are different files and both are evidence.
 - Enter does nothing outside photo mode, so a save that produces no file usually means P was not pressed, or was pressed twice.

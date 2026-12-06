@@ -69,10 +69,11 @@ These are in the game and have no recipe. A proof that needs one of them should 
 - Rolling aside (Q, E), hurrying the sun (T), the view (V), the compass (N), silence (M), inverting pitch (I), and the picture scale (`-`, `=`).
 - On the wing: calling the world with R, the slingshot out of a fast dive, and the lift beside the Sky Whale.
 - Choosing on the title with a gamepad's d-pad or left stick.
+- Playing by touch on a phone or tablet: the left thumb steering, the named buttons under the right (`Beat`, `Dive`, `Land`; `Spur`, `Leap`, `Creep`, `Call`, `Fly`, `Read`), dragging and flicking on the right, the menu behind the three bars (`#menu`), and the photo line's buttons. The helper sends no touches; the repository's own judge is `node tools/touch.mjs`.
 - On hooves: spurring (Shift), leaping and the surge of landing a leap downhill, creeping, calling, and reading a standing stone.
 - In the hunt and the duel: the spells (on the wing R's Skybolt and C's Gale Ward; on foot G's slash, R's Starfire Nova or a worn beast's gift, and Q and E dashing aside), the Riposte after a well-timed roll, the other wizard's Ember Fury, its ranks and the rematch, the ground duel R calls on foot, and the Sun-Reader's walk, run and song.
 - Wind rings, the tailwind, and the smaller places (lights, leaf columns, spouts, singing rings).
 - The living world's stories, being taken, the standing stones' secret, and the sleeper.
 - The journal's newer parts: the coast surveyed and the route flown on its chart, the gathered stars and the places also found, `Witnessed`, `Signs`, and `Lands crossed`.
-- The link options `time`, `compass`, `calm`, `reveal` and `music`, and other seeds.
+- The link options `time`, `compass`, `calm`, `reveal`, `perf` and `music`, and other seeds.
 - Sound and music. A headless browser is muted; `npm run check:music` judges the music offline.
