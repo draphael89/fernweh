@@ -41,7 +41,13 @@ const SAID = [
   [/\(hold Shift to keep your speed, S to halt\)/, '(hold Dive to keep your speed, stick down halts)'],
   // In the sea the flight's things are held to other ends; there is nothing yet to sound with.
   [/^S dive {2}· {2}W rise.*$/, 'Stick steers  ·  Beat rises  ·  Dive sprints  ·  Land surfaces'],
+  // The duel's spells (R, C) and the dash on foot (Q/E) have nothing on the glass yet, so a line said
+  // for fingers leaves them out and names only what can be done: Bite strikes, a stroke aside rolls.
+  [/^(Another wizard is in the sky\.).*$/, '$1 Bite strikes  ·  a quick stroke to the side rolls'],
+  [/(^| {2}· {2})(?:R|C|Q\/E) — .*?(?= {2}· {2}|$)/g, ''],
+  [/^ {2}· {2}/, ''],
   [/\bHold G\b/g, 'Hold Bite'],
+  [/\bG(?= —)/g, 'Bite'],
   [/\bR \(hold\)/g, 'Hold Call'],
   [/\bE(?= —)/g, 'Read'],
   [/\bZ(?= —)/g, 'Skin'],

@@ -147,7 +147,13 @@ void main() {
   vec3 col = litSurface(albedo, n, wp.y, shadow, ao);
   col += albedo * vec3(0.7, 0.66, 0.45) * sunLight(wp.y) * max(uSunDir.y, 0.0) * (0.035 - 0.015 * n.y) * ao;
   vec3 sun = sunLight(wp.y) * shadow;
-  col += leafy * albedo * vec3(1.6, 1.25, 0.45) * sun * pow(max(dot(view, uSunDir), 0.0), 3.0) * 0.2 * ao;
+  col += leafy * albedo * vec3(1.65, 1.30, 0.48) * sun * pow(max(dot(view, uSunDir), 0.0), 3.0) * 0.34 * ao;
+  // The Sky Whale carries softly pulsing harmonic bioluminescence along its flanks.
+  if (uWhale > 0.5) {
+    float wave = pow(0.5 + 0.5 * sin(vLocal.z * 0.14 - uTime * 1.35 + abs(vLocal.x) * 0.08), 5.0);
+    float band = smoothstep(0.25, 0.9, abs(n.x)) * smoothstep(-35.0, 28.0, vLocal.z) * (1.0 - smoothstep(28.0, 52.0, vLocal.z));
+    col += mix(vec3(0.18, 0.72, 0.92), vec3(0.95, 0.82, 0.44), 0.35 + 0.35 * sin(vLocal.z * 0.05)) * wave * band * (0.28 + 1.85 * uNight) * uGlow;
+  }
   if (m == 4) {
     vec3 r = reflect(view, n);
     col += albedo * (sun * pow(max(dot(r, uSunDir), 0.0), 22.0) * 1.6 + skyRadiance(normalize(vec3(r.x, max(r.y, 0.02), r.z))) * uSunE * 0.35 + vec3(0.22, 0.14, 0.05) * (0.3 + uNight) * uGlow);
@@ -206,8 +212,10 @@ void main() {
   float body = smoothstep(0.18, 0.74, a * 0.65 + b * 0.5);
   float alpha = (0.34 + 0.66 * body) * (1.0 - pow(abs(v * 2.0 - 1.0), 2.2)) * (1.0 - smoothstep(0.42, 1.0, u)) * smoothstep(0.0, 0.025, u);
   vec3 view = normalize(vRel);
-  vec3 col = vec3(0.86, 0.93, 1.0) * (sunLight(uCamPos.y + vRel.y) * (0.45 + 1.2 * pow(max(dot(view, uSunDir), 0.0), 5.0)) + skyLight(vec3(0.0, 1.0, 0.0)) * 1.15 + uMoonLight) / PI;
-  col += vec3(0.05, 0.28, 0.36) * uNight * body;
+  float sunBack = pow(max(dot(view, uSunDir), 0.0), 4.0);
+  vec3 col = vec3(0.86, 0.94, 1.0) * (sunLight(uCamPos.y + vRel.y) * (0.50 + 1.65 * sunBack) + skyLight(vec3(0.0, 1.0, 0.0)) * 1.18 + uMoonLight) / PI;
+  col += vec3(0.95, 0.85, 0.65) * sunLight(uCamPos.y + vRel.y) * sunBack * smoothstep(0.0, 0.25, u) * (1.0 - smoothstep(0.25, 0.75, u)) * 0.16 / PI;
+  col += vec3(0.05, 0.30, 0.40) * uNight * body;
   oColor = vec4(col * alpha, alpha);
 }`;
 
@@ -247,10 +255,9 @@ void main() {
   oColor = vec4(uColor * max(k, 0.0) * uStrength, 0.0);
 }`;
 
-// A ring of wind: a broad soft band of light with currents running round inside it, seventeen
-// metres across, a few loose wisps peeling off it, and motes drawn through it the way it asks to
-// be flown.
-const RING_STREAKS = 9, RING_SEGMENTS = 40, RING_MOTES = 22;
+// A ring of wind: braided calligraphic ribbons of sunlit air, iridescent currents spinning
+// round an organic breathing vortex, and luminous motes drawn forward along its slipstream.
+const RING_STREAKS = 13, RING_SEGMENTS = 44, RING_MOTES = 34;
 const RING_VS = `
 ${COMMON}
 ${PROJECT_GLSL}
@@ -271,9 +278,9 @@ vec2 corner(int i) {
 void main() {
   int id = gl_VertexID;
   vec2 c = corner(id);
-  float R = 17.0 * (1.0 + 0.2 * uFlare);
+  float R = 17.5 * (1.0 + 0.24 * uFlare);
   int quad = id / 6;
-  vec3 warm = vec3(1.0, 0.82, 0.46), pale = vec3(0.8, 0.93, 1.0);
+  vec3 warm = vec3(1.0, 0.86, 0.54), pale = vec3(0.76, 0.94, 1.0);
   float d = length(uOffset);
   float pixel = d * uTan.y / 270.0;
   if (quad < (STREAKS + 1) * SEGMENTS) {
@@ -281,44 +288,44 @@ void main() {
     float u = (float(quad % SEGMENTS) + c.x) / float(SEGMENTS);
     bool halo = streak == STREAKS;
     vec4 h = hash42(ivec2(streak, int(uKey)), 91u);
-    float speed = (0.55 + 0.9 * h.y) * (1.0 + 1.4 * uFlare);
-    float span = halo ? TAU : 0.7 + 1.6 * h.z * h.z;
+    float speed = (0.65 + 1.05 * h.y) * (1.0 + 1.6 * uFlare);
+    float span = halo ? TAU : 0.85 + 1.85 * h.z * h.z;
     float a0 = halo ? 0.0 : h.x * TAU + uTime * speed;
-    float tube = halo ? 0.0 : 0.4 + 1.5 * h.w * h.w;
-    // Where a point u of the streak lies: round the ring, winding about it as it goes.
+    float tube = halo ? 0.0 : 0.55 + 1.85 * h.w * h.w;
+    // Where a point u of the streak lies: round the vortex, curling naturally in three dimensions.
     vec3 p[2];
     for (int i = 0; i < 2; i++) {
       float v = u + float(i) * 0.02;
       float a = a0 + v * span;
-      float wind = h.w * TAU + a * (halo ? 0.0 : 1.7 + h.y) - uTime * 1.3;
-      // It breathes, only a little: more and it looks drawn by hand.
-      float heave = sin(a * 3.0 + uTime * 0.9 + uKey) * 0.25;
-      float r = R + heave + cos(wind) * tube + (halo ? 0.0 : (h.z - 0.5) * 1.6 - (1.0 - v) * (h.y - 0.4) * 2.6);
-      p[i] = uOffset + uBasis * vec3(cos(a) * r, sin(a) * r, sin(wind) * tube * 1.5);
+      float wind = h.w * TAU + a * (halo ? 0.0 : 1.9 + h.y) - uTime * 1.55;
+      float heave = sin(a * 3.0 + uTime * 1.05 + uKey) * 0.55 + cos(a * 5.0 - uTime * 0.8 + uKey * 2.0) * 0.28;
+      float driftZ = halo ? sin(a * 2.0 + uTime * 0.85 + uKey) * 1.15 : sin(wind) * tube * 1.9 + (v - 0.5) * 4.5 * (h.y - 0.5);
+      float r = R + heave + cos(wind) * tube + (halo ? 0.0 : (h.z - 0.5) * 2.1 - (1.0 - v) * (h.y - 0.35) * 3.4);
+      p[i] = uOffset + uBasis * vec3(cos(a) * r, sin(a) * r, driftZ);
     }
     vec3 side = normalize(cross(p[1] - p[0], p[0]));
-    float taper = halo ? 1.0 : pow(max(sin(u * PI), 0.0), 0.6) * (0.35 + 0.65 * u);
-    float width = halo ? 4.6 : (0.8 + 1.1 * h.z) * taper;
-    float drawn = max(width, pixel * (halo ? 3.4 : 1.6) * max(taper, 0.2));
+    float taper = halo ? 1.0 : pow(max(sin(u * PI), 0.0), 0.55) * (0.28 + 0.72 * u);
+    float width = halo ? 3.8 : (0.65 + 1.25 * h.z) * taper;
+    float drawn = max(width, pixel * (halo ? 2.8 : 1.55) * max(taper, 0.2));
     vRel = p[0] + side * c.y * drawn;
     vUv = vec2(u, c.y);
-    float far = smoothstep(260.0, 900.0, d);
-    float alpha = halo ? 0.78 : taper * (0.22 + 0.2 * h.x) * (1.0 - 0.7 * far);
-    vTint = vec4(mix(warm, pale, halo ? 0.1 : h.y * h.y), alpha * mix(0.75, 1.0, clamp(width / drawn, 0.0, 1.0)));
+    float far = smoothstep(260.0, 950.0, d);
+    float alpha = halo ? 0.58 : taper * (0.34 + 0.28 * h.x) * (1.0 - 0.65 * far);
+    vTint = vec4(mix(warm, pale, halo ? 0.28 : 0.2 + 0.72 * h.y), alpha * mix(0.75, 1.0, clamp(width / drawn, 0.0, 1.0)));
     vKind = halo ? 1.0 : 0.0;
   } else {
     int k = quad - (STREAKS + 1) * SEGMENTS;
     vec4 h = hash42(ivec2(k, int(uKey)), 97u);
-    float t = fract(h.x + uTime * (0.22 + 0.16 * h.w) * (1.0 + 2.0 * uFlare));
-    float a = h.y * TAU + t * 3.4;
-    float r = R * (0.55 + 0.35 * h.z) * (1.0 - 0.22 * sin(t * PI));
+    float t = fract(h.x + uTime * (0.26 + 0.20 * h.w) * (1.0 + 2.2 * uFlare));
+    float a = h.y * TAU + t * 4.2;
+    float r = R * (0.50 + 0.42 * h.z) * (1.0 - 0.28 * sin(t * PI));
     vec3 along = uBasis * vec3(0.0, 0.0, 1.0);
-    vec3 p = uOffset + uBasis * vec3(cos(a) * r, sin(a) * r, (t - 0.5) * 46.0);
+    vec3 p = uOffset + uBasis * vec3(cos(a) * r, sin(a) * r, (t - 0.5) * 52.0);
     vec3 side = normalize(cross(along, p));
-    float size = max(0.14 + 0.16 * h.w, pixel * 0.7);
-    vRel = p + along * (c.x - 0.5) * 1.5 * sin(t * PI) + side * c.y * size;
+    float size = max(0.16 + 0.18 * h.w, pixel * 0.78);
+    vRel = p + along * (c.x - 0.5) * 2.1 * sin(t * PI) + side * c.y * size;
     vUv = vec2(c.x, c.y);
-    vTint = vec4(mix(warm, pale, h.w), sin(t * PI) * 0.5 * (1.0 - smoothstep(300.0, 800.0, d)));
+    vTint = vec4(mix(warm, pale, h.w), sin(t * PI) * 0.64 * (1.0 - smoothstep(320.0, 880.0, d)));
     vKind = 2.0;
   }
   // Thins away against the eye, so that flying through it never blinds.
@@ -338,21 +345,28 @@ void main() {
   if (length(vRel) > abs(texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r)) discard;
   float y = vUv.y;
   float shape;
+  vec3 tint = vTint.rgb;
   if (vKind > 1.5) shape = (1.0 - y * y) * sin(clamp(vUv.x, 0.0, 1.0) * PI);
   else if (vKind > 0.5) {
-    // The band: soft to both edges, its currents sliding round at two paces. The noise is
-    // taken round a circle, so that there is no seam.
-    float turn = vUv.x * TAU - uTime * 0.9;
+    // Braided translucent silk currents sliding round the vortex at two paces — never a flat geometric circle.
+    float turn = vUv.x * TAU - uTime * 1.15;
     vec2 at = vec2(cos(turn), sin(turn));
-    float flow = gnoise(at * 2.6 + y * 1.7) + 0.6 * gnoise(vec2(at.y, -at.x) * 6.0 + y * 3.1 + uTime * 0.7);
-    float core = exp(-(y - flow * 0.22) * (y - flow * 0.22) * 14.0);
-    shape = max(exp(-y * y * 3.2) - 0.04, 0.0) * (0.55 + 0.45 * flow) + core * (0.35 + 0.35 * max(flow, 0.0));
-  } else shape = exp(-y * y * 3.0) - 0.05;
-  float k = clamp(shape * vTint.a * (1.0 + uFlare * 1.6), 0.0, 0.95);
-  float bright = (1.45 + 0.35 * exp(-y * y * 10.0)) * (1.0 + uFlare);
-  vec3 col = vTint.rgb * bright / (uExposure * 0.92 + 0.08);
-  // By day it covers a little of what is behind it, or the bright sky swallows it.
-  oColor = vec4(col * k, k * 0.72 * (1.0 - uNight));
+    float flow = gnoise(at * 2.8 + y * 1.6) + 0.65 * gnoise(vec2(at.y, -at.x) * 6.5 + y * 3.4 + uTime * 0.9);
+    float s1 = exp(-pow((y - 0.32 * sin(turn * 2.0 + flow)) * 4.4, 2.0));
+    float s2 = exp(-pow((y + 0.30 * cos(turn * 3.0 - flow * 1.3)) * 5.2, 2.0));
+    float breath = max(exp(-y * y * 3.8) - 0.04, 0.0) * (0.34 + 0.42 * max(flow + 0.35, 0.0));
+    shape = breath + (s1 * 0.48 + s2 * 0.42) * (0.65 + 0.35 * sin(turn * 4.0 + uTime * 2.2));
+    // Pearl-azure outer veil, sunlit gold inner core.
+    tint = mix(vec3(0.76, 0.94, 1.0), vec3(1.0, 0.88, 0.56), clamp(s1 * 0.7 + (1.0 - abs(y)) * 0.45, 0.0, 1.0));
+  } else {
+    float wave = gnoise(vec2(vUv.x * 7.0 - uTime * 2.4, y * 2.5));
+    shape = max(exp(-y * y * 4.2) - 0.04, 0.0) * (0.65 + 0.55 * max(wave + 0.35, 0.0));
+  }
+  float k = clamp(shape * vTint.a * (1.0 + uFlare * 1.8), 0.0, 0.92);
+  float bright = (1.55 + 0.55 * exp(-y * y * 12.0)) * (1.0 + uFlare * 1.15);
+  vec3 col = tint * bright / (uExposure * 0.92 + 0.08);
+  // Translucent veil of wind: light shines brightly without painting an opaque bar over the land.
+  oColor = vec4(col * k, k * 0.42 * (1.0 - uNight));
 }`;
 
 const FLOCK_VS = `
@@ -389,8 +403,8 @@ const BEACON = { arch: [1.0, 0.8, 0.5], tree: [0.8, 1.0, 0.55], isles: [0.5, 0.9
 const FLOCKS = 5, EACH = 34;
 
 export class WonderView {
-  constructor(gl, wonders, land, seed) {
-    Object.assign(this, { gl, wonders, land });
+  constructor(gl, wonders, land, seed, coastalArch) {
+    Object.assign(this, { gl, wonders, land, coastalArch });
     this.programs = {
       prop: program(gl, 'prop', PROP_VS, PROP_FS),
       cast: program(gl, 'prop-shadow', PROP_VS, PROP_DEPTH_FS),
@@ -451,8 +465,8 @@ export class WonderView {
       const d = Math.hypot(cam[0] - w.pos[0], cam[2] - w.pos[2]);
       const have = this.built.get(w.id);
       if (!have && d < 17000) {
-        const shape = BUILDERS[w.kind](createRng(w.seed), w.biome);
-        w.solids = shape.solids;
+        const shape = (w.id === 'home-arch' && this.coastalArch) || BUILDERS[w.kind](createRng(w.seed), w.biome);
+        this.wonders.setSolids(w, shape.solids);
         this.built.set(w.id, { solid: this.upload(shape.geo), falls: shape.falls.length ? this.fallsMesh(shape.falls) : null, w });
         if (!all) return;
       } else if (have && d > 25000) {

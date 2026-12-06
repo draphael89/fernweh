@@ -1,9 +1,10 @@
 // The fight camera (src/sim/camera.js): in a fight the view leans to keep the other wizard in the
 // picture. Does it, does it give way, and does it leave everything else alone. Nine rows.
-//   node tools/fight-camera.mjs [--root checkout] [--base checkout] [--control nolean | snap | aside | nudge | look]
+//   node tools/fight-camera.mjs [--root checkout] [--base checkout] [--spawn-base pr-base-checkout] [--control nolean | snap | aside | nudge | look]
 // --root is the build that is judged. --base is a build from before the lean, and row 6 needs it:
 // the same minute with no fight is driven in both and every number of the camera must be the same.
-// Without --base row 6 is not judged and the run does not pass.
+// Without --base row 6 is not judged and the run does not pass. --spawn-base separately compares
+// the live spawn, camera traces and fight outcomes with a PR base that already has the fight camera.
 //
 // Everything is stepped. Every scene is run twice from a page of its own, once as it is and once
 // with the lean switched off (camera.framing = false). The fight is the same fight tick for tick
@@ -21,6 +22,7 @@
 // The animals are held off through life.mercy, as tools/duel-check.mjs holds them off.
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
+import { DUEL_START } from './duel-start.mjs';
 
 const arg = (k, d = null) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const control = arg('--control');
@@ -335,14 +337,18 @@ const once = (make) => { let got; return () => (got ??= make()); };
 
 const server = await startServer({ quiet: true, root: arg('--root') ?? undefined });
 const before = twice ? await startServer({ quiet: true, root: arg('--base') ?? arg('--root') ?? undefined }) : null;
+const spawnBase = arg('--spawn-base') ? await startServer({ quiet: true, root: arg('--spawn-base') }) : null;
+let spawnMatches = true;
 if (control) console.log(`control ${control}: row${BREAKS[control].length > 1 ? 's' : ''} ${BREAKS[control].join(', ')} must fail`);
 try {
   await withPage({ width: W, height: H }, async ({ send, evaluate, waitFor, logs }) => {
     // Every scene starts from a page of its own.
-    const boot = async (query, from = server) => {
+    const boot = async (query, from = server, pinned = true) => {
       await send('Page.navigate', { url: 'about:blank' });
       await send('Page.navigate', { url: `${from.url}${GAME}${query}` });
       await waitFor('window.__fernweh && window.__fernweh.ready', 'boot', 240000);
+      // Move the camera with the bird so switching to the wide view blends from the same location.
+      if (pinned && query.includes('duel=1')) await evaluate(`__fernweh.teleport(${JSON.stringify(DUEL_START)})`);
       await evaluate('__fernweh.setTime(15), true');
       await evaluate(`(${kit.toString()})()`);
     };
@@ -363,6 +369,24 @@ try {
 
     // The three fights of tools/duel-check.mjs, each with the lean and without.
     const FIGHTS = [['idle', 'bot', 21600], ['bot', 'idle', 21600], ['bot', 'bot', 36000]];
+    if (spawnBase && !control) {
+      // Use the actual spawn in both builds. The pinned encounters below retain their original thresholds.
+      const scenes = FIGHTS.map(([you, rival, max]) => [`${you} vs ${rival}`, `fight('${you}', '${rival}', ${max}, 360)`]);
+      scenes.push(['hands on the camera', 'yields(true)']);
+      for (const [name, call] of scenes) {
+        const takes = [];
+        for (const source of [server, spawnBase]) {
+          await boot(DUEL, source, false);
+          takes.push(await J(call));
+        }
+        const [now, base] = takes;
+        const sameCamera = now.cam === base.cam && now.told === base.told;
+        const sameFight = now.log === undefined ? now.fought && base.fought : alike(now, base);
+        spawnMatches &&= sameCamera && sameFight;
+        const framing = now.near ? `, ${num(pc(now.middle, now.near))}% central and ${num(pc(now.seen, now.near))}% in view` : '';
+        console.log(`${sameCamera && sameFight ? 'ok' : 'FAIL'}    current spawn, ${name}: camera ${sameCamera ? 'matches' : 'differs'}, fight ${sameFight ? 'matches' : 'differs'}${framing}`);
+      }
+    }
     const fought = once(async () => {
       const all = [];
       for (const [you, rival, max] of FIGHTS) all.push({ name: `${you} against ${rival}`, ...await both(DUEL, (lean) => `fight('${you}', '${rival}', ${max}, 360, ${opts({ lean })})`) });
@@ -498,6 +522,7 @@ try {
 } finally {
   await server.close();
   await before?.close();
+  await spawnBase?.close();
 }
 
 if (control) {
@@ -507,5 +532,5 @@ if (control) {
 } else {
   const good = [...rows.values()].filter((v) => v === true).length, unjudged = [...rows].filter(([, v]) => v === null).map(([n]) => n);
   console.log(`${good}/9 rows ok${unjudged.length ? `, row ${unjudged.join(', ')} not judged` : ''}`);
-  process.exitCode = good === 9 ? 0 : 1;
+  process.exitCode = good === 9 && spawnMatches ? 0 : 1;
 }

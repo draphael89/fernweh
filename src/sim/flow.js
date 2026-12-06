@@ -78,6 +78,18 @@ export function createFlow() {
         if (gap < 11 && gap < closest) { closest = Math.max(0, gap); side = dx * rx + dz * rz < 0 ? -1 : 1; kind = 'stone'; }
       }
     }
+    const trees = ctx.trees;
+    if (trees) {
+      for (let i = 0; i < trees.length; i++) {
+        const t = trees[i];
+        if (t.what !== 'tree') continue;
+        const base = t.y ?? 0, top = base + (t.tall || 1) * 14;
+        if (b.y > top + 3.5 || b.y < base - 1) continue;
+        const dx = t.x - b.x, dz = t.z - b.z;
+        const gap = Math.hypot(dx, dz) - (t.r + 3.2);
+        if (gap < 9.5 && gap < closest) { closest = Math.max(0, gap); side = dx * rx + dz * rz < 0 ? -1 : 1; kind = 'tree'; }
+      }
+    }
     // Over a crest: the ground rose several metres under the bird in a third of a second.
     const clear = ctx.clearance(b.x, b.y, b.z), here = b.y - clear;
     if (filled >= CREST && clear < 5.5 && here - ground[at] > 7 && closest > 5) { closest = Math.max(0, clear); side = 0; kind = 'crest'; }
@@ -92,7 +104,7 @@ export function createFlow() {
     if (missWait > 0 || sore > 0.8) return;
     missWait = 1.5;
     const strength = clamp(0.35 + (b.speed - 45) / 90 + (6 - Math.min(near.closest, 6)) / 18);
-    gain(near.kind === 'stone' ? 0.1 : 0.07);
+    gain(near.kind === 'stone' ? 0.1 : near.kind === 'tree' ? 0.085 : 0.07);
     events.push(['nearmiss', { side: near.side, kind: near.kind, strength, value: flow.value }]);
     link('nearmiss');
   }
@@ -176,6 +188,18 @@ export function createFlow() {
       case 'launch':
         gain(0.1 * clamp(data?.strength ?? 1));
         break;
+      case 'slingshot':
+        gain(0.14 * clamp(data?.strength ?? 1, 0.5, 1));
+        link('slingshot');
+        break;
+      case 'slopeSurf':
+        gain(0.09 * clamp(data?.strength ?? 1, 0.4, 1));
+        link('slope');
+        break;
+      case 'perfectDodge':
+        gain(0.2);
+        link('dodge');
+        break;
       case 'visit':
         gain(0.08);
         grace = Math.max(grace, 8);
@@ -257,10 +281,14 @@ export function createFlow() {
           gain(SOAR_RATE * smoothstep(6.5, 16, rise) * dt + 0.008 * dt);
           source = source || 'air';
         }
-        // Riding in the wake of what came down from the stars, or beside the thread light.
+        // Riding in the wake of what came down from the stars, the Sky Whale, or beside the thread light.
         if (ctx.wake && close(body, ctx.wake, 260)) {
           gain(0.14 * dt);
           source = source || 'wake';
+        }
+        if (ctx.whale && close(body, ctx.whale, 190)) {
+          gain(0.11 * dt);
+          source = source || 'whale';
         }
         if (ctx.light && close(body, ctx.light, 140)) grace = Math.max(grace, 1.5);
       }

@@ -4,6 +4,7 @@ import { mesh, program } from '../gl/gl.js';
 import { PROJECT_GLSL } from '../shaders/world.js';
 import { Q, V, smoothstep } from '../core/math.js';
 import { createRng } from '../core/rng.js';
+import { SeaSparkle } from './sea-sparkle.js';
 
 const LIMIT = 240;
 const VS = `
@@ -57,14 +58,17 @@ export class DolphinWake {
       { loc: 1, size: 4, data: this.drift, dynamic: true },
     ]);
     this.random = createRng(seed ^ 0x8b4d);
+    this.bloom = new SeaSparkle(gl, seed);
     this.clear();
   }
 
   clear() {
     this.next = this.count = this.carry = 0;
+    this.bloom.clear();
   }
 
-  update(dt, pose, time) {
+  update(dt, pose, time, night, land, life) {
+    this.bloom.update(pose, time, night, land, life);
     const fast = smoothstep(10, 70, pose.speed);
     const beat = .5 + .5 * Math.cos(pose.swimPhase - .55);
     const effort = pose.effort ?? .4;
@@ -90,6 +94,7 @@ export class DolphinWake {
   }
 
   draw(frame, dist) {
+    this.bloom.draw(frame, dist);
     if (!this.count) return;
     if (this.dirty) {
       this.points.update(0, this.birth.subarray(0, this.count * 4));

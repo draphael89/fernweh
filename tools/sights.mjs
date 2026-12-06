@@ -28,25 +28,62 @@ try {
     say('flying toward the carving, it is understood', toward.placed && toward.known, `ended at ${toward.at}`);
     say('control: facing away from it, it is not', away.placed && !away.known, `ended at ${away.at}`);
 
+    // Isolate what answers a world call while keeping the normal input, camera, sound and ripple paths.
+    const calls = await evaluate(`(() => {
+      const f = __fernweh, { wonders, mystery, audio, juice } = f.debug;
+      for (const w of [...wonders.list, wonders.whale]) w.found = true;
+      const sounds = [], ripples = [];
+      for (const [sink, seen] of [[audio, sounds], [juice, ripples]]) {
+        const emit = sink.event.bind(sink);
+        sink.event = (name, data) => {
+          if (name === 'worldEcho') seen.push(data);
+          return emit(name, data);
+        };
+      }
+      function call(marks) {
+        mystery.places = () => marks;
+        f.teleport({ x: 0, y: 600, z: 0, yaw: 0, pitch: 0, speed: 40 });
+        f.input.tap('sing', 1);
+        f.tick(390);
+      }
+      const east = { x: 500, z: 0, kind: 'stone', found: false };
+      call([]);
+      call([{ ...east, found: true }, { ...east, kind: 'heart' }]);
+      call([east]);
+      call([{ ...east, x: -500 }]);
+      return { sounds, ripples: ripples.length };
+    })()`);
+    say('a call always sends a ripple, and only undiscovered places answer', calls.ripples === 4
+      && calls.sounds.length === 4 && calls.sounds[0].resonance === 0 && calls.sounds[1].resonance === 0
+      && calls.sounds[2].resonance > 0 && calls.sounds[3].resonance > 0
+      && calls.sounds[2].pan > 0.8 && calls.sounds[3].pan < -0.8, JSON.stringify(calls));
+
     await send('Page.navigate', { url: `${server.url}index.html?seed=42&paused=1&compass=0&quality=1` });
     await waitFor('window.__fernweh && window.__fernweh.ready', 'boot');
-    await evaluate("(__fernweh.setMode('fly'), __fernweh.walk({ x: 3320, z: 1433, heading: 0.4 }), true)");
-    let stories = [], minutes = 0;
-    // Watch from a herd, moving on to another every few minutes, until something has happened.
-    while (minutes < 24 && stories.length < 3) {
-      await evaluate(`(() => {
-        const D = __fernweh.debug, p = D.traveller.body();
-        const g = D.living.life.groups.filter((g) => g.alive && ['deer', 'aurochs', 'hare', 'wolf'].includes(g.sp))
-          .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[${Math.floor(minutes / 3)}];
-        if (g) __fernweh.walk({ x: g.x + 30, z: g.z + 30, heading: -0.8 });
-        return true;
-      })()`);
-      for (let k = 0; k < 18; k++) await evaluate('(__fernweh.step(1200), true)');
-      minutes += 3;
-      stories = await evaluate('__fernweh.debug.living.stories.map((s) => ({ title: s.title, x: s.x, z: s.z, saw: s.saw }))');
-    }
-    const placed = stories.filter((s) => Number.isFinite(s.x) && Number.isFinite(s.z));
-    say('every journaled story keeps where it happened', stories.length > 0 && placed.length === stories.length, `${placed.length} of ${stories.length} stories in ${minutes} minutes among the herds (${stories.filter((s) => s.saw).length} seen)`);
+    // Place the animals within sight of the walker. Their own decisions produce the hunt,
+    // kill, theft and counterattack that the journal must put at the actual event positions.
+    const encounter = await evaluate(`(() => {
+      const f = __fernweh, { life, stories } = f.debug.living;
+      f.setMode('fly');
+      f.walk({ x: 3320, z: 1433, heading: 0 });
+      f.step(2);
+      const x = 3320, z = 1407;
+      const pack = life.group('wolf', x, z);
+      for (let i = 0; i < 5; i++) life.spawn('wolf', x + i * 0.35, z, { group: pack, hunger: 0.9 });
+      const deer = life.spawn('deer', x, z - 0.5, { size: 0.55 });
+      const bear = life.spawn('bear', x + 6, z, { hunger: 0.9 });
+      f.step(600);
+      const expected = [['Stolen supper', 'steal'], ['Too many teeth', 'mobbed']];
+      const witnesses = expected.map(([title, type]) => {
+        const event = life.events.find(e => e.type === type && e.who[0] === bear.id);
+        const story = stories.find(s => s.title === title && s.saw);
+        return { title, event: event && [Math.round(event.x), Math.round(event.z)], journal: story && [story.x, story.z] };
+      });
+      return { killed: !deer.alive, witnesses, placed: stories.every(s => Number.isFinite(s.x) && Number.isFinite(s.z)) };
+    })()`);
+    say('every journaled story keeps where it happened', encounter.killed && encounter.placed
+      && encounter.witnesses.every(w => w.event && w.journal && w.event[0] === w.journal[0] && w.event[1] === w.journal[1]),
+    JSON.stringify(encounter.witnesses));
     const bad = logs.filter((l) => /^(exception|error)/.test(l));
     if (bad.length) { console.log('page reported:\n  ' + [...new Set(bad)].slice(0, 8).join('\n  ')); failed++; }
   });

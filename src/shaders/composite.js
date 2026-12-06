@@ -6,6 +6,7 @@ import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from './atmosphere.js';
 import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL } from './world.js';
 import { SKY_GLSL } from './sky.js';
 import { GUST_GLSL } from '../world/gust.js';
+import { CROSSING_WAVES } from './crossing-waves.js';
 import { FORD_GLSL } from './ford.js';
 
 export const AIR_GLSL = `
@@ -36,7 +37,7 @@ vec3 aerial(vec3 surface, vec3 rd, float dist, float jitter) {
     // Mountains shade the air behind them, which draws shafts through the haze.
     float vis = 1.0;
     if (wp.y < 2600.0) {
-      float ground = landTexel(uHeight, (wp.xz - uClip[4].xy) * uClip[4].z, 4).x;
+      float ground = textureLod(uHeight, vec3((wp.xz - uClip[4].xy) * uClip[4].z, 4.0), 0.0).x;
       vis = horizonLight(wp.y, ground, shadeAt(wp.xz).r + 25.0);
       if (clipEdge((wp.xz - uClip[4].xy) * uClip[4].z) > 0.48) vis = 1.0;
     }
@@ -85,6 +86,7 @@ ${SKY_GLSL}
 ${AIR_GLSL}
 ${GUST_GLSL}
 ${FORD_GLSL}
+${CROSSING_WAVES}
 
 uniform sampler2D uColor;
 uniform sampler2D uDist;
@@ -203,6 +205,11 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   float rough0 = (breadth * mix(0.25, 1.0, smoothstep(0.5, 42.0, bedDepth)) * (1.0 - 0.55 * max(b.karst, b.lagoon)) + paw * 0.95 + ford * 0.3) * (1.0 + uStorm * 0.9) * (1.0 - uCalm * 0.96);
   float roughness;
   vec3 n = waveNormal(p.xz, footprint, rough0, roughness);
+  vec3 impact = vec3(0.0);
+  if (uCrossingCount > 0 && tw < 340.0) {
+    impact = crossingWaves(p.xz, footprint);
+    n = normalize(n + vec3(impact.x, 0., impact.y));
+  }
   if (fetch * paw > 0.008) {
     float comb = sin(dot(p.xz, BREEZE) * 0.63 - uTime * 3.7 + sin(dot(p.xz, vec2(-BREEZE.y, BREEZE.x)) * 0.08));
     vec2 ridgeWave = BREEZE * (comb * fetch * paw * 0.115 * (1.0 - smoothstep(0.7, 3.0, footprint)));
@@ -260,7 +267,7 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
     float a = gnoise(c * 1.3 + vec2(uTime * 0.55, uTime * 0.4) + gnoise(c * 0.7 - uTime * 0.25) * 0.9);
     float a2_ = gnoise(c * 1.8 - vec2(uTime * 0.42, -uTime * 0.52) + 17.0);
     float net = pow(max(1.0 - abs(a) * 2.5, 0.0), 3.0) + pow(max(1.0 - abs(a2_) * 2.5, 0.0), 3.0);
-    bed *= 1.0 + (net * 1.05 - 0.22) * shallows * shadow * smoothstep(0.05, 0.4, uSunDir.y);
+    bed *= 1.0 + (net * 1.32 - 0.20) * shallows * shadow * smoothstep(0.05, 0.4, uSunDir.y);
   }
   float thick = max(min(path, bedDepth * 2.6 + 0.4), 0.0);
   vec3 clear = exp(-thick * mix(vec3(0.27, 0.078, 0.055), vec3(0.21, 0.038, 0.034), max(b.lagoon, b.karst * 0.6)));
@@ -268,7 +275,7 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   deep = mix(deep, vec3(0.004, 0.072, 0.074), b.lagoon);
   deep = mix(deep, vec3(0.006, 0.050, 0.040), b.karst);
   deep = mix(deep, vec3(0.006, 0.024, 0.048), b.frost);
-  vec3 shallow = deep + vec3(0.002, 0.065, 0.062) * exp(-bedDepth / 9.0);
+  vec3 shallow = deep + vec3(0.003, 0.078, 0.072) * exp(-bedDepth / 9.5);
   // Looking down across a limestone shelf, the pale carbonate apron gives way
   // to cobalt over the actual shaft. Wind reflection still veils it at grazing angles.
   float tropical = smoothstep(0.56,0.65,land.z);
@@ -283,7 +290,7 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
   vec3 body = bed * clear + shallow * lightIn * (1.0 - clear) * 0.95;
   // Sunlight glowing through the backs of waves.
   float through = pow(max(dot(rd, normalize(vec3(uSunDir.x, -0.15, uSunDir.z))), 0.0), 4.0);
-  body += vec3(0.01, 0.09, 0.075) * sunLight(0.0) * 0.12 * through * clamp(length(n.xz) * 9.0, 0.0, 1.0) * shadow;
+  body += vec3(0.012, 0.115, 0.095) * sunLight(0.0) * 0.19 * through * clamp(length(n.xz) * 9.0, 0.0, 1.0) * shadow;
 
   float F = 0.02 + 0.98 * pow(1.0 - ndv, 5.0) * (1.0 - roughness * 0.8);
   F *= (1.0 - paw * 0.3) * (1.0 - ford * 0.28);
@@ -333,6 +340,18 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
     wake = max(wake, ring * w.w * exp(-w.z * 0.85));
   }
   if (wake > 0.001) wake *= smoothstep(-0.45, 0.35, gnoise(p.xz / 1.15) + gnoise(p.xz / 3.7) * 0.7);
+  // A skimming wing leaves a wide, soft trail. Where its dive breaks the
+  // surface, the smaller, steeper impact waves take over this patch instead.
+  if (uCrossingCount>0 && tw<340.0 && wake>.001) {
+    for(int j=0;j<4;j++) {
+      if(j>=uCrossingCount) break;
+      vec4 e=uImpact[j];
+      if(uCourse[j].w<0.) continue;
+      float d=length(p.xz-e.xy);
+      float takeover=(1.-smoothstep(5.5,14.,d))*(1.-smoothstep(1.8,3.1,e.z));
+      wake*=1.-.97*takeover;
+    }
+  }
   // Over the sill the water breaks white round the stones and fusses in the shallowest runs.
   if (ford > 0.001) {
     foam *= 1.0 - ford * 0.85;
@@ -344,11 +363,11 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
       foam = max(foam, max(run * 0.8, fordFoam(p.xz, uTime)) * (1.0 - smoothstep(250.0, 420.0, tw)));
     }
   }
-  foam = clamp(foam + wake * 1.35, 0.0, 1.0);
+  foam = clamp(foam + wake * 1.35 + impact.z, 0.0, 1.0);
   vec3 foamLit = litSurface(vec3(0.82), vec3(0.0, 1.0, 0.0), 0.0, shadow, 1.0);
   col = mix(col, foamLit, foam * 0.88);
   // On summer nights disturbed water glows.
-  col += vec3(0.04, 0.62, 0.72) * (wake * 0.65 + foam * 0.05) * uNight * (1.0 - b.frost);
+  col += vec3(0.05, 0.78, 0.90) * (wake * 0.92 + foam * 0.07) * uNight * (1.0 - b.frost);
 
   if (uDeep.w > 0.001 && bedDepth > 6.0) {
     vec2 q = p.xz - uDeep.xy;
@@ -404,6 +423,7 @@ void main() {
   float tScene = abs(tSigned);
   float jitter = ign(gl_FragCoord.xy, uFrame);
   float tw = rd.y < -0.0002 ? -uCamPos.y / rd.y : 1e9;
+  tw = crossingHit(uCamPos,rd,tw);
   vec3 col;
   float dist;
   if (tw < tScene && tw < 140000.0) {

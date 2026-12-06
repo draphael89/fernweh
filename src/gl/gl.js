@@ -15,8 +15,8 @@ export function createContext(canvas, { filter = true } = {}) {
   // What has been asked of the graphics memory so far, for judging (src/core/probe.js).
   gl.tally = { bytes: 0, textures: 0, buffers: 0, programs: 0 };
   // Whole-float texels are blended by the GPU only where it says it can and is then seen to: most
-  // phones do not say so, and some have said so and not done it. Elsewhere those textures are read
-  // texel by texel and the land's shaders blend by hand (LAND_BLEND, src/shaders/world.js).
+  // phones do not say so, and some have said so and not done it. Elsewhere the land keeps its
+  // clipmaps in half floats, which every WebGL2 GPU blends (src/world/terrain-map.js).
   gl.floatLinear = filter && !!gl.getExtension('OES_texture_float_linear');
   if (gl.floatLinear) gl.floatLinear = blendsFloats(gl);
   return gl;
@@ -48,10 +48,14 @@ precision highp sampler2DArray;
 precision highp sampler2DArrayShadow;
 `;
 
-function compile(gl, type, source, name) {
+function compile(gl, type, source) {
   const sh = gl.createShader(type);
   gl.shaderSource(sh, source);
   gl.compileShader(sh);
+  return sh;
+}
+
+function checkShader(gl, sh, source, name) {
   if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
     const log = gl.getShaderInfoLog(sh) || '';
     const lines = source.split('\n');
@@ -60,7 +64,6 @@ function compile(gl, type, source, name) {
     const excerpt = lines.slice(Math.max(0, at - 4), at + 2).map((l, i) => `${Math.max(0, at - 4) + i + 1}| ${l}`);
     throw new Error(`Shader ${name} failed:\n${log}\n${excerpt.join('\n')}`);
   }
-  return sh;
 }
 
 const FULLSCREEN_VS = `
@@ -71,15 +74,38 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-export function program(gl, name, vs, fs) {
+// Submit compilation/linking together. A scene that knows its next shaders can
+// let the driver build them while play continues, then obtain the normal wrapper
+// on first use. WebGL status and reflection queries would otherwise block here.
+export function stageProgram(gl, name, vs, fs) {
+  const vertex = HEADER + (vs || FULLSCREEN_VS), fragment = HEADER + fs;
+  const vert = compile(gl, gl.VERTEX_SHADER, vertex), frag = compile(gl, gl.FRAGMENT_SHADER, fragment);
   const p = gl.createProgram();
-  const header = gl.floatLinear ? HEADER : `${HEADER}#define LAND_BLEND\n`;
-  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, header + (vs || FULLSCREEN_VS), name + '.vs'));
-  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, header + fs, name + '.fs'));
+  gl.attachShader(p, vert);
+  gl.attachShader(p, frag);
   gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`Program ${name}: ${gl.getProgramInfoLog(p)}`);
-
   gl.tally.programs++;
+  let result;
+  return () => {
+    if (!result) {
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        checkShader(gl, vert, vertex, name + '.vs');
+        checkShader(gl, frag, fragment, name + '.fs');
+        throw new Error(`Program ${name}: ${gl.getProgramInfoLog(p)}`);
+      }
+      result = bindProgram(gl, p, name);
+      gl.deleteShader(vert);
+      gl.deleteShader(frag);
+    }
+    return result;
+  };
+}
+
+export function program(gl, name, vs, fs) {
+  return stageProgram(gl, name, vs, fs)();
+}
+
+function bindProgram(gl, p, name) {
   const uniforms = new Map();
   let unit = 0;
   gl.useProgram(p);
@@ -135,12 +161,13 @@ export function program(gl, name, vs, fs) {
   };
 }
 
-const BYTES = { rgba8: 4, r8: 1, r32f: 4, rg32f: 8, rgba16f: 8, rgba32f: 16, depth32f: 4 };
+const BYTES = { rgba8: 4, r8: 1, r32f: 4, rg32f: 8, rg16f: 4, rgba16f: 8, rgba32f: 16, depth32f: 4 };
 const FORMATS = (gl) => ({
   rgba8: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE],
   r8: [gl.R8, gl.RED, gl.UNSIGNED_BYTE],
   r32f: [gl.R32F, gl.RED, gl.FLOAT],
   rg32f: [gl.RG32F, gl.RG, gl.FLOAT],
+  rg16f: [gl.RG16F, gl.RG, gl.HALF_FLOAT],
   rgba16f: [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT],
   rgba32f: [gl.RGBA32F, gl.RGBA, gl.FLOAT],
   depth32f: [gl.DEPTH_COMPONENT32F, gl.DEPTH_COMPONENT, gl.FLOAT],
@@ -160,9 +187,7 @@ export function texture(gl, { w, h, d = 0, format = 'rgba8', array = false, filt
     gl.texStorage2D(target, levels, internal, w, h);
     if (data) gl.texSubImage2D(target, 0, 0, 0, w, h, fmt, type, data);
   }
-  // A whole-float texture the GPU will not blend is only complete when read texel by texel.
-  const plain = filter === 'nearest' || (!gl.floatLinear && /^r\w*32f$/.test(format));
-  const mag = plain ? gl.NEAREST : gl.LINEAR;
+  const mag = filter === 'nearest' ? gl.NEAREST : gl.LINEAR;
   const min = mips ? gl.LINEAR_MIPMAP_LINEAR : mag;
   gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, mag);
   gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, min);
@@ -194,40 +219,43 @@ export function generateMips(gl, t) {
 }
 
 // colors: textures, or [texture, layer] pairs. depth: true for a private depth buffer.
-export function target(gl, colors, { depth = false } = {}) {
+export function target(gl, colors, { depth = false, first = 0, optional = false } = {}) {
   const fb = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
   let w = 0, h = 0;
-  const bufs = [];
+  const bufs = Array(first).fill(gl.NONE);
   colors.forEach((c, i) => {
     const [t, layer] = Array.isArray(c) ? c : [c, null];
     w = t.w;
     h = t.h;
-    const at = gl.COLOR_ATTACHMENT0 + i;
+    const at = gl.COLOR_ATTACHMENT0 + first + i;
     if (layer === null) gl.framebufferTexture2D(gl.FRAMEBUFFER, at, gl.TEXTURE_2D, t.tex, 0);
     else gl.framebufferTextureLayer(gl.FRAMEBUFFER, at, t.tex, 0, layer);
     bufs.push(at);
   });
   gl.drawBuffers(bufs);
+  if (first) gl.readBuffer(gl.COLOR_ATTACHMENT0 + first);
   let rb = null;
   if (depth) {
     rb = gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
     gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT32F, w, h);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
+  }
+  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  if (status !== gl.FRAMEBUFFER_COMPLETE) {
+    gl.deleteFramebuffer(fb);
+    if (rb) gl.deleteRenderbuffer(rb);
+    if (optional && status === gl.FRAMEBUFFER_UNSUPPORTED) return null;
+    // Said in full: on a phone there is no console to look in, only this line on the glass.
+    const made = colors.map((c) => (Array.isArray(c) ? `${c[0].format} layer ${c[1]} of ${c[0].d}` : c.format)).join(' + ');
+    throw new Error(`Framebuffer incomplete: 0x${status.toString(16)} (${made}${depth ? ' + depth' : ''}, ${w}×${h})`);
+  }
+  if (rb) {
     gl.tally.bytes += w * h * 4;
     gl.tally.buffers++;
   }
-  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-  if (status !== gl.FRAMEBUFFER_COMPLETE) {
-    // Said in full: on a phone there is no console to look in, only this line on the glass.
-    const made = colors.map((c) => (Array.isArray(c) ? `${c[0].format} layer ${c[1]} of ${c[0].d}` : c.format)).join(' + ');
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.deleteFramebuffer(fb);
-    if (rb) gl.deleteRenderbuffer(rb);
-    throw new Error(`Framebuffer incomplete: 0x${status.toString(16)} (${made}${depth ? ' + depth' : ''}, ${w}×${h})`);
-  }
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   return { fb, w, h, rb };
 }
 

@@ -184,14 +184,13 @@ export function createFeel({ seed, effects, juice, audio, life, land, calm }) {
       audio.event('thud', { strength: 0.14 });
       burst([c.x, c.y, c.z], COAT[c.sp] || COAT.deer, 7, 1.4, 0.06);
     },
-    // What walks your path has no body of its own yet: a dark column of motes where it stands.
-    // Ugly, but it can be seen coming.
+    // Subtle trailing void-violet shadow wisps drifting off the Follower's obsidian body.
     shade(dt, x, z) {
       shadeIn -= dt;
       if (shadeIn > 0) return;
-      shadeIn = 0.05;
+      shadeIn = 0.08;
       const g = Math.max(land.heightAt(x, z), 0);
-      for (let i = 0; i < 4; i++) effects.emit([x + (rng() - 0.5) * 1.4, g + rng() * 5, z + (rng() - 0.5) * 1.4], [0, 0.4, 0], [0.09, 0.03, 0.16], 0.3, 0.45, 0);
+      for (let i = 0; i < 2; i++) effects.emit([x + (rng() - 0.5) * 0.9, g + 0.4 + rng() * 1.1, z + (rng() - 0.5) * 0.9], [(rng() - 0.5) * 0.5, 0.55 + rng() * 0.4, (rng() - 0.5) * 0.5], [0.14, 0.04, 0.24], 0.22 + rng() * 0.14, 0.55, 0.6);
     },
     change(me, kind) {
       burst(me.pos, COAT[kind] || [0.95, 0.9, 0.75], 70, 3.2);

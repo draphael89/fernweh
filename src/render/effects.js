@@ -490,8 +490,8 @@ export function cue(name, data) {
 
 const BITS = 2400, STRIDE = 23, INSTANCE = 16;
 const LAID = 40, REACH = 48;        // on hooves: points along a streak, and metres of it per unit of "age"
-const HALOS = 5, SEG = 128;
-const GOLD = [1.0, 0.7, 0.28], PALE = [0.86, 0.91, 1.0], BLUE = [0.46, 0.66, 1.0];
+const HALOS = 8, SEG = 128;
+const GOLD = [1.0, 0.72, 0.28], PALE = [0.86, 0.92, 1.0], BLUE = [0.46, 0.72, 1.0], CRIMSON = [1.0, 0.28, 0.14], TEAL = [0.45, 0.95, 0.85];
 const FIRE = [1.0, 0.5, 0.12], PLASMA = [0.42, 0.68, 1.0], ZERO = [0, 0, 0];
 const WHITE_HOT = [1.0, 0.72, 0.3];
 const GLOW = 1.25;                   // how bright the run's fire burns against daylight
@@ -510,7 +510,7 @@ const TRAIL_POINTS = 110;
 const SPRAY_MAX = 1400;
 // Somebody else's light has pools of its own, so that it takes nothing from the world's: the points
 // one wingtip thread may hold, and the rings and hot points alive at once.
-const THREAD = 64, RINGS = 6;
+const THREAD = 64, RINGS = 14;
 
 export class Effects {
   constructor(gl, bird, land, seed) {
@@ -888,6 +888,74 @@ export class Effects {
         if (d.flow > 0.4) this.bit(SPARK, hx, hy + 0.1, hz, fx * along * 0.6, 0.8 + r(), fz * along * 0.6, 0.05 + r() * 0.05, 0.8, GOLD, d.flow, 0.8, 0, 0, 2.6);
         break;
       }
+      case 'slingshot': {
+        // Aerodynamic dive-pullout surge: luminous golden-pearl wheel + swept feathers & star-sparks.
+        this.halo(x + fx * 5, y, z + fz * 5, 1.4, 15, 0.75, 0.85, GOLD, 0.95, 'wheel', fx * d.speed * 0.88, fz * d.speed * 0.88, d.yaw, 1);
+        feathers(14, 4.2, 0.92);
+        sparks(34, GOLD, 5.5, 1.4, 0.12, 0.95, 3.6);
+        sparks(18, PALE, 4.0, 0.8, 0.09, 0.75, 2.8);
+        break;
+      }
+      case 'worldEcho': {
+        // Diegetic resonant calling ripple across the land & sky.
+        const col = d.colour || TEAL;
+        this.halo(x, y + 0.8, z, 2.5, d.reach || 280, 2.6, 4.2, col, 0.34, 'wave', cx * 0.2, cz * 0.2);
+        this.halo(x, y + 0.5, z, 1.2, 22, 1.1, 0.65, col, 0.58, 'flat', cx * 0.3, cz * 0.3);
+        sparks(18, col, 3.8, 1.6, 0.1, 1.2, 2.8);
+        break;
+      }
+      case 'slipstream': {
+        sparks(12, TEAL, 3.2, 0.6, 0.09, 0.85, 3.0);
+        sparks(6, GOLD, 2.4, 0.4, 0.08, 0.7, 2.6);
+        break;
+      }
+      case 'skybolt': {
+        const col = d.colour || BLUE;
+        this.halo(x + fx * 3, y, z + fz * 3, 0.6, 6.5, 0.38, 0.55, col, 1.1, 'wheel', fx * d.speed * 0.7, fz * d.speed * 0.7, d.yaw);
+        sparks(26, col, 4.2, 1.0, 0.12, 0.65, 3.8);
+        sparks(14, GOLD, 2.8, 0.5, 0.09, 0.55, 3.4);
+        break;
+      }
+      case 'parry': {
+        const col = d.deflected ? GOLD : BLUE;
+        const rad = d.deflected ? 18 : 6.2;
+        this.halo(x + fx * 2.5, y, z + fz * 2.5, 0.9, rad, d.deflected ? 0.48 : 0.34, d.deflected ? 0.95 : 0.55, col, d.deflected ? 1.55 : 0.65, 'wheel', fx * d.speed * 0.85, fz * d.speed * 0.85, d.yaw, 0);
+        sparks(d.deflected ? 56 : 18, col, d.deflected ? 9 : 4, d.deflected ? 2.0 : 1.2, 0.12, d.deflected ? 0.75 : 0.5, d.deflected ? 4.4 : 3.4);
+        if (d.deflected) sparks(28, PALE, 7, 1.5, 0.11, 0.6, 3.8);
+        break;
+      }
+      case 'perfectDodge': {
+        this.halo(x + fx * 2, y, z + fz * 2, 1.2, 14, 0.55, 0.7, GOLD, 1.35, 'wheel', fx * d.speed * 0.85, fz * d.speed * 0.85, d.yaw);
+        sparks(40, GOLD, 6.5, 1.2, 0.13, 0.85, 4.0);
+        feathers(10, 4.5, 0.9);
+        break;
+      }
+      case 'groundSlash': {
+        const rx = Math.cos(d.yaw), rz = Math.sin(d.yaw);
+        const col = d.colour || GOLD;
+        const reach = d.reach || 4.8;
+        for (let i = 0; i < 44; i++) {
+          const t = (i / 43) * 2 - 1;
+          const a = t * 1.18;
+          const dirX = Math.sin(d.yaw + a), dirZ = -Math.cos(d.yaw + a);
+          const rad = reach * (0.42 + 0.58 * r());
+          const vy = 0.6 + (1 - Math.abs(t)) * 1.4 + r() * 0.8;
+          this.bit(SPARK, x + dirX * rad, y + 1.05 + t * 0.25, z + dirZ * rad,
+            dirX * (8 + r() * 6), vy, dirZ * (8 + r() * 6),
+            0.09 + r() * 0.11, 0.36 + r() * 0.32, r() < 0.7 ? col : PALE, 1, 1.2, 0.2, 0, 3.8);
+        }
+        this.halo(x + fx * 1.6, y + 1.0, z + fz * 1.6, 0.8, reach * 1.4, 0.36, 0.65, col, 1.15, 'flat', fx * 6, fz * 6);
+        if (d.crimson) sparks(18, CRIMSON, 4.5, 1.2, 0.11, 0.55, 3.6);
+        break;
+      }
+      case 'victory': {
+        this.halo(x, y, z, 4, 480, 3.4, 6.5, GOLD, 0.42, 'wave', 0, 0);
+        this.halo(x, y, z, 2, 36, 1.4, 1.4, GOLD, 1.6, 'flat', 0, 0);
+        sparks(120, GOLD, 16, 8, 0.18, 1.9, 4.4);
+        sparks(70, PALE, 14, 6, 0.15, 1.5, 3.8);
+        sparks(45, BLUE, 12, 5, 0.14, 1.7, 4.0);
+        break;
+      }
       default:
         break;
     }
@@ -1127,14 +1195,15 @@ export class Effects {
     else if (CUES.length || this.bitLive || this.shower.left > 0) this.hush();
     this.ownLight(dt);
 
-    // What drifts in the air here: pollen, petals, snow or fireflies.
+    // What drifts in the air here: pollen, petals, desert dust, snow or twilight fireflies.
     const w = biomeWeights(climate.temp, climate.moist);
-    const low = smoothstep(260, 60, flight.agl);
-    let mood = { color: [0.8, 0.68, 0.44], size: 0.022, swirl: 1.2, flat: 0, glow: 0, amount: 0.45 * low, drift: [1.4, 0.15, 0.8] };
-    if (w.blossom > 0.35) mood = { color: [0.95, 0.5, 0.62], size: 0.085, swirl: 1.8, flat: 1, glow: 0, amount: 0.9 * smoothstep(420, 90, flight.agl), drift: [2.6, -0.9, 1.3] };
-    if (w.steppe > 0.45) mood = { color: [0.9, 0.4, 0.05], size: 0.075, swirl: 1.6, flat: 1, glow: 0, amount: 0.4 * low, drift: [4, -0.6, 2.2] };
-    if (w.frost > 0.4) mood = { color: [0.92, 0.95, 1], size: 0.045, swirl: 0.9, flat: 0, glow: 0, amount: 0.85, drift: [2.2, -2.4, 1.1] };
-    if (night > 0.5 && w.frost < 0.3 && w.desert < 0.5) mood = { color: [0.72, 1.0, 0.26], size: 0.1, swirl: 2.4, flat: 0, glow: 1.5, amount: 0.34 * smoothstep(140, 25, flight.agl), drift: [0.35, 0.05, 0.2] };
+    const low = smoothstep(280, 60, flight.agl);
+    let mood = { color: [0.92, 0.78, 0.48], size: 0.028, swirl: 1.35, flat: 0, glow: 0, amount: 0.52 * low, drift: [1.5, 0.18, 0.85] };
+    if (w.blossom > 0.35) mood = { color: [0.98, 0.55, 0.68], size: 0.095, swirl: 2.0, flat: 1, glow: 0, amount: 0.95 * smoothstep(450, 90, flight.agl), drift: [2.8, -0.95, 1.4] };
+    if (w.steppe > 0.45) mood = { color: [0.94, 0.46, 0.08], size: 0.082, swirl: 1.75, flat: 1, glow: 0, amount: 0.52 * low, drift: [4.2, -0.65, 2.3] };
+    if (w.desert > 0.48) mood = { color: [0.96, 0.74, 0.42], size: 0.036, swirl: 1.5, flat: 0, glow: 0, amount: 0.55 * low, drift: [5.4, 0.3, 2.8] };
+    if (w.frost > 0.4) mood = { color: [0.94, 0.97, 1], size: 0.048, swirl: 1.0, flat: 0, glow: 0, amount: 0.88, drift: [2.4, -2.5, 1.2] };
+    if (night > 0.25 && w.frost < 0.3 && w.desert < 0.5) mood = { color: [0.76, 1.0, 0.34], size: 0.11, swirl: 2.5, flat: 0, glow: 1.75, amount: 0.46 * smoothstep(0.25, 0.65, night) * smoothstep(160, 25, flight.agl), drift: [0.35, 0.06, 0.22] };
     const m = this.mood;
     const switching = (m.glow > 0) !== (mood.glow > 0) || m.flat !== mood.flat;
     m.amount = damp(m.amount, switching ? 0 : mood.amount, 2.2, dt);

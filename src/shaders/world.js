@@ -17,24 +17,6 @@ uniform vec4 uClip[7];            // origin x, origin z, 1 / extent, texel
 
 float clipEdge(vec2 uv) { vec2 e = abs(uv - 0.5); return max(e.x, e.y); }
 
-// One reading of the land's textures, blended between its four texels: by the GPU where it will
-// blend whole floats, and here by hand where it will not (src/gl/gl.js).
-#ifdef LAND_BLEND
-vec4 landTexel(sampler2DArray map, vec2 uv, int level) {
-  ivec2 last = textureSize(map, 0).xy - 1;
-  vec2 at = uv * vec2(last + 1) - 0.5;
-  ivec2 i = ivec2(floor(at));
-  vec2 f = at - vec2(i);
-  vec4 a = texelFetch(map, ivec3(clamp(i, ivec2(0), last), level), 0);
-  vec4 b = texelFetch(map, ivec3(clamp(i + ivec2(1, 0), ivec2(0), last), level), 0);
-  vec4 c = texelFetch(map, ivec3(clamp(i + ivec2(0, 1), ivec2(0), last), level), 0);
-  vec4 d = texelFetch(map, ivec3(clamp(i + 1, ivec2(0), last), level), 0);
-  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-#else
-vec4 landTexel(sampler2DArray map, vec2 uv, int level) { return textureLod(map, vec3(uv, float(level)), 0.0); }
-#endif
-
 float finestLod(vec2 p) {
   for (int l = 0; l < 6; l++) {
     if (clipEdge((p - uClip[l].xy) * uClip[l].z) < 0.46) return float(l);
@@ -50,11 +32,11 @@ vec4 terrainAt(vec2 p, float lod) {
     vec2 uv = (p - uClip[l].xy) * uClip[l].z;
     float m = clipEdge(uv);
     if (m < 0.492 || l == 6) {
-      vec4 a = landTexel(uHeight, uv, l);
+      vec4 a = textureLod(uHeight, vec3(uv, float(l)), 0.0);
       float k = max(l == first ? fract(lod) : 0.0, smoothstep(0.455, 0.49, m));
       if (k > 0.001 && l < 6) {
         vec2 uv2 = (p - uClip[l + 1].xy) * uClip[l + 1].z;
-        a = mix(a, landTexel(uHeight, uv2, l + 1), k);
+        a = mix(a, textureLod(uHeight, vec3(uv2, float(l + 1)), 0.0), k);
       }
       return a;
     }
@@ -67,11 +49,11 @@ vec2 shadeAt(vec2 p) {
     vec2 uv = (p - uClip[l].xy) * uClip[l].z;
     float m = clipEdge(uv);
     if (m < 0.48 || l == 6) {
-      vec2 a = landTexel(uShade, uv, l).rg;
+      vec2 a = textureLod(uShade, vec3(uv, float(l)), 0.0).rg;
       float k = smoothstep(0.42, 0.478, m);
       if (k > 0.001 && l < 6) {
         vec2 uv2 = (p - uClip[l + 1].xy) * uClip[l + 1].z;
-        a = mix(a, landTexel(uShade, uv2, l + 1).rg, k);
+        a = mix(a, textureLod(uShade, vec3(uv2, float(l + 1)), 0.0).rg, k);
       }
       return a;
     }
@@ -93,8 +75,7 @@ vec3 terrainNormal(vec2 p, float lod) {
 
 float treeLine(float temp) { return mix(160.0, 1080.0, smoothstep(0.17, 0.55, temp)); }
 
-float forestDensity(vec2 p, float h, float steep, vec2 clim) {
-  Biome b = biomeAt(clim);
+float woodland(vec2 p, float h, float steep, vec2 clim, Biome b, float ridge, bool stands) {
   float cover = 0.50;
   cover = mix(cover, 0.31, b.steppe);
   cover = mix(cover, 0.47, b.blossom);
@@ -102,12 +83,30 @@ float forestDensity(vec2 p, float h, float steep, vec2 clim) {
   cover = mix(cover, 0.46, b.lagoon);
   cover = mix(cover, 0.74, b.karst);
   cover = mix(cover, 0.20, b.frost);
-  float clump = gnoise(p / 430.0) * 0.55 + gnoise(p / 137.0 + 5.0) * 0.32 + gnoise(p / 43.0 + 9.0) * 0.15;
+  float grove = gnoise(p / 137.0 + 5.0);
+  float clump = gnoise(p / 430.0) * 0.55 + grove * 0.32 + gnoise(p / 43.0 + 9.0) * 0.15;
+  if (stands) {
+    // Blossom trees gather into islands of crown. Dry uplands shed their
+    // trees first; watercourses retain belts across the steppe.
+    clump += b.blossom * (grove * 0.60 + 0.018);
+    float lowland = 1.0 - smoothstep(14.0, 110.0, h);
+    clump += b.steppe * (0.19 * lowland + 0.14 * grove - 0.015
+      - 0.10 * smoothstep(0.01, 0.34, ridge));
+  }
   float d = smoothstep(-0.06, 0.17, clump + (cover - 0.5) * 0.9);
   float line = treeLine(clim.x) + gnoise(p / 95.0) * 70.0;
   d *= smoothstep(2.6, 9.0, h) * (1.0 - smoothstep(line - 150.0, line + 50.0, h));
   d *= 1.0 - smoothstep(0.23, 0.43, steep);
   return d * step(0.05, cover);
+}
+
+// Habitat and saved site placement use the broad forest. Rendering shares the
+// finer stand boundaries between geometry, distant canopy and the forest floor.
+float forestDensity(vec2 p, float h, float steep, vec2 clim) {
+  return woodland(p, h, steep, clim, biomeAt(clim), 0.0, false);
+}
+float treeStands(vec2 p, vec4 land, float steep, Biome b) {
+  return woodland(p, land.x, steep, land.zw, b, land.y, true);
 }
 `;
 

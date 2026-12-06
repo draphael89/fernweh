@@ -321,6 +321,20 @@ try {
     });
   }
 
+  if (only.has('words')) {
+    // The duel's first notice names four keys. By thumb it names what is on the glass; by key, the keys.
+    for (const [shape, name] of [[PHONE, 'a phone'], [DESK, 'control: a desk']]) {
+      await open(shape, '&hunt=1&duel=1', async ({ get, step }) => {
+        await get(`__fernweh.teleport(${HIGH})`);
+        let told = '';
+        for (let i = 0; i < 60 && !/wizard/.test(told); i++) { await step(10); told = await get("document.getElementById('toast').textContent"); }
+        const keys = /\b(G|R|C|Q\/E)\b/.test(told);
+        if (shape === PHONE) say('the duel announces itself in words for fingers', /Another wizard/.test(told) && /Bite strikes/.test(told) && !keys, JSON.stringify(told));
+        else say(`${name} is told the keys`, /Another wizard/.test(told) && keys, JSON.stringify(told));
+      });
+    }
+  }
+
   if (only.has('found') || only.has('words')) {
     await open(DESK, '', async ({ get, state, step }) => {
       if (only.has('found')) say('control: a desk is given nothing to hold', !(await get('judge.shown()')) && !(await state()).touch, `shown: ${await get('judge.shown()')}`);
@@ -330,6 +344,22 @@ try {
         await step(4);
         const line = (await state()).line;
         say('control: by key the same line names the keys', took >= 0 && /W run/.test(line) && /Shift spur/.test(line), JSON.stringify(line));
+        // Every prompt in the sources that names a key, the hunt's and the duel's with them, put through
+        // the words for fingers: none may still name one. (A and I are words, so they are let by, and
+        // the line for a gamepad names its own buttons.)
+        const said = await get(`(async () => {
+          const { forFingers } = await import('/src/ui/touch.js');
+          const key = /(?<![A-Za-z])(?:[B-HJ-Z]|Shift|Space)(?![A-Za-z'])/;
+          const lines = new Set();
+          for (const file of ['main.js', 'hunt/index.js', 'hunt/duel.js', 'mystery/mystery.js']) {
+            const text = await (await fetch('/src/' + file)).text();
+            for (const m of text.matchAll(/'((?:[^'\\\\\\n]|\\\\.)*)'/g)) if (/ — | {2}· {2}|wizard is in the sky/.test(m[1]) && key.test(m[1]) && !/Left stick/.test(m[1])) lines.add(m[1]);
+          }
+          const left = [];
+          for (const line of lines) for (const shape of ['bird', 'swoop', 'human']) { const out = forFingers(line, shape); if (key.test(out)) left.push(out); }
+          return { lines: lines.size, duel: [...lines].some((l) => /Skybolt/.test(l)), left: [...new Set(left)] };
+        })()`);
+        say('no prompt said for fingers still names a key', said.lines >= 12 && said.duel && !said.left.length, said.left.length ? JSON.stringify(said.left.slice(0, 3)) : `${said.lines} prompts that name keys, the duel's among them`);
       }
     });
   }

@@ -1,6 +1,6 @@
 // Screen-sized targets, the temporal filter and the final image.
 import { program, texture, target, destroyTarget, destroyTexture, bindTarget, fullscreen } from '../gl/gl.js';
-import { TAA_FS, BLOOM_DOWN_FS, BLOOM_UP_FS, SHAFT_MASK_FS, SHAFT_BLUR_FS, FINAL_FS } from '../shaders/post.js';
+import { TAA_FS, BLOOM_DOWN_FS, BLOOM_UP_FS, SHAFT_MASK_FS, SHAFT_BLUR_FS, FINAL_VS, FINAL_FS } from '../shaders/post.js';
 
 const BLOOM_STEPS = 6;
 const HALF = [0.5, 0.5], STILL = [0, 1, 0];
@@ -14,7 +14,7 @@ export class Post {
       up: program(gl, 'bloom-up', null, BLOOM_UP_FS),
       mask: program(gl, 'shaft-mask', null, SHAFT_MASK_FS),
       blur: program(gl, 'shaft-blur', null, SHAFT_BLUR_FS),
-      final: program(gl, 'final', null, FINAL_FS),
+      final: program(gl, 'final', FINAL_VS, FINAL_FS),
     };
     this.owned = [];
     this.width = 0;

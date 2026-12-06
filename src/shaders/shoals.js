@@ -1,7 +1,9 @@
 import { COMMON } from './common.js';
 import { BED, LIGHT } from './undersea.js';
+import { LANTERN_DEPTH_GLSL } from '../world/lantern-layer.js';
 
 export const SHOAL_VS = `${BED}
+${LANTERN_DEPTH_GLSL}
 uniform int uKind;
 uniform float uTime,uNight;
 uniform vec3 uSwimmer;
@@ -23,7 +25,7 @@ void main(){
   float speed=ribbon?0.047:(uKind==5?0.14:0.19);
   float t=uTime*speed+course;
   vec3 centre=aPlace.xyz;
-  if(migrating)centre.y=mix(centre.y,-7.0-11.0*variant,uNight);
+  if(migrating)centre.y=lanternDepth(centre.y,variant,uNight);
   vec3 vel;
   // Figure-eight migrating shoals and hovering browsers cross their own wake.
   float width=ribbon?10.0:(uKind==5?4.8:8.4), breadth=width*(1.25+variant);
@@ -161,8 +163,8 @@ float oarPigment(vec2 yz){
 void main(){
   vec3 eye=normalize(uCamPos-vWorld), n=normalize(vNormal);
   if(dot(n,eye)<0.0)n=-n;
-  vec3 sun=normalize(vec3(-0.61,0.86,-0.35));
-  float day=exp(min(0.0,vWorld.y)*0.013)*(1.0-uNight*0.83);
+  vec3 sun=uWaterKey.xyz;
+  float day=exp(min(0.0,vWorld.y)*0.013)*(1.0-uNight*0.83)*uWaterKey.w;
   float side=1.0-abs(n.y), skim=1.0-max(0.0,dot(n,eye));
   vec3 albedo=vPaint.rgb;
   if(uKind==22){
@@ -211,5 +213,7 @@ void main(){
   vec3 col=waterLight(albedo,n,vWorld,0.0);
   col+=steel*(0.20+0.80*day)*(pearl*(uKind==5?0.15:0.79)+pow(skim,3.0)*side*0.095);
   col+=vPaint.a*albedo*(0.86+0.14*sin(uTime*0.84+vWorld.z*0.17));
-  oColor=vec4(col,1.0);oDist=length(vWorld-uCamPos);
+  // Photophores carry their own light when the school rises at night.
+  float emission=max(0.,vPaint.a);
+  oColor=vec4(col,1.+emission/(.42+emission));oDist=length(vWorld-uCamPos);
 }`;

@@ -317,17 +317,17 @@ void main() {
       float far = smoothstep(0.18, 0.55, length(fwidth(vRest)) / 0.071);
       spot = mix(spot, 0.45, far);
       float speckle = noise3h(vRest * 120.0) - 0.5;
-      albedo = mix(albedo, vec3(0.282, 0.284, 0.304), zone * (1.0 - spot) * clamp(0.62 + speckle * 0.5 * (1.0 - far), 0.0, 1.0));
+      albedo = mix(albedo, vec3(0.245, 0.250, 0.278), zone * (1.0 - spot) * clamp(0.68 + speckle * 0.5 * (1.0 - far), 0.0, 1.0));
       albedo = mix(albedo, vec3(0.742, 0.708, 0.640), zone * spot * 0.34);
     }
     // Dark stockings and a cool flank give the pale back a clear edge at galloping distance.
     float stocking = 1.0 - smoothstep(0.35, 0.91, vRest.y);
     float flank = smoothstep(0.15, 0.36, abs(vRest.x)) * (1.0 - smoothstep(1.12, 1.55, vRest.y));
-    albedo *= mix(vec3(1.0), vec3(0.47, 0.51, 0.62), max(stocking * 0.85, flank * 0.50));
+    albedo *= mix(vec3(1.0), vec3(0.43, 0.48, 0.59), max(stocking * 0.88, flank * 0.58));
     albedo *= 1.0 + grain;
     // Cavities stay darker even in full sun, or a white coat shows no muscle at all.
-    float hollow = smoothstep(0.30, 0.96, ao);
-    albedo *= mix(vec3(0.665, 0.672, 0.712), vec3(1.0), mix(1.0, hollow, 0.85));
+    float hollow = smoothstep(0.28, 0.96, ao);
+    albedo *= mix(vec3(0.58, 0.60, 0.66), vec3(1.0), mix(1.0, hollow, 0.88));
     col = litSurface(albedo, n, wp.y, shadow, ao);
     // Light wraps a little round the hair.
     float wrapped = pow(clamp((ndl + 0.35) / 1.35, 0.0, 1.0), 2.0) - max(ndl, 0.0) * 0.55;
@@ -351,8 +351,8 @@ void main() {
     float deep = mix(1.0, ao, 0.55);
     col = albedo * (sun * wrapped * deep + skyLight(n) * ao * 0.96 + uMoonLight * max(dot(n, uMoonDir) * 0.6 + 0.4, 0.0)) / PI;
     // Sunlight comes through the locks, warm, and burns gold against a low sun.
-    float behind = 0.16 * max(-ndl, 0.0) + 0.55 * pow(toSun, 3.0);
-    col += albedo * mix(vec3(1.0, 0.94, 0.84), vec3(1.25, 0.82, 0.42), toSun) * sunLight(wp.y) * day * cloudShadow(wp) * behind * 0.22 * (0.35 + 0.65 * vCard.x);
+    float behind = 0.22 * max(-ndl, 0.0) + 0.65 * pow(toSun, 3.0);
+    col += albedo * mix(vec3(1.0, 0.94, 0.84), vec3(1.30, 0.84, 0.42), toSun) * sunLight(wp.y) * day * cloudShadow(wp) * behind * 0.28 * (0.35 + 0.65 * vCard.x);
     float th = dot(along, H) + (strand.y - 0.5) * 0.35;
     float first = pow(max(1.0 - th * th, 0.0), 70.0);
     float th2 = dot(along, H) - 0.28;
@@ -381,7 +381,7 @@ void main() {
       col = vColor * (skyLight(vec3(0.0, 1.0, 0.0)) * 0.75 + sun * 0.22) / PI * 2.4;
     }
   }
-  col += rim * (sun * pow(toSun, 2.0) * 0.050 + skyLight(vec3(0.0, 1.0, 0.0)) * 0.022) * (0.12 + albedo * 1.1) * ao;
+  col += rim * (sun * (0.025 + pow(toSun, 2.0) * 0.070) + skyLight(vec3(0.0, 1.0, 0.0)) * 0.032) * (0.14 + albedo * 1.15) * ao;
   col += vColor * vec3(0.020, 0.036, 0.064) * uNight * (1.0 + rim * 5.0);
   if (uAppear < 0.999) col += vec3(1.0, 0.72, 0.34) * (1.0 - smoothstep(0.0, 0.16, born)) * 2.2;
   oColor = vec4(col, 1.0);

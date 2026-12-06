@@ -77,27 +77,41 @@ void main() {
   hideBehind(vRel);
   float r = length(vUv);
   float shape;
+  float mistEdge = 0.0;
   if (vLook.y > 1.5) {
     // A bead of light: firm enough to hold its colour when it is only a few pixels.
-    shape = smoothstep(1.0, 0.3, r);
+    shape = smoothstep(1.0, 0.26, r);
   } else if (vLook.y > 0.5) {
     // A leaf: pointed at both ends, with a rib.
     float across = abs(vUv.x), along = abs(vUv.y);
     shape = smoothstep(0.08, -0.12, across - (1.0 - along * along) * 0.78) * (0.85 + 0.15 * smoothstep(0.0, 0.16, across));
   } else {
-    shape = exp(-r * r * 3.2) - 0.04;
+    // Sculpted drifting vapor and sea-spray curls, never a plain circular smudge.
+    vec2 w = vUv * 2.1 + vec2(uTime * 0.18, -uTime * 0.34);
+    float curl = gnoise(w + gnoise(w * 1.9 + 5.3) * 0.75);
+    float fine = gnoise(vUv * 4.4 - vec2(0.0, uTime * 0.7));
+    float radial = max(exp(-r * r * 3.8) - 0.04, 0.0);
+    float wisp = clamp(0.56 + curl * 0.42 + fine * 0.22, 0.0, 1.25);
+    shape = radial * wisp;
+    mistEdge = smoothstep(0.18, 0.72, r) * (1.0 - smoothstep(0.72, 1.0, r)) * max(curl + 0.5, 0.0);
   }
   float a = clamp(shape, 0.0, 1.0) * vTint.a;
   if (a < 0.006) discard;
   vec3 view = normalize(vRel);
-  vec3 matter = airborne(vTint.rgb, view, uCamPos.y + vRel.y) * (1.0 - 0.42 * uNight) + shine(vTint.rgb, 0.035);
-  vec3 light = shine(vTint.rgb, vLook.x * (0.72 + 0.28 * uNight));
+  float back = pow(max(dot(view, uSunDir), 0.0), 5.0);
+  vec3 matter = airborne(vTint.rgb, view, uCamPos.y + vRel.y) * (1.0 - 0.42 * uNight) + shine(vTint.rgb, 0.04);
+  if (vLook.y <= 0.5) {
+    // Sunlit silver-lining and faint prismatic mist glint on backlit vapor and sea spray.
+    vec3 rimTint = mix(vec3(1.0, 0.96, 0.88), vec3(0.95, 0.98, 1.0), clamp(vUv.y * 0.5 + 0.5, 0.0, 1.0));
+    matter += sunLight(uCamPos.y + vRel.y) * rimTint * (0.14 + 0.85 * back) * (0.28 + mistEdge * 1.1) * (1.0 - uNight) / PI;
+  }
+  vec3 light = shine(vTint.rgb, vLook.x * (0.76 + 0.28 * uNight));
   float glow = clamp(vLook.x, 0.0, 1.0);
   // By day a light must cover what is behind it, or it is lost against bright land and sky.
-  float cover = mix(1.0, 0.94 * (1.0 - uNight), glow);
+  float cover = mix(vLook.y <= 0.5 ? 0.76 : 1.0, 0.94 * (1.0 - uNight), glow);
   vec3 col = mix(matter, light, glow);
   // Beads burn brighter by day, with a pale heart, or they read as grit.
-  if (vLook.y > 1.5) col = col * (1.0 + 0.9 * (1.0 - uNight)) + shine(vec3(1.0, 0.95, 0.8), 0.5 * (1.0 - uNight)) * exp(-r * r * 9.0);
+  if (vLook.y > 1.5) col = col * (1.0 + 0.95 * (1.0 - uNight)) + shine(vec3(1.0, 0.96, 0.84), 0.58 * (1.0 - uNight)) * exp(-r * r * 9.0);
   oColor = vec4(col * a, a * cover);
 }`;
 
@@ -168,12 +182,12 @@ void main() {
   float a = t * 8.0 + uTime * 0.2 + h.y * 3.0;
   vec3 p = uBase + vec3(cos(a) * (6.0 + 20.0 * t), t * uTall + 12.0, sin(a) * (6.0 + 20.0 * t));
   p.xz += BREEZE * t * t * 30.0;
-  vTint = vec4(mix(uColourA, uColourB, h.z), uAmount * sin(t * PI) * 0.14);
-  vLook = vec2(0.22, 0.0);
-  billboard(p, uWide * (0.7 + t), 2.4, 0.0, 1.9);
+  vTint = vec4(mix(uColourA, uColourB, h.z), uAmount * sin(t * PI) * 0.105);
+  vLook = vec2(0.24, 0.0);
+  billboard(p, uWide * (0.65 + t * 0.85), 2.1, 0.0, 1.75);
 }`;
 
-// A Spout: a standing breath of steam, and every few seconds a hard white jet.
+// A Spout: a sleek pressurized geyser jet of sunlit sea spray and delicate drifting mist.
 export const SPOUT_VS = `
 ${VERT}
 uniform float uLevel;
@@ -181,38 +195,42 @@ void main() {
   int i = gl_InstanceID;
   vec4 h = chance(i, 37u), g = chance(i, 41u);
   vec3 p;
-  float size, least, a;
-  if (i < 150) {
-    // The jet: water thrown up that falls back.
-    float t = fract(uTime / 2.6 + h.x);
-    float power = 52.0 + 26.0 * h.y;
-    float s = t * 3.4;
-    float y = power * s - 13.0 * s * s;
-    vec2 out_ = vec2(cos(h.z * TAU), sin(h.z * TAU)) * (1.0 + 6.0 * h.w) * s;
-    p = uBase + vec3(out_.x, max(y, 0.0) * (0.35 + 0.65 * uLevel) + 1.0, out_.y) + vec3(BREEZE.x, 0.0, BREEZE.y) * s * s * 2.0;
-    a = uLevel * smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.6, 1.0, t)) * 0.9;
-    size = 1.0 + 3.0 * t + g.x * 1.5;
-    least = 1.3;
+  float size, least, a, stretch = 1.0;
+  if (i < 164) {
+    // The jet: fine ballistic spray arcs thrown up and curling outward in the breeze.
+    float t = fract(uTime / 2.4 + h.x);
+    float power = 56.0 + 28.0 * h.y;
+    float s = t * 3.3;
+    float y = power * s - 13.5 * s * s;
+    float spread = (0.55 + 4.4 * h.w * h.w) * s;
+    vec2 out_ = vec2(cos(h.z * TAU), sin(h.z * TAU)) * spread;
+    p = uBase + vec3(out_.x, max(y, 0.0) * (0.32 + 0.68 * uLevel) + 0.8, out_.y) + vec3(BREEZE.x, 0.0, BREEZE.y) * s * s * 2.2;
+    a = (0.28 + 0.72 * uLevel) * smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.55, 1.0, t)) * 0.72;
+    size = 0.65 + 2.1 * t + g.x * 0.9;
+    least = 1.25;
+    stretch = 1.85 - 0.85 * smoothstep(0.15, 0.7, t);
   } else {
-    // The steam that never quite clears, leaning with the breeze.
-    float t = fract(uTime * 0.045 + h.x);
-    float y = 8.0 + t * 165.0;
-    p = uBase + vec3((h.y - 0.5) * (6.0 + 26.0 * t), y, (h.z - 0.5) * (6.0 + 26.0 * t)) + vec3(BREEZE.x, 0.0, BREEZE.y) * t * t * 48.0;
-    a = smoothstep(0.0, 0.12, t) * (1.0 - t) * (0.5 + 0.4 * uLevel);
-    size = 3.5 + 12.0 * t + g.x * 3.0;
-    least = 2.2;
+    // Airy sea-mist veil rising gently and thinning into the sky.
+    float t = fract(uTime * 0.052 + h.x);
+    float y = 6.0 + t * 145.0;
+    p = uBase + vec3((h.y - 0.5) * (4.0 + 22.0 * t), y, (h.z - 0.5) * (4.0 + 22.0 * t)) + vec3(BREEZE.x, 0.0, BREEZE.y) * t * t * 52.0;
+    a = smoothstep(0.0, 0.14, t) * (1.0 - t) * (1.0 - t * 0.5) * (0.24 + 0.30 * uLevel);
+    size = 2.2 + 7.8 * t + g.x * 2.2;
+    least = 1.9;
+    stretch = 1.35;
   }
-  // Foam ringing its mouth.
-  if (i >= 236) {
-    float r = 4.0 + 15.0 * fract(uTime * 0.2 + h.x);
-    p = uBase + vec3(cos(h.z * TAU) * r, 0.8, sin(h.z * TAU) * r);
-    a = 0.55 * (1.0 - r / 19.0);
-    size = 1.6;
+  // White sea-foam collar pulsing around its mouth.
+  if (i >= 232) {
+    float r = 3.5 + 16.0 * fract(uTime * 0.24 + h.x);
+    p = uBase + vec3(cos(h.z * TAU) * r, 0.65, sin(h.z * TAU) * r);
+    a = 0.52 * (1.0 - r / 19.5);
+    size = 1.45;
     least = 1.0;
+    stretch = 0.65;
   }
-  vTint = vec4(0.95, 0.97, 1.0, uAmount * a);
-  vLook = vec2(0.1, 0.0);
-  billboard(p, size, least, 0.0, 1.0);
+  vTint = vec4(0.95, 0.98, 1.0, uAmount * a);
+  vLook = vec2(0.14, 0.0);
+  billboard(p, size, least, (h.w - 0.5) * 0.4, stretch);
 }`;
 
 // The Choir's motes: soft blue lights rising from each stone, the note going round the ring.
@@ -259,7 +277,7 @@ void main() {
     size = 0.5;
   }
   vTint = vec4(uColour, uAmount * k);
-  vLook = vec2(1.1, 0.0);
+  vLook = vec2(1.18, 2.0);
   billboard(p, size, least, 0.0, 1.0);
 }`;
 
@@ -339,13 +357,13 @@ void main() {
   vec2 p = uBase.xz + (h.yz - 0.5) * 8.0 + BREEZE * t * 30.0;
   float turn = t * 9.0 + uKey * TAU + (h.y - 0.5) * 2.2;
   p += vec2(cos(turn), sin(turn)) * (1.0 + 5.0 * t);
-  float y = max(groundAt(p), uBase.y) + 1.5 + t * 24.0 + t * t * 52.0;
-  float a_ = smoothstep(0.0, 0.1, t) * (1.0 - smoothstep(0.62, 1.0, t));
-  vTint = vec4(mix(uColourA, uColourB, g.x), uAmount * a_ * (1.0 - 0.35 * uNight));
-  vLook = vec2(0.3 - 0.24 * uNight, 1.0);
-  float flip = abs(sin(uTime * (3.0 + g.y * 4.0) + g.z * 20.0));
+  float y = max(groundAt(p), uBase.y) + 1.5 + t * 28.0 + t * t * 58.0;
+  float a_ = smoothstep(0.0, 0.09, t) * (1.0 - smoothstep(0.64, 1.0, t));
+  vTint = vec4(mix(uColourA, uColourB, g.x), uAmount * a_ * (1.0 - 0.32 * uNight));
+  vLook = vec2(0.38 - 0.24 * uNight, 1.0);
+  float flip = abs(sin(uTime * (3.2 + g.y * 4.0) + g.z * 20.0));
   // Drawn long along their climb, so a still picture still says which way they go.
-  billboard(vec3(p.x, y, p.y), 0.24 + g.w * 0.3, 1.1 + g.w * 0.6, -0.35 + (g.z - 0.5) * 0.5, 1.3 + 1.3 * flip);
+  billboard(vec3(p.x, y, p.y), 0.28 + g.w * 0.34, 1.3 + g.w * 0.65, -0.35 + (g.z - 0.5) * 0.45, 1.45 + 1.4 * flip);
 }`;
 
 // The wheel of pale birds above a wonder. Each is a small turned-to-the-eye shape of two wings.
@@ -458,11 +476,11 @@ void main() {
   float spread = 0.34 + 0.62 * sin(clamp(h * 1.5 + 0.12, 0.0, 1.0) * PI) * (1.0 - 0.45 * h);
   float body = exp(-(x * x) / (spread * spread) * 3.0) * (1.0 - smoothstep(1.05, 1.5, abs(vUv.x)));
   float up = smoothstep(-0.12, 0.3, h) * (1.0 - smoothstep(0.34, 1.0, h));
-  float wisps = max(0.72 + 0.56 * gnoise(vec2(x * 2.1 + uKey * 7.0, h * 4.2 - uTime * 0.2)), 0.0);
-  float heart = exp(-(x * x * 6.0 + (h - 0.08) * (h - 0.08) * 38.0));
-  float k = (body * up * wisps * 1.15 + heart * 0.3) * uAmount;
+  float wisps = max(0.70 + 0.58 * gnoise(vec2(x * 2.1 + uKey * 7.0, h * 4.2 - uTime * 0.2)) + 0.22 * sin(x * 7.5 + uTime * 0.45 + uKey * 12.0), 0.0);
+  float heart = exp(-(x * x * 5.5 + (h - 0.08) * (h - 0.08) * 34.0));
+  float k = (body * up * wisps * 1.28 + heart * 0.38) * uAmount;
   k = clamp(k - 0.006, 0.0, 0.92);
-  oColor = vec4(shine(uColour, 1.5) * k, k * 0.8 * (1.0 - uNight));
+  oColor = vec4(shine(uColour, 1.65) * k, k * 0.65 * (1.0 - uNight));
 }`;
 
 // Motes sinking through it, loosely.
@@ -501,10 +519,19 @@ out vec4 oColor;
 void main() {
   if (length(vRel) > abs(texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r) + 4.0) discard;
   float r2 = dot(vUv, vUv);
-  float halo = max(exp(-r2 * 4.0) - 0.018, 0.0), core = exp(-r2 * 46.0);
-  float a = (halo * 0.5 + core * uCore) * vTint.a;
-  vec3 col = shine(vTint.rgb, 0.85) * a + shine(vec3(1.0, 0.97, 0.9), 1.1) * core * uCore * vTint.a;
-  oColor = vec4(col, min(a, 1.0) * 0.55 * (1.0 - uNight));
+  // Subtle rotating 4-point starlight diffraction + luminous translucent aura (never a muddy smudge).
+  float ang = uTime * 0.35;
+  float ca = cos(ang), sa = sin(ang);
+  vec2 q = vec2(ca * vUv.x - sa * vUv.y, sa * vUv.x + ca * vUv.y);
+  float star = (exp(-abs(q.x) * 18.0) * exp(-abs(q.y) * 3.8) + exp(-abs(q.y) * 18.0) * exp(-abs(q.x) * 3.8)) * smoothstep(0.0, 0.6, uCore);
+  float breathe = 0.88 + 0.12 * sin(uTime * 3.2);
+  float halo = max(exp(-r2 * 5.6) - 0.012, 0.0) * breathe;
+  float core = exp(-r2 * 38.0);
+  float a = (halo * 0.42 + core * (0.95 + uCore * 0.35) + star * 0.38) * vTint.a;
+  vec3 warmCore = mix(vec3(1.0, 0.98, 0.90), vec3(1.0, 0.92, 0.72), 0.35);
+  vec3 col = shine(vTint.rgb, 1.05) * (halo * 0.52 + star * 0.42) * vTint.a
+           + shine(warmCore, 1.45) * (core * max(uCore, 0.5) + star * 0.25) * vTint.a;
+  oColor = vec4(col, min(a, 1.0) * 0.28 * (1.0 - uNight));
 }`;
 
 // The stones of a Choir: small standing stones, a faint blue in their seams.

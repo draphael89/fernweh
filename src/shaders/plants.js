@@ -26,22 +26,10 @@ uniform int uKind;          // 0 trees, 1 grass, 2 things at your feet
 uniform int uN;
 uniform float uCell, uLod;
 uniform sampler2D uTiles;
-// Four whole-float records for each plant. Where a GPU will not take four such targets at once
-// (some of Apple's count the bits), the pass is run twice and writes two each time (Vegetation).
-#if defined(FIRST_HALF)
-layout(location = 0) out vec4 oA;
-layout(location = 1) out vec4 oB;
-vec4 oC, oD;
-#elif defined(SECOND_HALF)
-vec4 oA, oB;
-layout(location = 0) out vec4 oC;
-layout(location = 1) out vec4 oD;
-#else
 layout(location = 0) out vec4 oA;
 layout(location = 1) out vec4 oB;
 layout(location = 2) out vec4 oC;
 layout(location = 3) out vec4 oD;
-#endif
 
 float snowAt(float h, vec2 clim, Biome b) {
   return max(smoothstep(0.0, 160.0, h - mix(-90.0, 1510.0, smoothstep(0.21, 0.62, clim.x)) + 90.0), b.frost * 0.8);
@@ -76,7 +64,7 @@ void main() {
     pineShare *= (1.0 - b.blossom * 0.92) * (1.0 - b.steppe * 0.7) * (1.0 - b.karst * 0.85);
     pineShare = clamp(pineShare + gnoise(wp / 260.0 + 2.0) * 0.45, 0.0, 1.0);
     int species = r2.z < b.lagoon * 0.8 ? 2 : r2.z < b.lagoon * 0.8 + b.desert ? 3 : (r2.w < pineShare ? 0 : 1);
-    float density = forestDensity(wp, t.x, steep, clim);
+    float density = treeStands(wp, t, steep, b);
     if (species == 3) density = max(density, b.desert * 0.06 * step(steep, 0.18) * step(4.0, t.x));
     bool stray = false, boulder = false;
     if (r.z > density) {
@@ -98,8 +86,11 @@ void main() {
       float hue = fract(r.x * 7.31 + gnoise(wp / 180.0) * 0.6);
       vec3 autumn = hue < 0.38 ? vec3(0.50, 0.115, 0.014) : hue < 0.72 ? vec3(0.66, 0.335, 0.020) : hue < 0.88 ? vec3(0.36, 0.045, 0.018) : vec3(0.22, 0.20, 0.025);
       col = mix(col, autumn, step(r.y, b.steppe));
-      vec3 bloom = hue < 0.55 ? vec3(0.72, 0.29, 0.40) : hue < 0.8 ? vec3(0.84, 0.54, 0.58) : vec3(0.88, 0.80, 0.78);
-      col = mix(col, bloom, step(r2.z, b.blossom * 0.95) * step(r.x, 0.82));
+      if (r2.z < b.blossom * 0.95 && r.x < 0.84) {
+        species = 6;
+        float flush = clamp(0.55 + 0.78 * gnoise(wp / 105.0) + (hue - 0.5) * 0.52, 0.0, 1.0);
+        col = mix(vec3(0.61, 0.26, 0.38), vec3(0.89, 0.71, 0.73), flush);
+      }
       col = mix(col, vec3(0.030, 0.118, 0.030), b.karst);
     } else if (species == 2) col = mix(vec3(0.045, 0.155, 0.030), vec3(0.140, 0.220, 0.038), mixk);
     else col = mix(vec3(0.120, 0.135, 0.055), vec3(0.215, 0.165, 0.065), mixk);
@@ -118,9 +109,29 @@ void main() {
       sink = 0.42 * scale;
     }
     float shelter = shelterAt(vec3(wp.x, t.x + 5.0, wp.y));
+    float turn = r2.y * TAU, aspect = 0.88 + 0.28 * r2.x;
+    if (species == 0) {
+      float coastal = (1.0 - smoothstep(45.0, 230.0, t.x)) * (1.0 - max(b.blossom, b.steppe));
+      float exposure = (1.0 - shelter) * max(coastal, b.frost * 0.76) *
+        (0.71 + 0.29 * clamp(-dot(ground.xz, BREEZE) * 2.0, -1.0, 1.0));
+      float age = fract(r.w * 37.71 + r2.y * 11.23);
+      if (age < 0.105 * exposure) {
+        species = 5;
+        turn = atan(BREEZE.y, BREEZE.x) + (r2.x - 0.5) * 1.25;
+      } else if (age < 0.78 * exposure) {
+        // A negative turn stores a wind-pruned crown; rotation is periodic.
+        turn -= TAU;
+      }
+    } else if (species == 1) {
+      scale *= 1.0 - 0.13 * b.steppe;
+      aspect *= 1.0 + 0.30 * b.steppe;
+    } else if (species == 6) {
+      // Mature trees spread out over the bank while young ones grow upward.
+      aspect *= mix(0.89, 1.30, smoothstep(0.55, 1.20, scale));
+    }
     oA = vec4(wp.x, t.x - sink - uLod * 0.45, wp.y, scale);
     oB = vec4(col, float(species) + 1.0 + shelter * 0.49);
-    oC = vec4(r2.y * TAU, 0.88 + 0.28 * r2.x, snow, r.x);
+    oC = vec4(turn, aspect, snow, r.x);
     return;
   }
 
@@ -132,7 +143,7 @@ void main() {
   if (uKind == 2) {
     // Stones, ferns, flowers, mushrooms, fallen wood and bushes, by what the land is like.
     if (t.x < 0.35) return;
-    float forest = forestDensity(wp, t.x, steep, clim);
+    float forest = treeStands(wp, t, steep, b);
     float beach = (1.0 - smoothstep(2.6, 6.2, t.x + n2 * 2.2)) * (1.0 - smoothstep(0.12, 0.3, steep));
     float grassy = (1.0 - smoothstep(0.3, 0.45, steep)) * (1.0 - smoothstep(line + 150.0, line + 450.0, t.x));
     float snow = snowAt(t.x, clim, b) * smoothstep(snowLine - 60.0, snowLine + 60.0, t.x + 90.0);
@@ -218,7 +229,7 @@ void main() {
   float tall = mix(0.55, 1.2, r.w) * (0.71 + 0.45 * lush + 0.35 * stand) * (1.0 - b.desert * 0.35) * (1.0 - b.steppe * 0.2) * (1.0 - 0.4 * smoothstep(line - 200.0, line + 200.0, t.x));
   tall *= (1.0 - 0.3 * shade) * (1.0 - 0.34 * grove.z) * mix(0.5, 1.0, smoothstep(1.2, 3.2, grove.y)) * (1.0 - 0.34 * smoothstep(0.2, 0.42, steep));
   vec3 base = standColor(meadowColor(b, n1, n2), stand, b) * (0.89 + 0.22 * r.y);
-  base = mix(base, base * 0.55, forestDensity(wp, t.x, steep, clim));
+  base = mix(base, base * 0.55, treeStands(wp, t, steep, b));
   base = mix(base, base * vec3(0.7, 0.92, 0.72), shade);
   if (cut.y > 0.0) {
     // Short at the lip; and round about, heath and sedge among the straw.
@@ -296,6 +307,15 @@ bool place(out Placed o) {
   mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
   vec3 p = aPos, n = aNormal;
   p.xz = spin * p.xz; n.xz = spin * n.xz;
+  if (uGroup < 0.5 && species == 0 && turn < 0.0) {
+    // Salt and wind shorten the upwind boughs and train the leader to leeward.
+    // Shape the normals with the crown, in both colour and shadow passes.
+    float h = max(p.y - 0.55, 0.0), across = dot(p.xz, BREEZE);
+    if (across < 0.0) n.xz += BREEZE * (0.54 * dot(n.xz, BREEZE));
+    n.y = (n.y - 0.067 * h * dot(n.xz, BREEZE)) / 0.87;
+    p.xz += BREEZE * (0.0335 * h * h - 0.35 * min(across, 0.0));
+    p.y *= 0.87;
+  }
   p *= aA.w * vec3(aC.y, 1.0, aC.y) * fade;
   float storm = 1.0 + uStorm * 2.4;
   float lee = plantLee();
@@ -384,6 +404,11 @@ void main() {
     col = mix(col, col * vec3(1.5, 1.52, 1.45) + vec3(0.028, 0.04, 0.018), smoothstep(0.1, 0.8, o.gust) * (mat == 1 ? 0.35 : 0.25 + 0.6 * step(0.45, turned)));
     // Every crown its own shade, and young growth brighter toward the top.
     col *= 0.9 + 0.22 * fract(aC.w * 31.7 + floor(aUv.x) * 0.13);
+    if (uGroup < 0.5 && species == 6) {
+      // Early leaves and dark spent flowers show between bright clusters.
+      float bloom = smoothstep(0.30, 0.82, aExtra.x + 0.11 * sin(dot(aPos, vec3(1.7, 0.4, 2.1))));
+      col = mix(vec3(0.19, 0.105, 0.12), col, 0.41 + 0.59 * bloom);
+    }
   }
   // Snow on whatever faces up.
   col = mix(col, vec3(0.78, 0.84, 0.92), aC.z * smoothstep(0.15, 0.75, aNormal.y + aExtra.x * 0.4 - 0.2) * (mat == 0 ? 0.5 : 1.0));

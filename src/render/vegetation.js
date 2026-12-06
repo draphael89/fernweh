@@ -27,26 +27,41 @@ const byNear = (a, b) => (a.near < b.near ? -1 : a.near > b.near ? 1 : 0);
 // Under this much doubt a squared distance cannot say which side of a limit a tile is on.
 const DOUBT = 1e-9;
 
+// A ring's tiles, kept in rows (by tz, then tx) so that one is found from two whole numbers without
+// making a key of them. Read as a whole it gives what a Map by "tx,tz" would, as the checks read it.
+class Tiles {
+  rows = new Map();
+  *values() { for (const row of this.rows.values()) yield* row.values(); }
+  *[Symbol.iterator]() { for (const [tz, row] of this.rows) for (const [tx, tile] of row) yield [`${tx},${tz}`, tile]; }
+}
+
 export class Vegetation {
-  // halves: plant in two halves even where the GPU would take all four records at once, for judging.
-  constructor(gl, land, { halves = false } = {}) {
-    Object.assign(this, { gl, land });
+  constructor(gl, land, groveGap) {
+    Object.assign(this, { gl, land, groveGap });
     this.felled = [];             // trees run down, by where they stood
+    this.sow = program(gl, 'planting', null, PLANT_PASS_FS);
     this.tree = program(gl, 'tree', TREE_VS, plantFs(false, false));
     this.nearTree = program(gl, 'near-tree', TREE_VS, plantFs(true, true));
     this.grass = program(gl, 'grass', GRASS_VS, plantFs(true, false));
     this.depth = program(gl, 'plant-shadow', TREE_DEPTH_VS, PLANT_DEPTH_FS);
     this.motes = program(gl, 'fireflies', MOTE_VS, MOTE_FS);
     this.out = [0, 1, 2, 3].map(() => texture(gl, { w: WIDTH, h: ROWS, format: 'rgba32f', filter: 'nearest' }));
-    // The planting pass writes four records for each plant. One pass into four targets where the
-    // GPU allows it; where it does not (512 bits to a pixel is more than some of Apple's will take:
-    // seen in Safari on a simulated iPhone, docs/mobile.md), two passes into two each, the same shader
-    // keeping half of what it works out each time. `from` is the first record a pass writes.
-    let whole = null;
-    if (!halves) try { whole = target(gl, this.out); } catch { /* not all four at once */ }
-    this.passes = whole
-      ? [{ target: whole, from: 0, sow: program(gl, 'planting', null, PLANT_PASS_FS) }]
-      : [0, 2].map((from) => ({ target: target(gl, this.out.slice(from, from + 2)), from, sow: program(gl, `planting-${from ? 'second' : 'first'}`, null, `#define ${from ? 'SECOND' : 'FIRST'}_HALF\n${PLANT_PASS_FS}`) }));
+    // Some tile GPUs accept two RGBA32F outputs per pass but reject four.
+    // Keep full-precision world positions and use the widest complete target.
+    this.outputsPerPass = 4;
+    let firstTarget = target(gl, this.out, { optional: true });
+    if (!firstTarget) {
+      this.outputsPerPass = 2;
+      firstTarget = target(gl, this.out.slice(0, 2), { optional: true });
+    }
+    if (!firstTarget) {
+      this.outputsPerPass = 1;
+      firstTarget = target(gl, [this.out[0]]);
+    }
+    this.outTargets = [firstTarget];
+    for (let first = this.outputsPerPass; first < this.out.length; first += this.outputsPerPass) {
+      this.outTargets.push(target(gl, this.out.slice(first, first + this.outputsPerPass), { first }));
+    }
     this.tileTex = texture(gl, { w: WIDTH, h: 1, format: 'rg32f', filter: 'nearest' });
     // Several batches may be on their way back from the GPU at once.
     this.slots = [0, 1, 2].map(() => {
@@ -63,16 +78,20 @@ export class Vegetation {
       let kinds;
       if (spec.grass) kinds = [this.kind(grassClump(spec.fine), spec.fine ? 12000 : 24000, 16)];
       else if (spec.clutter) kinds = CLUTTER.map((f) => this.kind(f(), 6000, 12));
-      else kinds = SPECIES.map((s) => this.kind(s[spec.detail](), spec.detail === 'far' ? 60000 : 16000, 12, spec.alt ? s[spec.alt]() : null));
-      // The cache is rows of tiles, by tz then tx. `wanted` and `missing` are this frame's tiles
-      // in reach and those of them still to plant; `gathered` is what each way of looking last took.
-      return { ...spec, index, kinds, cache: new Map(), wanted: [], missing: [], nearest: 0, urgency: -1, gathered: [null, null, null, null] };
+      else kinds = SPECIES.map((s, i) => {
+        // Coastal pines and flowering trees are local to particular stands.
+        const capacity = spec.detail === 'far' ? 60000 : 16000;
+        return this.kind(s[spec.detail](), capacity, 12, spec.alt ? s[spec.alt]() : null, i >= 5 ? 128 : capacity);
+      });
+      // `wanted` and `missing` are this frame's tiles in reach and those of them still to plant;
+      // `gathered` is what each way of looking last took.
+      return { ...spec, index, kinds, cache: new Tiles(), wanted: [], missing: [], nearest: 0, urgency: -1, gathered: [null, null, null, null] };
     });
     this.inReach = this.rings.map(() => NONE);
     this.stamps = 0;              // a tile's stamp changes whenever its records do
     this.clutterRing = this.rings.findIndex((r) => r.clutter);
     // The journey's grove: trees, undergrowth and roots set by hand.
-    this.grove = land.seed === 42 ? layGrove(land) : null;
+    this.grove = land.seed === 42 ? layGrove(land, groveGap) : null;
     // Things set by hand that are drawn on their own: the grove's roots and the ford's stones.
     this.set = [];
     if (this.grove) {
@@ -91,7 +110,7 @@ export class Vegetation {
 
   // A mesh drawn many times. Each way of looking at it (the eye, and each shadow map) keeps
   // its own buffer of plant records.
-  kind(data, capacity, stride, alt = null) {
+  kind(data, capacity, stride, alt = null, initial = capacity) {
     const { gl } = this;
     const shape = (mesh) => {
       const buffer = gl.createBuffer();
@@ -99,15 +118,15 @@ export class Vegetation {
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mesh), gl.STATIC_DRAW);
       return { buffer, vertices: mesh.length / FLOATS };
     };
-    const kind = { capacity, stride, shape: shape(data), alt: alt ? shape(alt) : null, shadow: [null, null, null] };
+    const kind = { capacity, initial, stride, shape: shape(data), alt: alt ? shape(alt) : null, shadow: [null, null, null] };
     kind.main = this.view(kind);
     return kind;
   }
 
   view(kind) {
     const { gl } = this;
-    const { capacity, stride } = kind;
-    const records = new Float32Array(capacity * stride);
+    const records = new Float32Array(kind.initial * kind.stride);
+    const stride = kind.stride;
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, records.byteLength, gl.DYNAMIC_DRAW);
@@ -148,25 +167,20 @@ export class Vegetation {
     gl.bindTexture(gl.TEXTURE_2D, this.tileTex.tex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, tiles.length, 1, gl.RG, gl.FLOAT, list);
     const rows = Math.ceil((tiles.length * ring.n * ring.n) / WIDTH);
+    this.sow.use(this.frame, { uKind: ring.grass ? 1 : ring.clutter ? 2 : 0, uN: ring.n, uCell: ring.cell, uLod: ring.lod, uTiles: this.tileTex });
     const attachments = ring.grass ? 4 : 3;
-    const asked = { uKind: ring.grass ? 1 : ring.clutter ? 2 : 0, uN: ring.n, uCell: ring.cell, uLod: ring.lod, uTiles: this.tileTex };
     if (slot) {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
       gl.bufferData(gl.PIXEL_PACK_BUFFER, CELLS * 16 * 4, gl.STREAM_READ);
     }
-    const per = this.out.length / this.passes.length;
-    for (const pass of this.passes) {
-      bindTarget(gl, pass.target);
+    for (let first = 0; first < attachments; first += this.outputsPerPass) {
+      bindTarget(gl, this.outTargets[first / this.outputsPerPass]);
       gl.viewport(0, 0, WIDTH, rows);
-      pass.sow.use(this.frame, asked);
       fullscreen(gl);
-      // Read at once into memory when stepping, else into a buffer that is taken in when it is ready.
-      for (let a = pass.from; a < Math.min(attachments, pass.from + per); a++) {
-        gl.readBuffer(gl.COLOR_ATTACHMENT0 + a - pass.from);
-        if (slot) gl.readPixels(0, 0, WIDTH, rows, gl.RGBA, gl.FLOAT, a * CELLS * 16);
-        else gl.readPixels(0, 0, WIDTH, rows, gl.RGBA, gl.FLOAT, this.read[a]);
+      for (let a = first; a < Math.min(first + this.outputsPerPass, attachments); a++) {
+        gl.readBuffer(gl.COLOR_ATTACHMENT0 + a);
+        gl.readPixels(0, 0, WIDTH, rows, gl.RGBA, gl.FLOAT, slot ? a * CELLS * 16 : this.read[a]);
       }
-      gl.readBuffer(gl.COLOR_ATTACHMENT0);
     }
     if (!slot) {
       this.harvest(ring, tiles);
@@ -257,7 +271,7 @@ export class Vegetation {
     const reach = Math.ceil((ring.outer + margin) / size) + 1;
     // Whole numbers kept as such, so the rows can be looked up without making a number of each.
     const cx = Math.floor(cam[0] / size) | 0, cz = Math.floor(cam[2] / size) | 0;
-    const { wanted, missing, cache } = ring;
+    const { wanted, missing } = ring, rows = ring.cache.rows;
     const outer = ring.outer + margin, inner = ring.inner - margin;
     // Squares settle nearly every tile; the few within a hair of a limit are measured as before,
     // so the same tiles are taken as when every one was.
@@ -268,7 +282,7 @@ export class Vegetation {
       const tz = cz + j, z = tz * size;
       const dz = Math.max(z - cam[2], 0, cam[2] - z - size);
       const fz = Math.max(Math.abs(z - cam[2]), Math.abs(z + size - cam[2]));
-      let row = cache.get(tz);
+      let row = rows.get(tz);
       for (let i = -reach; i <= reach; i++) {
         const tx = cx + i, x = tx * size;
         const dx = Math.max(x - cam[0], 0, cam[0] - x - size);
@@ -279,7 +293,7 @@ export class Vegetation {
           const far2 = fx * fx + fz * fz;
           if (far2 < in2 * (1 - DOUBT) || (far2 < in2 * (1 + DOUBT) && Math.hypot(fx, fz) < inner)) continue;
         }
-        if (!row) cache.set(tz, row = new Map());
+        if (!row) rows.set(tz, row = new Map());
         let tile = row.get(tx);
         if (!tile) {
           tile = { tx, tz, x, z, size, data: null, asked: false, stamp: 0, near: 0 };
@@ -311,14 +325,14 @@ export class Vegetation {
     const pad = radius + 3;
     for (let tz = Math.floor((z - pad) / size); tz <= Math.floor((z + pad) / size); tz++) {
       for (let tx = Math.floor((x - pad) / size); tx <= Math.floor((x + pad) / size); tx++) {
-        const tile = ring.cache.get(tz)?.get(tx);
+        const tile = ring.cache.rows.get(tz)?.get(tx);
         if (!tile || !tile.data) continue;
         tile.data.forEach((rec, s) => {
           const r0 = TRUNK_RADIUS[s];
           if (!rec || !r0) return;
           for (let k = 0; k < rec.length; k += 12) {
             const r = r0 * rec[k + 3] * rec[k + 9];
-            if (r > 0 && Math.hypot(rec[k] - x, rec[k + 2] - z) <= radius + r) out.push({ x: rec[k], z: rec[k + 2], r, what: s === 4 ? 'rock' : 'tree', tall: rec[k + 3] });
+            if (r > 0 && Math.hypot(rec[k] - x, rec[k + 2] - z) <= radius + r) out.push({ x: rec[k], y: rec[k + 1], z: rec[k + 2], r, what: s === 4 ? 'rock' : 'tree', tall: rec[k + 3] });
           }
         });
       }
@@ -334,7 +348,7 @@ export class Vegetation {
     for (const ring of this.rings) {
       if (ring.grass || ring.clutter) continue;
       const size = ring.n * ring.cell;
-      const tile = ring.cache.get(Math.floor(z / size))?.get(Math.floor(x / size));
+      const tile = ring.cache.rows.get(Math.floor(z / size))?.get(Math.floor(x / size));
       if (tile?.data) this.clear(tile, x, z);
     }
   }
@@ -352,7 +366,7 @@ export class Vegetation {
   makeReady(frame, view) {
     const { gl, rings } = this;
     const cam = view.camera.pos;
-    const f = this.frame ||= {};
+    const f = this.frame ||= { uGroveGap: this.groveGap };
     f.uSeed = frame.uSeed;
     f.uHeight = frame.uHeight;
     f.uClip = frame.uClip;
@@ -395,9 +409,10 @@ export class Vegetation {
     // Forget patches long out of reach.
     if (this.clock % 120 === 0) {
       for (const ring of rings) {
-        for (const [tz, row] of ring.cache) {
+        const { rows } = ring.cache;
+        for (const [tz, row] of rows) {
           for (const [tx, t] of row) if (this.clock - t.seen > 240) row.delete(tx);
-          if (!row.size) ring.cache.delete(tz);
+          if (!row.size) rows.delete(tz);
         }
       }
     }
@@ -436,6 +451,7 @@ export class Vegetation {
     g.held = n;
     for (let k = n; k < was; k++) g.tiles[k] = null;
     if (same === n && n === was) return views;
+    const { gl } = this;
     // Where each buffer stood after the tiles that have not changed.
     for (let s = 0; s < views.length; s++) views[s].count = 0;
     for (let k = 0; k < n; k++) {
@@ -447,12 +463,24 @@ export class Vegetation {
         const kind = kinds[s], view = views[s];
         const count = records.length / kind.stride;
         if (view.count + count > kind.capacity) continue;
-        if (k >= same) view.records.set(records, view.count * kind.stride);
+        if (k >= same) {
+          // A buffer begun small grows to what is asked of it. The GPU's copy is made again at the
+          // new size and holds nothing, so all of it is sent, not only what follows the unchanged.
+          const required = (view.count + count) * kind.stride;
+          if (required > view.records.length) {
+            const grown = new Float32Array(Math.min(kind.capacity * kind.stride, Math.max(required, view.records.length * 2)));
+            grown.set(view.records);
+            view.records = grown;
+            gl.bindBuffer(gl.ARRAY_BUFFER, view.buffer);
+            gl.bufferData(gl.ARRAY_BUFFER, grown.byteLength, gl.DYNAMIC_DRAW);
+            starts[s] = 0;
+          }
+          view.records.set(records, view.count * kind.stride);
+        }
         view.count += count;
       }
     }
     if (same === n) return views;       // tiles left off the end: the counts fall, the buffers stand
-    const { gl } = this;
     for (let s = 0; s < views.length; s++) {
       const view = views[s], stride = kinds[s].stride;
       if (view.count <= starts[s]) continue;

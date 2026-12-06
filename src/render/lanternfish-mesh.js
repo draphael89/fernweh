@@ -1,0 +1,50 @@
+// Metres in the shoal's frame (+Z head, +Y dorsal). The contiguous final
+// index range contains the delicate membranes for premultiplied blending.
+export function decodeLanternfish(buffer) {
+  const view = new DataView(buffer);
+  const fail = () => { throw new Error('Malformed lanternfish mesh'); };
+  if (buffer.byteLength < 8 || view.getUint32(0) !== 0x4c414e54 || view.getUint32(4, true) !== 1) fail();
+  const lods = [];
+  let offset = 8;
+  for (let lod = 0; lod < 2; lod++) {
+    if (offset + 12 > view.byteLength) fail();
+    const vertices = view.getUint32(offset, true);
+    const count = view.getUint32(offset + 4, true);
+    const opaqueCount = view.getUint32(offset + 8, true);
+    offset += 12;
+    if (!vertices || vertices > 65535 || !count || count % 3 ||
+        !opaqueCount || opaqueCount >= count || opaqueCount % 3 ||
+        offset + vertices * 13 + count * 2 > view.byteLength) fail();
+    const position = new Float32Array(vertices * 3);
+    const normal = new Float32Array(vertices * 3);
+    const paint = new Float32Array(vertices * 4);
+    for (let i = 0; i < vertices; i++, offset += 13) {
+      for (let axis = 0; axis < 3; axis++) {
+        position[3 * i + axis] = view.getInt16(offset + axis * 2, true) / 32000;
+        normal[3 * i + axis] = view.getInt8(offset + 6 + axis) / 127;
+        paint[4 * i + axis] = view.getUint8(offset + 9 + axis) / 255;
+      }
+      paint[4 * i + 3] = view.getUint8(offset + 12) / 32;
+    }
+    const index = new Uint32Array(count);
+    for (let i = 0; i < count; i++, offset += 2) {
+      index[i] = view.getUint16(offset, true);
+      if (index[i] >= vertices) fail();
+    }
+    lods.push({ position, normal, paint, index, opaqueCount });
+  }
+  if (offset !== view.byteLength) fail();
+  return lods;
+}
+
+let loading;
+export function loadLanternfish() {
+  loading ??= fetch(new URL('../../assets/lanternfish.bin', import.meta.url)).then(async response => {
+    if (!response.ok) throw new Error(`Cannot load the lanternfish (HTTP ${response.status})`);
+    return decodeLanternfish(await response.arrayBuffer());
+  }).catch(error => {
+    loading = undefined;
+    throw error;
+  });
+  return loading;
+}

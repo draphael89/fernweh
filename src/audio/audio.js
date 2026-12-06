@@ -86,6 +86,7 @@ export function createAudio(options = {}) {
     flowInState = typeof s.flow === 'number';
     if (flowInState) S.flow = clamp01(num(s.flow, 0));
     if (typeof s.form === 'string' && FORMS[s.form]) S.form = s.form;
+    S.submerged = s.submerged ?? (S.form === 'dolphin');
     S.storm = clamp01(num(s.storm, S.storm));
     S.fire = clamp01(num(s.fire, S.fire));
     S.dread = clamp01(num(s.dread, S.dread));
@@ -266,7 +267,7 @@ export function createAudio(options = {}) {
     try {
       if (!flowInState) S.flow += (flowTold - S.flow) * (1 - Math.exp(-tdt / 0.5));
       graph.voices.prune(now);
-      graph.waterLp.set(S.form === 'dolphin' ? 650 + 2100 * Math.exp(Math.min(0, S.height) / 48) : 20000, now, 0.18);
+      graph.waterLp.set(S.submerged ? 650 + 2100 * Math.exp(Math.min(0, S.height) / 48) : 20000, now, 0.18);
       graph.wind.update(S, tdt, now);
       graph.surface.update(S, tdt, now);
       graph.ambience.update(S, tdt, now, paused);
@@ -365,6 +366,40 @@ export function createAudio(options = {}) {
         case 'launch':
           graph.sfx.launch(clamp01(num(d.strength, 0.8)), now);
           break;
+        case 'slingshot': {
+          const s = clamp01(num(d.strength, 0.8));
+          graph.sfx.launch(s * 0.85, now);
+          graph.sfx.link(graph.score.gateMidi(4), now + 0.04, 0.85);
+          break;
+        }
+        case 'slopeSurf': {
+          const s = clamp01(num(d.strength, 0.7));
+          graph.sfx.whoosh(0, s * 0.8, now);
+          graph.sfx.link(graph.score.gateMidi(2), now + 0.02, 0.7);
+          break;
+        }
+        case 'skybolt':
+          graph.sfx.skybolt(!!d.empowered, now);
+          break;
+        case 'cinderbolt':
+          graph.sfx.cinderbolt(!!d.charge, now);
+          break;
+        case 'parry':
+          graph.sfx.parry(!!d.perfect, now);
+          break;
+        case 'clash':
+          graph.sfx.clash(clamp01(num(d.strength, 1)), now);
+          break;
+        case 'groundSlash':
+          graph.sfx.groundSlash(!!d.heavy, now);
+          break;
+        case 'victory':
+          graph.wind.duckFor(now, 0.65, 5);
+          graph.sfx.victory(graph.score.tonic(), now);
+          break;
+        case 'worldEcho':
+          graph.sfx.worldEcho(graph.score.tonic(), clamp(num(d.pan, 0), -1, 1), clamp01(num(d.resonance, 0)), now);
+          break;
         case 'region':
           if (typeof d.biome === 'string' && BIOMES[d.biome]) S.biome = d.biome;
           graph.score.region(S.biome, now, S);
@@ -374,14 +409,22 @@ export function createAudio(options = {}) {
           graph.sfx.gate(index, graph.score.gateMidi(index), now);
           break;
         }
+        case 'abyssalEye':
+          if (d.action === 'choirNote') graph.sfx.choirNote(now, d.role, num(d.pan,0));
+          else if (d.action === 'reefBreath') graph.sfx.reefBreath(now, num(d.pan,0));
+          else if (d.action === 'ridgeLift') graph.sfx.ridgeLift(now, num(d.pan,0), num(d.range,0));
+          else if (d.action === 'gillTurn') graph.sfx.gillTurn(now, num(d.pan,0), num(d.range,0));
+          else if (d.action !== 'sighting' || !(d.ridge || d.choir)) graph.sfx.abyssalEye(now,d.action,num(d.pan,0),!!d.choir);
+          if (d.action==='fold') duck(now,.47,1.8);
+          break;
         case 'dolphinClick':
           graph.sfx.dolphinClick(now);
           break;
         case 'dolphinEcho':
-          graph.sfx.dolphinClick(now, true, num(d.pan, 0), num(d.range, 0), d.kind);
+          graph.sfx.dolphinClick(now, true, num(d.pan, 0), num(d.range, 0), d.kind, d.taps);
           break;
         case 'splash':
-          graph.sfx.splash(clamp01(num(d.strength, 0.6)), now);
+          graph.sfx.splash(clamp01(num(d.strength, 0.6)), now, d.kind);
           break;
         case 'thud':
           graph.sfx.thud(clamp01(num(d.strength, 0.5)), now);

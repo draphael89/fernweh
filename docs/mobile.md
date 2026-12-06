@@ -85,7 +85,13 @@ they do.
 
 ## 3. Iterations
 
-### I1. A land that draws without float blending — Validated
+### I1. A land that draws without float blending — Validated, then replaced by main's (section 6)
+
+> **Since 2026-12-05 the hand blend below is gone.** Main brought its own answer to the same
+> finding: where the GPU cannot blend whole floats, the land's textures are made as half floats,
+> which every WebGL2 GPU blends (`src/world/terrain-map.js`). The merge keeps main's and removes
+> `LAND_BLEND` and `landTexel`. What is kept from here: the test that the extension really works,
+> and `?filter=0`, which now forces main's half floats. Section 6 has the measurements.
 
 - **Bottleneck:** finding 2. **Hypothesis:** if whole-float textures are read texel by texel and
   the land's shaders blend the four neighbours by hand wherever the GPU cannot, the game draws
@@ -253,7 +259,12 @@ they do.
   where it used to leave a dead picture. A page reloaded or closed in the ordinary way is as
   before (the control claim).
 
-### I7. Planting where four float targets at once are refused — Validated in Safari on the simulator
+### I7. Planting where four float targets at once are refused — Validated in Safari on the simulator, then replaced by main's (section 6)
+
+> **Since 2026-12-05 the two halves below are gone.** Main plants with four, two or one output a
+> pass, whichever the GPU accepts (`outputsPerPass` in `src/render/vegetation.js`, held by
+> `tools/portable-planting-check.mjs`). The merge keeps main's and removes `FIRST_HALF`,
+> `SECOND_HALF` and `?planting=halves`. The framebuffer error that names its formats is kept.
 
 - **Bottleneck:** finding 3. **Hypothesis:** the failure is the 512 bits a pixel of four RGBA32F
   targets; two passes into two targets each will be accepted and plant the same plants.
@@ -412,3 +423,64 @@ page: 305 MB of graphics memory (not 288), 88 programs (not 86), and 1.1M to 2.2
 across the four scenes (not 3.2M to 5.9M), most of the fall being main's own lighter grass. Main itself
 still opens at 3.01 MP on that page; the merge at 1.34 MP.
 
+## 6. Merged with main again (2026-12-05, main at f78348c)
+
+Main had moved on by three merges (the home arch, the regional stands, the kelp sea, the Wizard
+Duel) and, among them, its own answers to two things this work had answered. Two answers to one
+question is one too many, so the merge keeps main's and removes ours.
+
+**Taken from main, ours removed.**
+- **Land without float blending (was I1).** Main makes the land's textures as half floats
+  (`rgba16f`, `rg16f`) where whole floats cannot be blended. Ours read whole floats four times
+  and blended by hand. `LAND_BLEND` and `landTexel` are gone from `gl.js` and the shaders.
+- **Planting where four targets are refused (was I7).** Main plants with four, two or one
+  output a pass (`outputsPerPass`), and `tools/portable-planting-check.mjs` holds it to that.
+  `FIRST_HALF`, `SECOND_HALF` and `?planting=halves` are gone.
+
+**Kept, because main has nothing like it.**
+- The test that float blending really works before it is trusted (`blendsFloats` in `gl.js`);
+  it now decides `gl.floatLinear`, which main's fallback reads. `?filter=0` forces main's path.
+- `gl.tally`, `destroyTexture`, and the framebuffer error that names its formats and size.
+- The cached gather (I4), now with main's plant buffers that begin small and grow: when one
+  grows, the GPU's copy is made again and all of it is sent, not only what follows the unchanged.
+- The tile cache keyed by row (I4). Main's tools read the cache as one flat map, so it is
+  wrapped (`Tiles` in `vegetation.js`) to be read that way while lookups allocate nothing.
+- Touch, the hand's pacing, away and back, the probe.
+
+**What main's fallback costs the picture.** With blending forced off (`?filter=0`), against the
+full picture on the same build: mean difference 5.5 of 255 on foot (20% of channels more than 8
+off, worst 184), 2.0 over the meadow, 0.5 over the forest, 0.1 and less at the wake, in cloud
+and from high up. The hand blend this replaces was 0.002 to 0.63. Seen side by side the two are
+hard to tell apart: grass blades and ground detail shift a little. It is what main chose, it is
+simpler, and it is one read where ours was four. Whether real phones take this path at all is
+still for a real phone to say (section 4).
+
+**Touch, with main's new things.**
+- The title has another row (Hunt, Wizard Duel). On a phone on its side the name gives up some
+  size so that all of it fits.
+- The hunt's own notices name keys, and they are now said for fingers too, as the prompts are.
+  `tools/touch.mjs` reads every prompt in the sources that names a key and fails if one would
+  still name it to a thumb.
+- **The Wizard Duel by touch is partial.** Bite strikes and a quick stroke to the side rolls.
+  There is nothing on the glass for Skybolt, the beast's special or the challenge to the ground
+  (R), for the Ward (C), or for the dash on foot (Q/E), so the lines said for fingers leave them
+  out. The duel's two health bars overlap the Bite pad on a phone on its side and run off the
+  glass upright.
+- **The sea by touch is as it was:** steered and swum, nothing to sound with.
+
+**Checked after this merge.**
+- 52 of main's 53 checks pass on the merge and the same 52 on main; their output differs only
+  in timings. The one that fails, `tools/trust-check.mjs`, fails the same way on main itself
+  (its own test shader does not link).
+- The `npm run check` hash is identical to main's: 3513b283e0bd.
+- Pictures identical to main, pixel for pixel: six desk views at 1280×720; six at one fixed
+  phone size with shadows made equal; six with float blending refused in both; the regional
+  stands and under the sea in world 42; and six with the far grass drawn in to 65%.
+- The cached gather held exactly what a plain gather would over about 18 million records, with
+  the reach of the grass moving and with every buffer forced to grow. With the fix for growing
+  taken out, the same test finds 868 stale buffers.
+- This work's own suites pass: touch (36/36), pace (10/10), away (12/12).
+- In Safari on a simulated iPhone 17: the title upright and on its side, a Wizard Duel begun and
+  flown by touch, and with `?filter=0` the title and the sea as a dolphin.
+- Counts on the phone-shaped page are as after the first merge: 305 MB of graphics memory, 88
+  programs, 1.1M to 2.2M triangles a frame, opening at 1.34 MP where main opens at 3.01 MP.
