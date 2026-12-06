@@ -175,8 +175,8 @@ Object: it seats two, remembers which world a room is, and passes messages along
 machine, `npm install` once in `server/`, run `npm run dev` there beside `npm run play`, and open
 the link L gives you in a second window, side by side with the first. A second tab will not do:
 the tab you are not looking at stands still, and after three seconds the other game takes it for
-gone. For the live site it has to be put on Cloudflare once:
-`server/README.md` has the three steps. Until then L says there is no meeting place yet.
+gone. The live site meets at a copy on Cloudflare, whose address is `DEPLOYED` in
+`src/net/config.js`; `server/README.md` has the three steps for putting up another.
 
 ## A living world
 
@@ -317,7 +317,7 @@ or loses its picture; `node tools/mobile-cost.mjs` measures what a phone-shaped 
   hares and fish beyond 350 m are not shown at all. A companion's change of shape is sudden, and in the water they are
   drawn as the wild dolphins are. A room is opened with the L key, so not yet from a phone, and following an invitation
   by touch has not been tried. A page taken away while in a room comes back to the title, not to where it was. The relay
-  has only been run on this machine, not yet on Cloudflare.
+  runs on Cloudflare's free plan, and how many hours of play its daily allowance holds is not yet known (`server/README.md`).
 - Tested in Chromium. Safari and Firefox are untried.
 - Water exists only at sea level, so there are no mountain lakes or rivers.
 - Trees, boulders, the whale and your wingtips do not collide; land, cliffs and the standing
