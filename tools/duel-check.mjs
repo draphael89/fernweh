@@ -8,6 +8,7 @@
 // nothing but the other wizard ends a fight. No rule of the duel is touched.
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
+import { DUEL_START as START } from './duel-start.mjs';
 
 const at = process.argv.indexOf('--control');
 const control = at > 0 ? process.argv[at + 1] : null;
@@ -15,11 +16,6 @@ const BREAKS = { idle: [2, 3, 4], nodamage: [3, 4, 5, 6, 7] };
 if (control && !BREAKS[control]) throw new Error(`no such control: ${control}`);
 const wanted = (...rows) => !control || rows.some((n) => BREAKS[control].includes(n));
 const GAME = 'index.html?seed=42&paused=1&quality=1&compass=0&mode=fly&hunt=a';
-// Where every fight here starts. It is where seed 42 woke when these rows and their numbers were
-// settled, and the bird is put there after the page is up, so that the rows go on judging the fight
-// and not wherever the game has since chosen to wake. (The address's at= would not do: it moves the
-// survey that lays the whole land out, and the wonders with it.)
-const START = { x: 2169.5678925397833, y: 62, z: 2738.9680027786235, yaw: -2.9075431984873896 };
 // In the page: put the bird at START, and say where the game itself had woken it.
 function pin(START) {
   const flight = window.__fernweh.debug.flight, s = flight.state;

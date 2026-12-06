@@ -291,7 +291,7 @@ export class Vegetation {
           if (!rec || !r0) return;
           for (let k = 0; k < rec.length; k += 12) {
             const r = r0 * rec[k + 3] * rec[k + 9];
-            if (r > 0 && Math.hypot(rec[k] - x, rec[k + 2] - z) <= radius + r) out.push({ x: rec[k], z: rec[k + 2], r, what: s === 4 ? 'rock' : 'tree', tall: rec[k + 3] });
+            if (r > 0 && Math.hypot(rec[k] - x, rec[k + 2] - z) <= radius + r) out.push({ x: rec[k], y: rec[k + 1], z: rec[k + 2], r, what: s === 4 ? 'rock' : 'tree', tall: rec[k + 3] });
           }
         });
       }

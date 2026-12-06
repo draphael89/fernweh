@@ -51,6 +51,41 @@ try {
     assert.deepEqual(logs.filter(l => /^(error|exception)/.test(l)), []);
     console.log('Pass: 60 seconds on the title preserves the departure, Take wing frames the arch, the journal suspends flight and ecology, and both ridge birds ride above ground.');
   });
+  // Use a live save and the normal cast key. Position each exchange so that no bot is playing for the winner.
+  await withPage({ width: 640, height: 360 }, async ({ send, evaluate, waitFor, logs }) => {
+    const url = server.url + '?seed=42&mode=fly&hunt=a&duel=1&quality=1';
+    await send('Page.navigate', { url });
+    await waitFor('window.__fernweh?.ready && __fernweh.hunt?.duel', 'duel ready');
+    const result = await evaluate(`(() => {
+      const f = __fernweh, duel = f.hunt.duel;
+      f.pause();
+      f.debug.living.life.mercy = 1e9;
+      f.tick(2);
+      for (let cast = 0; cast < 5 && duel.state === 'fighting'; cast++) {
+        duel.place(0, { pos: [3500, 600, 1500], yaw: 0, speed: 43 });
+        duel.place(1, { pos: [3500, 600, 1478], yaw: 0, speed: 43 });
+        dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR', bubbles: true }));
+        f.tick(1);
+        dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyR', bubbles: true }));
+        f.tick(325);
+      }
+      const wins = f.debug.living.stories.filter(s => s.title.endsWith(' vanquished'));
+      return { state: duel.state, seats: duel.wizards.map(w => w.source), wins };
+    })()`);
+    assert.deepEqual(result.seats, ['hands', 'bot']);
+    assert.equal(result.state, 'won');
+    assert.equal(result.wins.length, 1);
+    await send('Page.navigate', { url: 'about:blank' });
+    await send('Page.navigate', { url: server.url + '?seed=42&mode=fly&quality=1' });
+    await waitFor('window.__fernweh?.ready', 'reloaded world');
+    assert.deepEqual(await evaluate("__fernweh.debug.living.stories.filter(s => s.title.endsWith(' vanquished'))"), result.wins);
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyJ', key: 'j' });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyJ', key: 'j' });
+    await waitFor("!document.querySelector('#journal').hidden", 'reloaded journal');
+    assert.ok((await evaluate("document.querySelector('#journal .tales').textContent")).includes(result.wins[0].title));
+    assert.deepEqual(logs.filter(l => /^(error|exception)/.test(l)), []);
+    console.log('Pass: a victory earned with Skybolt appears once in the journal after reloading into ordinary flight.');
+  });
   // The fixed-quality journey intentionally skips adaptation. Feed slow presentation times
   // to the live loop and verify it uses both meadow settings before the canvas resizes.
   await withPage({ width: 640, height: 360 }, async ({ send, evaluate, waitFor }) => {

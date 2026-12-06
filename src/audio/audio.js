@@ -366,6 +366,40 @@ export function createAudio(options = {}) {
         case 'launch':
           graph.sfx.launch(clamp01(num(d.strength, 0.8)), now);
           break;
+        case 'slingshot': {
+          const s = clamp01(num(d.strength, 0.8));
+          graph.sfx.launch(s * 0.85, now);
+          graph.sfx.link(graph.score.gateMidi(4), now + 0.04, 0.85);
+          break;
+        }
+        case 'slopeSurf': {
+          const s = clamp01(num(d.strength, 0.7));
+          graph.sfx.whoosh(0, s * 0.8, now);
+          graph.sfx.link(graph.score.gateMidi(2), now + 0.02, 0.7);
+          break;
+        }
+        case 'skybolt':
+          graph.sfx.skybolt(!!d.empowered, now);
+          break;
+        case 'cinderbolt':
+          graph.sfx.cinderbolt(!!d.charge, now);
+          break;
+        case 'parry':
+          graph.sfx.parry(!!d.perfect, now);
+          break;
+        case 'clash':
+          graph.sfx.clash(clamp01(num(d.strength, 1)), now);
+          break;
+        case 'groundSlash':
+          graph.sfx.groundSlash(!!d.heavy, now);
+          break;
+        case 'victory':
+          graph.wind.duckFor(now, 0.65, 5);
+          graph.sfx.victory(graph.score.tonic(), now);
+          break;
+        case 'worldEcho':
+          graph.sfx.worldEcho(graph.score.tonic(), clamp(num(d.pan, 0), -1, 1), clamp01(num(d.resonance, 0)), now);
+          break;
         case 'region':
           if (typeof d.biome === 'string' && BIOMES[d.biome]) S.biome = d.biome;
           graph.score.region(S.biome, now, S);

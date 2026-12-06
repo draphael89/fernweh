@@ -32,6 +32,7 @@ export function createJuice({ calm = false } = {}) {
       x: b.x, y: b.y, z: b.z, yaw: b.form === 'human' ? b.heading : b.yaw, speed: b.speed, form: b.form,
       surface: data.surface, strength: data.strength, side: data.side, step: data.step, leg: data.leg, flow,
       what: data.what, through: data.through, at: data.what ? [data.x, data.y, data.z] : null, size: data.r,
+      colour: data.colour, deflected: data.deflected, reach: data.reach, crimson: data.crimson,
     });
   }
 
@@ -162,6 +163,54 @@ export function createJuice({ calm = false } = {}) {
           knock(0.12);
           ring(0.55 + 0.08 * Math.min(data.step ?? 1, 5));
           tell('surge', data);
+          break;
+        case 'slingshot': {
+          const k = clamp(s ?? 0.8);
+          widen(0.085 * k);
+          knock(0.18 * k);
+          ring(0.45 * k);
+          tell('slingshot', data);
+          break;
+        }
+        case 'slopeSurf': {
+          const k = clamp(s ?? 0.7);
+          widen(0.055 * k);
+          knock(0.16 * k);
+          ring(0.35 * k);
+          tell('surge', { ...data, step: 1 });
+          break;
+        }
+        case 'worldEcho':
+          widen(0.025);
+          tell('worldEcho', data);
+          break;
+        case 'skybolt':
+          widen(0.03);
+          knock(0.1);
+          tell('skybolt', data);
+          break;
+        case 'parry':
+          widen(data.deflected ? 0.065 : 0.028);
+          knock(data.deflected ? 0.32 : 0.1);
+          if (data.deflected) ring(0.55);
+          tell('parry', data);
+          break;
+        case 'perfectDodge':
+          widen(0.055);
+          knock(0.18);
+          ring(0.4);
+          tell('perfectDodge', data);
+          break;
+        case 'groundSlash':
+          widen(0.022);
+          knock(0.14);
+          tell('groundSlash', data);
+          break;
+        case 'victory':
+          widen(0.08);
+          knock(0.3);
+          ring(0.7);
+          tell('victory', data);
           break;
         case 'caught':
           knock(0.7);

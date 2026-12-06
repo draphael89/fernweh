@@ -10,8 +10,8 @@ import { BeastView } from './beasts.js';
 
 const WHITE = [[0.96, 0.98, 1.0], [0.82, 0.9, 1.0]];
 const BLUE = [[0.4, 0.66, 1.0], [0.62, 0.52, 1.0]];
-const WISP = [0.72, 1.0, 0.62];
-const THREAD = [1.0, 0.8, 0.42];
+const WISP = [0.64, 0.98, 0.84];
+const THREAD = [1.0, 0.84, 0.46];
 const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 // Seven small standing stones round a ring, each a tapered, crooked six-sided block.
@@ -188,12 +188,12 @@ export class Signs {
         if (fine) add('breath', s.d > 1500 ? 230 : 420, { ...at, ...colours, uBase: here });
       } else if (s.type === 'spout') {
         if (!sees(s, 90, -10, 230)) continue;
-        if (soft) add('haze', 14, { uBase: here, uColourA: WHITE[0], uColourB: WHITE[1], uAmount: s.amount * smoothstep(200, 800, s.d) * (0.75 + 0.5 * s.level), uKey: s.seed, uTall: 170, uWide: 8 });
+        if (soft) add('haze', 12, { uBase: here, uColourA: WHITE[0], uColourB: WHITE[1], uAmount: s.amount * smoothstep(260, 900, s.d) * (0.6 + 0.45 * s.level), uKey: s.seed, uTall: 155, uWide: 6.0 });
         if (fine) add('spout', 260, { ...at, uBase: here, uLevel: s.level });
       } else if (s.type === 'wisp') {
         if (!sees(s, 20, -20, 60)) continue;
-        if (soft) glow(here, 12, 18, WISP, s.amount * 1.45, 1.3, s.seed);
-        if (fine) add('spark', 54, { ...at, uBase: here, uColour: WISP, uWide: 4.2, uRising: 16 });
+        if (soft) glow(here, 7.2, 12.5, WISP, s.amount * 1.25, 1.45, s.seed);
+        if (fine) add('spark', 64, { ...at, uBase: here, uColour: WISP, uWide: 4.4, uRising: 20 });
       } else if (s.type === 'choir') {
         if (!sees(s, 40, -20, 130)) continue;
         if (soft) {
@@ -209,7 +209,7 @@ export class Signs {
         if (fine && s.points.length > 2) this.stream(add, s);
       } else if (s.type === 'ridge') {
         if (!fine || !sees(s, 75, -5, 110)) continue;
-        add('ridge', 28, { ...at, uBase: here, uColourA: s.colours[0], uColourB: s.colours[1] });
+        add('ridge', 42, { ...at, uBase: here, uColourA: s.colours[0], uColourB: s.colours[1] });
       }
     }
   }

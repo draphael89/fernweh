@@ -81,6 +81,7 @@ ${LIGHT_GLSL}
 ${BIOME_GLSL}
 ${WORLD_GLSL}
 uniform float uNight;
+uniform float uFlow;
 in vec3 vRel;
 in vec3 vNormal;
 in vec3 vColor;
@@ -185,8 +186,8 @@ void main() {
     float behind = max(-ndl, 0.0) * (0.35 + 0.65 * shadow);
     vec3 through = sunLight(wp.y) * day * cloudShadow(wp);
     // White vanes glow nearly white from behind; looking into a low sun they burn gold.
-    vec3 warm = mix(vec3(0.97, 0.97, 0.95), vec3(1.18, 0.72, 0.38), toSun * toSun);
-    col += thin * albedo * warm * through * behind * (0.075 + 0.24 * pow(toSun, 4.0)) * (0.45 + 0.55 * smoothstep(0.1, 0.9, vFeather.x));
+    vec3 warm = mix(vec3(0.97, 0.97, 0.95), vec3(1.22, 0.76, 0.38), toSun * toSun);
+    col += thin * albedo * warm * through * behind * (0.095 + 0.28 * pow(toSun, 4.0)) * (0.45 + 0.55 * smoothstep(0.1, 0.9, vFeather.x));
     // A satin sheen lying across the shafts.
     float th = dot(along, H);
     float sheen = pow(max(1.0 - th * th, 0.0), 24.0) * pow(max(dot(n, H), 0.0), 6.0) * smoothstep(-0.05, 0.3, ndl);
@@ -201,7 +202,12 @@ void main() {
     if (vKind == 4) col += skyLight(vec3(0.0, 1.0, 0.0)) * pow(max(dot(r, normalize(vec3(0.25, 0.85, 0.30))), 0.0), 120.0) * 1.6;
   }
   float rim = pow(1.0 - max(-dot(view, n), 0.0), 3.0);
-  col += rim * (sun * pow(toSun, 2.0) * 0.045 + skyLight(vec3(0.0, 1.0, 0.0)) * 0.030) * (0.10 + albedo * 1.15) * ao;
+  col += rim * (sun * pow(toSun, 2.0) * 0.062 + skyLight(vec3(0.0, 1.0, 0.0)) * 0.036) * (0.10 + albedo * 1.18) * ao;
+  // High flight flow / empowered riposte ignites a soft golden-pearl sheen along the primary tips.
+  if (uFlow > 0.01 && vane) {
+    float tipGlow = smoothstep(0.45, 1.0, vFeather.x) * (0.35 + 0.65 * rim);
+    col += vec3(1.0, 0.88, 0.54) * tipGlow * uFlow * 0.42;
+  }
   col += vColor * vec3(0.020, 0.036, 0.064) * uNight * (1.0 + rim * 5.0);
   oColor = vec4(col, 1.0);
   oDist = -length(vRel);
@@ -296,7 +302,7 @@ export class Bird {
     if (!view.pose || view.camera.mode === 'eyes' || view.hideBird) return;
     this.prepare(view);
     // The soft mark under a high bird is for the ground; on its own back only the maps count.
-    this.render(this.program, frame, view, { uBirdShade: 0 });
+    this.render(this.program, frame, view, { uBirdShade: 0, uFlow: view.flowGlow || 0 });
   }
 
   drawShadow(frame, view) {
@@ -340,7 +346,7 @@ export class OtherBird extends Bird {
   draw(frame, view) {
     if (!view.rival) return;
     this.prepare(view.rival);
-    this.render(this.program, frame, view.rival, { uBirdShade: 0 });
+    this.render(this.program, frame, view.rival, { uBirdShade: 0, uFlow: view.rival.fury || 0 });
   }
 
   drawShadow(frame, view) {

@@ -39,6 +39,7 @@ export function createFlight(land) {
     side: 0, steer: 0,          // which way round a wall, and how fast it is turning there
     cush: 0,                    // upward speed the ground ahead is asking for
     clear: 1,                   // how much of its level speed the last step got to keep
+    diveCharge: 0, slingshotCd: 0, // stored dive energy ready to snap into a pull-out slingshot
     events: [],
     prev: null,
   };
@@ -55,12 +56,12 @@ export function createFlight(land) {
     return Math.max(floor, -120);
   };
 
-  const settle = () => Object.assign(s, { surge: 0, surging: 0, scrub: 0, kick: 0, hop: 0, side: 0, steer: 0, cush: 0, clear: 1 });
+  const settle = (surge = 0) => Object.assign(s, { surge, surging: 0, scrub: 0, kick: 0, hop: 0, side: 0, steer: 0, cush: 0, clear: 1, diveCharge: 0, slingshotCd: 0 });
 
-  function place({ x, y, z, yaw = s.yaw, pitch = 0, roll = 0, speed = CRUISE }) {
+  function place({ x, y, z, yaw = s.yaw, pitch = 0, roll = 0, speed = CRUISE, surge = 0 }) {
     s.pos = [x, y, z];
     Object.assign(s, { yaw, pitch, speed, roll, spin: 0, spinDir: 0, boost: 0, tuck: 0, wall: 0, updraft: 0 });
-    settle();
+    settle(surge);
     stroke = 1;
     queuedStroke = heldWing = false;
     s.prev = snapshot();
@@ -350,7 +351,7 @@ export function createFlight(land) {
     // Guided down: the air is braked, or leaned into, toward the pace the approach wants.
     if (cmd.assist) s.speed = toward(s.speed, cmd.assist.speed, (s.speed > cmd.assist.speed ? 45 : 20) * dt);
 
-    // A ring's gust, paid in over half a second.
+    // Apply momentum from a breach, ring or slingshot gradually.
     if (s.surge > 0) {
       s.surging += dt;
       const take = Math.min(s.surge, Math.min(SURGE_RATE * smoothstep(0, 0.12, s.surging + dt), 14 + s.surge * 18) * dt);
@@ -369,6 +370,25 @@ export function createFlight(land) {
     s.speed = Math.max(s.speed, 17);
     s.boost = Math.max(0, s.boost - dt);
     if (s.speed < 27) s.pitch -= (27 - s.speed) * 0.055 * dt;
+
+    // Dive-to-slingshot: banking kinetic energy in a steep fast dive and snapping smoothly up
+    // rewards aerodynamic mastery with a surging wing-snap boost (still obeying STEP_CAP).
+    s.slingshotCd = Math.max(0, s.slingshotCd - dt);
+    const manualDive = !cmd.auto && !cmd.assist && cmd.allowSlingshot !== false;
+    if (manualDive && s.pitch < -0.35 && s.speed > 55) {
+      s.diveCharge = Math.min(1, s.diveCharge + dt * 1.15 * smoothstep(54, 88, s.speed));
+    } else if (manualDive && s.diveCharge > 0.35 && s.slingshotCd <= 0 && s.pitch > -0.22 && cmd.y > 0.25 && s.pitch > s.prev.pitch + 0.002) {
+      const power = s.diveCharge;
+      s.surge = Math.min(s.surge + 18 + power * 20, Math.max(0, top - s.speed));
+      s.surging = 0;
+      s.boost = Math.max(s.boost, 2.5);
+      s.breath = Math.min(1, s.breath + 0.25 * power);
+      s.diveCharge = 0;
+      s.slingshotCd = 4.5;
+      s.events.push(['slingshot', { strength: clamp(power) }]);
+    } else {
+      s.diveCharge = Math.max(0, s.diveCharge - dt * (cmd.y > 0.2 ? 0.15 : 0.45));
+    }
 
     // Rising air: gently in the breeze, hard when a gust comes through, hardly at all in the
     // lee of higher ground. Anything else that lifts (set from outside) adds to it.

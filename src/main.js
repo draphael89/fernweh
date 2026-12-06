@@ -163,26 +163,35 @@ async function boot() {
   const choirContact = createChoirReefContact();
   const calls = createCalls({ land, seed, wonders, sites: mystery.sites, mystery, persist: !stepped, clues: sleeper.clues });
   const signs = new Signs(gl, land, seed);
-  // The hunt (docs/wear-what-you-eat.md): a mode, loaded only when asked for. There is one way in, used
-  // at boot by ?hunt (the docs and the judges write ?hunt=a; the value is not read) and after it by the
-  // title's Hunt button.
-  // Without either, nothing below changes.
-  let hunt = null, starting = null;
-  const startHunt = () => {
-    // ?duel=1 brings the other wizard (docs/wizards.md) with it, and is fetched for nothing else.
-    // Its body is your bird's over again in another coat, and is made only then.
-    const duel = params.get('duel') === '1';
-    starting ??= Promise.all([import('./hunt/index.js'), duel ? import('./hunt/duel.js') : {}, duel ? OtherBird.load(gl) : null]).then(([{ createHunt }, { createDuel }, other]) => {
-      if (other) renderer.solids.push(other);
-      hunt = createHunt({ seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, createDuel });
+  // ?hunt preloads the same Hunt that the title offers. Wizard Duel can add a rival to it.
+  let hunt = null, choosingHunt = false;
+  async function loadHunt(wantDuel = false) {
+    const addDuel = (wantDuel || params.get('duel') === '1') && !hunt?.hasDuel;
+    if (hunt && !addDuel) return;
+    const [{ createHunt }, duel, other] = await Promise.all([
+      import('./hunt/index.js'), addDuel ? import('./hunt/duel.js') : null, addDuel ? OtherBird.load(gl) : null,
+    ]);
+    if (!hunt) {
+      hunt = createHunt({ seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, recordTale });
       input.enableHunt();
-    }).catch((e) => { starting = null; throw e; });
-    return starting;
-  };
-  if (params.has('hunt')) await startHunt();
+    }
+    if (duel) {
+      hunt.attachDuel(duel.createDuel);
+      renderer.solids.push(other);
+    }
+  }
+  if (params.has('hunt')) await loadHunt();
   renderer.veils.push(signs);
   renderer.overlays.unshift(signs.overlay());   // crisper moving leaves, birds and motes
-  flight.lifts = (x, y, z) => calls.lift(x, y, z) + sleeper.lift(x, y, z);
+  flight.lifts = (x, y, z) => {
+    let lift = calls.lift(x, y, z) + sleeper.lift(x, y, z);
+    const wh = wonders.whale?.pos;
+    if (wh) {
+      const wd = Math.hypot(x - wh[0], y - wh[1], z - wh[2]);
+      if (wd < 180) lift += 14 * smoothstep(180, 35, wd);
+    }
+    return lift;
+  };
   // What the bird and the tailwind cannot pass through: the wonders, and the giant.
   const standing = (p) => wonders.obstacles(p).concat(sleeper.obstacles(p));
   let happened = [];              // what the sim did this tick, for the tailwind
@@ -190,6 +199,8 @@ async function boot() {
   let dangerAt = -99;
   let changedAt = -99;
   let changes = 0;
+  let echoAt = -99;
+  let whaleSparkAt = -99;
 
   let mode = params.get('mode') || (stepped ? 'fly' : 'title');
   let sheet = null;               // 'journal' | 'help'
@@ -387,6 +398,12 @@ async function boot() {
     } catch { /* private window */ }
   }
 
+  function recordTale(story) {
+    living.stories.unshift(story);
+    if (living.stories.length > 60) living.stories.length = 60;
+    keepTales();
+  }
+
   // Something that happened on its own, close enough to have been seen.
   function witness(s) {
     keepTales();
@@ -417,8 +434,7 @@ async function boot() {
     renderer.resetHistory();
     audio.event('wake', {});
     ui.wake('You wake on the wing, somewhere else.');
-    living.stories.unshift({ title: 'Taken', text: `${TAKERS[by] || 'Something'} had you, near ${where}. You woke on the wing, far from there.`, x: Math.round(from[0]), z: Math.round(from[2]), saw: true });
-    keepTales();
+    recordTale({ title: 'Taken', text: `${TAKERS[by] || 'Something'} had you, near ${where}. You woke on the wing, far from there.`, x: Math.round(from[0]), z: Math.round(from[2]), saw: true });
   }
 
   // What the traveller did this tick, for the ears and the words.
@@ -703,12 +719,37 @@ async function boot() {
     for (const [name, data] of mystery.drain()) mysterious(name, data);
     if (!swimming) calls.update(dt, traveller.body(), simTime);
     for (const [name, data] of calls.drain()) called(name, data);
+    // Diegetic resonant World Calling (R) outside Hunt/Sea: sends a soft light-ripple across the
+    // land and draws a subtle panned harmonic answer from the nearest unfound wonder or stone.
+    if (mode === 'fly' && !hunt && !swimming && !sheet && !traveller.caught && cmd.sing && simTime - echoAt > 3.2) {
+      echoAt = simTime;
+      let nearest = null, bestD = 3200;
+      for (const m of marks(false)) {
+        if (!m.found && m.kind !== 'heart' && m.distance > 35 && m.distance < bestD) { bestD = m.distance; nearest = m; }
+      }
+      let pan = 0, resonance = 0;
+      if (nearest) {
+        const eye = camera.sample(1);
+        const dx = nearest.x - me.x, dz = nearest.z - me.z, flat = Math.hypot(dx, dz) || 1;
+        pan = clamp((dx * eye.right[0] + dz * eye.right[2]) / flat, -1, 1);
+        resonance = clamp(1 - bestD / 3200, 0.25, 1);
+      }
+      juice.event('worldEcho', { reach: 320 });
+      audio.event('worldEcho', { pan, resonance, distance: nearest?.distance ?? null });
+    }
+    // Shimmering stardust slipstream motes when soaring close alongside the Sky Whale.
+    if (!calm && mode === 'fly' && !swimming && !human && wonders.whale?.pos && simTime - whaleSparkAt > 0.25 && V.dist(me.pos, wonders.whale.pos) < 170) {
+      whaleSparkAt = simTime;
+      effects.answer('slipstream', { x: me.x, y: me.y, z: me.z, yaw: me.yaw, speed: me.speed, form: me.form });
+    }
     // Tailwind: built from how the body moves and what just happened; the wings read it next tick.
     const body = traveller.body();
+    const nearTrees = !swimming && !human && body.agl < 55 && body.speed > 42 ? plants.trunksNear(body.x, body.z, 22) : null;
+    const whale = !swimming && !human && wonders.whale?.pos ? { x: wonders.whale.pos[0], y: wonders.whale.pos[1], z: wonders.whale.pos[2] } : null;
     flow.update(dt, body, {
       clearance: (x, y, z) => y - Math.max(land.surfaceAt(x, z), 0),
-      water: (x, z) => land.heightAt(x, z) < 0, solids: swimming ? [] : standing(body.pos), events: happened,
-      light: calls.light, wake: calls.stars().creature,
+      water: (x, z) => land.heightAt(x, z) < 0, solids: swimming ? [] : standing(body.pos), trees: nearTrees, events: happened,
+      light: calls.light, wake: calls.stars().creature, whale,
     });
     happened = [];
     for (const [name, data] of flow.drain()) { juice.event(name, data); audio.event(name, data); }
@@ -795,6 +836,7 @@ async function boot() {
       windwardBank: !submerged && calls.enabled ? calls.windwardBank : null,
       stars: submerged ? null : calls.stars(),
       flow: flow.value,
+      flowGlow: smoothstep(0.45, 1.0, flow.value),
       sleeper: submerged ? null : { skeleton: sleeper.skeleton(), state: sleeper.state, enabled: sleeper.enabled },
     };
     if (!submerged) hunt?.view(picture, alpha);
@@ -882,7 +924,7 @@ async function boot() {
 
   function begin(inSea = false) {
     // While the hunt is loading the choice is made: Take wing must not start today's game under it.
-    if (mode !== 'title' || (starting && !hunt)) return;
+    if (mode !== 'title' || choosingHunt) return;
     crossings.length = 0;
     renderer.crossing.prepare(simTime);
     mode = 'fly';
@@ -1040,9 +1082,24 @@ async function boot() {
     }
   });
 
+  async function beginHunt(wantDuel) {
+    if (mode !== 'title' || choosingHunt) return;
+    choosingHunt = true;
+    try {
+      await loadHunt(wantDuel);
+    } catch (e) {
+      console.warn('The hunt did not load:', e.message);
+      ui.toast('Could not load this mode. Please try again.');
+      return;
+    } finally {
+      choosingHunt = false;
+    }
+    begin();
+  }
   ui.onBegin(() => begin());
   ui.onSea(() => begin(true));
-  ui.onHunt(() => startHunt().then(begin, (e) => console.warn('The hunt did not load:', e.message)));
+  ui.onHunt(() => beginHunt(false));
+  ui.onDuel(() => beginHunt(true));
   canvas.addEventListener('click', () => {
     if (mode !== 'fly' || sheet) return;
     sound();
