@@ -334,6 +334,7 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
       if (body.y < -35 && eligible) {
         const bearings = [0, 0.4, -0.4, 0.8, -0.8, 1.4, -1.4, Math.PI];
         const distances = [85, 110, 140];
+        const FLAT_SPAN = 25;
         let best = null;
         for (const off of bearings) {
           const a = body.yaw + off;
@@ -342,8 +343,17 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
             const px = body.x + sx * d;
             const pz = body.z + cz * d;
             const h = land.height(px, pz);
-            if (Number.isFinite(h) && h < -45 && (!best || h < best.bed - 0.5)) {
-              best = { x: px, z: pz, bed: h };
+            if (!Number.isFinite(h) || h >= -45) continue;
+            // Measure local relief across the eye's footprint so broad open basins beat narrow V-trenches.
+            let maxDelta = 0;
+            for (const [ox, oz] of [[FLAT_SPAN, 0], [-FLAT_SPAN, 0], [0, FLAT_SPAN], [0, -FLAT_SPAN]]) {
+              const nh = land.height(px + ox, pz + oz);
+              if (Number.isFinite(nh)) maxDelta = Math.max(maxDelta, Math.abs(nh - h));
+            }
+            const depthScore = Math.min(-h, 160) * 0.35 + Math.min(-h, 500) * 0.05;
+            const score = depthScore - maxDelta * 2.4 + Math.cos(off) * 4;
+            if (!best || score > best.score + 0.25) {
+              best = { x: px, z: pz, bed: h, score };
             }
           }
         }

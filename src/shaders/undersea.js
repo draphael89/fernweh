@@ -565,13 +565,24 @@ vec3 deepEyeGlow(vec3 rd, float dist, bool opaqueHit, float signedDist) {
   float hitDist = dist;
   float mask = 0.0;
   if (opaqueHit) {
-    float upMask = smoothstep(0.50, 0.80, surfN.y);
-    if (upMask > 0.001) {
-      float bedHere = terrainAt(surfaceP.xz, finestLod(surfaceP.xz)).x;
+    vec2 eyeDelta = surfaceP.xz - uDeepEye.xy;
+    float propReject = smoothstep(0.12, 0.32, surfN.y);
+    if (propReject > 0.001 && dot(eyeDelta, eyeDelta) < 46.0 * 46.0 * 1.44) {
+      float bedLod = finestLod(surfaceP.xz);
+      float bedHere = terrainAt(surfaceP.xz, bedLod).x;
       float bedTol = clamp(0.35 + dist * 0.015, 0.35, 4.5);
       float bedMask = 1.0 - smoothstep(bedTol * 0.45, bedTol, abs(surfaceP.y - bedHere));
       float heightMask = exp(-pow((surfaceP.y - uDeepEyeY) / 14.0, 2.0));
-      mask = upMask * bedMask * heightMask;
+      if (bedMask * heightMask > 0.001) {
+        // Use smooth bilinear seabed height gradient instead of flat-shaded floor triangle normals
+        // so steep trench slopes fade cleanly without sawtooth triangle facets.
+        float eps = 8.0;
+        float hx = terrainAt(surfaceP.xz + vec2(eps, 0.0), bedLod).x - terrainAt(surfaceP.xz - vec2(eps, 0.0), bedLod).x;
+        float hz = terrainAt(surfaceP.xz + vec2(0.0, eps), bedLod).x - terrainAt(surfaceP.xz - vec2(0.0, eps), bedLod).x;
+        float bedNy = inversesqrt(1.0 + (hx * hx + hz * hz) / (4.0 * eps * eps));
+        float upMask = smoothstep(0.50, 0.80, bedNy) * propReject;
+        mask = upMask * bedMask * heightMask;
+      }
     }
   }
   // Smooth water-column fallback when looking down into an abyssal trench deeper than uDeepEyeY.
