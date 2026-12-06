@@ -17,7 +17,7 @@ To run every recipe here and get one report, use `node .claude/skills/verify-fer
 
 - Every command is literal. Keep the quotes: selectors and expressions need them.
 - One journey, one `drive` call where a recipe shows one. A live world moves between calls.
-- Act only with `click`, `press`, `down`, `up`, `mouse` and `fly`. Look with `text`, `info`, `eval` and `shot`.
+- Act only with `click`, `press`, `down`, `up`, `mouse`, `drag` and `fly`. Look with `text`, `info`, `eval` and `shot`.
 - State every claim as a check that can fail: `expect "<js>"`, or `until "<js>"` when the game needs time to get there. Read before the action with `keep <name>`, and compare after it.
 - A claim only an eye can judge goes on its picture: `shot <name> "what the picture must show"`. It is reported as `by eye`, never as passed.
 - Count game time in `ticks` (120 a second) or wait with `until`. `wait` is only for the wall clock.
@@ -56,10 +56,10 @@ Keep implementation out of the map. Name only player paths, stable handles, the 
 ## Features
 
 - [Take wing](./take-wing.md): the title, beginning by button or key, beating and sprinting, and flying with keys and mouse buttons.
-- [The horse](./horse.md): setting down from low and from high, pulling out, running, pulling up, and taking wing again.
-- [Journal and discovery](./journal.md): the journal and help sheets, finding a wonder, and what is remembered after a reload.
-- [Photo mode](./photo.md): holding the moment, turning the sun, saving a PNG, and flying on.
-- [The hunt and the duel](./hunt.md): entering the hunt by button and by address, looking back, the whole hunting loop, and the other wizard.
+- [The horse](./horse.md): setting down from low and from high, pulling out, looking around by dragging, running, pulling up, and taking wing again.
+- [Journal and discovery](./journal.md): the journal and help sheets and the stillness under them, finding a wonder, and what is remembered after a reload.
+- [Photo mode](./photo.md): holding the moment, turning the sun, looking around by dragging, saving a PNG, and flying on.
+- [The hunt and the duel](./hunt.md): entering the hunt by button and by address, looking back, the whole hunting loop, and the other wizard, met by address or by the `Wizard Duel` button.
 
 ## Not mapped yet
 
@@ -67,9 +67,12 @@ These are in the game and have no recipe. A proof that needs one of them should 
 
 - The sea: `Enter the sea` on the title, plunging in with F over open water, the dolphin (swimming, diving, looking around with C, sounding with R), the depths, the sea ice and its leads, the wonders and creatures of the sea bed, and the journal's seabed chart and soundings. The repository's own judges for it are the `tools/*-check.mjs` scripts that came with the sea: `undersea-check`, `swim-controller-check`, `swim-look-check`, `echo-check`, `dive-chart-check`, `sea-sites-check` and more.
 - Rolling aside (Q, E), hurrying the sun (T), the view (V), the compass (N), silence (M), inverting pitch (I), and the picture scale (`-`, `=`).
+- On the wing: calling the world with R, the slingshot out of a fast dive, and the lift beside the Sky Whale.
 - Choosing on the title with a gamepad's d-pad or left stick.
-- On hooves: spurring (Shift), leaping, creeping, calling, and reading a standing stone.
+- On hooves: spurring (Shift), leaping and the surge of landing a leap downhill, creeping, calling, and reading a standing stone.
+- In the hunt and the duel: the spells (on the wing R's Skybolt and C's Gale Ward; on foot G's slash, R's Starfire Nova or a worn beast's gift, and Q and E dashing aside), the Riposte after a well-timed roll, the other wizard's Ember Fury, its ranks and the rematch, the ground duel R calls on foot, and the Sun-Reader's walk, run and song.
 - Wind rings, the tailwind, and the smaller places (lights, leaf columns, spouts, singing rings).
 - The living world's stories, being taken, the standing stones' secret, and the sleeper.
-- The link options `time`, `compass`, `calm` and `music`, and other seeds.
+- The journal's newer parts: the coast surveyed and the route flown on its chart, the gathered stars and the places also found, `Witnessed`, `Signs`, and `Lands crossed`.
+- The link options `time`, `compass`, `calm`, `reveal` and `music`, and other seeds.
 - Sound and music. A headless browser is muted; `npm run check:music` judges the music offline.

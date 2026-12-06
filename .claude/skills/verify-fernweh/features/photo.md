@@ -51,6 +51,12 @@ Preconditions:
   node .claude/skills/verify-fernweh/fernweh.mjs drive photo-1 eval "Math.hypot(...__fernweh.debug.camera.pos.map((v, i) => v - __fernweh.debug.flight.state.pos[i]))" , keep reach , mouse wheel , wait 300 , expect "Math.hypot(...__fernweh.debug.camera.pos.map((v, i) => v - __fernweh.debug.flight.state.pos[i])) > kept.reach.value * 1.05"
   ```
 
+- **Look around by dragging** (`photo-drag`). Drag 200 pixels to the right. The camera has turned more than half a radian round the bird, and the bird's place and the hour are as they were.
+
+  ```bash
+  node .claude/skills/verify-fernweh/fernweh.mjs drive photo-1 eval "__fernweh.debug.camera.forward.slice()" , keep view , eval "JSON.stringify([__fernweh.info().pos, __fernweh.info().hours])" , keep still , drag 200 0 , expect "Math.acos(Math.min(1, __fernweh.debug.camera.forward.reduce((s, v, i) => s + v * kept.view.value[i], 0))) > 0.5" , expect "JSON.stringify([__fernweh.info().pos, __fernweh.info().hours]) === kept.still.value" , shot turned "the bird, still, seen from well round to one side of where the picture before stood"
+  ```
+
 - **Save** (`photo-save`). Press Enter. A PNG named `fernweh-<date>-<time>.png`, 1280 by 720, lands in the run's `downloads/`, and `#toast` reads `Photograph saved`.
 
   ```bash
@@ -63,9 +69,7 @@ Preconditions:
   node .claude/skills/verify-fernweh/fernweh.mjs drive photo-1 press KeyP , expect "__fernweh.info().mode === 'fly' && !document.getElementById('ui').classList.contains('bare')" , press KeyP , expect "__fernweh.info().mode === 'photo'" , press Escape , expect "__fernweh.info().mode === 'fly' && !document.getElementById('ui').classList.contains('bare')"
   ```
 
-- **Not driven** (`photo-drag`). The helper has no drag step, so looking around by dragging is not driven.
-
-- **Proof.** The `steps.jsonl` lines for the calls above, `01-held.png`, `02-later.png`, and the saved file in `downloads/`. Then stop the run.
+- **Proof.** The `steps.jsonl` lines for the calls above, `01-held.png`, `02-later.png`, `03-turned.png`, and the saved file in `downloads/`. Then stop the run.
 
   ```bash
   node .claude/skills/verify-fernweh/fernweh.mjs stop photo-1

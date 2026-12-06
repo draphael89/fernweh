@@ -9,7 +9,8 @@
 //   fernweh.mjs list
 //   fernweh.mjs prove-all [feature...] [--check] [--verbose]   every recipe in features/, in one report
 // Steps: click <selector> [left|middle|right] · press <Code>... · down <Code>... · up <Code>...
-//        mouse down|up <left|middle|right|side> · mouse wheel · fly <x> <z> [within-m] [height]
+//        mouse down|up <left|middle|right|side> · mouse wheel · drag <dx> <dy> [left|middle|right]
+//        fly <x> <z> [within-m] [height]
 //        ticks <n> (game time) · wait <ms> (wall clock) · until "<js>" [ms] · reload [query]
 //        text <selector> · info · eval <js> · shot <name> ["what an eye must find"] · downloaded [ms] ["..."]
 //        keep <name> (what the step before saw) · expect "<js>" (fails unless true; sees last, kept, num)
@@ -298,6 +299,20 @@ async function drive(inst, steps) {
       await page.send('Input.dispatchMouseEvent', { type: what === 'down' ? 'mousePressed' : 'mouseReleased', x, y, button: BUTTONS[button][0], buttons: what === 'down' ? BUTTONS[button][1] : 0, clickCount: 1 });
       hold(`mouse-${button}`, what === 'down');
     },
+    // A drag across the picture with a button held, from its middle, in small moves as a hand makes it.
+    async drag([dx, dy, button = 'left']) {
+      [dx, dy] = [dx, dy].map(Number);
+      if (![dx, dy].every(Number.isFinite) || !BUTTONS[button] || button === 'side') throw new Error('drag <dx> <dy> [left|middle|right]  (pixels across and down)');
+      const [x, y] = await centre(), [name, bit] = BUTTONS[button], moves = 12;
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+      await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: name, buttons: bit, clickCount: 1 });
+      for (let i = 1; i <= moves; i++) {
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + (dx * i) / moves, y: y + (dy * i) / moves, button: name, buttons: bit });
+        await sleep(16);
+      }
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + dx, y: y + dy, button: name, buttons: 0, clickCount: 1 });
+      return { from: [Math.round(x), Math.round(y)], to: [Math.round(x + dx), Math.round(y + dy)] };
+    },
     // The wall clock, for what runs on it: the fading of words, the saving of a file. Game time is `ticks`.
     async wait([ms]) {
       if (!(Number(ms) > 0)) throw new Error('wait <ms>');
@@ -529,4 +544,4 @@ else if (command === 'stop') {
   else await stop(load(run, { running: false }));
 } else if (command === 'list') list();
 else if (command === 'prove-all') await (await import('./prove.mjs')).proveAll({ ROOT, OUT, helper: fileURLToPath(import.meta.url), argv });
-else fail(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 16).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+else fail(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1).filter((l, i, all) => all.slice(0, i + 1).every((m) => m.startsWith('//'))).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
