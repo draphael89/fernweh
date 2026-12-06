@@ -2,6 +2,7 @@
 import { drawChart } from './chart.js';
 import { drawDiveChart, drawDiveProfile } from './dive-chart.js';
 import { SHAPES, STARS, NEED, BEGINS, WHOLE } from '../world/constellations.js';
+import { WIZARD_DUEL } from '../hunt/duel-switch.js';
 
 // The places the calls add, which have no banner of their own (src/world/calls.js).
 const NEWFOUND = { breath: 'Where the air rises', spout: 'A spout', wisp: 'A wandering light', choir: 'A singing ring' };
@@ -18,7 +19,7 @@ const MARKUP = `
     <button type="button" id="sea">Enter the sea</button>
     <div class="sub-actions">
       <button type="button" id="hunt">Hunt</button>
-      <button type="button" id="duel-btn">Wizard Duel</button>
+      ${WIZARD_DUEL ? '<button type="button" id="duel-btn">Wizard Duel</button>' : ''}
     </div>
     <p class="small keys">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and run<br>D-pad or left stick to choose &middot; A or Start to begin</p>
     <p class="small fingers">Left thumb steers &middot; hold Beat to beat your wings &middot; Dive to fold and fall &middot; Land to set down and run</p>
@@ -43,8 +44,8 @@ const MARKUP = `
 <div id="wake"></div>
 <div id="witness"><small></small><strong></strong><em></em></div>
 <div id="breath"><i></i></div>
-<div id="duel"><span><small>You</small><i><b></b></i></span><span><small>The other wizard</small><i><b></b></i></span></div>
-<div id="rival"><i></i></div>
+${WIZARD_DUEL ? `<div id="duel"><span><small>You</small><i><b></b></i></span><span><small>The other wizard</small><i><b></b></i></span></div>
+<div id="rival"><i></i></div>` : ''}
 <div id="keys" class="sheet" hidden>
   <button type="button" class="close fingers" data-key="Escape" aria-label="Close"></button>
   <h2>Flight, land and sea</h2>
@@ -62,14 +63,14 @@ const MARKUP = `
     <dt>Mouse, W A S D, arrows</dt><dd>Steer. Push toward S to sink, W to climb.</dd>
     <dt>Space or left button</dt><dd>Beat your wings. Keep beating to sprint, while your breath lasts.</dd>
     <dt>Shift or right button</dt><dd>Fold and dive. Pull sharply up out of a fast dive for an aerodynamic slingshot surge.</dd>
-    <dt>Q &middot; E</dt><dd>Roll aside. In a Wizard Duel, rolling just before a blow or bolt triggers a golden Riposte.</dd>
+    <dt>Q &middot; E</dt><dd>Roll aside.${WIZARD_DUEL ? ' In a Wizard Duel, rolling just before a blow or bolt triggers a golden Riposte.' : ''}</dd>
     <dt>F</dt><dd>Set down as a horse. Hold Shift to keep your speed (as much of it as hooves can take), W to come in at a canter, S to halt. Press F again to take wing.</dd>
     <dt>Into the sea</dt><dd>Dive into open water or press F above it to become a dolphin. Walking a horse into deep water also changes your shape.</dd>
     <dt>Swim</dt><dd>A and D turn, S dives, W or Space rises. Hold Shift to swim fast and release to glide. Q and E roll, as do the controller bumpers. Press F to rise and take wing, or follow a beach onto land.</dd>
     <dt>Look and listen</dt><dd>Hold C and move the mouse or steering keys to look around while coasting. On a controller, press and hold the right stick while tilting it. Release to look ahead. Point the dolphin’s nose and press R or the controller’s View/Back button to sound for formations, the seafloor or something moving in the dark. A nearby pod may whistle back and swim alongside.</dd>
     <dt>On hooves</dt><dd>W runs where you look (mouse; without it A and D turn), and the run never stops gathering: the faster you go, the faster you gain. Shift spurs it on, and held alone keeps the pace you have. S pulls up. Space leaps (landing on a downhill slope surges forward!), C creeps. At a run you go through what gives and are stopped by what does not.</dd>
     <dt>E &middot; R</dt><dd>On hooves: read what is written &middot; call out across the land to hear distant wonders and stone choirs answer in harmony.</dd>
-    <dt>Hunt &amp; Wizard Duel</dt><dd>G (or left-click on foot) strikes with talons, beasts, or an Arcane Wind-Slash (hold G on a kill to eat and grow stronger). R casts Skybolt in the air, Starfire Nova / Ground Duel challenge on foot, or your worn beast’s special. C raises a Gale Ward in flight to deflect enemy Cinderbolts right back! Z cycles skins, X goes plain, Y looks back.</dd>
+    ${WIZARD_DUEL ? '<dt>Hunt &amp; Wizard Duel</dt><dd>G (or left-click on foot) strikes with talons, beasts, or an Arcane Wind-Slash (hold G on a kill to eat and grow stronger). R casts Skybolt in the air, Starfire Nova / Ground Duel challenge on foot, or your worn beast’s special. C raises a Gale Ward in flight to deflect enemy Cinderbolts right back! Z cycles skins, X goes plain, Y looks back.</dd>' : '<dt>Hunt</dt><dd>G (or left-click on foot) strikes with talons, beasts, or an Arcane Wind-Slash (hold G on a kill to eat and grow stronger). R casts Skybolt in the air, Starfire Nova on foot, or your worn beast’s special. C raises a Gale Ward in flight. Z cycles skins, X goes plain, Y looks back.</dd>'}
     <dt>T (hold)</dt><dd>Hurry the sun.</dd>
     <dt>V</dt><dd>Change the view.</dd>
     <dt>P</dt><dd>Hold the moment and photograph it.</dd>
@@ -390,7 +391,7 @@ export function createUi() {
       $('#screen').textContent = document.fullscreenElement ? 'Leave the full screen' : 'Fill the screen';
     },
     onHunt(fn) { $('#hunt').addEventListener('click', fn); },
-    onDuel(fn) { $('#duel-btn').addEventListener('click', fn); },
+    onDuel(fn) { $('#duel-btn')?.addEventListener('click', fn); },
     hud(show) { hud.hidden = !show; },
     compass(show) { compass.style.visibility = show ? '' : 'hidden'; },
     clue(ms = 16000) { flash($('#clue'), ms); },
@@ -431,6 +432,7 @@ export function createUi() {
     // What is left of two wizards, yours first, each 0..1, while they fight. Null takes it away.
     duel(pair, labels = null) {
       const el = $('#duel');
+      if (!el) return;  // The duel is switched off (hunt/duel-switch.js).
       el.classList.toggle('show', !!pair);
       if (pair) {
         el.querySelectorAll('b').forEach((b, i) => { b.style.width = `${Math.round(pair[i] * 100)}%`; });
@@ -445,6 +447,7 @@ export function createUi() {
     // while it is not. `at` is in camera space, x and y already over tan(fov / 2). Null takes it away.
     duelMark(at) {
       const el = $('#rival');
+      if (!el) return;
       el.classList.toggle('show', !!at);
       if (!at) return;
       let x = at.x / (innerWidth / innerHeight), y = at.y, off = at.z <= 0;

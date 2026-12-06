@@ -76,6 +76,11 @@ In person form, **W** walks and **Shift + W** runs. Watch the long corner of the
 as you turn or release the keys. Stand still and hold **R** to sing. The Sun-Reader opens the falcon
 mantle and the shutter over the captive sun. Release **R** to fold them again.
 
+**The Wizard Duel is shelved for now.** Its code is all here, but it is switched off in `src/hunt/duel-switch.js`:
+there is no Wizard Duel button, `&duel=1` does nothing, and the duel's checks (`tools/duel-check.mjs`,
+`tools/hunt-title-check.mjs` and the others that ask for `duel=1`) fail until `WIZARD_DUEL` is set back to `true`.
+With it on:
+
 Add `&duel=1` to `?hunt` and another wizard is in the sky with you (`docs/wizards.md`). It flies a bird like yours
 in a dark coat, red at the feather tips, and has a hundred health, as you have. Strike it on the wing: the faster
 you close, the harder the blow, and a roll (Q or E) just before a blow lands turns it. A small mark on the screen
