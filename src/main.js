@@ -49,6 +49,7 @@ import { createFlow } from './sim/flow.js';
 import { createJuice } from './view/juice.js';
 import { clamp, smoothstep, V } from './core/math.js';
 import { createRng, hashInts } from './core/rng.js';
+import { WIZARD_DUEL, isDuelTale } from './hunt/duel-switch.js';
 
 // What the journal calls the things that can take you.
 const TAKERS = { wolf: 'The wolves', bear: 'A bear', eagle: 'An eagle', serpent: 'The thing in the deep', eye: 'The eye', fire: 'The fire', aurochs: 'The thundering herd', deer: 'The running herd', wizard: 'The other wizard' };
@@ -204,7 +205,8 @@ async function boot() {
   // ?hunt preloads the same Hunt that the title offers. Wizard Duel can add a rival to it.
   let hunt = null, choosingHunt = false;
   async function loadHunt(wantDuel = false) {
-    const addDuel = (wantDuel || params.get('duel') === '1') && !hunt?.hasDuel;
+    // The duel is shelved behind one switch (hunt/duel-switch.js): off, neither the button nor ?duel=1 adds it.
+    const addDuel = WIZARD_DUEL && (wantDuel || params.get('duel') === '1') && !hunt?.hasDuel;
     if (hunt && !addDuel) return;
     const [{ createHunt }, duel, other] = await Promise.all([
       import('./hunt/index.js'), addDuel ? import('./hunt/duel.js') : null, addDuel ? OtherBird.load(gl) : null,
@@ -1059,7 +1061,7 @@ async function boot() {
       ui.journal({
         pos: [...body.pos], yaw: body.yaw, clearance: body.agl, survey, track: log.track.slice(),
         flown: log.flown, swum: log.swum, deepest: log.deepest, lands: log.lands,
-        stories: living.stories.slice(0, 30).map((s) => (s.x === undefined ? s : { ...s, text: `${s.text} ${whereFrom(s)}` })),
+        stories: living.stories.filter((s) => WIZARD_DUEL || !isDuelTale(s)).slice(0, 30).map((s) => (s.x === undefined ? s : { ...s, text: `${s.text} ${whereFrom(s)}` })),
         signs: mystery.journal(), entries: Object.values(wonders.found).sort((a, b) => a.at - b.at),
         stars: calls.stars(),
         marks: [
@@ -1192,7 +1194,7 @@ async function boot() {
   ui.onBegin(() => begin());
   ui.onSea(() => begin(true));
   ui.onHunt(() => beginHunt(false));
-  ui.onDuel(() => beginHunt(true));
+  if (WIZARD_DUEL) ui.onDuel(() => beginHunt(true));
   canvas.addEventListener('click', () => {
     if (mode !== 'fly' || sheet) return;
     sound();
