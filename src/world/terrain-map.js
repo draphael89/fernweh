@@ -4,7 +4,7 @@ import { cutDrop } from './carving.js';
 import { IceMap } from './ice-map.js';
 import { program, texture, target, bindTarget, fullscreen } from '../gl/gl.js';
 import { TERRAIN_GEN_FS, LAND_GLSL } from '../shaders/terrain-gen.js';
-import { EDITS_ON, edits, editedLand, storageKey } from './edits.js';
+import { EDITS_ON, edits, editedLand, storageKey, firstDraw } from './edits.js';
 import { COMMON } from '../shaders/common.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
 import { WORLD_GLSL } from '../shaders/world.js';
@@ -184,6 +184,10 @@ export class TerrainMap {
     this.queryTarget = target(gl, [this.queryTex]);
     this.fine = new Probe(gl, this, 128, 2);
     this.wide = new Probe(gl, this, 192, 48);
+    // The edited generator's first draws, into each kind of store it fills: the sheet a level is
+    // made on, the row that answers a query and a window collision reads. Each is written again,
+    // as far as it will be read, before anything reads it.
+    if (EDITS_ON) firstDraw(gl, () => [this.nextHeightTarget, this.queryTarget, this.fine.target].forEach((dest) => this.generate(dest, [0, 0], TEXEL0, this.genEdited)));
     this.shadeCursor = 0;
     this.keyDir = [0, 1, 0];
   }
@@ -193,10 +197,10 @@ export class TerrainMap {
     return this.genEdited && edits.count ? this.genEdited : this.gen;
   }
 
-  generate(dest, origin, texel) {
+  generate(dest, origin, texel, by = this.maker()) {
     const { gl } = this;
     bindTarget(gl, dest);
-    this.maker().use({ uSeed: this.seed, uMode: 0, uOrigin: origin, uTexel: texel, uPoints: this.points }, edits.uniforms);
+    by.use({ uSeed: this.seed, uMode: 0, uOrigin: origin, uTexel: texel, uPoints: this.points }, edits.uniforms);
     fullscreen(gl);
   }
 

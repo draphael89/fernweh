@@ -5,7 +5,7 @@ import { program, texture, target, bindTarget, fullscreen } from '../gl/gl.js';
 import { PLANT_PASS_FS, TREE_VS, TREE_DEPTH_VS, GRASS_VS, PLANT_DEPTH_FS, plantFs, BATCH_WIDTH, MOTE_VS, MOTE_FS, MOTE_SIDE } from '../shaders/plants.js';
 import { boxVisible } from '../core/math.js';
 import { SPECIES, CLUTTER, TRUNK_RADIUS, FLOATS, grassClump, layGrove } from './plant-meshes.js';
-import { EDITS_ON, edits, markedPlanting } from '../world/edits.js';
+import { EDITS_ON, edits, markedPlanting, firstDraw } from '../world/edits.js';
 import { BREEZE, UPWIND } from '../world/gust.js';
 
 const WIDTH = BATCH_WIDTH, ROWS = 16;     // one planting batch: this many cells
@@ -199,7 +199,15 @@ export class Vegetation {
     gl.bindTexture(gl.TEXTURE_2D, this.tileTex.tex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, tiles.length, 1, gl.RG, gl.FLOAT, list);
     const rows = Math.ceil((tiles.length * ring.n * ring.n) / WIDTH);
-    (this.sowMarked && edits.count ? this.sowMarked : this.sow).use(this.frame, { uKind: ring.grass ? 1 : ring.clutter ? 2 : 0, uN: ring.n, uCell: ring.cell, uLod: ring.lod, uTiles: this.tileTex });
+    const mine = { uKind: ring.grass ? 1 : ring.clutter ? 2 : 0, uN: ring.n, uCell: ring.cell, uLod: ring.lod, uTiles: this.tileTex };
+    if (this.sowMarked && !this.sownMarked) {
+      // The marked planting's first draw, with the first tiles planted (src/world/edits.js): into
+      // each sheet a planting is written on, all of which are written again before they are read.
+      this.sownMarked = true;
+      this.sowMarked.use(this.frame, mine);
+      firstDraw(gl, () => this.outTargets.forEach((sheet) => { bindTarget(gl, sheet); fullscreen(gl); }));
+    }
+    (this.sowMarked && edits.count ? this.sowMarked : this.sow).use(this.frame, mine);
     const attachments = ring.grass ? 4 : 3;
     if (slot) {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);

@@ -163,6 +163,18 @@ export function markedPlanting(fs) {
     '  // Nothing has grown yet where an edit laid the ground bare.\n  if (freshOf(t.y) > 0.3) return;\n', 'the planting');
 }
 
+// The GPU builds a shader at its first draw into each kind of target, and for one the size of the
+// land's that has been seen to take over a second. So each shader that only edited land needs is
+// drawn once as the game opens, where nothing can come of it: `draw` runs here with all but one
+// texel cut away, and its caller sees that the texel is never read. The first cast then waits
+// for nothing.
+export function firstDraw(gl, draw) {
+  gl.enable(gl.SCISSOR_TEST);
+  gl.scissor(0, 0, 1, 1);
+  draw();
+  gl.disable(gl.SCISSOR_TEST);
+}
+
 // The rectangle [x0, z0, x1, z1] outside which an edit changes nothing. A cleft's walls reach
 // out by their height over their rise, so it must say how high the ground it meets stands (`top`).
 export function boundsOf(e) {

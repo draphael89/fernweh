@@ -6,7 +6,7 @@ import { BIOME_GLSL } from '../shaders/biome.js';
 import { WORLD_GLSL } from '../shaders/world.js';
 import { LAND_GLSL } from '../shaders/terrain-gen.js';
 import { dominantBiome } from './biomes.js';
-import { EDITS_ON, edits, editedLand, touches } from './edits.js';
+import { EDITS_ON, edits, editedLand, touches, firstDraw } from './edits.js';
 
 export const HAB_SIZE = 384;
 export const HAB_TEXEL = 12;
@@ -54,6 +54,18 @@ export class Habitat {
     }
     this.tex = texture(gl, { w: HAB_SIZE, h: HAB_SIZE, format: 'rgba32f', filter: 'nearest' });
     this.target = target(gl, [this.tex]);
+    // The edited map's first draw (src/world/edits.js). The map is made whole before it is read.
+    if (this.programEdited) {
+      firstDraw(gl, () => {
+        bindTarget(gl, this.target);
+        this.programEdited.use({ uSeed: this.seed, uHabOrigin: [0, 0] }, edits.uniforms);
+        fullscreen(gl);
+      });
+    }
+    // What the seed places by this map (the mystery's stones and figures) is decided from the land
+    // as it was made, however it has been cut since, so that it is the same after a reload as
+    // before one: a second map, of the made land, kept wherever this one is.
+    if (this.programEdited) this.asMade = new Habitat(gl, seed, { made: true });
     this.pbo = gl.createBuffer();
     this.data = new Float32Array(HAB_SIZE * HAB_SIZE * 4);
     this.origin = null;
@@ -66,6 +78,7 @@ export class Habitat {
   // Keeps the map around (x, z). Immediate waits for the GPU, for stepped and headless runs.
   update(x, z, immediate = false) {
     const { gl } = this;
+    this.asMade?.update(x, z, immediate);
     if (!this.collect(immediate)) return;
     if (this.centre && Math.abs(x - this.centre[0]) < RECENTRE && Math.abs(z - this.centre[1]) < RECENTRE) return;
     const centre = [Math.round(x / HAB_TEXEL) * HAB_TEXEL, Math.round(z / HAB_TEXEL) * HAB_TEXEL];

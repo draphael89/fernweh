@@ -8,6 +8,7 @@ import { CELL, layCells, layHome, liftOf, spoutLevel, leafColours, driftColours 
 import { createThread, tailOf, streamOf } from './thread.js';
 import { createRidge } from './ridge.js';
 import { SHAPES, WHOLE, gathered as gather, createBeasts } from './constellations.js';
+import { EDITS_ON, edits } from './edits.js';
 
 export const FIGURE_NAMES = SHAPES.map((s) => s.name);
 const SURVEY = 6400;        // metres round the traveller in which new places are known
@@ -193,6 +194,21 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
       add(p);
     });
   }
+
+  // A stone or a figure is listed at the height of the ground it stands on. Where the land has
+  // been changed under one it is measured again, so that it is listed after a cast as it would
+  // be after a reload (src/world/edits.js).
+  if (EDITS_ON) edits.watch(({ rect }) => [{ order: 50, name: 'calls', run: () => {
+    const moved = places.filter((p) => (p.kind === 'stone' || p.kind === 'figure') && p.x >= rect[0] && p.x <= rect[2] && p.z >= rect[1] && p.z <= rect[3]);
+    if (moved.length) {
+      land.query(moved.map((p) => [p.x, p.z]), 4, true).forEach(({ h }, i) => {
+        const p = moved[i];
+        p.ground = Math.max(h, 0);
+        p.y = p.ground + (p.kind === 'stone' ? 3 : 1);
+      });
+    }
+    return 0;
+  } }]);
 
   // Lays the squares of country round a point that have not been laid yet.
   function survey(x, z, most) {

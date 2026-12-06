@@ -19,6 +19,7 @@ const frame = () => {
   gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
 };
 const quiet = () => edits.settled && !land.fine.pending && !land.wide.pending && !habitat.pending;
+const drainAll = (limit) => drain(limit);
 async function drain(limit = 240) {
   let frames = 0;
   do { await breathe(); frame(); frames++; } while (frames < limit && !quiet());
@@ -344,11 +345,11 @@ function placed() {
 }
 // A cast through the ground one of the game's placed things stands on: the nearest place
 // that a line can be laid through with its ground taken away.
-function throughAPlace() {
-  const [hx, hz] = where();
+function throughAPlace(taken = []) {
+  const s = F.debug.wonders.spawn, [hx, hz] = Array.isArray(s) ? [s[0], s[2]] : [s.x, s.z];
   const places = [...F.debug.calls.places].sort((a, b) => Math.hypot(a.x - hx, a.z - hz) - Math.hypot(b.x - hx, b.z - hz));
   for (const p of places.slice(0, 80)) {
-    if (p.ground < 12) continue;
+    if (p.ground < 12 || taken.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < 1500)) continue;
     for (let k = 0; k < 6; k++) {
       const th = k * Math.PI / 6, d = [Math.cos(th), Math.sin(th)];
       for (const len of [320, 600]) {
@@ -362,21 +363,29 @@ function throughAPlace() {
   return null;
 }
 // Two casts for a reload to keep: the spike's ridge, and one under a placed thing.
-async function castToKeep() {
+// `withhold` leaves out the steps whose names it matches: a control.
+async function castToKeep(withhold = null) {
+  const drain = async () => { if (withhold) edits.queue = edits.queue.filter((s) => !withhold.test(s.name)); return drainAll(); };
   const first = S.planned(40);
   const a = edits.cast([first.cleft], [first.heap]);
   await drain();
   edits.settle(a.id);
   await drain();
-  const under = throughAPlace();
-  if (under) {
+  // Under the three placed things nearest the waking place that a line can be laid through, well
+  // apart: the country a reload lays out again first.
+  const unders = [];
+  for (let k = 0; k < 3; k++) {
+    const under = throughAPlace(unders.map((u) => u.place));
+    if (!under) break;
     const b = edits.cast([under.plan.cleft], [under.plan.heap]);
     await drain();
     edits.settle(b.id);
     await drain();
+    unders.push(under);
   }
-  const rand2 = rng(4242), points = [...about(first, 1000, rand2), ...(under ? about(under.plan, 1000, rand2) : about(first, 1000, rand2))];
-  return { points, place: under?.place ?? null, list: edits.list.map((e) => e.kind), kept: !!localStorage.getItem(edits.key), key: edits.key };
+  const rand2 = rng(4242), each = Math.round(1000 / Math.max(unders.length, 1));
+  const points = [...about(first, 1000, rand2), ...(unders.length ? unders.flatMap((u) => about(u.plan, each, rand2)) : about(first, 1000, rand2))];
+  return { points, place: unders[0]?.place ?? null, places: unders.map((u) => u.place), list: edits.list.map((e) => e.kind), kept: !!localStorage.getItem(edits.key), key: edits.key };
 }
 // The land as it is now at the given points, and whether every store agrees with it.
 function landNow(points) {
