@@ -13,6 +13,8 @@ import { nearbySeaSites, seaObstacleAt } from './world/sea-sites.js';
 import { Effects } from './render/effects.js';
 import { Vegetation } from './render/vegetation.js';
 import { WonderView } from './render/wonders.js';
+import { loadHomeArch } from './render/home-arch.js';
+import { groveSightline } from './shaders/grove.js';
 import { CreatureView } from './render/creatures.js';
 import { Elements } from './render/elements.js';
 import { createLiving } from './life/living.js';
@@ -81,6 +83,8 @@ async function boot() {
   ui.loading('Scattering wonders');
   await breathe();
   const wonders = new Wonders(land, seed, spawn, { persist: !stepped });
+  const homeArch = wonders.list.find(w => w.id === 'home-arch');
+  const revealEnabled = params.get('reveal') !== '0';
   // Survey the lands around the waking place now, so nothing stalls the first flight.
   for (let i = 0; i < 25; i++) wonders.explore(spawn.x, spawn.z);
   const departure = params.has('at') || params.has('zoo') ? spawn : wonders.departure;
@@ -90,12 +94,17 @@ async function boot() {
   const camera = createCamera(land);
   const input = createInput(canvas);
   const audio = createAudio({ seed, music: params.get('music') });
-  const [bird, horse, dolphin] = await Promise.all([Bird.load(gl), HorseView.load(gl), Dolphin.load(gl)]);
+  const [bird, horse, dolphin, coastalArch] = await Promise.all([
+    Bird.load(gl), HorseView.load(gl), Dolphin.load(gl),
+    seed === 42 ? loadHomeArch().catch(error => { console.warn('Using the seeded arch:', error); return null; }) : null,
+  ]);
   renderer.dolphin = dolphin;
   renderer.dolphinWake = new DolphinWake(gl, seed);
   const effects = new Effects(gl, bird, land, seed);
-  const plants = new Vegetation(gl, land);
-  const wonderView = new WonderView(gl, wonders, land, seed);
+  const groveGap = groveSightline(homeArch.pos);
+  renderer.ground.groveGap = groveGap;
+  const plants = new Vegetation(gl, land, groveGap);
+  const wonderView = new WonderView(gl, wonders, land, seed, coastalArch);
   const creatureView = new CreatureView(gl);
   renderer.solids.push(plants, wonderView, creatureView, bird, horse);
   const zoo = params.has('zoo') ? makeZoo(spawn, (x, z) => land.surfaceAt(x, z)) : null;
@@ -699,6 +708,10 @@ async function boot() {
       title: mode === 'title', sunYaw: Math.atan2(sky.sun[0], -sky.sun[2]),
       solids: swimming ? [] : wonders.obstacles(camera.pos), focus: human ? mystery.focus(me) : null,
       foe: hunt?.foe() ?? null,
+      arch: revealEnabled && !hunt && me.form === 'bird' && !traveller.landing && !traveller.launch &&
+        mode === 'fly' && canvas.width >= canvas.height && !drifting &&
+        !cmd.dive && Math.max(Math.abs(cmd.x), Math.abs(cmd.y)) < 0.42 && !cmd.lookX && !cmd.lookY
+        ? homeArch?.pos : null,
     });
     flash = Math.max(0, flash - dt * 0.9);
     for (const [name, data] of [...flight.drain(), ...wonders.drain()]) handle(name, data);
@@ -773,7 +786,7 @@ async function boot() {
     const submerged = eye.pos[1] < 0 && (dolphin || crossings.length > 0 && land.heightAt(eye.pos[0], eye.pos[2]) < 0);
     const daylight = clock.state();
     const alive = living.view(alpha, eye, daylight, submerged);
-    const sky = submerged ? daylight : mystery.under(alive.sky);
+    const sky = submerged ? alive.sky : mystery.under(alive.sky);
     const strange = mystery.view();
     strange.meteor = Math.max(strange.meteor, alive.meteors);
     const shown = zoo ? zoo(simTime) : null;

@@ -164,7 +164,7 @@ its key.
 
 `?compass=0` find your way by the land · `?seed=7` another world (the default is 42) · `?time=6.3` start hour · `?quality=1` fix the
 picture scale instead of adapting it · `?calm=1` no camera shake, sudden zooms or bending of the picture at a run (also on when the
-system asks for reduced motion) · `?music=sand` play one piece wherever you are (`fjord`, `steppe`,
+system asks for reduced motion) · `?reveal=0` keep the usual chase lens on the approach to the home arch · `?music=sand` play one piece wherever you are (`fjord`, `steppe`,
 `green`, `sand`, `aurora`) · `?music=off` the generated score only.
 
 ## How it is made
@@ -225,7 +225,7 @@ npm run bench
 `check` runs in Playwright's headless shell (`npx playwright install chromium-headless-shell`)
 and verifies repeatable runs, error-free boot, no graphics errors in live flight, never flying
 under the ground, discovery, the wind rings and island collision, each against a control that
-must fail. `node tools/undersea-check.mjs` swims from the title through the home reef, dives into the
+must fail. `npm run check:cinematic` checks the home arch, chase lens, gallop skin, regional trees, kelp lighting and mobile WebGL fallbacks. `node tools/undersea-check.mjs` swims from the title through the home reef, dives into the
 midnight zone, checks the journal, returns to flight and re-enters the water.
 `node tools/silver-descent-check.mjs` follows the school from the reef and checks that fish clear the dolphin and the ribs.
 `node tools/dolphin-film-check.mjs` measures the two wet-film channels independently in the chase camera.

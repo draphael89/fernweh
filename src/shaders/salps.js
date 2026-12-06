@@ -53,6 +53,7 @@ export const SALP_FS = `
 uniform sampler2D uDist,uWaterImage;
 uniform vec3 uCamPos,uCamRight,uCamUp;
 uniform float uNight;
+uniform vec4 uWaterKey;
 in vec3 vPlane,vLocal;
 flat in mat3 vBasis;
 flat in vec3 vRadius;
@@ -86,7 +87,7 @@ void main(){
   float footprint=max(fwidth(track),0.001);
   float band=(1.0-smoothstep(0.018,0.062+min(0.12,footprint),gap)) * (1.0-smoothstep(0.22,0.55,footprint));
   band*=smoothstep(-0.94,-0.50,p.y+0.14*sin(p.x*9.0))*(0.74+0.24*cos(p.z*3.0+p.x*8.0));
-  float key=max(0.0,dot(n,normalize(vec3(-0.45,0.84,-0.31))));
+  float key=max(0.0,dot(n,uWaterKey.xyz));
   float light=(0.50+0.50*exp(min(0.0,uCamPos.y+vPlane.y)*0.008))*(1.0-0.48*uNight);
   vec2 offset=vec2(dot(n,uCamRight),dot(n,uCamUp))*min(0.006,0.025/max(distance,1.0));
   vec2 refracted=clamp(uv+offset,vec2(0.0),vec2(1.0));

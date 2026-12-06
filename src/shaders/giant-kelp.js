@@ -41,7 +41,7 @@ layout(location=1) out float oDist;
 void main() {
   vec3 n=normalize(vNormal), eye=normalize(uCamPos-vWorld);
   if(dot(n,eye)<0.0) n=-n;
-  vec3 sun=normalize(vec3(-0.61,0.86,-0.35));
+  vec3 sun=uWaterKey.xyz;
   vec3 pigment=mix(vec3(0.105,0.080,0.023),vec3(0.214,0.157,0.035),vPigment);
   float amber=0.0;
   if(vBlade.x>2.5) {
@@ -57,7 +57,7 @@ void main() {
     pigment=vec3(0.13,0.080,0.028);
   }
   vec3 light=waterLight(pigment,n,vWorld,0.0);
-  float day=exp(min(0.0,vWorld.y)*0.029)*(1.0-uNight*0.93);
+  float day=exp(min(0.0,vWorld.y)*0.029)*(1.0-uNight*0.93)*uWaterKey.w;
   float through=max(0.0,-dot(n,sun))*(0.56+0.44*max(0.0,dot(eye,-sun)));
   light+=vec3(0.82,0.53,0.09)*amber*through*day;
   vec3 halfWay=normalize(sun+eye);

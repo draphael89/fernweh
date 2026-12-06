@@ -242,6 +242,23 @@ def body_weights(P, names, edges):
     low = (1 - free[:, 0:1]) * (z < 0.75)[:, None]
     for _ in range(2):
         W = W + 0.4 * low * (neighbour_mean(W, edges, deg) - W)
+
+    # The gluteal mass wraps over the hip. Spread the leg's pull around that
+    # surface, keeping the tail dock and the skin below the hock independent.
+    haunch = smoothstep(0.08, 0.41, y) * smoothstep(0.66, 0.95, z)
+    dock_root = smoothstep(0.77, 0.94, y) * smoothstep(1.21, 1.36, z)
+    soften = (0.7 * haunch * (1 - dock_root))[:, None]
+    joints = [names.index(name) for name in ("pelvis", "femur.LH", "tibia.LH", "femur.RH", "tibia.RH")]
+    paint = W[:, joints].copy()
+    share = paint.sum(axis=1, keepdims=True)
+    for _ in range(100):
+        paint += soften * (neighbour_mean(paint, edges, deg) - paint)
+    paint *= share / np.maximum(paint.sum(axis=1, keepdims=True), 1e-12)
+    # The crest stays over the pelvis as the thigh swings out underneath it.
+    crest = 0.5 * smoothstep(0.80, 1.39, z) * smoothstep(0.13, 0.53, y)
+    paint[:, 0] += paint[:, 1:].sum(axis=1) * crest
+    paint[:, 1:] *= 1 - crest[:, None]
+    W[:, joints] = paint
     return W
 
 

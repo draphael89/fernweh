@@ -232,6 +232,113 @@ function conifer(level) {
   return b.data;
 }
 
+// A salt-pruned pine. A bleached leader splits above three surviving fans;
+// the same joints and spaces between crowns define its distant outline.
+function veteranPine(level) {
+  const b = builder(), rng = createRng(73);
+  const near = level === 'near', far = level === 'far';
+  const sides = near ? 7 : far ? 3 : 5;
+  if (far) {
+    distantLimb(b, [0, -0.65, 0], [0.46, 5.65, -0.04], 0.57);
+    distantLimb(b, [0.40, 5.3, 0], [0.62, 8.65, 0.32], 0.22);
+  } else {
+    b.tube([[[0, -0.65, 0], 0.57], [[0.1, 1.6, 0], 0.39],
+      [[0.72, 3.4, -0.2], 0.30], [[0.46, 5.65, -0.04], 0.21]], sides, 0.42, MAT.BARK, 0.75);
+    b.tube([[[0.46, 5.4, -0.04], 0.23], [[0.1, 7.55, 0.2], 0.14],
+      [[0.62, 8.65, 0.32], 0.015]], sides, 0.65, MAT.PALE, 0.94);
+  }
+  if (!far) {
+    b.tube([[[0.2, 7.1, 0.17], 0.11], [[-0.55, 7.88, -0.14], 0.06],
+      [[-0.76, 8.45, -0.08], 0.014]], 4, 0.65, MAT.PALE, 0.9);
+    if (near) buttress(b, 5, 0.46, 1.35, rng);
+  }
+  const fans = [
+    [1.85, 3.10, 3.95, 0.92, 2.3],
+    [2.62, -0.77, 4.62, -1.13, 1.25],
+    [3.08, 1.24, 5.57, -1.65, 2.14],
+    [4.28, 2.82, 6.51, -0.16, 1.88],
+  ];
+  for (const [joint, x, y, z, radius] of fans) {
+    const tip = [x, y, z];
+    if (far) distantLimb(b, [0.54, joint, -0.08], tip, 0.19);
+    else b.tube([[[0.54, joint, -0.08], 0.17],
+      [[x * 0.68, joint + 0.38, z * 0.72], 0.11], [tip, 0.035]], 5, 0.46, MAT.BARK, 0.70);
+    const pads = far || level === 'mid' ? [[0, 0, 0, 1]] : [[-0.4, 0.03, 0.27, 0.72], [0.48, -0.16, -0.27, 0.62], [0.13, 0.08, -0.30, 0.70]];
+    for (const [dx, dy, dz, span] of pads) {
+      const p = [x + dx * radius, y + dy * radius, z + dz * radius];
+      const r = radius * span;
+      branchCrown(b, p, r, r * 0.42, rng, near ? 11 : far ? 5 : 8);
+      if (near) b.leafCrown(p, [r * 1.12, r * 0.45, r], 24, 0.73, tip, rng, MAT.NEEDLE);
+    }
+  }
+  return b.data;
+}
+
+// Below a pixel in width, a pair of crossed tapers keeps the branch visible in profile.
+function distantLimb(b, p, tip, radius) {
+  for (const side of [[radius, 0, 0], [0, 0, radius]]) {
+    const n = side[0] ? [0, 0.3, 1] : [1, 0.3, 0];
+    b.tri(V.sub(p, side), V.add(p, side), tip, n, n, n, 0.51, 0.51, 0.68, MAT.BARK);
+  }
+}
+
+// A live branch carries sprays of different lengths. Its perimeter is ragged,
+// with a raised shoulder on the sun side and a darker, shallow underside.
+function branchCrown(b, p, r, height, rng, sides) {
+  const rim = [], normals = [];
+  const start = rng() * TAU;
+  const top = [p[0] - 0.18 * r, p[1] + height * 0.86, p[2] + 0.12 * r];
+  const bottom = [p[0], p[1] - height * 0.61, p[2]];
+  for (let k = 0; k < sides; k++) {
+    const a = start + TAU * (k + rng.range(-0.17, 0.17)) / sides;
+    const radius = r * (k % 3 === 0 ? rng.range(0.57, 0.80) : rng.range(0.92, 1.17));
+    const x = Math.cos(a), z = Math.sin(a);
+    rim.push([p[0] + x * radius, p[1] + height * rng.range(-0.44, 0.24), p[2] + z * radius * 0.83]);
+    normals.push(V.norm([x, 0.53, z]));
+  }
+  for (let k = 0; k < sides; k++) {
+    const j = (k + 1) % sides;
+    b.tri(top, rim[j], rim[k], [0, 1, 0], normals[j], normals[k], 0.98, 0.72, 0.77, MAT.BLOB);
+    b.tri(bottom, rim[k], rim[j], [0, -1, 0], normals[k], normals[j], 0.48, 0.69, 0.64, MAT.BLOB);
+  }
+}
+
+// Flowering trees fork close to the ground. Old uphill limbs carry an open
+// tier above the lower, arching boughs. The fork stays visible through the flowers.
+function floweringTree(level) {
+  const b = builder(), near = level === 'near', far = level === 'far', mid = level === 'mid';
+  const rng = createRng(119), sides = near ? 7 : far ? 3 : 4;
+  if (far) distantLimb(b, [0, -0.6, 0], [0, 2.3, 0.1], 0.43);
+  else b.tube([[[0, -0.6, 0], 0.42], [[0.27, 1.4, -0.21], 0.35],
+    [[0, 2.26, 0.1], 0.27]], sides, 0.41, MAT.BARK, 0.66);
+  if (near) buttress(b, 5, 0.38, 1.25, rng);
+  const limbs = [
+    [[0.04, 1.8, 0], [-1.36, 3.62, -0.22], [-3.68, 4.34, 0.58], 2.05],
+    [[0, 2.03, 0.06], [1.48, 2.94, -0.50], [3.67, 4.18, -1.25], 2.28],
+    [[0.15, 1.7, -0.10], [0.42, 3.68, 1.33], [1.18, 5.08, 2.66], 2.03],
+    [[0, 2.2, 0.08], [-0.73, 4.55, -1.17], [-1.54, 5.90, -2.25], 2.11],
+    [[0, 2.23, 0.1], [0.25, 5.11, -0.18], [1.50, 7.01, -0.40], 2.06],
+  ];
+  for (const [foot, elbow, tip, r] of limbs) {
+    if (far) distantLimb(b, foot, tip, 0.23);
+    else b.tube([[foot, 0.20], [elbow, 0.135], [tip, 0.043]], sides, 0.47, MAT.BARK, 0.79);
+    const dir = V.norm([tip[0] - elbow[0], 0, tip[2] - elbow[2]]);
+    const side = [-dir[2], 0, dir[0]];
+    const sprays = far || mid ? [[0,0,1]] : [[-0.49,0.19,0.70],[0.40,-0.24,0.77],[0.03,0.63,0.62]];
+    for (const [dist, cross, span] of sprays) {
+      const p = V.mad(V.mad(tip, dir, dist * r), side, cross * r);
+      p[1] += (cross * 0.27 + dist * 0.18) * r;
+      const radius = r * span;
+      branchCrown(b, p, near ? radius * 0.46 : radius, radius * (near ? 0.28 : 0.57), rng, far ? 4 : mid ? 5 : 9);
+      if (near) {
+        b.leafCrown(p, [radius * 1.04, radius * 0.53, radius * 0.94], 32, 0.93, tip, rng);
+        b.tube([[elbow, 0.065], [[p[0], p[1] - 0.15, p[2]], 0.012]], 3, 0.46, MAT.BARK, 0.77);
+      }
+    }
+  }
+  return b.data;
+}
+
 function broadleaf(level) {
   const b = builder();
   const rng = createRng(23);
@@ -642,22 +749,24 @@ export function grassClump(fine = false) {
 }
 
 const levels = (f) => ({ near: () => f('near'), close: () => f('close'), mid: () => f('mid'), far: () => f('far') });
-// Trees and the like: conifer, broadleaf, palm, shrub, boulder.
-export const SPECIES = [conifer, broadleaf, palm, shrub, boulder].map(levels);
+// Existing species IDs are also used by the shader and the authored grove.
+export const SPECIES = [conifer, broadleaf, palm, shrub, boulder, veteranPine, floweringTree].map(levels);
 // Ground clutter: stones, fern, flowers, mushrooms, fallen log, bush.
 export const CLUTTER = [stones, fern, flowers, mushrooms, fallenLog, bush];
 // Trunk radius at scale 1 for walking collision, by SPECIES index (0 = walk through).
-export const TRUNK_RADIUS = [0.4, 0.46, 0.3, 0, 0.9];
+export const TRUNK_RADIUS = [0.4, 0.46, 0.3, 0, 0.9, 0.52, 0.39];
 
 // The journey's grove, set by hand: its trees, the undergrowth gathered where the shade is,
 // and roots running down to the edges of the path. Heights are read from the land itself.
 // Returns tree and clutter records ready to join the planted tiles, and the root mesh.
-export function layGrove(land) {
+export function layGrove(land, groveGap) {
   const rng = createRng(0x6720);
   const [sx, sz] = GROVE_STONE;
   const toStone = (x, z) => Math.hypot(x - sx, z - sz);
-  const clear = (x, z, path = 1.6) => pathDistance(x, z) > path && toStone(x, z) > 3.4 && !(gapMiss(x, z) < 0 && toStone(x, z) < 26);
-  const trees = GROVE_TREES.map(([e, s, kind, scale, hue]) => {
+  const clear = (x, z, path = 1.6) => pathDistance(x, z) > path && toStone(x, z) > 3.4 && !(gapMiss(x, z, groveGap) < 0 && toStone(x, z) < 26);
+  const trees = GROVE_TREES.filter(([e, s, kind, scale]) =>
+    gapMiss(sx + e, sz + s, groveGap) > (kind < 2 ? 1.6 * scale : 0)
+  ).map(([e, s, kind, scale, hue]) => {
     const col = kind === 0 ? V.lerp([0.018, 0.060, 0.030], [0.060, 0.108, 0.030], hue)
       : kind === 1 ? V.lerp([0.052, 0.126, 0.020], [0.168, 0.198, 0.024], hue)
         : V.lerp([0.060, 0.112, 0.032], [0.150, 0.180, 0.045], hue);
@@ -700,7 +809,7 @@ export function layGrove(land) {
     const r = 6.6 + rng() * 2.8;
     const x = sx + Math.cos(a) * r, z = sz + Math.sin(a) * r;
     const facing = Math.cos(a) * 0.717 + Math.sin(a) * 0.697;
-    if (facing < 0.7 && gapMiss(x, z) > 0.5 && clear(x, z, 2.1) && rng() < 0.72) add(x, z, 1, rng.range(0.55, 1.05), green());
+    if (facing < 0.7 && gapMiss(x, z, groveGap) > 0.5 && clear(x, z, 2.1) && rng() < 0.72) add(x, z, 1, rng.range(0.55, 1.05), green());
   }
   // Mossy boulders, fallen trunks, a few flowers where the sun gets in.
   for (const [e, s, k] of [[4.9, -6.4, 2.4], [-6.3, 6.1, 1.8], [19.8, -3.7, 1.6], [33.6, 9.9, 2.8], [11.4, 6.2, 1.2], [47.0, 1.6, 1.5], [2.6, 8.4, 1.3], [24.8, -6.9, 2.1], [-3.4, -7.9, 1.1]]) {

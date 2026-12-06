@@ -15,9 +15,9 @@ void main() {
   vec3 n=normalize(vNormal);
   if(dot(n,eye)<0.) n=-n;
   vec3 reflected=reflect(-eye,n);
-  vec3 key=normalize(vec3(-.61,.86,-.35));
+  vec3 key=uWaterKey.xyz;
   float h=max(0.,dot(n,normalize(key+eye)));
-  float daylight=exp(min(0.,vWorld.y)*.017)*(1.-.91*uNight);
+  float daylight=exp(min(0.,vWorld.y)*.017)*(1.-.91*uNight)*uWaterKey.w;
   float incident=.20+.80*sqrt(daylight);
   float edge=1.-max(0.,dot(eye,n));
   float tissue=floor(vPaint.a+.0001), finish=fract(vPaint.a);
@@ -79,9 +79,9 @@ void main() {
   eye/=max(.001,distanceToEye);
   vec3 n=normalize(vNormal);
   if(dot(n,eye)<0.) n=-n;
-  float day=exp(min(0.,vWorld.y)*.018)*(1.-.88*uNight);
+  float day=exp(min(0.,vWorld.y)*.018)*(1.-.88*uNight)*uWaterKey.w;
   float edge=1.-max(0.,dot(n,eye));
-  vec3 key=normalize(vec3(-.61,.86,-.35));
+  vec3 key=uWaterKey.xyz;
   float rim=pow(max(0.,dot(n,normalize(key+eye))),22.);
   float opacity=fract(vPaint.a);
   // Fine lepidotrichia fan from the peduncle. Along the dorsal and anal

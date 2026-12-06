@@ -32,6 +32,20 @@ import {
   VENT_PLUME_FS,
 } from '../shaders/undersea.js';
 
+// Snell's law across the mean water surface. At twilight the two sources blend
+// while their direct contribution falls away. The fourth component carries the
+// available direct light, including the weather on the air side of the interface.
+export function waterKey(sky) {
+  const refract = ([x, , z]) => {
+    const tx = x / 1.333, tz = z / 1.333;
+    return [tx, Math.sqrt(1 - tx * tx - tz * tz), tz];
+  };
+  const direction = V.norm(V.lerp(refract(sky.sun), refract(sky.moon), sky.night));
+  const available = (1 - sky.night) * smoothstep(-0.08, 0.09, sky.sun[1]) +
+    sky.night * smoothstep(-0.018, 0.21, sky.moon[1]);
+  return [...direction, available * Math.min(1, sky.sunE / 20)];
+}
+
 const KINDS = {
   reefArch: 0,
   ventField: 0,
@@ -163,15 +177,7 @@ export class Undersea {
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
       throw new Error('Reef shadow framebuffer incomplete');
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    const light = V.norm([-0.61, 0.86, -0.35]);
-    const right = V.norm(V.cross([0, 1, 0], light)),
-      up = V.cross(light, right);
     this.shadowMatrix = new Float32Array(16);
-    for (let i = 0; i < 3; i++) {
-      this.shadowMatrix[i * 4] = right[i] / 83;
-      this.shadowMatrix[i * 4 + 1] = up[i] / 83;
-      this.shadowMatrix[i * 4 + 2] = -light[i] / 192;
-    }
     this.shadowMatrix[15] = 1;
     this.ventClouds = new VentClouds(gl);
     this.ventUniforms = { uVent: new Float32Array([0, 0, 0, 0]), uVentYaw: 0 };
@@ -278,17 +284,18 @@ export class Undersea {
           width = out.bounds[0] * scale,
           height = out.bounds[1] * scale;
         const foundation = g.kindId === 0 && g.place[k + 1] < 0 ? g.shape[k + 2] * scale : 0;
-        // Sunlight enters from above-left. Include the whole shadow the caster
-        // could throw into the picture, even if the caster itself is offscreen.
+        // Offscreen casters can still shade visible sand on the opposite bank.
+        const key = frame.uWaterKey;
+        const shadowX = -height * key[0] / key[1], shadowZ = -height * key[2] / key[1];
         if (
           !boxVisible(
             planes,
-            x - width - 3,
+            x - width - 3 + Math.min(0, shadowX),
             y - 6 - foundation,
-            z - width - 3,
-            x + width + height * 0.8 + 3,
+            z - width - 3 + Math.min(0, shadowZ),
+            x + width + 3 + Math.max(0, shadowX),
             y + height + 3 + foundation,
-            z + width + height * 0.48 + 3
+            z + width + 3 + Math.max(0, shadowZ)
           )
         )
           continue;
@@ -334,6 +341,12 @@ export class Undersea {
           }
           continue;
         }
+        // The pale sediment channel leads from the public entry through the gate.
+        // Short benthic growth edges the sand; tall fronds occupy the banks.
+        const alongGate = (10 - x) * .2085 + (48 - z) * .978;
+        const acrossGate = (x - 10) * .978 - (z - 48) * .2085;
+        if (depth < 45 && alongGate > -5 && alongGate < 74 &&
+            Math.abs(acrossGate + 1.8 * Math.sin(alongGate / 14)) < 9) continue;
         let kind;
         if (deep) {
           // Dark stretches give individual luminous colonies a silhouette.
@@ -500,10 +513,11 @@ export class Undersea {
       const sun = frame.uSunDir;
       const sameLight = Math.abs(sun[0] - previous.sun[0]) + Math.abs(sun[1] - previous.sun[1]) +
         Math.abs(sun[2] - previous.sun[2]) < 0.004;
-      if (sameLight && Math.abs(frame.uTime - previous.time) < 0.5 &&
+      if (sameLight && Math.abs(frame.uSunE - previous.energy) < .12 &&
+          Math.abs(frame.uCloud[0] - previous.coverage) < .012 && Math.abs(frame.uTime - previous.time) < 0.5 &&
           Math.hypot(x - previous.x, z - previous.z) < 35) return;
     }
-    this.lastSky = { x, z, sun: [...frame.uSunDir], time: frame.uTime };
+    this.lastSky = { x, z, sun: [...frame.uSunDir], time: frame.uTime, energy: frame.uSunE, coverage: frame.uCloud[0] };
     const air = { ...frame, uCamPos: [x, 2, z] };
     const gl = this.gl;
     gl.disable(gl.DEPTH_TEST);
@@ -517,6 +531,16 @@ export class Undersea {
   }
   draw(frame, view) {
     this.view = view;
+    const key = frame.uWaterKey;
+    // Refraction keeps the key above 41° elevation, so this basis stays
+    // continuous through zenith and throughout the sun-to-moon transition.
+    const right = V.norm(V.cross([0, 0, 1], key));
+    const up = V.cross(key, right);
+    for (let i = 0; i < 3; i++) {
+      this.shadowMatrix[i * 4] = right[i] / 83;
+      this.shadowMatrix[i * 4 + 1] = up[i] / 83;
+      this.shadowMatrix[i * 4 + 2] = -key[i] / 192;
+    }
     const { gl } = this,
       [x, y, z] = frame.uCamPos;
     this.shoalUniforms.uSwimmer = view.pose.pos;

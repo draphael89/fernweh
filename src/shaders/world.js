@@ -75,8 +75,7 @@ vec3 terrainNormal(vec2 p, float lod) {
 
 float treeLine(float temp) { return mix(160.0, 1080.0, smoothstep(0.17, 0.55, temp)); }
 
-float forestDensity(vec2 p, float h, float steep, vec2 clim) {
-  Biome b = biomeAt(clim);
+float woodland(vec2 p, float h, float steep, vec2 clim, Biome b, float ridge, bool stands) {
   float cover = 0.50;
   cover = mix(cover, 0.31, b.steppe);
   cover = mix(cover, 0.47, b.blossom);
@@ -84,12 +83,30 @@ float forestDensity(vec2 p, float h, float steep, vec2 clim) {
   cover = mix(cover, 0.46, b.lagoon);
   cover = mix(cover, 0.74, b.karst);
   cover = mix(cover, 0.20, b.frost);
-  float clump = gnoise(p / 430.0) * 0.55 + gnoise(p / 137.0 + 5.0) * 0.32 + gnoise(p / 43.0 + 9.0) * 0.15;
+  float grove = gnoise(p / 137.0 + 5.0);
+  float clump = gnoise(p / 430.0) * 0.55 + grove * 0.32 + gnoise(p / 43.0 + 9.0) * 0.15;
+  if (stands) {
+    // Blossom trees gather into islands of crown. Dry uplands shed their
+    // trees first; watercourses retain belts across the steppe.
+    clump += b.blossom * (grove * 0.60 + 0.018);
+    float lowland = 1.0 - smoothstep(14.0, 110.0, h);
+    clump += b.steppe * (0.19 * lowland + 0.14 * grove - 0.015
+      - 0.10 * smoothstep(0.01, 0.34, ridge));
+  }
   float d = smoothstep(-0.06, 0.17, clump + (cover - 0.5) * 0.9);
   float line = treeLine(clim.x) + gnoise(p / 95.0) * 70.0;
   d *= smoothstep(2.6, 9.0, h) * (1.0 - smoothstep(line - 150.0, line + 50.0, h));
   d *= 1.0 - smoothstep(0.23, 0.43, steep);
   return d * step(0.05, cover);
+}
+
+// Habitat and saved site placement use the broad forest. Rendering shares the
+// finer stand boundaries between geometry, distant canopy and the forest floor.
+float forestDensity(vec2 p, float h, float steep, vec2 clim) {
+  return woodland(p, h, steep, clim, biomeAt(clim), 0.0, false);
+}
+float treeStands(vec2 p, vec4 land, float steep, Biome b) {
+  return woodland(p, land.x, steep, land.zw, b, land.y, true);
 }
 `;
 

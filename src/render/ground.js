@@ -95,7 +95,7 @@ export class Ground {
   }
 
   draw(frame) {
-    this.program.use(frame, { uRange0: LEAF * REACH });
+    this.program.use(frame, { uGroveGap: this.groveGap, uRange0: LEAF * REACH });
     this.mesh.draw(this.count);
   }
 }

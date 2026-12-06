@@ -109,8 +109,8 @@ void main(){
   n=normalize(n-(dFdx(relief)*rx+dFdy(relief)*ry)*sign(determinant)/max(.00001,abs(determinant)));
 
   float ao=mix(.47,1.,smoothstep(.15,.96,visibility));
-  float day=exp(min(0.,vWorld.y)*.010)*(1.-uNight*.88);
-  vec3 sun=normalize(vec3(-.61,.86,-.35));
+  float day=exp(min(0.,vWorld.y)*.010)*(1.-uNight*.88)*uWaterKey.w;
+  vec3 sun=uWaterKey.xyz;
   vec3 color=waterLight(chalk,n,vWorld,0.)*ao;
   // Cool scattered light reaches the sides, while the water's sunward shaft
   // catches the exposed ivory. The whole surface receives reef shadow and fog.
