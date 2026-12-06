@@ -11,7 +11,8 @@ F changes shape. From low over land the bird sets straight down and becomes a ho
 - `horse-take-wing` becomes the bird again on F.
 - `horse-swoop` swoops from high up, with the line `F — pull out`, and ends on hooves if left alone.
 - `horse-pull-out` calls the swoop off on a second F and stays a bird.
-- `horse-look-mouse` looks around on hooves by moving the mouse.
+- `horse-look-drag` turns the head on hooves by dragging with the left button.
+- `horse-look-mouse` looks around on hooves by moving the mouse with the pointer locked.
 - `horse-gamepad` changes shape and spurs from a gamepad.
 
 ## How to get to it (user POV)
@@ -19,7 +20,7 @@ F changes shape. From low over land the bird sets straight down and becomes a ho
 - On the wing, press F.
 - On hooves, press F to take wing.
 - On hooves, hold W to run and S to pull up.
-- On hooves, move the mouse to look around.
+- On hooves, move the mouse to look around, or drag with the left button when the pointer is not locked.
 - A gamepad: B changes shape, the right trigger spurs.
 
 ## Driving it with fernweh.mjs
@@ -36,6 +37,12 @@ Preconditions:
 
   ```bash
   node .claude/skills/verify-fernweh/fernweh.mjs drive horse-1 click '#begin' , fly -320 5340 150 130 , expect "__fernweh.info().form === 'bird' && __fernweh.debug.traveller.body().agl < 80" , press KeyF , ticks 12 , expect "__fernweh.info().form === 'landing' && !__fernweh.debug.traveller.swoop" , until "__fernweh.info().form === 'human'" 60000 , text '#prompt' , expect "last.text === 'F take wing · W run, ever faster · Shift spur · S pull up · Space leap · C creep · R call'" , text '#pace' , expect "/^[a-z][a-z ]* [0-9]+ km.h/.test(last.text)"
+  ```
+
+- **Look by dragging** (`horse-look-drag`). Let the horse come to rest, then drag 300 pixels to the right with the left button: the head turns at least a radian to the right, and two seconds later it is still turned. Drag back as far: the head is within a fifth of a radian of where it began, so the run that follows goes the same way.
+
+  ```bash
+  node .claude/skills/verify-fernweh/fernweh.mjs drive horse-1 ticks 240 , eval "__fernweh.debug.traveller.body().yaw" , keep look , drag 300 0 , eval "__fernweh.debug.traveller.body().yaw" , expect "last.value >= kept.look.value + 1" , ticks 240 , eval "__fernweh.debug.traveller.body().yaw" , expect "last.value >= kept.look.value + 1" , drag -300 0 , eval "__fernweh.debug.traveller.body().yaw" , expect "Math.abs(last.value - kept.look.value) < 0.2"
   ```
 
 - **Run** (`horse-run`). Read `#pace`, then hold W. Read it again after three seconds and after five more. The speed is up at the first reading and at least half again as high at the second, and the gait named at the end (`gallop`, then `flat out`) is not the one named before W (`trot` or `at rest`).
@@ -68,7 +75,7 @@ Preconditions:
   node .claude/skills/verify-fernweh/fernweh.mjs drive horse-1 press KeyF , ticks 24 , expect "!!__fernweh.debug.traveller.swoop" , until "__fernweh.info().form === 'human'" 90000 , text '#pace' , expect "/^[a-z][a-z ]* [0-9]+ km.h/.test(last.text)" , ticks 240 , shot down "a white horse standing on a meadow"
   ```
 
-- **Not driven** (`horse-look-mouse`). Looking around on hooves by mouse needs pointer lock, which a headless browser refuses.
+- **Not driven** (`horse-look-mouse`). Looking around on hooves by moving the mouse with no button held needs pointer lock, which a headless browser refuses. Dragging is `horse-look-drag`.
 - **Not driven** (`horse-gamepad`). There is no gamepad to drive.
 
 - **Proof.** The `steps.jsonl` lines for the calls above, with `01-gallop.png`, `02-airborne.png`, `03-swoop.png` and `04-down.png`. Then stop the run.
@@ -80,6 +87,8 @@ Preconditions:
 ## Gotchas
 
 - `form` is `human` for the horse and `landing` for the glide down. There is no `horse` value.
+- `info().yaw` and `info().pitch` are the bird's, even on hooves. Where the horse looks is `__fernweh.debug.traveller.body().yaw` and `.pitch`.
+- W runs where the horse looks, so a drag on hooves changes where the run goes. Drag back before running, as the recipe does.
 - Over deep water F makes a dolphin, not a horse, and walking a horse into deep water changes its shape too. That is why this recipe wakes over a meadow. From the default start the nearest ground within reach of a swoop is the sea.
 - For 1.2 seconds after taking wing F does nothing. Let `ticks 240` pass before the next F.
 - The horse's line of things to do is shown for ten seconds of game after the change, and only until the fourth change of shape in a run: the first two times on hooves. After a `reload` the count starts again.
