@@ -680,6 +680,8 @@ const bindBuffers = (skin, picks) => {
 
 const BIRDS = 260;
 const PUFFS = 1100;
+const SEAT = [0, 0, 0];
+const BANK_TINT = [0.82, 0.86, 0.9], STRATA_TINT = [0.86, 0.89, 0.93];
 const BREATH = 0, DUST = 1, SPRAY = 2, SMOKE = 3;
 
 export class SleeperView {
@@ -918,9 +920,11 @@ export class SleeperView {
   }
 
   // Where a point of the rest shape has been carried to, in the world.
-  carried(p, bind, cam) {
+  carried(p, bind, cam, out = [0, 0, 0]) {
     const m = this.bones;
-    const out = [cam[0], cam[1], cam[2]];
+    out[0] = cam[0];
+    out[1] = cam[1];
+    out[2] = cam[2];
     for (let k = 0; k < 4; k++) {
       const w = bind.weights[k];
       if (!w) continue;
@@ -1088,38 +1092,53 @@ export class SleeperView {
         const e = lift * lift * (3 - 2 * lift);
         const spin = time * (13 + 6 * b.lag) / (f.radius * b.r + 40) * f.turn + b.a;
         const rad = f.radius * b.r;
-        const fly = [
-          c[0] + Math.cos(spin) * rad + Math.sin(time * 0.7 + b.w) * 9,
-          c[1] + f.high * (1.1 + b.h * 0.9) + Math.sin(spin * 2.3 + b.w) * 22 + sk.radii.back * 0.5,
-          c[2] + Math.sin(spin) * rad + Math.cos(time * 0.53 + b.w) * 9,
-        ];
-        let p = fly, span = b.span;
+        let x = c[0] + Math.cos(spin) * rad + Math.sin(time * 0.7 + b.w) * 9;
+        let y = c[1] + f.high * (1.1 + b.h * 0.9) + Math.sin(spin * 2.3 + b.w) * 22 + sk.radii.back * 0.5;
+        let z = c[2] + Math.sin(spin) * rad + Math.cos(time * 0.53 + b.w) * 9;
+        let span = b.span;
         if (e < 0.999) {
-          const seat = this.carried(b.p, b.bind, cam);
-          p = V.lerp(seat, fly, e);
-          p[1] += Math.sin(Math.PI * e) * 38 + 1.5;
+          const seat = this.carried(b.p, b.bind, cam, SEAT);
+          x = seat[0] + (x - seat[0]) * e;
+          y = seat[1] + (y - seat[1]) * e;
+          z = seat[2] + (z - seat[2]) * e;
+          y += Math.sin(Math.PI * e) * 38 + 1.5;
           if (e < 0.02) span = 0;             // sitting among the leaves, out of sight
         }
-        birdPlace.set([p[0] - cam[0], p[1] - cam[1], p[2] - cam[2], -spin * 1 + (f.turn > 0 ? Math.PI : 0)], n * 4);
-        birdBeat.set([time * (7 + b.lag * 5) + b.w, span], n * 2);
+        birdPlace[n * 4] = x - cam[0];
+        birdPlace[n * 4 + 1] = y - cam[1];
+        birdPlace[n * 4 + 2] = z - cam[2];
+        birdPlace[n * 4 + 3] = -spin * 1 + (f.turn > 0 ? Math.PI : 0);
+        birdBeat[n * 2] = time * (7 + b.lag * 5) + b.w;
+        birdBeat[n * 2 + 1] = span;
         n++;
       });
     });
     this.birdCount = n;
 
     const [place, tint, shape] = this.puffData;
-    const list = [];
+    // The list and its rows are kept from frame to frame; a row is where, size, colour, cover,
+    // seed, squash, and a place of its own for those that have none.
+    // Filled from the front and cut to length after: emptied first, an array gives its room back.
+    const list = this.listed ||= [], rows = this.rows ||= [];
+    let listed = 0;
+    const row = (p, size, albedo, cover, seed, squash) => {
+      const r = rows[listed] ||= [null, 0, null, 0, 0, 0, [0, 0, 0]];
+      r[0] = p; r[1] = size; r[2] = albedo; r[3] = cover; r[4] = seed; r[5] = squash;
+      list[listed++] = r;
+      return r;
+    };
+    const set = (r, x, y, z) => { const p = r[0] = r[6]; p[0] = x; p[1] = y; p[2] = z; };
     for (const p of this.puffs) {
       const k = p.age / p.life;
       const size = lerp(p.from, p.to, 1 - (1 - k) * (1 - k));
       const cover = p.cover * smoothstep(0, 0.09, k) * (1 - k) * (1 - k * 0.3);
-      list.push([p.p, size, p.albedo, cover, p.seed, p.squash, 0, 1]);
+      row(p.p, size, p.albedo, cover, p.seed, p.squash);
     }
     for (const b of this.banks) {
       const foot = this.cur.seg[HEAD + 2 + b.foot * 2].B;
       const x = foot[0] + b.x + Math.sin(time * 0.021 + b.drift) * 34, z = foot[2] + b.z + Math.cos(time * 0.017 + b.drift) * 34;
       const g = this.ground(x, z, cam, foot[1] - sk.radii.foot);
-      list.push([[x, g.y + b.y, z], b.size, [0.82, 0.86, 0.9], b.cover, b.seed, 0.3, 0, 1]);
+      set(row(null, b.size, BANK_TINT, b.cover, b.seed, 0.3), x, g.y + b.y, z);
     }
     // Walking, thin cloud lies across its legs, far below its back: the measure of it.
     if (this.glow > 0.3) {
@@ -1128,18 +1147,31 @@ export class SleeperView {
       for (const c of this.strata) {
         const x = mid[0] + c.x + Math.sin(time * 0.013 + c.drift) * 70, z = mid[2] + c.z + Math.cos(time * 0.011 + c.drift) * 70;
         const y = under.y + (mid[1] - under.y) * c.high;
-        list.push([[x, y, z], c.size, [0.86, 0.89, 0.93], c.cover * this.glow, c.seed, 0.15, 0, 1]);
+        set(row(null, c.size, STRATA_TINT, c.cover * this.glow, c.seed, 0.15), x, y, z);
       }
     }
+    list.length = listed;
     // Far ones first.
     const far =(p) => (p[0] - cam[0]) ** 2 + (p[1] - cam[1]) ** 2 + (p[2] - cam[2]) ** 2;
-    list.sort((a, b) => far(b[0]) - far(a[0]));
+    list.sort((a, b) => {
+      const fa = far(a[0]), fb = far(b[0]);
+      return fb < fa ? -1 : fb > fa ? 1 : 0;
+    });
     const count = Math.min(list.length, PUFFS);
     for (let i = 0; i < count; i++) {
-      const [p, size, albedo, cover, seed, squash, glow, grain] = list[i];
-      place.set([p[0] - cam[0], p[1] - cam[1], p[2] - cam[2], size], i * 4);
-      tint.set([albedo[0], albedo[1], albedo[2], cover], i * 4);
-      shape.set([seed, squash, glow, grain], i * 4);
+      const r = list[i], p = r[0], albedo = r[2], at = i * 4;
+      place[at] = p[0] - cam[0];
+      place[at + 1] = p[1] - cam[1];
+      place[at + 2] = p[2] - cam[2];
+      place[at + 3] = r[1];
+      tint[at] = albedo[0];
+      tint[at + 1] = albedo[1];
+      tint[at + 2] = albedo[2];
+      tint[at + 3] = r[3];
+      shape[at] = r[4];
+      shape[at + 1] = r[5];
+      shape[at + 2] = 0;      // no glow
+      shape[at + 3] = 1;      // full grain
     }
     this.puffCount = count;
     this.birdMesh.update(1, birdPlace);

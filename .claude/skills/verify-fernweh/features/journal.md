@@ -1,11 +1,12 @@
 # Journal and discovery
 
-The journal is a sheet over the game with a chart, a tally and a list of the wonders found. Flying close to a wonder for the first time shows its name across the screen, sets a star and writes it in the journal, and the game remembers it the next time the page is opened. The help sheet lists the controls.
+The journal is a sheet over the game with a chart, a tally and a list of the wonders found. Flying close to a wonder for the first time shows its name across the screen, sets a star and writes it in the journal, and the game remembers it the next time the page is opened. The help sheet lists the controls. While either sheet is open the world holds still.
 
 ## Sub-features
 
 - `journal-open` opens the journal with J and with Tab, and closes it with J and with Escape.
 - `journal-empty` says that no wonder is written yet, with the distance flown.
+- `journal-hold` holds the world still while a sheet is open.
 - `journal-help` opens and closes the help sheet with H.
 - `journal-discover` shows `Stone arch found` and the wonder's name when the bird first comes near the arch.
 - `journal-star` shows a line about a star being set.
@@ -29,12 +30,12 @@ Preconditions:
   node .claude/skills/verify-fernweh/fernweh.mjs launch journal-1 --query "quality=1"
   ```
 
-- The nearest wonder from the default start is the stone arch `home-arch`, The Wandering Arch. It stands in the shallows at `x` 1843, `z` 3726, about 1.4 km away.
+- The nearest wonder from the default start is the stone arch `home-arch`, The Wandering Arch. It stands in the shallows at `x` 1964, `z` 3988. The default start is framed on it: about a kilometre away, facing it.
 
-- **Open and close** (`journal-open`, `journal-empty`). Begin, then press J. The sheet is up, its heading reads `Journal`, and the tally starts `No wonder written yet.` and gives the distance on the wing. Press J: the sheet is down. Press Tab: up. Press Escape: down.
+- **Open and close** (`journal-open`, `journal-empty`, `journal-hold`). Begin, then press J. The sheet is up, its heading reads `Journal`, and the tally starts `No wonder written yet.` and gives the distance on the wing. Two seconds of game pass and the bird has not moved. Press J: the sheet is down. Press Tab: up. Press Escape: down.
 
   ```bash
-  node .claude/skills/verify-fernweh/fernweh.mjs drive journal-1 click '#begin' , until "__fernweh.info().mode === 'fly'" 5000 , wait 1700 , expect "document.getElementById('journal').hidden" , press KeyJ , text '#journal h2' , expect "last.text === 'Journal' && !last.hidden" , text '#journal .tally' , expect "last.text.startsWith('No wonder written yet.') && last.text.includes('km on the wing')" , shot journal-empty "a sheet over the game with a chart on one side, and a tally saying no wonder is written yet" , press KeyJ , expect "document.getElementById('journal').hidden" , press Tab , expect "!document.getElementById('journal').hidden" , press Escape , expect "document.getElementById('journal').hidden"
+  node .claude/skills/verify-fernweh/fernweh.mjs drive journal-1 click '#begin' , until "__fernweh.info().mode === 'fly'" 5000 , wait 1700 , expect "document.getElementById('journal').hidden" , press KeyJ , text '#journal h2' , expect "last.text === 'Journal' && !last.hidden" , text '#journal .tally' , expect "last.text.startsWith('No wonder written yet.') && last.text.includes('km on the wing')" , shot journal-empty "a sheet over the game with a chart on one side, and a tally saying no wonder is written yet" , eval "JSON.stringify(__fernweh.info().pos)" , keep held , ticks 240 , expect "JSON.stringify(__fernweh.info().pos) === kept.held.value" , press KeyJ , expect "document.getElementById('journal').hidden" , press Tab , expect "!document.getElementById('journal').hidden" , press Escape , expect "document.getElementById('journal').hidden"
   ```
 
 - **Help** (`journal-help`). Press H. The help sheet is up and its heading reads `Flight, land and sea`. Press H again: it is down.
@@ -43,10 +44,10 @@ Preconditions:
   node .claude/skills/verify-fernweh/fernweh.mjs drive journal-1 expect "document.getElementById('keys').hidden" , press KeyH , text '#keys h2' , expect "last.text === 'Flight, land and sea' && !last.hidden" , shot help "a sheet headed Flight, land and sea that lists the controls key by key, for as many rows as the window holds" , press KeyH , expect "document.getElementById('keys').hidden"
   ```
 
-- **Find the arch** (`journal-discover`, `journal-star`). Nothing is found yet. Steer to the arch. Within 200 m, `found` holds `home-arch`. `#found` is up and reads `Stone arch found` and `The Wandering Arch`. `#star` reads `A star is set in` a constellation. Give this call three minutes: it is half a minute of flying or more.
+- **Find the arch** (`journal-discover`, `journal-star`). Nothing is found yet. Steer to the arch. Within 200 m, `found` holds `home-arch`. `#found` is up and reads `Stone arch found` and `The Wandering Arch`. `#star` reads `A star is set in` a constellation. Give this call three minutes: it is twenty seconds of flying or more.
 
   ```bash
-  node .claude/skills/verify-fernweh/fernweh.mjs drive journal-1 expect "__fernweh.info().found.length === 0" , fly 1843 3726 200 , until "__fernweh.info().found.includes('home-arch')" 20000 , text '#found' , expect "last.show && last.text.includes('Stone arch found') && last.text.includes('The Wandering Arch')" , text '#star' , expect "last.text.includes('A star is set in')" , shot found "a stone arch ahead of the bird, with the words Stone arch found and The Wandering Arch across the screen"
+  node .claude/skills/verify-fernweh/fernweh.mjs drive journal-1 expect "__fernweh.info().found.length === 0" , fly 1964 3988 200 , until "__fernweh.info().found.includes('home-arch')" 20000 , text '#found' , expect "last.show && last.text.includes('Stone arch found') && last.text.includes('The Wandering Arch')" , text '#star' , expect "last.text.includes('A star is set in')" , shot found "a stone arch ahead of the bird, with the words Stone arch found and The Wandering Arch across the screen"
   ```
 
 - **The entry** (`journal-entry`). Press J. The tally counts a wonder found, and the list reads `The Wandering Arch` and `Stone arch`.
@@ -75,6 +76,6 @@ Preconditions:
 - `fly` holds the height the bird had when the step began. The arch is found within 240 m of a point 90 m over its foot, so any height under 250 m will do. Do not climb high before this step.
 - The banner lasts 8 seconds of wall clock. Read `#found` and take the picture in the same call as the `fly`.
 - The star count is not always `1 of 7` for the first wonder: smaller places passed on the way count too. Assert the words, not the number.
-- While a sheet is open the bird flies itself and the gauge dims. Close the sheet before the next acting step.
-- At 1280x720 the help sheet is taller than the window: the picture shows eight of its seventeen rows whole and the ninth cut through, and everything from reading a stone to the gamepad is below the foot. Scrolling the sheet is not driven here.
+- While a sheet is open the world holds still: the bird, the clock, the animals and the sound all wait, and keys pressed under the help sheet are dropped. Close the sheet before the next acting step.
+- At 1280x720 the help sheet is taller than the window: the picture shows eight of its eighteen rows whole, from the mouse to `Look and listen`, and `On hooves`, the hunt and the duel, and everything after them are at or below the foot. Scrolling the sheet is not driven here.
 - The chart and the star figures are drawn on canvases (`#chart`, `#figures`), so `text` cannot read them. Judge them from the picture.

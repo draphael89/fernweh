@@ -1,5 +1,5 @@
 // The cloud passes, and a one-pixel probe that tells the traveller when they are inside one.
-import { program, texture, target, destroyTarget, bindTarget, fullscreen } from '../gl/gl.js';
+import { program, texture, target, destroyTarget, destroyTexture, bindTarget, fullscreen } from '../gl/gl.js';
 import { CLOUD_MARCH_FS, CLOUD_STEADY_FS, CLOUD_JOIN_FS, CLOUD_PROBE_FS } from '../shaders/clouds.js';
 
 export class Clouds {
@@ -27,8 +27,8 @@ export class Clouds {
     const hw = Math.max(1, Math.ceil(w / 2)), hh = Math.max(1, Math.ceil(h / 2));
     for (const s of this.slots) {
       destroyTarget(gl, s.target);
-      gl.deleteTexture(s.color.tex);
-      gl.deleteTexture(s.dist.tex);
+      destroyTexture(gl, s.color);
+      destroyTexture(gl, s.dist);
     }
     const make = () => {
       const color = texture(gl, { w: hw, h: hh, format: 'rgba16f' });

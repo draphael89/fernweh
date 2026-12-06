@@ -259,7 +259,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
 
   function dive({ quiet = false, crossing = false, ...at }) {
     if (!swimmer.place(at)) return false;
-    stopSong();
+    t.setSinging(false);
     leap = null;
     t.form = 'dolphin';
     swimLook[0] = swimLook[1] = 0;
@@ -333,19 +333,18 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     t.look.yaw = yaw;
     t.form = 'bird';
     t.lift = 1.8;
-    stopSong();
+    t.setSinging(false);
     camera.snap();
     camera.blend(running ? 0.6 : 0.9);
     burst([at[0], at[1] - 0.6, at[2]], yaw, speed);
     t.events.push(['transform', { to: 'bird' }]);
   }
 
-  function stopSong() {
-    if (t.singing) {
-      t.singing = false;
-      t.events.push(['song', { on: false }]);
-    }
-  }
+  t.setSinging = (on) => {
+    if (t.singing === on) return;
+    t.singing = on;
+    t.events.push(['song', { on }]);
+  };
 
   // Something has you.
   t.seize = (by) => {
@@ -354,7 +353,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     t.swoop = null;
     if (t.form === 'human') walker.hold('hurt', 2.6);
     t.launch = null;
-    stopSong();
+    t.setSinging(false);
     t.events.push(['caught', { by }]);
     return true;
   };
@@ -462,10 +461,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
         return;
       }
       const singing = !held && !!cmd.sing && walker.state.anim === 'sing';
-      if (singing !== t.singing) {
-        t.singing = singing;
-        t.events.push(['song', { on: singing }]);
-      }
+      t.setSinging(singing);
       if (cmd.rollRight && !held) t.events.push(['read']);
     }
   };
@@ -552,7 +548,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     t.swoop = null;
     t.caught = null;
     t.lift = 0;
-    stopSong();
+    t.setSinging(false);
   };
   return t;
 }

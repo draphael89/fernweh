@@ -13,7 +13,7 @@ import struct
 
 import numpy as np
 
-MAX_BONES = 64
+MAX_BONES = 256  # Four unsigned-byte joint indices per vertex.
 
 
 def engine(v):
@@ -25,7 +25,30 @@ def _pad(b):
     return b + b"\0" * (-len(b) % 4)
 
 
-def export(path, obj, armature, name, color_attr="Col", rough_attr="Rough", coat_attrs=()):
+def split_uv_seams(mesh, indices, layer):
+    """Duplicate render vertices only where Blender gives a corner a different UV."""
+    corners = np.empty((len(mesh.loops), 2), np.float32)
+    mesh.uv_layers[layer].uv.foreach_get("vector", corners.ravel())
+    ids = np.empty((len(mesh.loop_triangles), 3), np.int32)
+    mesh.loop_triangles.foreach_get("loops", ids.ravel())
+    # The first UV variant owns the original vertex. Subsequent islands get new
+    # indices. Smooth normals and all four weights are copied across the split.
+    count = len(mesh.vertices)
+    unique, occurrence, inverse = np.unique(
+        np.rec.fromarrays((indices, *corners[ids.ravel()].T), names="point,u,v"),
+        return_index=True, return_inverse=True,
+    )
+    points = unique.point
+    extra = np.flatnonzero(points[1:] == points[:-1]) + 1
+    destinations = points.copy()
+    destinations[extra] = np.arange(count, count + len(extra))
+    source = np.concatenate((np.arange(count), points[extra]))
+    loom = np.zeros((len(source), 2), np.float32)
+    loom[destinations] = corners[ids.ravel()[occurrence]]
+    return source, destinations[inverse].astype(np.uint32), loom
+
+
+def export(path, obj, armature, name, color_attr="Col", rough_attr="Rough", coat_attrs=(), performance=None, loom_uv=None):
     mesh = obj.data
     mesh.calc_loop_triangles()
     world = obj.matrix_world
@@ -36,6 +59,8 @@ def export(path, obj, armature, name, color_attr="Col", rough_attr="Rough", coat
     ordered = []
 
     def walk(bone):
+        if bone.get("studio_silk"):
+            return
         ordered.append(bone)
         for child in bone.children:
             walk(child)
@@ -105,6 +130,12 @@ def export(path, obj, armature, name, color_attr="Col", rough_attr="Rough", coat
         extra[:, channel] = np.clip(np.rint(values * 255), 0, 255)
     indices = np.array([vi for tri in mesh.loop_triangles for vi in tri.vertices], np.uint32)
 
+    if loom_uv:
+        source, indices, loom = split_uv_seams(mesh, indices, loom_uv)
+        positions, normals, colors, extra, joints, weights = (
+            stream[source] for stream in (positions, normals, colors, extra, joints, weights)
+        )
+        count = len(source)
     sections = [
         ("position", positions.tobytes(), "f32", 3),
         ("normal", normals.tobytes(), "f32", 3),
@@ -113,6 +144,8 @@ def export(path, obj, armature, name, color_attr="Col", rough_attr="Rough", coat
         ("joints", joints.tobytes(), "u8", 4),
         ("weights", weights.tobytes(), "u8", 4),
     ]
+    if loom_uv:
+        sections.append(("loom", loom.tobytes(), "f32", 2))
     blob = b""
     attributes = {}
     for key, data, kind, size in sections:
@@ -129,6 +162,8 @@ def export(path, obj, armature, name, color_attr="Col", rough_attr="Rough", coat
         "attributes": attributes,
         "index": {"offset": index_offset},
     }
+    if performance is not None:
+        header["performance"] = performance
     text = json.dumps(header, separators=(",", ":")).encode()
     text += b" " * (-len(text) % 4)
     with open(path, "wb") as f:
