@@ -43,6 +43,7 @@ Node 22 or later is the only requirement; there are no packages to install and n
 | V | Following, through your own eyes, or from afar |
 | P | Photo mode: drag, scroll, `[` `]` for time, Enter saves a PNG |
 | J | Pause and open the field journal. Its chart records the coasts you cross and the landmarks you discover. Underwater, your dive holds while you read the contours and the next 400 m of seafloor. The arrow keys switch between Seabed and World. |
+| L | Invite a companion: copies a link (see Together, below) |
 | H | Help |
 | M | Silence |
 | `-` `=` | Lighter or sharper picture |
@@ -133,6 +134,38 @@ There’s another way through the far ridge. Dive under its eastern lip to about
 
 [Swim beneath the far ridge](docs/ocean/choir-gill.mp4) · [See the gill from the water](docs/ocean/choir-gill.jpg) · [Study the folds in Blender](docs/ocean/choir-gill-study.jpg) · [Open the editable gill](art/blender/choir-gill.blend)
 
+## Together
+
+Press **L** in flight and send the link it copies to a friend. They wake in your world, at your
+hour, and when they take wing they arrive beside you. Each of you can fly, run and dive as you
+do alone, and sees the other as a bird (in a paler, golden coat), a horse or a dolphin. A rose
+mark on the compass points to them.
+
+The world is shared, and nobody hosts it. There is one sky: the same hour, the same storm, the
+same lightning and falling stars, the same whale. The animals are the same on both screens: each
+piece of land is kept alive by whoever came to it first and shown to the other, so the herd you
+see is the herd they see, and it runs from either of you. A room holds two.
+
+Some things are still each traveller's own: what the journal records and what you have found,
+the stones and what watches from them, the calls, and the Sleeper. A companion's animals cannot
+hunt you, and hunting, the Hunt and the Duel stay one traveller's games. With a companion the
+world does not stop for the journal or the camera (your bird flies itself meanwhile), T does not
+hurry the sun and `[` `]` do not turn it.
+
+Land is kept only while its keeper is within about two kilometres of it. Fly on while a
+companion stays behind, leave, or hide the tab for more than a few seconds, and the land you
+kept passes to their game, which deals its animals afresh: the herd beside them goes and another
+takes its place. A tab you cannot see stands still. Come back to it and you take up the sky as the other
+kept it, and whatever land they woke meanwhile stays theirs.
+
+Meeting needs a small relay, which lives in `server/` (a Cloudflare Worker with one Durable
+Object: it seats two, remembers which world a room is, and passes messages along). On your own
+machine, `npm install` once in `server/`, run `npm run dev` there beside `npm run play`, and open
+the link L gives you in a second window, side by side with the first. A second tab will not do:
+the tab you are not looking at stands still, and after three seconds the other game takes it for
+gone. For the live site it has to be put on Cloudflare once:
+`server/README.md` has the three steps. Until then L says there is no meeting place yet.
+
 ## A living world
 
 Hares, deer, great horned beasts, wolves, bears, eagles, ravens, flamingos, fish, dolphins and
@@ -165,7 +198,8 @@ its key.
 `?compass=0` find your way by the land · `?seed=7` another world (the default is 42) · `?time=6.3` start hour · `?quality=1` fix the
 picture scale instead of adapting it · `?calm=1` no camera shake, sudden zooms or bending of the picture at a run (also on when the
 system asks for reduced motion) · `?reveal=0` keep the usual chase lens on the approach to the home arch · `?music=sand` play one piece wherever you are (`fjord`, `steppe`,
-`green`, `sand`, `aurora`) · `?music=off` the generated score only.
+`green`, `sand`, `aurora`) · `?music=off` the generated score only · `?room=…` a companion's world (the link L makes; it sets the
+world and the hour itself) · `?server=wss://…` another relay than the usual one.
 
 ## How it is made
 
@@ -241,7 +275,11 @@ Sleeper's prompt, the landing hint, music under a duck, distances on the compass
 high ground. `node tools/handoff-check.mjs` holds what the title hands to the flight and the horse to the bird,
 and `node tools/pace-check.mjs` the rule that picks the picture's resolution. `node tools/fight-strips.mjs` lays
 the frames round a blow side by side for the eye, and with `--clip` films a whole fight (needs ffmpeg).
-`bench` times frames on this GPU.
+`bench` times frames on this GPU. `npm run check:coop` starts the relay and two games on this machine, joins them by
+an invitation, and checks what each sees of the other: the same world and hour, each other's bird, horse and dolphin in
+the picture, one sky (the hour, a storm, lightning, falling stars, the whale), a companion's animals where they are when
+they are near, land kept by one game at a time, herds that flee a companion and are heard to, either game going quiet and
+coming back, and how much the two send (it needs `npm install` in `server/` once).
 `npm run capture -- --out out/captures` saves screenshots. `npm run check:music` renders the
 audio offline and verifies that the parts join, that the music follows the land and the gallop,
 that the keys agree and that the game plays on without the recordings.
@@ -249,6 +287,12 @@ that the keys agree and that the game plays on without the recordings.
 ## Known limits
 
 - Desktop only: there are no touch controls.
+- Together: two travellers to a room. Both games must lay out the same land, and that has only been tried with both on
+  one machine; two different graphics cards may place a landmark differently, and the console says so if they do. Animals
+  kept by different travellers do not notice each other. A companion's animals within 250 m of you are told five times a
+  second and those farther off once a second, so a far herd is drawn about a second behind where its keeper has it, and
+  hares and fish beyond 350 m are not shown at all. A companion's change of shape is sudden, and in the water they are
+  drawn as the wild dolphins are. The relay has only been run on this machine, not yet on Cloudflare.
 - Tested in Chromium. Safari and Firefox are untried.
 - Water exists only at sea level, so there are no mountain lakes or rivers.
 - Trees, boulders, the whale and your wingtips do not collide; land, cliffs and the standing

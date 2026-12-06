@@ -142,7 +142,7 @@ const ANIM = { idle: 0, graze: 1, move: 2, stalk: 3, attack: 4, eat: 5, rest: 6,
 
 function poseQuadruped(c, st, dt, time, out, o) {
   const sp = c.sp, sk = skeleton(sp), S = SPECIES[sp];
-  const h = hashId(c.id);
+  const h = hashId(c.look ?? c.id);
   const t = c.t || 0;
   const anim = ANIM[c.anim] ?? 0;
   const moving = c.speed > S.walk * 0.12 && anim !== ANIM.rest && anim !== ANIM.dead && anim !== ANIM.eat && anim !== ANIM.graze;
@@ -201,7 +201,7 @@ function poseQuadruped(c, st, dt, time, out, o) {
   const tt = time + h * 50;
   breath = anim === ANIM.dead ? 0 : Math.sin(tt * (sp === 'hare' ? 6 : 1.6 + h * 0.4) * (anim === ANIM.rest ? 0.7 : 1));
   const flick = (rate, salt) => {
-    const x = fract(tt * rate + hashId(c.id * 7 + salt));
+    const x = fract(tt * rate + hashId((c.look ?? c.id) * 7 + salt));
     return x < 0.12 ? Math.sin((x / 0.12) * Math.PI * 2) : 0;
   };
   if (anim !== ANIM.dead) {
@@ -356,7 +356,7 @@ function poseQuadruped(c, st, dt, time, out, o) {
 
 function poseBird(c, st, dt, time, out, o) {
   const sp = c.sp, S = SPECIES[sp], P = BIRDS[sp];
-  const h = hashId(c.id);
+  const h = hashId(c.look ?? c.id);
   const t = c.t || 0, tt = time + h * 40;
   const anim = ANIM[c.anim] ?? 0;
   // Banking from the rate of turn.
@@ -512,7 +512,7 @@ function poseSwimmer(c, st, dt, time, out, o) {
 
 export function poseCreature(c, st, dt, time, out, o) {
   out[o] = c.x; out[o + 1] = c.z; out[o + 2] = c.y ?? 0; out[o + 3] = c.heading;
-  out[o + 4] = c.size ?? 1; out[o + 5] = c.tint ?? 0.5; out[o + 6] = c.coat ?? 0; out[o + 7] = hashId(c.id);
+  out[o + 4] = c.size ?? 1; out[o + 5] = c.tint ?? 0.5; out[o + 6] = c.coat ?? 0; out[o + 7] = hashId(c.look ?? c.id);
   if (QUADRUPEDS[c.sp]) poseQuadruped(c, st, dt, time, out, o);
   else if (BIRDS[c.sp]) poseBird(c, st, dt, time, out, o);
   else poseSwimmer(c, st, dt, time, out, o);

@@ -66,6 +66,7 @@ export class Life {
     this.grassUsed = new Map();
     this.hash = new Map();
     this.player = null;
+    this.guests = [];          // other travellers sharing this world: feared like the player, never harmed
     this.nextPodCall = 0;
     this.wind = [0.83, 0.56];
     this.light = 1;
@@ -86,7 +87,7 @@ export class Life {
     const e = {
       id: this.nextEvent++, type, t: this.time,
       x: extra.x ?? first?.x ?? 0, z: extra.z ?? first?.z ?? 0,
-      who: who.map((c) => c.id), sp: who.map((c) => c.sp),
+      who: who.map((c) => c.id), sp: who.map((c) => (c.guest ? 'friend' : c.sp)),
       cause: extra.cause ?? null, by: extra.by ?? 'life', data: extra.data ?? null,
     };
     this.events.push(e);
@@ -200,7 +201,7 @@ export class Life {
   }
 
   die(c, how, extra = {}) {
-    if (!c.alive || c === this.player) return null;
+    if (!c.alive || c === this.player || c.guest) return null;
     c.alive = false;
     this.counts[c.sp]--;
     this.tally.deaths[how] = (this.tally.deaths[how] || 0) + 1;
@@ -269,6 +270,7 @@ export class Life {
     };
     for (const c of this.creatures) if (!c.gone) add(c);
     if (this.player) add(this.player);
+    for (const g of this.guests) add(g);
   }
 
   near(x, z, r, fn, y = null) {
@@ -552,7 +554,7 @@ export class Life {
   trample(g) {
     for (const c of g.members) {
       if (!c.alive || c.speed < c.S.trot) continue;
-      const hit = this.interactions ? this.closest(c, 1.2 + c.S.length * 0.45, (o) => o.alive && o.sp !== c.sp && o.S.realm === 'land' && o.S.mass < c.S.mass * 0.8) : null;
+      const hit = this.interactions ? this.closest(c, 1.2 + c.S.length * 0.45, (o) => o.alive && !o.guest && o.sp !== c.sp && o.S.realm === 'land' && o.S.mass < c.S.mass * 0.8) : null;
       if (hit && hit.cool <= 0) {
         hit.cool = 5;
         // A hunter is light on its feet, and mostly gets out of the way.
@@ -571,7 +573,7 @@ export class Life {
     this.rebuild();
     const herds = new Set();
     this.near(x, z, 170, (o, d2) => {
-      if (!o.alive || o === this.player) return;
+      if (!o.alive || o === this.player || o.guest) return;
       if (d2 < 49 && o.S.realm !== 'water') this.die(o, 'struck', { cause: ev });
       else if (o.S.realm === 'land') herds.add(o.group);
     });
@@ -848,6 +850,7 @@ export class Life {
     beast.anim = 'attack';
     beast.animT = 0;
     if (o === this.player) { this.emit('caught', [beast, o], { cause: beast.cause }); return; }
+    if (o.guest) return;
     if (this.rng() < 0.45) {
       o.health -= 0.45;
       // A pack that has met the horns thinks twice for a long while.
@@ -1333,7 +1336,7 @@ export class Life {
     if (!this.interactions || p.form !== 'dolphin' || this.time < this.nextPodCall || p.y < -56) return;
     const willing = [];
     this.near(p.x, p.z, 78, (c, d2) => {
-      if (c === this.player || c.sp !== 'dolphin' || !c.alive || c.gone || c.state === 'flee' || c.hunger > 0.67) return;
+      if (c === this.player || c.guest || c.sp !== 'dolphin' || !c.alive || c.gone || c.state === 'flee' || c.hunger > 0.67) return;
       const prey = c.state === 'hunt' && this.byId.get(c.target);
       if (prey?.alive && Math.hypot(c.x - prey.x, c.y - prey.y, c.z - prey.z) < 22) return;
       if (this.openWaterBetween(c, p)) willing.push({ c, d2 });
@@ -1424,7 +1427,7 @@ export class Life {
     const g = c.group;
     const f = this.frenzy;
     const p = this.player;
-    const quarry = (o) => o.alive && (o.sp === 'dolphin' || o.sp === 'flamingo') &&
+    const quarry = (o) => o.alive && !o.guest && (o.sp === 'dolphin' || o.sp === 'flamingo') &&
       (o !== p || (this.time > this.mercy && Math.abs(p.y - c.y) <= c.S.sight));
     if (c.state === 'rise' || c.state === 'chase') {
       let prey = c.target === 0 ? (p?.sp === 'bird' || p?.swimming ? p : null) : this.byId.get(c.target);
@@ -1623,6 +1626,26 @@ export class Life {
     if (!this.player) this.player = { id: 0, S: HUMAN, alive: true, hidden: 0, size: 1, stamina: 1, health: 1, cool: 0, cause: null, causeAt: -99, group: { hunt: null }, target: -1, state: 'calm', anim: 'idle' };
     Object.assign(this.player, { sp, S: sp === 'dolphin' ? SPECIES.dolphin : HUMAN, x: p.x, y: p.y, z: p.z, heading: p.heading, speed: p.speed, crouch: !!p.crouch, swimming: !!p.swimming });
     this.player.health = 1;
+  }
+
+  // Other travellers in a shared world (src/net/coop.js), each { key, form, x, y, z, heading, speed,
+  // crouch, swimming }. The creatures see, hear and flee them as they do the player; nothing
+  // hunts or hurts them here, because that is decided in their own game.
+  setGuests(list) {
+    const kept = [];
+    for (const p of list) {
+      const id = -1 - p.key;
+      let g = this.byId.get(id);
+      if (!g) {
+        g = { id, guest: true, S: HUMAN, alive: true, hidden: 0, size: 1, stamina: 1, health: 1, cool: 0, cause: null, causeAt: -99, group: { hunt: null, members: [] }, target: -1, state: 'calm', anim: 'idle', pitch: 0, phase: 0 };
+        this.byId.set(id, g);
+      }
+      const sp = p.form === 'dolphin' || p.form === 'human' ? p.form : 'bird';
+      Object.assign(g, { sp, S: sp === 'dolphin' ? SPECIES.dolphin : HUMAN, x: p.x, y: p.y, z: p.z, heading: p.heading, speed: p.speed, crouch: !!p.crouch, swimming: !!p.swimming, health: 1 });
+      kept.push(g);
+    }
+    for (const g of this.guests) if (!kept.includes(g)) this.byId.delete(g.id);
+    this.guests = kept;
   }
 
   // Creature records for drawing, blended between the last two steps.

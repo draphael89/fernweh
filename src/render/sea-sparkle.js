@@ -157,7 +157,7 @@ export class SeaSparkle {
     if (time - this.lastWild < .065) return;
     this.lastWild = time;
     life.near(x, z, 54, c => {
-      if (c === life.player || c.sp !== 'dolphin' || !c.alive || c.gone || c.hidden > life.time || c.y >= -.3) return;
+      if (c === life.player || c.guest || c.sp !== 'dolphin' || !c.alive || c.gone || c.hidden > life.time || c.y >= -.3) return;
       const pos = [c.x, c.y, c.z], localDensity = densityAt(pos);
       if (localDensity <= .025) return;
       const energy = localDensity * (.28 + .82 * smoothstep(2, 15, c.speed));

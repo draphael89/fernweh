@@ -10,6 +10,9 @@ export function createWeather(seed) {
     gloom: 0, rain: 0, wet: 0, storm: 0.1, rainbow: 0, flash: 0,
     nextBolt: 6, bolts: [],
     events: [],
+    // In a shared world one traveller's game keeps the sky and the others follow it: they turn
+    // no phases and throw no bolts of their own (src/net/coop.js).
+    follow: false,
   };
 
   // The director, or the passage of time, brews a storm.
@@ -37,8 +40,8 @@ export function createWeather(seed) {
     w.events.push(['lightning', bolt]);
     return bolt;
   }
-  w.strikeAt = (x, z) => {
-    const bolt = { x, z, age: 0, seed: rng.int(1e6) };
+  w.strikeAt = (x, z, seed) => {
+    const bolt = { x, z, age: 0, seed: seed ?? rng.int(1e6) };
     w.bolts.push(bolt);
     w.events.push(['lightning', bolt]);
     return bolt;
@@ -46,7 +49,7 @@ export function createWeather(seed) {
 
   w.update = (dt, { x = 0, z = 0 } = {}) => {
     w.t += dt;
-    if (w.t > w.length) {
+    if (!w.follow && w.t > w.length) {
       if (w.phase === 'clear') w.brew(rng.range(0.55, 1));
       else if (w.phase === 'gathering') { w.phase = 'storm'; w.t = 0; w.length = rng.range(70, 150); }
       else if (w.phase === 'storm') { w.phase = 'passing'; w.t = 0; w.length = 55; }
@@ -61,7 +64,7 @@ export function createWeather(seed) {
     w.wet = clamp(w.wet + (w.rain > 0.15 ? dt * 0.06 * w.rain : -dt / 110));
     w.rainbow = damp(w.rainbow, w.phase === 'passing' ? smoothstep(0.15, 0.45, k) : 0, 0.25, dt);
     w.flash = Math.max(0, w.flash - dt * 3.2);
-    if ((w.phase === 'storm' || (w.phase === 'gathering' && k > 0.7)) && w.target > 0.5) {
+    if (!w.follow && (w.phase === 'storm' || (w.phase === 'gathering' && k > 0.7)) && w.target > 0.5) {
       w.nextBolt -= dt;
       if (w.nextBolt <= 0) {
         w.nextBolt = rng.range(3.5, 13) / w.target;
@@ -75,6 +78,9 @@ export function createWeather(seed) {
   };
 
   w.drain = () => w.events.splice(0);
+  // What a follower needs to keep the same sky, and how it takes it.
+  w.told = () => ({ phase: w.phase, t: w.t, length: w.length, target: w.target, by: w.by });
+  w.adopt = (s) => Object.assign(w, { phase: s.phase, t: s.t, length: s.length, target: s.target, by: s.by });
   w.clear();
   w.length = rng.range(150, 260);
   return w;
