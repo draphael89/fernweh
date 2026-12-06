@@ -205,39 +205,40 @@ export function buildIsles(rng, biome) {
     const centre = [Math.cos(a) * out, main ? 0 : rng.range(-110, 120), Math.sin(a) * out];
     const R = main ? rng.range(96, 125) : rng.range(24, 66);
     const deep = R * rng.range(1.2, 1.75), seed = rng.int(1000);
+    const group = main ? 0 : k + 2;
     const edge = (th) => R * (1 + fbm3(Math.cos(th) * 1.7, Math.sin(th) * 1.7, k, seed, 4) * 0.7);
-    decks.push({ type: 'isle', cx: centre[0], cy: centre[1], cz: centre[2], R, k, seed });
+    if (main) decks.push({ type: 'isle', cx: centre[0], cy: centre[1], cz: centre[2], R, k, seed });
     // The meadow on top.
     s.surface(14, 44, (u, v) => {
       const th = v * TAU, r = edge(th) * u;
       const y = (1 - u * u) * R * 0.12 + fbm3(Math.cos(th) * r * 0.03, Math.sin(th) * r * 0.03, 7, seed, 3) * R * 0.14 * (1 - u ** 3);
       return V.add(centre, [Math.cos(th) * r, y, Math.sin(th) * r]);
-    }, { material: 0, group: k + 2, flip: true, colour: (p, n) => stone(biome, p, [0, n[1] > 0 ? 1 : 0.9, 0]) });
+    }, { material: 0, group, flip: true, colour: (p, n) => stone(biome, p, [0, n[1] > 0 ? 1 : 0.9, 0]) });
     // The torn root of rock beneath.
     s.surface(24, 44, (u, v) => {
       const th = v * TAU;
       const crag = 1 + fbm3(Math.cos(th) * 3.1, u * 5, Math.sin(th) * 3.1, seed + 3, 4) * 0.85 * Math.sin(u * Math.PI);
       const r = edge(th) * Math.pow(1 - u, 0.78) * crag + 0.4;
       return V.add(centre, [Math.cos(th) * r, -u * deep * (1 + 0.28 * noise3(Math.cos(th) * 4, Math.sin(th) * 4, 2, seed) * u), Math.sin(th) * r]);
-    }, { material: 0, group: k + 2, flip: true, colour: (p) => V.scale(ROCKS[biome], 0.62 + noise3(p[0] * 0.02, p[1] * 0.13, p[2] * 0.02, 6) * 0.38) });
+    }, { material: 0, group, flip: true, colour: (p) => V.scale(ROCKS[biome], 0.62 + noise3(p[0] * 0.02, p[1] * 0.13, p[2] * 0.02, 6) * 0.38) });
     const trees = Math.round(R * (biome === 'desert' ? 0.07 : 0.34));
     for (let i = 0; i < trees; i++) {
       const th = rng() * TAU, r = Math.sqrt(rng()) * R * 0.78;
       const base = V.add(centre, [Math.cos(th) * r, R * 0.1, Math.sin(th) * r]);
       const size = rng.range(3.2, 8.5);
-      s.limb((u) => V.add(base, [0, u * size * 1.3 - 2, 0]), (u) => lerp(size * 0.14, size * 0.07, u), { segments: 3, sides: 5, group: k + 2, colour: [0.1, 0.06, 0.035] });
-      s.ball(V.add(base, [0, size * 1.7, 0]), size, { squash: 0.85, rings: 6, around: 9, seed: seed + i, material: 1, group: k + 2, colour: mix3(dark, bright, rng()) });
+      s.limb((u) => V.add(base, [0, u * size * 1.3 - 2, 0]), (u) => lerp(size * 0.14, size * 0.07, u), { segments: 3, sides: 5, group, colour: [0.1, 0.06, 0.035] });
+      s.ball(V.add(base, [0, size * 1.7, 0]), size, { squash: 0.85, rings: 6, around: 9, seed: seed + i, material: 1, group, colour: mix3(dark, bright, rng()) });
     }
     for (let i = 0; i < (main ? 18 : 4); i++) {
       const th = rng() * TAU, u = rng.range(0.18, 0.72), r = edge(th) * Math.pow(1 - u, 0.8) * 0.98;
-      s.ball(V.add(centre, [Math.cos(th) * r, -u * deep, Math.sin(th) * r]), rng.range(1.3, 4.2), { squash: 2.3, lumps: 0.2, rings: 4, around: 5, material: 2, group: k + 2, seed: i, colour: MOON_GLOW });
+      s.ball(V.add(centre, [Math.cos(th) * r, -u * deep, Math.sin(th) * r]), rng.range(1.3, 4.2), { squash: 2.3, lumps: 0.2, rings: 4, around: 5, material: 2, group, seed: i, colour: MOON_GLOW });
     }
     if (main || (k % 2 === 1 && R > 34)) {
       const th = rng() * TAU, r = edge(th) * 0.97;
-      falls.push({ from: V.add(centre, [Math.cos(th) * r, 2, Math.sin(th) * r]), out: [Math.cos(th), 0, Math.sin(th)], width: main ? 17 : 8, drop: rng.range(250, 430), group: k + 2 });
+      falls.push({ from: V.add(centre, [Math.cos(th) * r, 2, Math.sin(th) * r]), out: [Math.cos(th), 0, Math.sin(th)], width: main ? 17 : 8, drop: rng.range(250, 430), group });
     }
     solids.push(
-      { c: V.add(centre, [0, -deep * 0.2, 0]), r: R * 1.02, ry: deep * 0.2 + R * 0.13 },
+      { c: V.add(centre, [0, -deep * 0.2, 0]), r: R * 1.02, ry: main ? deep * 0.2 - R * 0.025 : deep * 0.2 + R * 0.06 },
       { c: V.add(centre, [0, -deep * 0.56, 0]), r: R * 0.36, ry: deep * 0.3 },
     );
   }

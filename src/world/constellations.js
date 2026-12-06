@@ -27,19 +27,19 @@ export const SPREAD = 0.13;       // radians from a figure's middle to its edge
 
 export const STARS = 7;
 // Weighted credits that go into one star: each figure takes longer than the one before.
-export const NEED = [1, 2, 3];
-// The credit tally at which each figure begins, and the one that makes it whole (7 / 21 / 42 credits,
-// reached in ~5 / 12 / 21 landmarks & discoveries when major milestones award 2-3 credits).
+export const NEED = [1, 4, 8];
+// The credit tally at which each figure begins, and the one that makes it whole (7 / 35 / 91 credits,
+// pacing the third constellation past minute 15 while still rewarding major wonders & milestones).
 export const BEGINS = NEED.map((_, i) => NEED.slice(0, i).reduce((a, n) => a + n * STARS, 0));
 export const WHOLE = NEED.map((n, i) => BEGINS[i] + n * STARS);
 
 // Weighted star credit by landmark / milestone kind so ocean, land, and sky discoveries all build toward the stars.
 export const WEIGHTS = {
   breath: 1, spout: 1, wisp: 1, choir: 1,
-  figure: 2, stone: 2,
-  arch: 2, tree: 2, isles: 2, spire: 2, whale: 3,
-  reefArch: 2, ventField: 2, choirPillars: 2, fossilReef: 2, oarfish: 2, blueHole: 3,
-  sleeper: 3, deepEye: 3, duet: 2, answered: 3, spireLight: 2, treeBless: 2,
+  figure: 1, stone: 1,
+  arch: 2, tree: 2, isles: 2, spire: 2, whale: 2,
+  reefArch: 1, ventField: 1, choirPillars: 1, fossilReef: 1, oarfish: 2, blueHole: 2,
+  sleeper: 2, deepEye: 2, duet: 2, answered: 2, spireLight: 1, treeBless: 1,
 };
 
 export function credit(kind, weight) {

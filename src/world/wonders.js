@@ -90,7 +90,7 @@ export class Wonders {
     this.key = `fernweh:${seed}`;
     this.progressKey = `fernweh:${seed}:progress`;
     this.found = {};
-    this.progress = { litSpires: [], blessedTrees: [], breathScale: 1.0 };
+    this.progress = { litSpires: [], blessedTrees: [], breathScale: 1.0, revealedSectors: [] };
     if (persist) {
       try { this.found = JSON.parse(localStorage.getItem(this.key) || '{}'); } catch { this.found = {}; }
       try {
@@ -100,6 +100,9 @@ export class Wonders {
             litSpires: Array.isArray(saved.litSpires) ? saved.litSpires : [],
             blessedTrees: Array.isArray(saved.blessedTrees) ? saved.blessedTrees : [],
             breathScale: clamp(Number(saved.breathScale) || 1.0, 1.0, 1.5),
+            revealedSectors: Array.isArray(saved.revealedSectors)
+              ? saved.revealedSectors.filter((s) => s && Number.isFinite(s.x) && Number.isFinite(s.z) && Number.isFinite(s.r))
+              : [],
           };
         }
       } catch { /* fresh progress */ }
@@ -111,6 +114,7 @@ export class Wonders {
     this.near = [];
     this.timer = 0;
     this.layHome();
+    for (const s of this.progress.revealedSectors) this.revealSector(s.x, s.z, s.r, s.id);
     this.makeWhale();
   }
 
@@ -185,6 +189,7 @@ export class Wonders {
     const w = {
       id, kind, biome, pos: [spot.x, y, spot.z], yaw: rng.range(0, TAU), name, line: rng.pick(LINES[kind]),
       seed: hashInts(this.seed, rng.int(1e9)), found: !!this.found[id],
+      revealed: this.isRevealed(spot.x, spot.z),
       lit: kind === 'spire' && this.progress.litSpires.includes(id),
       blessed: kind === 'tree' && this.progress.blessedTrees.includes(id),
       ...extra,
@@ -255,12 +260,45 @@ export class Wonders {
     });
   }
 
-  explore(px, pz) {
+  isRevealed(x, z) {
+    for (const s of this.progress.revealedSectors) {
+      if (Math.hypot(x - s.x, z - s.z) <= s.r) return true;
+    }
+    return false;
+  }
+
+  revealedMarks() {
+    const out = [];
+    for (const w of this.list) {
+      if (w.found || !w.revealed) continue;
+      out.push({ id: w.id, kind: w.kind, name: w.name, x: Math.round(w.pos[0]), z: Math.round(w.pos[2]), found: false, revealed: true });
+    }
+    return out;
+  }
+
+  revealSector(px, pz, radius = 15000, sourceId = null) {
+    const maxRadius = Math.max(2, Math.ceil(radius / CELL));
+    const maxCells = (2 * maxRadius + 1) ** 2;
+    this.explore(px, pz, maxCells, maxRadius, radius + CELL * 0.5);
+    const marks = [];
+    for (const w of this.list) {
+      if (w.id === sourceId) continue;
+      if (Math.hypot(w.pos[0] - px, w.pos[2] - pz) <= radius) {
+        w.revealed = true;
+        marks.push({ id: w.id, kind: w.kind, name: w.name, x: Math.round(w.pos[0]), z: Math.round(w.pos[2]), found: w.found });
+      }
+    }
+    return marks;
+  }
+
+  explore(px, pz, maxCells = 1, maxRadius = 2, maxDist = Infinity) {
     const ci = Math.floor(px / CELL), cj = Math.floor(pz / CELL);
     let made = 0;
-    for (let r = 0; r <= 2 && made < 1; r++) {
-      for (let j = -r; j <= r && made < 1; j++) {
-        for (let i = -r; i <= r && made < 1; i++) {
+    for (let r = 0; r <= maxRadius && made < maxCells; r++) {
+      for (let j = -r; j <= r && made < maxCells; j++) {
+        for (let i = -r; i <= r && made < maxCells; i++) {
+          if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue;
+          if (maxDist < Infinity && Math.hypot((ci + i + 0.5) * CELL - px, (cj + j + 0.5) * CELL - pz) > maxDist) continue;
           const key = `${ci + i},${cj + j}`;
           if (this.cells.has(key)) continue;
           this.cells.set(key, true);
@@ -520,8 +558,13 @@ export class Wonders {
     this.discover(target);
     target.lit = true;
     this.progress.litSpires.push(target.id);
+    const revealRadius = 15000;
+    if (!this.progress.revealedSectors.some((s) => s.id === target.id)) {
+      this.progress.revealedSectors.push({ id: target.id, x: Math.round(target.pos[0]), z: Math.round(target.pos[2]), r: revealRadius });
+    }
+    const revealed = this.revealSector(target.pos[0], target.pos[2], revealRadius, target.id);
     this.saveProgress();
-    const reveal = { x: target.pos[0], z: target.pos[2], r: 15000 };
+    const reveal = { x: target.pos[0], z: target.pos[2], r: revealRadius, count: revealed.length, marks: revealed };
     this.events.push(['spireLight', { id: target.id, name: target.name, x: target.pos[0], y: target.pos[1], z: target.pos[2], litBeacons: this.litBeacons, reveal }]);
     return { lit: true, id: target.id, name: target.name, litBeacons: this.litBeacons, reveal };
   }
@@ -565,11 +608,14 @@ export class Wonders {
   obstacles(p) {
     const out = [];
     for (const w of this.near) {
+      if (!w.solids) this.ensureShape(w);
       if (!w.solids) continue;
       const c = Math.cos(w.yaw), s = Math.sin(w.yaw);
       for (const o of w.solids) {
         const world = [w.pos[0] + o.c[0] * c + o.c[2] * s, w.pos[1] + o.c[1], w.pos[2] - o.c[0] * s + o.c[2] * c];
-        if (Math.abs(world[0] - p[0]) < o.r + 30 && Math.abs(world[2] - p[2]) < o.r + 30) out.push({ c: world, r: o.r, ry: o.ry || o.r });
+        if (Math.abs(world[0] - p[0]) < o.r + 30 && Math.abs(world[2] - p[2]) < o.r + 30) {
+          out.push({ c: world, r: o.r, ry: o.ry || o.r, id: w.id });
+        }
       }
     }
     return out;

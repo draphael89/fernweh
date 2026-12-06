@@ -29,9 +29,9 @@ vec3 move(vec3 p, float material, float group) {
   if (uWhale > 0.5) {
     p.y += sin(p.z * 0.055 - uTime * 1.05) * smoothstep(-14.0, 56.0, p.z) * 6.5;
     if (group > 0.5 && abs(p.z) < 30.0) p.y += sin(uTime * 1.05 + 1.4) * abs(p.x) * 0.17;
-  } else if (group > 1.5) {
+  } else if (group > 2.5) {
     p.y += sin(uTime * 0.23 + group * 1.93) * 3.4;
-  } else if (group > 0.5) {
+  } else if (group > 0.5 && group < 1.5) {
     p.x += sin(uTime * 0.74 + p.x * 0.031 + p.y * 0.047) * 0.85;
     p.z += cos(uTime * 0.61 + p.z * 0.029 + p.y * 0.041) * 0.65;
   }
@@ -183,7 +183,7 @@ out vec3 vRel;
 out vec3 vInfo;
 void main() {
   vec3 p = aPos;
-  p.y += sin(uTime * 0.23 + aInfo.w * 1.93) * 3.4;
+  if (aInfo.w > 2.5) p.y += sin(uTime * 0.23 + aInfo.w * 1.93) * 3.4;
   p.x += sin(uTime * 0.9 + aInfo.x * 11.0) * aInfo.x * aInfo.x * 7.0;
   vRel = uOffset + uBasis * p;
   vInfo = aInfo.xyz;

@@ -5,8 +5,8 @@ import { createRng, hashInts } from '../core/rng.js';
 import { clamp, smoothstep } from '../core/math.js';
 import { CUT } from './carving.js';
 
-export const CELL = 1450;
-const OCCUPIED = 0.45;
+export const CELL = 930;
+const OCCUPIED = 0.95;
 const TRIES = 8;
 export const SLEEPER_EXCLUSION = 1200;
 
@@ -99,7 +99,7 @@ export function layCells(land, seed, spawn, keys, sleeperPos = null) {
     const at = points.length;
     const cands = [];
     for (let k = 0; k < TRIES; k++) {
-      const x = (i + rng.range(0.14, 0.86)) * CELL, z = (j + rng.range(0.14, 0.86)) * CELL;
+      const x = (i + rng.range(0.22, 0.78)) * CELL, z = (j + rng.range(0.22, 0.78)) * CELL;
       cands.push([x, z]);
       points.push([x, z], [x + 14, z], [x, z + 14]);
     }
@@ -112,7 +112,7 @@ export function layCells(land, seed, spawn, keys, sleeperPos = null) {
     // Open water holds spouts and wandering lights; land holds all four.
     const dry = p.cands.some((c, k) => info[p.at + k * 3].h > 3);
     // Fewer over open water: a plume or a light is seen a long way across it.
-    if (!dry && p.roll > 0.7) continue;
+    if (!dry && p.roll > 0.85) continue;
     const first = !dry ? (p.roll < 0.45 ? 'spout' : 'wisp')
       : p.roll < 0.36 ? 'breath' : p.roll < 0.66 ? 'choir' : p.roll < 0.86 ? 'spout' : 'wisp';
     let made = null;

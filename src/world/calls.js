@@ -16,6 +16,11 @@ const SEA_SITE = { reefArch: true, ventField: true, choirPillars: true, fossilRe
 const FOCUS = { arch: 90, tree: 170, spire: 110, isles: 0 };       // as discovery measures it
 const CROWN = { arch: 130, tree: 270, spire: 190, isles: 120 };    // where the wheel of birds begins
 const NEW = { breath: true, spout: true, wisp: true, choir: true };
+const MYSTERY_MILESTONES = [
+  ['answered', 'milestone:answered', 'answered', 'The Answer'],
+  ['duet', 'milestone:duet', 'duet', 'The Old Song'],
+  ['deepCalmed', 'milestone:deepEye', 'deepEye', 'The Deep Eye'],
+];
 // What the thread would rather lead to. A stone must be walked to, so it is the last choice.
 const PULL = { arch: 0.9, tree: 0.9, isles: 0.7, spire: 0.8, figure: 0.4, stone: -0.8, breath: 1, spout: 0.85, wisp: 0.75, choir: 0.85 };
 // The gorge's east wall on the home world, where the wind can be ridden.
@@ -61,7 +66,12 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], s
     }
     for (const id of mystery?.read || []) take(id, 'stone', 'A standing stone');
     for (const u of mystery?.understood || []) take(u.id, 'figure', 'A figure in the hill');
-    if (sleeper?.state?.woken) take('milestone:sleeper', 'sleeper', 'The Sleeper', 3);
+    for (const [deedKey, id, kind, name] of MYSTERY_MILESTONES) {
+      if (mystery?.deeds?.includes(deedKey)) take(id, kind, name);
+    }
+    for (const id of wonders?.progress?.litSpires || []) take(`ritual:${id}`, 'spireLight', 'Beacon Spire');
+    for (const id of wonders?.progress?.blessedTrees || []) take(`ritual:${id}`, 'treeBless', 'Mother Tree');
+    if (sleeper?.state?.woken) take('milestone:sleeper', 'sleeper', 'The Sleeper');
     if (visited.size > had) save();
   }
 
@@ -134,14 +144,15 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], s
 
   // ---------------------------------------------------------------- what is where
 
-  const understood = (id, type) => mystery.understood.some((u) => u.id === id || (type !== undefined && u.type === type));
+  const understoodExact = (id) => mystery.understood.some((u) => u.id === id);
+  const understoodType = (type) => type !== undefined && mystery.understood.some((u) => u.type === type);
 
   function reached(p, body) {
     if (WONDER[p.kind]) return p.source.found;
     // A clue is understood by its own keeper.
-    if (p.clue !== undefined) return !!clues.find((c) => c.id === p.clue)?.understood || understood(p.id);
+    if (p.clue !== undefined) return !!clues.find((c) => c.id === p.clue)?.understood || understoodExact(p.id);
     if (p.kind === 'stone') return mystery.isRead ? mystery.isRead(p.id) : mystery.read.includes(p.id);
-    if (p.kind === 'figure') return understood(p.id, p.figureType);
+    if (p.kind === 'figure') return understoodExact(p.id);
     if (!body) return visited.has(p.id);
     const d = Math.hypot(body.x - p.x, body.z - p.z);
     // Close enough to be among it: in the leaves, under the plume, by the light, over the ring.
@@ -207,7 +218,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], s
         line: kind === 'stone' ? 'Something old is cut into it.' : 'Cut so large that only the sky can read it.',
         seed: (hashInts(seed, Math.round(s.x), Math.round(s.z)) % 997) / 997,
       };
-      p.found = reached(p, null);
+      p.found = reached(p, null) || (kind === 'figure' && understoodType(p.figureType));
       // One of the clues, already listed, is not listed twice.
       if (kind === 'figure' && places.some((q) => q.clue !== undefined && Math.hypot(q.x - p.x, q.z - p.z) < 60)) return;
       add(p);
@@ -431,6 +442,10 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], s
       for (const [id, w] of Object.entries(wonders.found || {})) {
         if (SEA_SITE[w.kind] && !visited.has(id)) credit(w.kind, undefined, { id, name: w.name, line: w.line, x: w.x, z: w.z });
       }
+      // Mystery Act milestones also credit stars live once earned.
+      for (const [deedKey, id, kind, name] of MYSTERY_MILESTONES) {
+        if (mystery?.deeds?.includes(deedKey) && !visited.has(id)) credit(kind, undefined, { id, name });
+      }
       survey(body.x, body.z, jumped ? 1e9 : 8);
       surveyedAt = [body.x, body.z];
     }
@@ -441,6 +456,11 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], s
     }
     for (const p of places) {
       if (p.found) continue;
+      // A hill figure whose type (0..3) was already understood elsewhere is marked found silently without re-crediting.
+      if (p.kind === 'figure' && p.clue === undefined && !understoodExact(p.id) && understoodType(p.figureType)) {
+        p.found = true;
+        continue;
+      }
       // The new places are only reached near at hand.
       if (NEW[p.kind] && (Math.abs(p.x - body.x) > 100 || Math.abs(p.z - body.z) > 100)) continue;
       if (reached(p, body)) visit(p, body);
@@ -483,8 +503,8 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], s
   // How strongly a place's sign is shown from d metres off. Pure: nothing here changes.
   function shown(p, d) {
     const away = (from, to) => 1 - smoothstep(from, to, d);
-    if (WONDER[p.kind]) return away(5400, 7200) * (0.4 + 0.6 * smoothstep(220, 800, d)) * (p.found ? 0.35 : 1);
-    if (p.kind === 'stone') return p.found ? 0 : smoothstep(120, 300, d) * away(1700, 2400);
+    if (WONDER[p.kind]) return away(5800, 7600) * (0.4 + 0.6 * smoothstep(220, 800, d)) * (p.found ? 0.35 : 1);
+    if (p.kind === 'stone') return p.found ? 0 : smoothstep(10, 28, d) * away(1700, 2400);
     if (p.kind === 'figure') return p.found ? 0 : smoothstep(150, 380, d) * away(2100, 2900);
     if (p.kind === 'breath') return away(p.found ? 1100 : 2600, p.found ? 1900 : 3500);
     if (p.kind === 'spout') return away(p.found ? 1000 : 2200, p.found ? 1700 : 3100);
@@ -494,7 +514,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], s
 
   // The sky is kept quiet: of the small signs only the nearest few unfound stand out, and the
   // rest sink away. Smooth in distance, so nothing pops as you go.
-  const NEAREST = 4;
+  const NEAREST = 5;
   const near = new Float64Array(NEAREST);
   function reachOfEye(camPos) {
     near.fill(1e9);
@@ -506,7 +526,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], s
       for (; i > 0 && near[i - 1] > d; i--) near[i] = near[i - 1];
       near[i] = d;
     }
-    return Math.max(near[NEAREST - 1], 900);
+    return Math.max(near[NEAREST - 1], 1750);
   }
 
   const TYPE = { arch: 'wheel', tree: 'wheel', isles: 'wheel', spire: 'wheel', stone: 'shaft', figure: 'motes', breath: 'breath', spout: 'spout', wisp: 'wisp', choir: 'choir' };

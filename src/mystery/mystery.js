@@ -28,7 +28,7 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
     walker: 0, walkerAt: 0, walked: 0,
     deep: null, deepWait: rng.range(60, 140),
     deepEye: { active: false, x: 0, z: 0, y: -120, open: 0, attention: 0, calm: 0, calmed: false, woken: false },
-    convergence: 0, convergenceBurst: 0, convergencePendingSky: false,
+    convergence: 0, convergenceBurst: 0, pendingConvergence: false, convergenceDelay: 0,
     duetCharge: 0, duetCooldown: 0,
     events: [],
   };
@@ -332,13 +332,28 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
     const eligible = m.read.length >= 3 || m.deeds.includes('answered') || m.deeds.includes('duet');
     if (!de.active) {
       if (body.y < -35 && eligible) {
-        const ahead = 85;
-        const tx = body.x + Math.sin(body.yaw) * ahead;
-        const tz = body.z - Math.cos(body.yaw) * ahead;
-        const bed = land.height(tx, tz);
-        de.x = tx;
-        de.z = tz;
-        de.y = Math.min(Number.isFinite(bed) && bed < -40 ? bed : body.y - 42, body.y - 22, -55);
+        const bearings = [0, 0.4, -0.4, 0.8, -0.8, 1.4, -1.4, Math.PI];
+        const distances = [85, 110, 140];
+        let best = null;
+        for (const off of bearings) {
+          const a = body.yaw + off;
+          const sx = Math.sin(a), cz = -Math.cos(a);
+          for (const d of distances) {
+            const px = body.x + sx * d;
+            const pz = body.z + cz * d;
+            const h = land.height(px, pz);
+            if (Number.isFinite(h) && h < -45 && (!best || h < best.bed - 0.5)) {
+              best = { x: px, z: pz, bed: h };
+            }
+          }
+        }
+        if (!best) {
+          const h = land.height(body.x, body.z);
+          best = { x: body.x, z: body.z, bed: Number.isFinite(h) ? h : Math.min(body.y - 22, -55) };
+        }
+        de.x = best.x;
+        de.z = best.z;
+        de.y = Math.max(best.bed + 1.5, Math.min(best.bed + 4, body.y - 22, -55));
         de.active = true;
         de.open = 0.06;
         de.attention = 0.2;
@@ -438,29 +453,41 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
       push('figure', { ...FIGURES[under.type], label: 'Seen from above' });
     }
 
+    function triggerConvergence() {
+      m.pendingConvergence = false;
+      m.convergenceDelay = 0;
+      deed('converged');
+      push('convergence', { stage: 'begin' });
+      push('wake', { text: 'Sky, sea, and earth answer as one.' });
+      m.convergenceBurst = 28;
+      if (m.phase !== 'quiet') {
+        life.omen = null;
+        m.phase = 'quiet';
+        m.t = 0;
+        m.attention = 0;
+        m.dread = 0;
+      }
+    }
+
     // Act III — The Convergence Ending: Sky Eye answered + Deep Eye calmed + (Sleeper awakened OR >=3 Beacons OR all 3 Constellations lit).
+    // Hold Convergence if completed underwater so it never overwrites the Deep Eye finale or plays behind waterLp.
     if (!m.deeds.includes('converged')) {
       const hasSky = m.deeds.includes('answered');
       const hasDeep = m.deeds.includes('deepCalmed');
       const hasThird = getSleeperAwoke() || getLitBeacons() >= 3 || getAllConstellations();
       if (hasSky && hasDeep && hasThird) {
-        deed('converged');
-        push('convergence', { stage: 'begin' });
-        push('wake', { text: 'Sky, sea, and earth answer as one.' });
-        m.convergenceBurst = 28;
-        m.convergencePendingSky = submerged;
-        if (m.phase !== 'quiet') {
-          life.omen = null;
-          m.phase = 'quiet';
-          m.t = 0;
-          m.attention = 0;
-          m.dread = 0;
+        if (submerged) {
+          m.pendingConvergence = true;
+          m.convergenceDelay = 1.5;
+        } else if (active) {
+          if (m.pendingConvergence) {
+            m.convergenceDelay = Math.max(0, m.convergenceDelay - dt);
+            if (m.convergenceDelay <= 0) triggerConvergence();
+          } else {
+            triggerConvergence();
+          }
         }
       }
-    }
-    if (m.convergencePendingSky && !submerged) {
-      m.convergencePendingSky = false;
-      m.convergenceBurst = Math.max(m.convergenceBurst, 22);
     }
     if (m.convergenceBurst > 0) m.convergenceBurst = Math.max(0, m.convergenceBurst - dt);
     m.convergence = damp(m.convergence, m.deeds.includes('converged') ? 1 : 0, 0.35, dt);
@@ -653,7 +680,7 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
     if (body.form === 'dolphin') {
       const de = m.deepEye;
       if (de.active && !de.calmed && Math.hypot(de.x - body.x, de.y - body.y, de.z - body.z) < 175) {
-        return 'Swim gently, or press R to sing into the dark';
+        return 'Hold R — sing to the deep';
       }
       return null;
     }

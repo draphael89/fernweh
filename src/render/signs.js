@@ -179,17 +179,20 @@ export class Signs {
         if (!sees(s, 55, 0, 260)) continue;
         // Ancient emerald/teal aura + subtle circling birds over unread Standing Stones (no stark laser).
         const colour = mix3(EMERALD[0], EMERALD[1], night);
+        const farShaft = smoothstep(80, 240, s.d);
         if (soft) {
-          add('shaft', 1, { uBase: [s.x, s.y + 1.5, s.z], uRise: 68, uWidth: 28, uColour: colour, uAmount: s.amount * 0.42 * (1.0 - 0.25 * night), uKey: s.seed });
-          glow([s.x, s.y + 3, s.z], 6.5, 2.5, colour, s.amount * 0.42, 0, s.seed);
+          if (farShaft > 0.01) {
+            add('shaft', 1, { uBase: [s.x, s.y + 1.5, s.z], uRise: 105, uWidth: 32, uColour: colour, uAmount: s.amount * farShaft * 0.78 * (1.0 - 0.25 * night), uKey: s.seed });
+          }
+          glow([s.x, s.y + 3, s.z], 7.5, 4.5, colour, s.amount * (0.58 + 0.28 * (1 - farShaft)), 0.35 * (1 - farShaft), s.seed);
         }
         if (fine && s.d < 2000) {
-          add('falling', s.d < 1100 ? 44 : 28, { ...at, uAmount: s.amount * 0.75, uBase: here, uColour: colour });
-          if (!s.found) add('bird', 7, { ...at, uAmount: s.amount * 0.85, uBase: [s.x, s.y + 18, s.z], uRadius: 32, uTall: 120, uGull: [0, 0, 0] });
+          add('falling', s.d < 1100 ? 56 : 36, { ...at, uAmount: s.amount * 0.9, uBase: here, uColour: colour });
+          if (!s.found) add('bird', 7, { ...at, uAmount: s.amount * farShaft * 0.9, uBase: [s.x, s.y + 18, s.z], uRadius: 32, uTall: 120, uGull: [0, 0, 0] });
         }
       } else if (s.type === 'motes') {
         if (!fine || !sees(s, s.radius + 20, -60, 260)) continue;
-        add('ring', 150, { ...at, uBase: here, uRadius: s.radius });
+        add('ring', 210, { ...at, uAmount: s.amount * 1.18, uBase: here, uRadius: s.radius });
       } else if (s.type === 'breath') {
         if (!sees(s, 130, -20, 400)) continue;
         const colours = { uColourA: s.colours[0], uColourB: s.colours[1] };
@@ -201,8 +204,8 @@ export class Signs {
         if (fine) add('spout', 260, { ...at, uBase: here, uLevel: s.level });
       } else if (s.type === 'wisp') {
         if (!sees(s, 20, -20, 60)) continue;
-        if (soft) glow(here, 10, 14, WISP, s.amount * 1.2, 1.1, s.seed);
-        if (fine) add('spark', 46, { ...at, uBase: here, uColour: WISP, uWide: 4.0, uRising: 14 });
+        if (soft) glow(here, 11, 16, WISP, s.amount * 1.35, 1.2, s.seed);
+        if (fine) add('spark', 52, { ...at, uBase: here, uColour: WISP, uWide: 4.1, uRising: 15 });
       } else if (s.type === 'choir') {
         if (!sees(s, 40, -20, 130)) continue;
         if (soft) {
