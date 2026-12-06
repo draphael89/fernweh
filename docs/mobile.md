@@ -480,11 +480,13 @@ still for a real phone to say (section 4).
   stands and under the sea in world 42; and six with the far grass drawn in to 65%.
 - The cached gather held exactly what a plain gather would over about 22 million records, with
   the reach of the grass moving and with every buffer forced to grow. With the fix for growing
-  taken out, the same test finds 868 stale buffers.
+  taken out, the same test found 868 stale buffers (that control was run before main's last
+  merge; `vegetation.js` has not changed since).
 - This work's own suites pass: touch (36/36), pace (10/10), away (12/12).
-- In Safari on a simulated iPhone 17: the title upright and on its side, a Wizard Duel begun and
-  flown by touch, the Hunt landed in and the Sun-Reader walked out as, and with `?filter=0` the
-  title and the sea as a dolphin.
+- In Safari on a simulated iPhone 17, with all of main in: the title, flight by the stick, the
+  Hunt landed in and the Sun-Reader walked out as. Seen one merge earlier (main at f78348c) and
+  not again after the Sun-Reader came in: the title upright and on its side, a Wizard Duel begun
+  and flown by touch, and with `?filter=0` the title and the sea as a dolphin.
 - Counts on the phone-shaped page: 305 MB of graphics memory, 87 programs (main now loads the
   Sun-Reader only for the Hunt), 1.1M to 2.2M triangles a frame, opening at 1.34 MP where main
   opens at 3.01 MP.
