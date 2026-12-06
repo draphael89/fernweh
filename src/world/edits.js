@@ -42,11 +42,10 @@ float freshOf(float y) { return clamp((y - 1.0) / (FRESH - 1.0), 0.0, 1.0); }
 float ridgeOf(float y) { return clamp(y, -1.0, 1.0) * (1.0 - freshOf(y)); }
 `;
 
-export const EDITS_GLSL = `
-uniform sampler2D uEdits;     // a column to an edit: its two rows of numbers, then its kind
-uniform int uEditCount;
-${FRESH_GLSL}
-
+// What one cleft takes from a point of ground and what one heap lays on it, each from the two
+// rows of numbers the land keeps for it. The land sums these (EDITS_GLSL); the mark of a cut
+// not yet cast asks them the same question (src/render/seam-view.js).
+export const SHAPES_GLSL = `
 // The cross-section's area from the middle out to x: full depth over the floor, falling to
 // nothing up the wall.
 float cleftArea(float x, float depth, float hw, float rise) {
@@ -89,7 +88,13 @@ float heapGive(vec2 p, float texel, vec4 A, vec4 B) {
   if (abs(u) - reach >= B.x || abs(v) - reach >= B.y) return 0.0;
   return B.z * heapMean(u, reach, B.x) * heapMean(v, reach, B.y);
 }
+`;
 
+export const EDITS_GLSL = `
+uniform sampler2D uEdits;     // a column to an edit: its two rows of numbers, then its kind
+uniform int uEditCount;
+${FRESH_GLSL}
+${SHAPES_GLSL}
 vec4 land(vec2 p, float texel) {
   vec4 t = landMade(p, texel);
   float moved = 0.0;      // the most any one edit took from this ground or laid on it, m
@@ -194,6 +199,11 @@ const tidy = (e) => (e.kind === 'heap'
   : { kind: 'cleft', a: [...e.a], b: [...e.b], fa: e.fa, fb: e.fb, half: e.half, wall: e.wall, top: e.top, over: e.over ?? e.top });
 const sound = (e) => [...(e.kind === 'heap' ? [...e.at, ...e.dir, e.long, e.wide, e.high] : [...e.a, ...e.b, e.fa, e.fb, e.half, e.wall]), e.top, e.over ?? e.top].every(Number.isFinite);
 
+// An edit's two rows of numbers, as SHAPES_GLSL reads them.
+export const rowsOf = (e) => (e.kind === 'heap'
+  ? [[e.at[0], e.at[1], e.dir[0], e.dir[1]], [e.long, e.wide, e.high, 0]]
+  : [[e.a[0], e.a[1], e.b[0], e.b[1]], [e.fa, e.fb, e.half, e.wall]]);
+
 export const edits = {
   // What has been cast on this world, oldest first: [{ id, edits: [...], pending: [...] }].
   // A cast's pending edits are saved with it and not yet in the land: rock still in the air.
@@ -226,10 +236,10 @@ export const edits = {
     const { gl, data } = this;
     data.fill(0);
     this.list.forEach((e, i) => {
-      const heap = e.kind === 'heap';
-      data.set(heap ? [e.at[0], e.at[1], e.dir[0], e.dir[1]] : [e.a[0], e.a[1], e.b[0], e.b[1]], i * 4);
-      data.set(heap ? [e.long, e.wide, e.high, 0] : [e.fa, e.fb, e.half, e.wall], (EDITS_MAX + i) * 4);
-      data[(2 * EDITS_MAX + i) * 4] = heap ? 1 : 0;
+      const [A, B] = rowsOf(e);
+      data.set(A, i * 4);
+      data.set(B, (EDITS_MAX + i) * 4);
+      data[(2 * EDITS_MAX + i) * 4] = e.kind === 'heap' ? 1 : 0;
     });
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tex.tex);
