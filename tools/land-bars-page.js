@@ -141,7 +141,7 @@ function line(near) {
     const a = rand() * 2 * Math.PI, r = close ? rand() * 110 : 250 + rand() * 3800, th = rand() * Math.PI;
     const len = 200 + rand() * 700, half = 8 + rand() * 22;
     const c = [hx + Math.cos(a) * r, hz + Math.sin(a) * r], d = [Math.cos(th), Math.sin(th)];
-    const plan = planCleave(land, [c[0] - d[0] * len / 2, c[1] - d[1] * len / 2], [c[0] + d[0] * len / 2, c[1] + d[1] * len / 2], { half });
+    const plan = planCleave(land, [c[0] - d[0] * len / 2, c[1] - d[1] * len / 2], [c[0] + d[0] * len / 2, c[1] + d[1] * len / 2], { half, guarded: [] });
     if (plan.ok) return { plan, tries, close, half, why };
     why[plan.why] = (why[plan.why] || 0) + 1;
   }
@@ -344,7 +344,8 @@ function placed() {
   };
 }
 // A cast through the ground one of the game's placed things stands on: the nearest place
-// that a line can be laid through with its ground taken away.
+// that a line can be laid through with its ground taken away. Nothing is guarded here: the
+// judge asks what the land keeps, not what it refuses (tools/land-guards.mjs).
 function throughAPlace(taken = []) {
   const s = F.debug.wonders.spawn, [hx, hz] = Array.isArray(s) ? [s[0], s[2]] : [s.x, s.z];
   const places = [...F.debug.calls.places].sort((a, b) => Math.hypot(a.x - hx, a.z - hz) - Math.hypot(b.x - hx, b.z - hz));
@@ -353,7 +354,7 @@ function throughAPlace(taken = []) {
     for (let k = 0; k < 6; k++) {
       const th = k * Math.PI / 6, d = [Math.cos(th), Math.sin(th)];
       for (const len of [320, 600]) {
-        const plan = planCleave(land, [p.x - d[0] * len / 2, p.z - d[1] * len / 2], [p.x + d[0] * len / 2, p.z + d[1] * len / 2], { half: 20 });
+        const plan = planCleave(land, [p.x - d[0] * len / 2, p.z - d[1] * len / 2], [p.x + d[0] * len / 2, p.z + d[1] * len / 2], { half: 20, guarded: [] });
         if (!plan.ok) continue;
         const t = 0.5, floor = plan.cleft.fa + (plan.cleft.fb - plan.cleft.fa) * t;
         if (p.ground - floor > 8) return { plan, place: { id: p.id, kind: p.kind, x: round(p.x, 10), z: round(p.z, 10), ground: round(p.ground, 10), floor: round(floor, 10) } };

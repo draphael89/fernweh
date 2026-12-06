@@ -1,7 +1,7 @@
 // The Cleave, from the line drawn to what it does to the land: a cleft through whatever stands
 // between the line's two ends, and the heap its rock makes below the lower mouth. Everything
 // about the cut is decided here, before anything moves, so it can be shown before it is cast.
-import { boundsOf, union, touches, ABOUT } from './edits.js';
+import { boundsOf, union, touches, ABOUT, edits } from './edits.js';
 
 export const CLEAVE = {
   half: 20,          // half the floor's width, m
@@ -49,10 +49,72 @@ export function cleftGround(e, x, z, h) {
 // What a heap holds: its profile each way is (1 - t*t) squared, which sums to 16/15 of its half-length.
 export const heapVolume = (e) => e.high * (16 / 15 * e.long) * (16 / 15 * e.wide);
 
-const refuse = (why) => ({ ok: false, why });
+// What a heap raises the ground by at a point.
+export function heapRise(e, x, z) {
+  const dx = x - e.at[0], dz = z - e.at[1];
+  const u = (dx * e.dir[0] + dz * e.dir[1]) / e.long, v = (dz * e.dir[0] - dx * e.dir[1]) / e.wide;
+  if (Math.abs(u) >= 1 || Math.abs(v) >= 1) return 0;
+  return e.high * (1 - u * u) ** 2 * (1 - v * v) ** 2;
+}
+
+// How far a point lies from a segment, and two segments from each other.
+function toSegment(p, a, b) {
+  const dx = b[0] - a[0], dz = b[1] - a[1], l = dx * dx + dz * dz;
+  const t = l ? Math.min(Math.max(((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l, 0), 1) : 0;
+  return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dz * t);
+}
+function between(a, b, c, d) {
+  const side = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  if (side(c, d, a) * side(c, d, b) < 0 && side(a, b, c) * side(a, b, d) < 0) return 0;
+  return Math.min(toSegment(a, c, d), toSegment(b, c, d), toSegment(c, a, b), toSegment(d, a, b));
+}
+
+// Whether a cast harms a guard (src/world/guarded.js). A cleft changes the ground wherever its
+// floor and walls stand below it, and within NEAR of them, where ground finer than its columns
+// may stand above. Each column found so stands for the ground within PAD of it. A heap changes
+// the ground inside its rectangle, and raises it there, which is how it reaches one in the air.
+const PAD = 10, NEAR = 3;
+function harmed(land, guards, changed, heap) {
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (const [x, z] of changed) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+  const cut = [x0 - PAD, z0 - PAD, x1 + PAD, z1 + PAD];
+  // The guard's segment in the heap's own frame, against its rectangle and a little more.
+  const ux = heap.dir[0], uz = heap.dir[1];
+  const frame = (p) => [(p[0] - heap.at[0]) * ux + (p[1] - heap.at[1]) * uz, (p[1] - heap.at[1]) * ux - (p[0] - heap.at[0]) * uz];
+  const hu = heap.long + 2, hv = heap.wide + 2, corners = [[-hu, -hv], [hu, -hv], [hu, hv], [-hu, hv]];
+  const meetsHeap = (g) => {
+    const a = frame(g.a), b = frame(g.b);
+    if ((Math.abs(a[0]) <= hu && Math.abs(a[1]) <= hv) || (Math.abs(b[0]) <= hu && Math.abs(b[1]) <= hv)) return true;
+    return corners.some((c, k) => between(a, b, c, corners[(k + 1) % 4]) < g.r);
+  };
+  const air = [];
+  for (const g of guards) {
+    if (g.above != null) { air.push(g); continue; }
+    const box = [Math.min(g.a[0], g.b[0]) - g.r, Math.min(g.a[1], g.b[1]) - g.r, Math.max(g.a[0], g.b[0]) + g.r, Math.max(g.a[1], g.b[1]) + g.r];
+    if (touches(box, cut) && changed.some((p) => toSegment(p, g.a, g.b) < g.r + PAD)) return g;
+    if (meetsHeap(g)) return g;
+  }
+  // Ground raised into what hangs over it: at the guard's middle, round its edge, and at the
+  // heap's highest if that lies within it.
+  const ask = [], whose = [];
+  for (const g of air) {
+    const [x, z] = g.a, top = Math.hypot(heap.at[0] - x, heap.at[1] - z) < g.r;
+    const pts = [[x, z], ...Array.from({ length: 8 }, (_, k) => [x + g.r * Math.cos(k * Math.PI / 4), z + g.r * Math.sin(k * Math.PI / 4)])];
+    if (top) pts.push([...heap.at]);
+    for (const p of pts) { ask.push(p); whose.push(g); }
+  }
+  if (!ask.length) return null;
+  const h = land.query(ask, 4, true);
+  for (let k = 0; k < ask.length; k++) if (h[k].h + heapRise(heap, ask[k][0], ask[k][1]) > whose[k].above) return whose[k];
+  return null;
+}
+
+const refuse = (why, guard) => ({ ok: false, why, ...(guard ? { guard: { kind: guard.kind, id: guard.id } } : {}) });
 
 // A line from `from` to `to` ([x, z] each) laid across the land. `guarded` is what may not be
-// cut or buried: [{ x, z, r, name }]. Returns { ok: false, why } or the whole cast:
+// cut or buried (src/world/guarded.js): the world's guards unless it says otherwise, as a list
+// or as fn(rect) for those near a rectangle; [] for none. Returns { ok: false, why, guard? } or
+// the whole cast:
 //   cleft, heap     the two edits (src/world/edits.js)
 //   volume          the rock the cleft takes, m3
 //   mouth, out      where the rock leaves, and which way ([x, z] and a unit vector)
@@ -60,7 +122,7 @@ const refuse = (why) => ({ ok: false, why });
 //   ground          the ground as it stood before the cast, on a grid in the cut's own frame:
 //                   { cell, s0, d0, ns, nd, h } with h[i * nd + j] at s0 + i * cell along, d0 + j * cell across
 //   run             the ground along the way out from the mouth: { step, h }, to the heap's far end
-export function planCleave(land, from, to, { half = CLEAVE.half, wall = CLEAVE.wall, guarded = [] } = {}) {
+export function planCleave(land, from, to, { half = CLEAVE.half, wall = CLEAVE.wall, guarded = (rect) => edits.guarded(rect) } = {}) {
   const len = Math.hypot(to[0] - from[0], to[1] - from[1]);
   if (!(len >= CLEAVE.shortest)) return refuse('Too short a line to cut by');
   if (len > CLEAVE.longest) return refuse('Too long a line to cut at once');
@@ -98,7 +160,12 @@ export function planCleave(land, from, to, { half = CLEAVE.half, wall = CLEAVE.w
   for (let i = 0; i < ns; i++) for (let j = 0; j < nd; j++) columns.push(at((i - 1) * cell, -reach + j * cell));
   const stood = Float32Array.from(land.query(columns, cell, true), (p) => p.h);
   let volume = 0;
-  for (let k = 0; k < stood.length; k++) volume += cleftTake(cleft, columns[k][0], columns[k][1], stood[k], cell) * cell * cell;
+  const changed = [];
+  for (let k = 0; k < stood.length; k++) {
+    const [x, z] = columns[k], take = cleftTake(cleft, x, z, stood[k], cell);
+    volume += take * cell * cell;
+    if (take > 0 || stood[k] > cleftGround(cleft, x, z, Infinity) - NEAR) changed.push(columns[k]);
+  }
   const before = { cell, s0: -cell, d0: -reach, ns, nd, h: stood };
 
   // The rock leaves by the lower mouth and lies below it, its near edge at the mouth.
@@ -120,10 +187,9 @@ export function planCleave(land, from, to, { half = CLEAVE.half, wall = CLEAVE.w
   cleft.over = about(boundsOf(cleft));
   heap.over = Math.max(about(boundsOf(heap)), heap.top);
 
-  const reachOf = union([boundsOf(cleft), boundsOf(heap)]);
-  for (const g of guarded) {
-    if (touches(reachOf, [g.x - g.r, g.z - g.r, g.x + g.r, g.z + g.r])) return refuse(`${g.name || 'Something that stands here'} is in the way`);
-  }
+  const guards = typeof guarded === 'function' ? guarded(union([boundsOf(cleft), boundsOf(heap)])) : guarded;
+  const hit = guards.length ? harmed(land, guards, changed, heap) : null;
+  if (hit) return refuse(hit.say || 'Something stands in the way', hit);
 
   // The gap's rock, split across the line. The slab nearest the mouth goes first.
   const s0 = len * first / n, s1 = len * last / n, count = Math.max(1, Math.round((s1 - s0) / CLEAVE.slab));
