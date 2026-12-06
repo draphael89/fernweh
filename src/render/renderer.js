@@ -34,7 +34,8 @@ const halton = (i, b) => {
 const NO_HOOVES = new Float32Array(16);
 
 export class Renderer {
-  constructor(gl, seed) {
+  // shadows: texels across each sun shadow map (src/render/shadows.js); its own size if not given.
+  constructor(gl, seed, { shadows } = {}) {
     this.gl = gl;
     this.seed = seed >>> 0;
     this.land = new TerrainMap(gl, seed);
@@ -50,7 +51,7 @@ export class Renderer {
     this.veils = [];      // drawn over the finished scene, then filtered with it
     this.overlays = [];   // drawn after filtering: small fast things
     this.clouds = new Clouds(gl);
-    this.shadows = new Shadows(gl);
+    this.shadows = new Shadows(gl, shadows);
     this.frameCount = 0;
     this.prevViewProj = null;
     this.prevCam = null;
@@ -58,6 +59,7 @@ export class Renderer {
     this.height = 0;
     this.stats = { nodes: 0 };
     this.skip = {};       // passes left out, for measuring
+    this.probe = null;    // src/core/probe.js, told where each pass begins
   }
 
   resize(w, h) {
@@ -146,17 +148,23 @@ export class Renderer {
   surface(frame, view, planes) {
     const { gl, post } = this;
     const cam = view.camera;
+    const probe = this.probe?.on ? this.probe : null;
     Object.assign(frame, this.shadows.uniforms(cam.pos, 0));
+    probe?.mark('sky');
     this.sky.update(frame);
     // Whatever has to be planted or posed is made ready once, before anything is drawn.
+    probe?.mark('ready');
     for (const s of this.solids) s.makeReady?.(frame, view, planes);
+    probe?.mark('shadows');
     Object.assign(frame, this.shadows.render(frame, view, this.solids, { enabled: !this.skip.shadows, immediate: view.immediate }));
     this.insideCloud = this.clouds.measure(frame, view.pose.pos, view.immediate);
 
+    probe?.mark('ground');
     this.clearOpaque();
     this.ground.select(cam.pos, planes);
     this.ground.draw(frame);
     this.stats.nodes = this.ground.count;
+    probe?.mark('solids');
     this.solids.forEach((s, i) => { if (!this.skip[`solid${i}`]) s.draw(frame, view, planes); });
     if (view.form === 'dolphin') {
       this.dolphin.draw(frame, view, { uVent: [0, 0, 0, 0], uSeaSparkle: 0 });
@@ -165,12 +173,15 @@ export class Renderer {
     for (const s of this.solids) s.drawGlow?.(frame, view);
     gl.disable(gl.DEPTH_TEST);
 
+    probe?.mark('composite');
     bindTarget(gl, post.world.target);
     this.composite.use(frame, { uColor: post.opaque.tex, uDist: post.opaque.dist, uWake: view.wake, uWindwardBank: view.windwardBank || [0, 0, 0, 0] });
     if (!this.skip.composite) fullscreen(gl);
 
+    probe?.mark('clouds');
     if (!this.skip.clouds) this.clouds.render(frame, view, post);
 
+    probe?.mark('veils');
     bindTarget(gl, post.scene.target);
     for (const v of this.veils) v.draw(frame, view, post.world.dist, planes);
     gl.disable(gl.BLEND);
@@ -193,6 +204,7 @@ export class Renderer {
 
   sea(frame, view, planes) {
     const { gl, land, post } = this;
+    if (this.probe?.on) this.probe.mark('undersea');
     frame.uSplit ??= [0, 0, 1];
     frame.uDryView ??= this.unburnt;
     frame.uDryDist ??= this.unburnt;
@@ -218,6 +230,8 @@ export class Renderer {
   render(view) {
     const { gl, post, land } = this;
     const cam = view.camera;
+    const probe = this.probe?.on ? this.probe : null;
+    probe?.mark('land');
     land.update(cam.pos[0], cam.pos[2], view.sky.key, { immediate: view.immediate });
     this.prepareOceanApproach(view);
     const frame = this.uniforms(view);
@@ -257,6 +271,7 @@ export class Renderer {
 
     this.crossing.draw(frame, post.world);
 
+    probe?.mark('steady');
     post.resolve({
       uCamRight: cam.right, uCamUp: cam.up, uCamFwd: cam.forward,
       uTan: frame.uTan, uJitter: frame.uJitter,
@@ -264,6 +279,7 @@ export class Renderer {
       uPrevViewProj: frame.uPrevViewProj,
     });
 
+    probe?.mark('overlays');
     if (!view.submerged && this.overlays.length) {
       view.insideCloud = this.insideCloud;
       const still = { ...frame, uViewProj: this.steadyViewProj };
@@ -302,6 +318,7 @@ export class Renderer {
     }
     this.bend = bend;      // kept for judging
 
+    probe?.mark('present');
     post.present({
       ...bend,
       sunUv, shaftAmount: view.submerged ? 0 : shaft,
@@ -311,6 +328,7 @@ export class Renderer {
       dread: view.omen?.dread || 0, caught: view.caught || 0,
     });
 
+    probe?.mark(null);
     this.prevViewProj = this.steadyViewProj;
     this.prevCam = [...cam.pos];
     this.frameCount++;

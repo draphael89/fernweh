@@ -34,10 +34,12 @@ import { createFlight } from './sim/flight.js';
 import { createCamera } from './sim/camera.js';
 import { createInput } from './core/input.js';
 import { createLoop, STEP } from './core/loop.js';
-import { decide } from './core/pace.js';
+import { decide, createHand } from './core/pace.js';
 import { createSurvey } from './world/survey.js';
 import { FIGURES } from './mystery/lore.js';
+import { createProbe } from './core/probe.js';
 import { createUi } from './ui/ui.js';
+import { createTouch, forFingers } from './ui/touch.js';
 import { createAudio } from './audio/audio.js';
 import { createCalls } from './world/calls.js';
 import { createSleeper } from './world/sleeper.js';
@@ -56,20 +58,42 @@ const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('world');
 const ui = createUi();
 const breathe = () => new Promise((r) => setTimeout(r, 30));
+// In the hand: fingers and nothing to hover with. A phone, a tablet. Decided once, by what the machine is.
+const inHand = !!globalThis.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
+
+// Where the traveller was when the page before this one was taken away, in this same tab: by a lost
+// picture, or by a phone clearing a hidden page out of its memory (docs/mobile.md). Read once.
+const LEFT = 'fernweh:left';
+function pickUp(seed) {
+  try {
+    const left = JSON.parse(sessionStorage.getItem(LEFT) || 'null');
+    sessionStorage.removeItem(LEFT);
+    return left && left.seed === seed && left.at?.every(Number.isFinite) ? left : null;
+  } catch {
+    return null;
+  }
+}
 
 async function boot() {
   const seed = Number(params.get('seed') ?? 42) >>> 0;
   const stepped = params.get('paused') === '1';
+  const left = stepped || params.has('at') ? null : pickUp(seed);
 
   // For finding one's way by the land alone: ?compass=0, or the N key.
   let needle = params.get('compass') !== '0';
   ui.compass(needle);
   ui.loading('Raising the mountains');
   await breathe();
-  const gl = createContext(canvas);
-  const renderer = new Renderer(gl, seed);
+  // ?filter=0 draws as a GPU that will not blend float texels must, which is most phones.
+  const gl = createContext(canvas, { filter: params.get('filter') !== '0' });
+  // In the hand the sun's shadow maps are half as far across, as the picture they fall in is: a
+  // quarter of their memory, and the same shadows at a phone's size (docs/mobile.md). ?shadows=N to judge.
+  const renderer = new Renderer(gl, seed, { shadows: Number(params.get('shadows')) || (inHand ? 1024 : undefined) });
+  // Where the time goes, written in a corner: ?perf=1 (src/core/probe.js).
+  const probe = renderer.probe = createProbe(gl, canvas);
+  if (params.get('perf') === '1') probe.enable(true, { overlay: true });
   const land = renderer.land;
-  const clock = createClock(Number(params.get('time') ?? 17.9));
+  const clock = createClock(Number(params.get('time') ?? left?.hours ?? 17.9));
 
   ui.loading('Finding a place to wake');
   await breathe();
@@ -87,12 +111,25 @@ async function boot() {
   const revealEnabled = params.get('reveal') !== '0';
   // Survey the lands around the waking place now, so nothing stalls the first flight.
   for (let i = 0; i < 25; i++) wonders.explore(spawn.x, spawn.z);
-  const departure = params.has('at') || params.has('zoo') ? spawn : wonders.departure;
+  // A page taken away is picked up where it was; the world itself wakes as it always does.
+  const departure = params.has('at') || params.has('zoo') ? spawn
+    : left ? { x: left.at[0], y: left.at[1], z: left.at[2], yaw: left.at[3] } : wonders.departure;
   land.update(departure.x, departure.z, first.key, { all: true, immediate: true });
   const flight = createFlight(land);
   flight.place(departure);
   const camera = createCamera(land);
   const input = createInput(canvas);
+  // Thumbs on glass, where there are no keys (src/ui/touch.js). On a held picture they move the eye.
+  const touch = createTouch({
+    canvas, input, root: document.getElementById('ui'),
+    onFinger: (e) => probe.input(e.timeStamp),
+    onOrbit(dx, dy, nearer) {
+      orbit.yaw += dx * 0.005;
+      orbit.pitch = clamp(orbit.pitch - dy * 0.004, -1.35, 1.35);
+      orbit.distance = clamp(orbit.distance * nearer, 2.5, 220);
+      repose();
+    },
+  });
   const audio = createAudio({ seed, music: params.get('music') });
   const [bird, horse, dolphin, coastalArch] = await Promise.all([
     Bird.load(gl), HorseView.load(gl), Dolphin.load(gl),
@@ -174,7 +211,9 @@ async function boot() {
       creatureView.loadWizard(),
     ]);
     if (!hunt) {
-      hunt = createHunt({ seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, recordTale });
+      // The hunt's own notices name keys too. Where thumbs are the hands they are said for fingers.
+      const notices = Object.create(ui, { toast: { value: (text) => ui.toast(input.touch ? forFingers(String(text), shape()) : text) } });
+      hunt = createHunt({ seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui: notices, calm, recordTale });
       input.enableHunt();
     }
     if (duel) {
@@ -204,18 +243,24 @@ async function boot() {
   let echoAt = -99;
   let whaleSparkAt = -99;
 
-  let mode = params.get('mode') || (stepped ? 'fly' : 'title');
+  let mode = params.get('mode') || (stepped || left ? 'fly' : 'title');
   let sheet = null;               // 'journal' | 'help'
   let journalFrames = 0, restorePointer = false;
   let simTime = 0, titleTime = 0;
   const crossings = [];
   let fade = stepped ? 1 : 0;
   let flash = 0;
-  let quality = Number(params.get('quality') ?? 1);
+  // A phone's screen has more pixels than a phone can fill sixty times a second (docs/mobile.md). In the
+  // hand the picture begins at two of the screen's pixels to each of the page's, may grow to all of
+  // them if the machine proves it has the room, and may shrink as far as one to one.
+  const dense = devicePixelRatio || 1;
+  let quality = Number(params.get('quality') ?? (inHand ? Math.min(1, 2 / dense) : 1));
   let autoQuality = !params.has('quality');
+  const hand = inHand ? createHand({ floor: clamp(1 / dense, 0.34, 0.5) }) : null;
   let drifting = false;
   const frameTimes = [];
   const pace = { steady: 0, meadowSteady: 0, ceiling: 1, since: 0, climbed: false, resizes: 0 };
+  let reading = false;            // there is something here to read
   const trail = [];
   const wake = new Float32Array(24 * 4);
   let wakeTimer = 0;
@@ -561,32 +606,47 @@ async function boot() {
     flash = Math.max(flash, data.through ? 0 : 0.1 * data.strength);
   }
 
+  // The line that says what there is to do. Where thumbs are the hands, a line that names a key
+  // names the thing under the thumb instead (src/ui/touch.js).
+  function shape() { return traveller.form === 'human' ? 'human' : traveller.swoop ? 'swoop' : 'bird'; }
+  const told = { line: null, as: '', said: null };
+  function say(line) {
+    if (!line || !input.touch) return ui.prompt(line);
+    const as = shape();
+    if (line !== told.line || as !== told.as) Object.assign(told, { line, as, said: forFingers(line, as) });
+    ui.prompt(told.said);
+  }
+
   function prompts(me) {
-    if (mode !== 'fly' || sheet || traveller.caught) return ui.prompt(null);
+    reading = false;
+    if (mode !== 'fly' || sheet || traveller.caught) return say(null);
     if (me.form === 'dolphin') {
-      if (me.surfacing) return ui.prompt('Rising to the surface');
-      if (simTime - changedAt >= 12) return ui.prompt(null);
-      return ui.prompt(input.usingPad
+      if (me.surfacing) return say('Rising to the surface');
+      if (simTime - changedAt >= 12) return say(null);
+      return say(input.usingPad
         ? 'Left stick steer  ·  LT / RT sprint  ·  A rise  ·  View / Back sound  ·  B surface'
         : 'S dive  ·  W rise  ·  Shift sprint  ·  R sound ahead  ·  F surface');
     }
     // Under the eye, coming down is what it asks: it has the word, and never 'pull out'.
-    if (traveller.swoop) return ui.prompt(mystery.phase === 'watching' ? mystery.prompt(me) : 'F — pull out');
+    if (traveller.swoop) return say(mystery.phase === 'watching' ? mystery.prompt(me) : 'F — pull out');
     const hunted = simTime - dangerAt < 10;
     const strange = mystery.prompt(me);
-    if (strange) return ui.prompt(strange);
+    if (strange) {
+      reading = strange.includes('read');
+      return say(strange);
+    }
     if (traveller.form === 'human') {
-      if (hunted) return ui.prompt('F — take wing');
+      if (hunted) return say('F — take wing');
       // After any danger: the one thing the Sleeper, stirring, asks of hooves by its head.
       const asked = sleeper.prompt(me);
-      if (asked) return ui.prompt(asked);
-      return ui.prompt(simTime - changedAt < 10 && changes < 4 ? 'F take wing  ·  W run, ever faster  ·  Shift spur  ·  S pull up  ·  Space leap  ·  C creep  ·  R call' : null);
+      if (asked) return say(asked);
+      return say(simTime - changedAt < 10 && changes < 4 ? 'F take wing  ·  W run, ever faster  ·  Shift spur  ·  S pull up  ·  Space leap  ·  C creep  ·  R call' : null);
     }
     if (traveller.form === 'bird' && changes < 2 && !drifting && me.agl < 100 && land.heightAt(me.x, me.z) < -4) {
-      return ui.prompt('F — plunge into the sea');
+      return say('F — plunge into the sea');
     }
     const low = traveller.form === 'bird' && changes < 2 && !drifting && me.agl < 40 && me.speed < 80 && land.heightAt(me.x, me.z) > 0.4;
-    ui.prompt(low ? 'F — set down and run  (hold Shift to keep your speed, S to halt)' : null);
+    say(low ? 'F — set down and run  (hold Shift to keep your speed, S to halt)' : null);
   }
 
   function update(dt) {
@@ -761,7 +821,7 @@ async function boot() {
     if (hunt && mode === 'fly' && !swimming) {
       hunt.after(dt);
       const line = hunt.prompt(traveller.body());
-      if (line) ui.prompt(line);
+      if (line) say(line);
     }
   }
 
@@ -784,6 +844,11 @@ async function boot() {
     const walking = traveller.form === 'human';
     // Photographs hold still: no kick or shake in them.
     const eye = mode === 'photo' ? camera.sample(alpha) : juice.apply(camera.sample(alpha));
+    // A picture taller than it is wide would see the land through a slit. It keeps the width of view
+    // a square one has, and sees more above and below instead.
+    const tall = canvas.height / canvas.width;
+    if (tall > 1) eye.fov = Math.min(1.95, 2 * Math.atan(Math.tan(eye.fov / 2) * tall));
+    touch.update(shape(), !!hunt, reading, mode === 'fly' && !sheet && !traveller.caught, mode === 'photo');
     const dolphin = me.form === 'dolphin';
     const submerged = eye.pos[1] < 0 && (dolphin || crossings.length > 0 && land.heightAt(eye.pos[0], eye.pos[2]) < 0);
     const daylight = clock.state();
@@ -893,8 +958,17 @@ async function boot() {
     ui.breath(me.form === 'bird' && me.breath < 0.97 ? me.breath : null, !horse && me.winded);
   }
 
-  // Trade resolution for smoothness when the frame rate sags.
+  // Trade resolution for smoothness when the frame rate sags (src/core/pace.js).
   function adapt(dt) {
+    // In the hand the picture is paced more closely (src/core/pace.js); a desk as it always was.
+    if (hand) {
+      const next = hand.frame(dt, quality, autoQuality && !document.hidden);
+      if (next === null) return;
+      quality = next;
+      pace.resizes++;
+      resize();
+      return;
+    }
     frameTimes.push(dt);
     if (frameTimes.length < 80) return;
     const sorted = frameTimes.splice(0).sort((a, b) => a - b);
@@ -913,7 +987,8 @@ async function boot() {
     }
   }
 
-  const loop = createLoop({ update, draw });
+  // The picture can be gone a frame or two before the page is told so (webglcontextlost, below).
+  const loop = createLoop({ update, draw, probe, halted: () => gl.isContextLost() });
 
   function lockPointer() {
     try {
@@ -951,7 +1026,8 @@ async function boot() {
     camera.snap();
     traveller.aim(STEP);
     renderer.resetHistory();
-    lockPointer();
+    if (!input.touch) lockPointer();
+    else if (innerHeight > innerWidth) ui.toast('Turn it on its side for a wider sky');
   }
 
   // Where a remembered thing happened, from where you are now.
@@ -973,6 +1049,7 @@ async function boot() {
     if (next) ui.prompt(null);
     audio.setPaused(document.hidden || mode === 'photo' || !!sheet);
     if (next === 'journal') survey.visit(traveller.body().pos, traveller.body().agl);
+    ui.menu(next === 'menu');
     ui.help(next === 'help');
     if (next === 'journal') {
       const body = traveller.body();
@@ -1065,6 +1142,8 @@ async function boot() {
     else if (code === 'KeyJ' || code === 'Tab') openSheet(sheet === 'journal' ? null : 'journal');
     else if (code === 'KeyH') openSheet(sheet === 'help' ? null : 'help');
     else if (code === 'Escape') openSheet(null, false);
+    else if (code === 'Menu') openSheet(sheet === 'menu' ? null : 'menu');
+    else if (code === 'Screen') fill();
     else if (sheet === 'journal') return;
     else if (code === 'KeyV') ui.toast({ chase: 'Following', eyes: 'Through your own eyes', wide: 'From afar' }[camera.cycle()]);
     else if (code === 'KeyN') {
@@ -1084,6 +1163,18 @@ async function boot() {
     }
   });
 
+  // The whole screen, where a browser will give it, and on its side if it will turn.
+  function fill() {
+    if (document.fullscreenElement) return document.exitFullscreen?.();
+    try {
+      document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })?.then(() => screen.orientation?.lock?.('landscape'))?.catch(() => {});
+    } catch { /* not here */ }
+  }
+  // A word tapped in the menu, on a sheet or under a held picture is the key it stands for.
+  ui.onWord((code) => {
+    if (sheet === 'menu') openSheet(null);
+    input.key(code);
+  });
   async function beginHunt(wantDuel) {
     if (mode !== 'title' || choosingHunt) return;
     choosingHunt = true;
@@ -1105,14 +1196,14 @@ async function boot() {
   canvas.addEventListener('click', () => {
     if (mode !== 'fly' || sheet) return;
     sound();
-    if (document.pointerLockElement !== canvas) lockPointer();
+    if (!input.touch && document.pointerLockElement !== canvas) lockPointer();
   });
   let dragging = null;
-  canvas.addEventListener('pointerdown', (e) => { if (mode === 'photo') dragging = [e.clientX, e.clientY]; });
+  canvas.addEventListener('pointerdown', (e) => { if (mode === 'photo' && e.pointerType !== 'touch') dragging = [e.clientX, e.clientY]; });
   addEventListener('pointerup', () => { dragging = null; });
   // Without a locked pointer, dragging still turns your head on foot.
   canvas.addEventListener('pointermove', (e) => {
-    if (mode !== 'fly' || traveller.form !== 'human' || document.pointerLockElement === canvas || !(e.buttons & 1)) return;
+    if (mode !== 'fly' || traveller.form !== 'human' || document.pointerLockElement === canvas || !(e.buttons & 1) || e.pointerType === 'touch') return;
     traveller.look.yaw += e.movementX * 0.004;
     traveller.look.pitch = clamp(traveller.look.pitch - e.movementY * 0.003, -1.2, 1.05);
   });
@@ -1129,23 +1220,84 @@ async function boot() {
     orbit.distance = clamp(orbit.distance * Math.exp(e.deltaY * 0.0012), 2.5, 220);
     repose();
   }, { passive: false });
+  // A phone turned on its side, or one whose bars slide away, says so several times over. There the
+  // picture is rebuilt once the turning has stopped, and stretched to fit until then.
+  let turning = 0;
   addEventListener('resize', () => {
+    clearTimeout(turning);
+    if (input.touch && !loop.paused) return void (turning = setTimeout(resize, 180));
     resize();
     if (loop.paused) draw(1, STEP);
   });
+  // A hidden page may never be shown again: a phone short of memory throws it out without a word, and
+  // loads it afresh when it is next looked at. So where you are is kept each time the page is hidden,
+  // and forgotten when it is shown again or left in the ordinary way; only a page taken away leaves it
+  // behind for the next to pick up (pickUp, above).
+  let leaving = false, lost = false;
+  const keep = () => {
+    if (stepped || leaving || mode === 'title') return;
+    const me = traveller.body();
+    try {
+      sessionStorage.setItem(LEFT, JSON.stringify({ seed, hours: clock.hours, form: traveller.form, at: [me.pos[0], me.pos[1], me.pos[2], me.yaw] }));
+    } catch { /* private window */ }
+  };
+  const forget = () => {
+    try { sessionStorage.removeItem(LEFT); } catch { /* private window */ }
+  };
   addEventListener('pagehide', survey.save);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) survey.save();
     audio.setPaused(document.hidden || mode === 'photo' || !!sheet);
+    if (lost) return;
+    if (document.hidden) keep();
+    else forget();
   });
+  addEventListener('pagehide', (e) => {
+    if (e.persisted || lost) return;
+    leaving = true;
+    forget();
+  });
+  addEventListener('pageshow', () => { leaving = false; });
 
   resize();
   camera.update(STEP, flight.pose(1), flight.state, { title: mode === 'title', sunYaw: Math.atan2(clock.state().sun[0], -clock.state().sun[2]) });
+  // The GPU may take every picture and program away at any time, and a phone does when memory runs
+  // short. Nothing here can be drawn again without making all of it again, so the page is loaded
+  // afresh and picks up where it was: at once if it had been running a while, and at a touch if it
+  // had only just begun, so that a machine which cannot hold the world does not load it for ever.
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
+    if (lost) return;
+    keep();
+    lost = true;
     loop.stop();
-    document.getElementById('ui').textContent = 'The picture was lost. Reload the page to fly again.';
+    audio.setPaused(true);
+    const again = () => location.reload();
+    const settled = performance.now() > 30000;
+    ui.lost(again, settled);
+    if (settled) canvas.addEventListener('webglcontextrestored', again, { once: true });
   });
+
+  // On hooves somewhere at once: for pictures and tests, and for picking up where a lost page left off.
+  function stand(at = {}) {
+    crossings.length = 0;
+    const me = traveller.body();
+    const x = at.x ?? me.x, z = at.z ?? me.z;
+    if (Math.hypot(x - me.x, z - me.z) > 60) {
+      traveller.wake({ x, y: me.y, z, yaw: at.heading ?? me.yaw, pitch: 0, speed: 43 });
+      land.update(x, z, clock.state().key, { all: true, immediate: true });
+      wonderView.stream([x, me.y, z], true);
+      living.relocate(x, z);
+    }
+    traveller.reset();
+    effects.clear();
+    juice.still();
+    traveller.arrive(x, z, at.heading ?? me.yaw, { quiet: true });
+    if (at.pitch !== undefined) traveller.look.pitch = at.pitch;
+    camera.snap();
+    for (let i = 0; i < 40; i++) traveller.aim(STEP * 4);
+    renderer.resetHistory();
+  }
 
   window.__fernweh = {
     ready: false,
@@ -1216,29 +1368,32 @@ async function boot() {
     // Bring on a visitation, up to the given phase.
     visit: (phase = 'watching') => mystery.begin(traveller.body(), phase),
     // Stand somewhere at once, for pictures and tests.
-    walk(at = {}) {
-      crossings.length = 0;
-      const me = traveller.body();
-      const x = at.x ?? me.x, z = at.z ?? me.z;
-      if (Math.hypot(x - me.x, z - me.z) > 60) {
-        traveller.wake({ x, y: me.y, z, yaw: at.heading ?? me.yaw, pitch: 0, speed: 43 });
-        land.update(x, z, clock.state().key, { all: true, immediate: true });
-        wonderView.stream([x, me.y, z], true);
-        living.relocate(x, z);
-      }
-      traveller.reset();
-      effects.clear();
-      juice.still();
-      traveller.arrive(x, z, at.heading ?? me.yaw, { quiet: true });
-      if (at.pitch !== undefined) traveller.look.pitch = at.pitch;
-      camera.snap();
-      for (let i = 0; i < 40; i++) traveller.aim(STEP * 4);
-      renderer.resetHistory();
-    },
+    walk: stand,
     begin,
     openSheet,
     input: input.script,
-    debug: { glassGarden, abyssalEye, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects },
+    probe,
+    // Where the time of a frame goes: frames of `ticks` ticks and a draw, with the page yielding between
+    // them so the GPU's own timings come back. Returns the probe's report.
+    async profile(frames = 60, ticks = 2) {
+      loop.pause(true);
+      const was = probe.on;
+      probe.enable(true);
+      probe.reset();
+      for (let i = 0; i < frames; i++) {
+        const t0 = performance.now();
+        for (let k = 0; k < ticks; k++) update(STEP);
+        const t1 = performance.now();
+        draw(1, STEP * ticks, false);
+        probe.frame(t0, ticks, t1 - t0, performance.now() - t1);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      await probe.settle();
+      const out = probe.report();
+      probe.enable(was);
+      return out;
+    },
+    debug: { glassGarden, abyssalEye, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects, input, touch },
     // Cost of one 60 Hz frame (two ticks and a draw), waiting for the GPU each time.
     bench(frames = 90) {
       loop.pause(true);
@@ -1255,6 +1410,19 @@ async function boot() {
       }
       times.sort((a, b) => a - b);
       return { median: Number(times[times.length >> 1].toFixed(2)), p95: Number(times[Math.floor(times.length * 0.95)].toFixed(2)), size: [canvas.width, canvas.height] };
+    },
+    // Frames back to back with one wait for the GPU at the end: what a frame costs when nothing is
+    // waiting on the screen, in ms. Steadier than bench(), which waits on every frame.
+    burst(frames = 30) {
+      loop.pause(true);
+      const px = new Uint8Array(4);
+      const wait = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); };
+      this.frame();
+      wait();
+      const t0 = performance.now();
+      for (let i = 0; i < frames; i++) this.frame();
+      wait();
+      return (performance.now() - t0) / frames;
     },
     // Real frame intervals while the game runs live.
     perf(seconds = 3) {
@@ -1275,6 +1443,17 @@ async function boot() {
     },
   };
 
+  if (left) {
+    if (left.form === 'human') stand({ x: left.at[0], z: left.at[2], heading: left.at[3] });
+    // A swimmer is put back in the water where it was, never a bird under the sea.
+    else if (left.form === 'dolphin') {
+      traveller.dive({ x: left.at[0], y: Math.min(left.at[1], -1), z: left.at[2], yaw: left.at[3], pitch: 0, speed: 9, quiet: true });
+      living.relocate(left.at[0], left.at[2]);
+    }
+    living.life.mercy = living.life.time + 60;
+    // No one has touched this page yet, and nothing may sound until someone does.
+    for (const kind of ['pointerdown', 'keydown']) addEventListener(kind, sound, { once: true, capture: true });
+  }
   // The first picture is drawn complete, with every patch planted, before the curtain lifts.
   draw(1, STEP, true);
   if (stepped) loop.pause(true);

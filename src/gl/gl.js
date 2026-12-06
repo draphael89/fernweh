@@ -1,5 +1,6 @@
 // A thin layer over WebGL2: programs that bind uniforms by name, textures, targets, meshes.
-export function createContext(canvas) {
+// filter: false stands in for a GPU that will not blend whole-float texels, for judging.
+export function createContext(canvas, { filter = true } = {}) {
   const gl = canvas.getContext('webgl2', {
     alpha: false,
     antialias: false,
@@ -9,10 +10,33 @@ export function createContext(canvas) {
   });
   if (!gl) throw new Error('This world needs WebGL2.');
   if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('This browser is missing EXT_color_buffer_float.');
-  gl.floatLinear = !!gl.getExtension('OES_texture_float_linear');
   gl.getExtension('EXT_float_blend');
   gl.emptyVao = gl.createVertexArray();
+  // What has been asked of the graphics memory so far, for judging (src/core/probe.js).
+  gl.tally = { bytes: 0, textures: 0, buffers: 0, programs: 0 };
+  // Whole-float texels are blended by the GPU only where it says it can and is then seen to: most
+  // phones do not say so, and some have said so and not done it. Elsewhere the land keeps its
+  // clipmaps in half floats, which every WebGL2 GPU blends (src/world/terrain-map.js).
+  gl.floatLinear = filter && !!gl.getExtension('OES_texture_float_linear');
+  if (gl.floatLinear) gl.floatLinear = blendsFloats(gl);
   return gl;
+}
+
+// Halfway between a texel of 0 and a texel of 1 there is a half, if the GPU blends them.
+function blendsFloats(gl) {
+  const source = texture(gl, { w: 2, h: 1, format: 'r32f', data: new Float32Array([0, 1]) });
+  const out = texture(gl, { w: 1, h: 1 });
+  const to = target(gl, [out]);
+  bindTarget(gl, to);
+  program(gl, 'blend-test', null, 'uniform sampler2D uSource; out vec4 oColor; void main() { oColor = vec4(texture(uSource, vec2(0.5)).r); }').use({ uSource: source });
+  fullscreen(gl);
+  const px = new Uint8Array(4);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  bindTarget(gl, null);
+  destroyTarget(gl, to);
+  destroyTexture(gl, out);
+  destroyTexture(gl, source);
+  return px[0] > 96 && px[0] < 160;
 }
 
 const HEADER = `#version 300 es
@@ -60,6 +84,7 @@ export function stageProgram(gl, name, vs, fs) {
   gl.attachShader(p, vert);
   gl.attachShader(p, frag);
   gl.linkProgram(p);
+  gl.tally.programs++;
   let result;
   return () => {
     if (!result) {
@@ -136,6 +161,7 @@ function bindProgram(gl, p, name) {
   };
 }
 
+const BYTES = { rgba8: 4, r8: 1, r32f: 4, rg32f: 8, rg16f: 4, rgba16f: 8, rgba32f: 16, depth32f: 4 };
 const FORMATS = (gl) => ({
   rgba8: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE],
   r8: [gl.R8, gl.RED, gl.UNSIGNED_BYTE],
@@ -174,7 +200,16 @@ export function texture(gl, { w, h, d = 0, format = 'rgba8', array = false, filt
     gl.texParameteri(target, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
     gl.texParameteri(target, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
   }
-  return { tex, target, w, h, d, format, mips };
+  const bytes = w * h * Math.max(d, 1) * BYTES[format] * (mips ? 4 / 3 : 1);
+  gl.tally.bytes += bytes;
+  gl.tally.textures++;
+  return { tex, target, w, h, d, format, mips, bytes };
+}
+
+export function destroyTexture(gl, t) {
+  gl.deleteTexture(t.tex);
+  gl.tally.bytes -= t.bytes;
+  gl.tally.textures--;
 }
 
 export function generateMips(gl, t) {
@@ -213,14 +248,23 @@ export function target(gl, colors, { depth = false, first = 0, optional = false 
     gl.deleteFramebuffer(fb);
     if (rb) gl.deleteRenderbuffer(rb);
     if (optional && status === gl.FRAMEBUFFER_UNSUPPORTED) return null;
-    throw new Error(`Framebuffer incomplete: 0x${status.toString(16)}`);
+    // Said in full: on a phone there is no console to look in, only this line on the glass.
+    const made = colors.map((c) => (Array.isArray(c) ? `${c[0].format} layer ${c[1]} of ${c[0].d}` : c.format)).join(' + ');
+    throw new Error(`Framebuffer incomplete: 0x${status.toString(16)} (${made}${depth ? ' + depth' : ''}, ${w}×${h})`);
+  }
+  if (rb) {
+    gl.tally.bytes += w * h * 4;
+    gl.tally.buffers++;
   }
   return { fb, w, h, rb };
 }
 
 export function destroyTarget(gl, t) {
   gl.deleteFramebuffer(t.fb);
-  if (t.rb) gl.deleteRenderbuffer(t.rb);
+  if (!t.rb) return;
+  gl.deleteRenderbuffer(t.rb);
+  gl.tally.bytes -= t.w * t.h * 4;
+  gl.tally.buffers--;
 }
 
 export function bindTarget(gl, t) {
