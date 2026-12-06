@@ -203,7 +203,8 @@ function fitCollision(site, bed) {
   }));
 }
 
-function siteForCell(seed, i, j, land) {
+// The site a cell holds, or null; kept per land object. src/world/guarded.js asks with its own.
+export function siteForCell(seed, i, j, land) {
   if (i === 0 && j === 0) return buildSite(seed, i, j, land);
   let cache = siteCaches.get(land);
   if (!cache) siteCaches.set(land, cache = new Map());
@@ -221,7 +222,8 @@ function buildSite(seed, i, j, land) {
   const rng = createRng(hashInts(seed, i, j, 43091));
   let x = home ? 0 : (i + rng.range(-0.26, 0.26)) * CELL;
   let z = home ? 0 : (j + rng.range(-0.26, 0.26)) * CELL;
-  const bed = !home && land.readBedPatch ? land.readBedPatch(i * CELL, j * CELL) : (xx, zz) => land.heightAt(xx, zz);
+  // Laid on the bed as it was made, so that nothing cast elsewhere moves a site (src/world/guarded.js).
+  const bed = !home && land.readBedPatch ? land.readBedPatch(i * CELL, j * CELL, true) : (xx, zz) => land.heightAt(xx, zz);
   let floor = bed(x, z);
   if (floor > -13) return null;
   // Keep each formation and name stable as the distant coarse bed gives way to the fine probe.
