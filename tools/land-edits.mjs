@@ -1,11 +1,11 @@
-// The spike for edits to the land (src/world/edits.js): one cleft through a ridge on seed 42.
-//   node tools/cleft-spike.mjs find [--pick N]      ridges fit to cut, far from anything placed
-//   node tools/cleft-spike.mjs shots --out DIR [--time 11]   the ridge before and after, near and far, at two widths
-//   node tools/cleft-spike.mjs judge                is anything stale after the refresh? (and the control: before it)
-//   node tools/cleft-spike.mjs probe                what collision makes of the slot from 300 m out
-//   node tools/cleft-spike.mjs time [--out DIR]     what the refresh costs, whole and in slices, beside plain frames
+// Judges and pictures for edits to the land (src/world/edits.js), on the ridge the spike cut on seed 42.
+//   node tools/land-edits.mjs find [--pick N]      ridges fit to cut, far from anything placed
+//   node tools/land-edits.mjs shots --out DIR [--time 11]   the ridge before and after, near and far, at two widths
+//   node tools/land-edits.mjs judge [--time H]     is anything stale after the refresh? (and the control: before it)
+//   node tools/land-edits.mjs probe                what collision makes of the slot from 300 m out
+//   node tools/land-edits.mjs time [--out DIR]     what the refresh costs, whole and in slices, beside plain frames
 // The game is booted with ?edits, the only way the edited shader is ever compiled. The page's
-// side of all this is tools/cleft-spike-page.js.
+// side of all this is tools/land-edits-page.js.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from './serve.mjs';
@@ -13,7 +13,7 @@ import { withPage } from './browser.mjs';
 
 const stage = process.argv[2] || 'find';
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
-const out = arg('--out', 'out/cleft-spike');
+const out = arg('--out', 'out/land-edits');
 
 const SHOTS = [
   { name: 'near-50m', at: { out: 50, up: 565 } },
@@ -41,7 +41,7 @@ try {
   await withPage({ width: 1600, height: 900 }, async ({ evaluate, waitFor, send, logs }) => {
     await send('Page.navigate', { url: `${server.url}index.html?seed=42&paused=1&quality=1&edits=1` });
     await waitFor('window.__fernweh && window.__fernweh.ready', 'boot');
-    await evaluate(`import(location.origin + '/tools/cleft-spike-page.js').then(() => true)`);
+    await evaluate(`import(location.origin + '/tools/land-edits-page.js').then(() => true)`);
     console.log('edited generator compiled in', (await evaluate('__spike.edits.compileMs')).toFixed(0), 'ms');
 
     if (stage === 'find') {
@@ -97,7 +97,7 @@ try {
     if (stage === 'grid') {
       mkdirSync(out, { recursive: true });
       const stood = await evaluate(`(() => { const R = __spike.RIDGE;
-        __spike.cutNow([{ a: [R.x + 420, R.z], b: [R.x - 420, R.z], fa: 540, fb: 500, half: 20, wall: 3.7 }]);
+        __spike.cutNow([{ kind: 'cleft', a: [R.x + 420, R.z], b: [R.x - 420, R.z], fa: 540, fb: 500, half: 20, wall: 3.7, top: 900 }]);
         __fernweh.walk({ x: R.x, z: R.z, heading: 0 }); __fernweh.step(240);
         const b = __fernweh.debug.traveller.body(); return [Math.round(b.x), +b.y.toFixed(1), Math.round(b.z)]; })()`);
       writeFileSync(join(out, 'foot-wall--grid-aligned-40m.png'), Buffer.from((await evaluate('__fernweh.capture(24)')).split(',')[1], 'base64'));
@@ -107,10 +107,17 @@ try {
     }
 
     if (stage === 'judge') {
+      if (arg('--time', null)) await evaluate(`__spike.sun(${Number(arg('--time'))}), true`);
+      console.log('the sun stands at', (await evaluate('__spike.sun(), __spike.key()')).map((v) => v.toFixed(3)).join(', '));
       for (const width of [40, 120]) {
         const j = await evaluate(`__spike.judge(${width})`);
         const line = (set) => Object.entries(set).map(([k, v]) => `${k}: ${v.differ}${v.differ ? ` (worst ${v.worst} m)` : ''}`).join('  ');
-        console.log(`\n== ${width} m cleft, rect ${j.rect}, ground up to ${j.top} m`);
+        if (j.refused) { console.log(`\n== ${width} m cleft refused: ${j.refused}\nJUDGE: FAILED`); continue; }
+        console.log(`\n== ${width} m cleft and its heap, rect ${j.rect}, ground up to ${j.top} m; floor ${j.floor.join(' to ')} m, ${j.deepest} m under the crest, ${j.slabs} slabs`);
+        console.log(`the heap: ${j.heap.long * 2} m long, ${j.heap.wide * 2} m wide, ${j.heap.high} m high at ${j.heap.at}`);
+        const off = Math.abs(j.mass.gained - j.mass.lost) / j.mass.lost * 100;
+        console.log(`rock, from stored heights: the gap lost ${j.mass.lost} m3, the heap gained ${j.mass.gained} m3 (${off.toFixed(1)}% apart; planned ${j.mass.planned} and ${j.mass.heap})`);
+        console.log(off <= 10 ? 'MASS: within 10%' : 'MASS: FAILED');
         console.log('before any cut, texels unlike a whole remake (must be 0):\n  ' + line(j.clean));
         console.log('CONTROL, cut made and nothing refreshed (must differ):\n  ' + line(j.control));
         console.log('texels each step made again:\n  ' + j.steps.map(([n, t]) => `${n}: ${t}`).join('  '));
@@ -121,17 +128,19 @@ try {
         const blind = !Object.values(j.control).some((v) => v.differ);
         console.log(bad || blind ? 'JUDGE: FAILED' : 'JUDGE: nothing stale');
         const m = await evaluate(`__spike.judgeMoving(${width})`);
-        const mb = await evaluate(`__spike.judgeMoving(${width}, true)`);
+        const mb = await evaluate(`__spike.judgeMoving(${width}, 'blind')`);
+        const bare = await evaluate(`__spike.judgeMoving(${width}, 'bare')`);
         console.log(`flying in 4,200 m along the cut on the streaming path (the cut outside levels 0 and 1 at the start: ${m.outsideAtStart}; levels that moved: ${m.moved.join(',')}):`);
-        for (const r of m.stops) console.log(`  at ${r.at}, the cut now inside level ${r.cutInside.join(' and ') || 'neither'}: ${r.stale.join('  ') || 'nothing stale'}`);
+        m.stops.forEach((r, i) => console.log(`  at ${r.at}, the cut now inside level ${r.cutInside.join(' and ') || 'neither'}: ${r.stale.join('  ') || 'no height, window or map stale'}; shadow texels out by level ${r.shade.join(',')} (with no cut at all: ${bare.stops[i].shade.join(',')})`));
         console.log('  control, the list emptied while flying and put back to judge (must differ once the cut is inside a level):');
         for (const r of mb.stops) console.log(`  at ${r.at}, inside level ${r.cutInside.join(' and ') || 'neither'}: ${r.stale.join('  ') || 'nothing differs'}`);
         const streamedIn = m.outsideAtStart && m.stops.some((r) => r.cutInside.length === 2);
-        console.log(!streamedIn || m.stops.some((r) => r.stale.length) || !mb.stops.some((r) => r.stale.length) ? 'MOVING: FAILED' : 'MOVING: nothing stale');
+        const shadeWorse = m.stops.some((r, i) => r.shade.some((n, l) => n > bare.stops[i].shade[l]));
+        console.log(!streamedIn || m.stops.some((r) => r.stale.length) || shadeWorse || bare.stops.some((r) => r.stale.length) || !mb.stops.some((r) => r.stale.length) ? 'MOVING: FAILED' : 'MOVING: nothing stale');
         const live = await evaluate(`__spike.judgeLive(${width})`);
         const noProbes = await evaluate(`__spike.judgeLive(${width}, 'probes')`);
         const noHabitat = await evaluate(`__spike.judgeLive(${width}, 'habitat')`);
-        console.log(`on the live path (${live.steps} steps, one to a drawn frame, read back through fences; ${live.frames} more frames until settled and planted): ${live.stale.join('  ') || 'nothing stale'}`);
+        console.log(`on the live path (${live.steps} steps, done over ${live.worked} drawn frames at the land's own pace, read back through fences; ${live.frames} frames until settled and planted): ${live.stale.join('  ') || 'nothing stale'}`);
         console.log(`  control, the probes step left out (must differ): ${noProbes.stale.join('  ') || 'NOTHING DIFFERS'}`);
         console.log(`  control, the animals' map left out (must differ): ${noHabitat.stale.join('  ') || 'NOTHING DIFFERS'}`);
         console.log(live.stale.length || !live.settled || !noProbes.stale.length || !noHabitat.stale.length ? 'LIVE: FAILED' : 'LIVE: nothing stale');
@@ -164,20 +173,24 @@ try {
           afterWhole: stats(t.whole.flatMap((w) => w.follow)),
           framesToWindows: stats(t.whole.map((w) => w.windows ?? 99)),
           framesToPlanted: stats(t.whole.map((w) => w.planted ?? 99)),
+          pacedWorstFrame: stats(t.paced.map((s) => Math.max(...s.frames.map((x) => x[0])))),
+          pacedFrames: stats(t.paced.map((s) => s.frames.length)),
+          afterPaced: stats(t.paced.flatMap((s) => s.follow)),
           slicedWorstFrame: stats(t.sliced.map((s) => Math.max(...s.steps.map((x) => x[1])))),
           slicedTotalFrames: stepNames.length,
           afterSliced: stats(t.sliced.flatMap((s) => s.follow)),
           steps: Object.fromEntries(stepNames.map((n, i) => [n, { ...stats(t.sliced.map((s) => s.steps[i][1])), texels: t.sliced[0].steps[i][2] }])),
-          level0Remake: { edits0: stats(t.regen[0]), edits1: stats(t.regen[1]), edits16: stats(t.regen[16]) },
+          level0Remake: { edits0: stats(t.regen[0]), edits1: stats(t.regen[1]), edits16: stats(t.regen[16]), edits64: stats(t.regen[64]) },
         };
         console.log(`\n== ${width} m cleft (rect ${t.rect}, ground up to ${t.top} m), ${t.whole.length} trials each way`);
         console.log('plain frame            ', JSON.stringify(plain));
         console.log('frame with whole refresh', JSON.stringify(r.wholeFrame), `= ${(r.wholeFrame.median / plain.median).toFixed(1)}x plain (median), ${(r.wholeFrame.max / plain.median).toFixed(1)}x at worst`, JSON.stringify(r.wholeTexels));
         console.log('frames after it         ', JSON.stringify(r.afterWhole));
         console.log('frames until collision windows are back', JSON.stringify(r.framesToWindows), ' until planted again', JSON.stringify(r.framesToPlanted));
+        console.log(`paced by the land (${t.budget} texels a frame): worst frame`, JSON.stringify(r.pacedWorstFrame), `= ${(r.pacedWorstFrame.median / plain.median).toFixed(1)}x plain (median), ${(r.pacedWorstFrame.max / plain.median).toFixed(1)}x at worst;`, 'frames it took', JSON.stringify(r.pacedFrames), ' frames after', JSON.stringify(r.afterPaced));
         console.log(`sliced over ${stepNames.length} frames: worst frame`, JSON.stringify(r.slicedWorstFrame), ' frames after', JSON.stringify(r.afterSliced));
         for (const [n, s] of Object.entries(r.steps)) console.log(`   ${n.padEnd(9)} ${String(s.median).padStart(7)} ms median ${String(s.max).padStart(7)} max  ${s.texels} texels`);
-        console.log('one whole 2 m level made again with 0 / 1 / 16 edits:', JSON.stringify(r.level0Remake.edits0), JSON.stringify(r.level0Remake.edits1), JSON.stringify(r.level0Remake.edits16));
+        console.log('one whole 2 m level made again with 0 / 1 / 16 / 64 edits:', JSON.stringify(r.level0Remake.edits0), JSON.stringify(r.level0Remake.edits1), JSON.stringify(r.level0Remake.edits16), JSON.stringify(r.level0Remake.edits64));
       }
       report.compileMs = await evaluate('__spike.edits.compileMs');
       writeFileSync(join(out, 'time-report.json'), JSON.stringify(report, null, 2));

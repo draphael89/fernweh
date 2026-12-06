@@ -105,7 +105,8 @@ function keyed(t, column) {
 // traveller happens to be. With a graphics context it is the same map the animals use.
 function survey(land, seed, x, z) {
   if (land.gl) {
-    const map = new Habitat(land.gl, seed);
+    // The land as it was made: the Sleeper lies where the seed laid it, whatever has been cut since.
+    const map = new Habitat(land.gl, seed, { made: true });
     map.update(x, z, true);
     return { height: (a, b) => map.height(a, b), forest: (a, b) => map.forest(a, b) };
   }

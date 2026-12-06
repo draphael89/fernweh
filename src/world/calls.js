@@ -140,7 +140,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
       // Should the same figure already be known from the land's own list, it becomes the clue.
       let p = byId.get(c.id) || places.find((q) => q.kind === 'figure' && Math.hypot(q.x - c.x, q.z - c.z) < 60);
       if (!p) {
-        const ground = Math.max(land.query([[c.x, c.z]], 4)[0].h, 0);
+        const ground = Math.max(land.query([[c.x, c.z]], 4, true)[0].h, 0);
         p = {
           id: c.id, kind: 'figure', x: c.x, z: c.z, ground, y: ground + 1, r: c.r || 0, found: false,
           name: 'A figure in the hill', line: 'Cut so large that only the sky can read it.',
@@ -178,7 +178,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     ];
     seenStones = sites.stones.length;
     seenFigures = sites.figures.length;
-    const info = land.query(fresh.map(({ s }) => [s.x, s.z]), 4);
+    const info = land.query(fresh.map(({ s }) => [s.x, s.z]), 4, true);
     fresh.forEach(({ s, kind }, i) => {
       const ground = Math.max(info[i].h, 0);
       const p = {

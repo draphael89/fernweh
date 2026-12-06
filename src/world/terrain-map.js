@@ -4,7 +4,7 @@ import { cutDrop } from './carving.js';
 import { IceMap } from './ice-map.js';
 import { program, texture, target, bindTarget, fullscreen } from '../gl/gl.js';
 import { TERRAIN_GEN_FS, LAND_GLSL } from '../shaders/terrain-gen.js';
-import { EDITS_ON, edits, editedLand } from './edits.js';
+import { EDITS_ON, edits, editedLand, storageKey } from './edits.js';
 import { COMMON } from '../shaders/common.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
 import { WORLD_GLSL } from '../shaders/world.js';
@@ -70,9 +70,10 @@ class Probe {
 
   update(x, z, immediate) {
     const { gl, size, texel } = this;
-    if (this.pending && !immediate) {
+    // A window made again where it stood (refresh) is taken in at once when nothing may wait.
+    if (this.pending && (!immediate || this.pending.again)) {
       const s = gl.clientWaitSync(this.pending.sync, 0, 0);
-      if (s !== gl.ALREADY_SIGNALED && s !== gl.CONDITION_SATISFIED) return;
+      if (!immediate && s !== gl.ALREADY_SIGNALED && s !== gl.CONDITION_SATISFIED) return;
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
       gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.data);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
@@ -120,7 +121,7 @@ class Probe {
       gl.bufferData(gl.PIXEL_PACK_BUFFER, size * size * 16, gl.STREAM_READ);
       gl.readPixels(0, 0, size, size, gl.RGBA, gl.FLOAT, 0);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      this.pending = { origin, sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) };
+      this.pending = { origin, again: true, sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) };
       gl.flush();
     }
   }
@@ -155,6 +156,11 @@ export class TerrainMap {
       const t0 = performance.now();
       this.genEdited = program(gl, 'terrain-gen-edited', null, TERRAIN_GEN_FS.replace(LAND_GLSL, () => editedLand(LAND_GLSL)));
       edits.compileMs = performance.now() - t0;
+      // What this world has had done to it is in the land from its first frame. Whatever is
+      // placed by the seed asks query(), which answers for the land as it was made.
+      edits.attach(gl, texture);
+      edits.load(storageKey(this.seed));
+      edits.watch((change) => this.refreshSteps(change.rect, change.top));
     }
     this.bake = program(gl, 'terrain-shade', null, SHADE_FS);
     // Safari can filter half-float graphics clipmaps. The exact nearest-filtered
@@ -179,6 +185,7 @@ export class TerrainMap {
     this.fine = new Probe(gl, this, 128, 2);
     this.wide = new Probe(gl, this, 192, 48);
     this.shadeCursor = 0;
+    this.keyDir = [0, 1, 0];
   }
 
   // The program that makes the land: the one it always was, until something has been cut.
@@ -204,12 +211,12 @@ export class TerrainMap {
     return i1 > i0 && j1 > j0 ? [i0, j0, i1 - i0, j1 - j0] : null;
   }
 
-  // What brings every store of the land up to date after it changed inside `rect`, where
-  // the ground stood no higher than `top`. In order: the heights of every level first,
-  // because one level's shadows are cast by the others; then the shadows; then the two
-  // windows collision reads. Each step says how many texels it made again. Run them all
-  // in one frame (invalidate), or a few a frame while something else holds the eye.
-  refreshSteps(rect, top, keyDir, immediate = false) {
+  // What brings this map's stores up to date after the land changed inside `rect`, where the
+  // ground stood no higher than `top`. In order: the heights of every level first, because
+  // one level's shadows are cast by the others; then the shadows; then the two windows
+  // collision reads. Each step says how many texels it made again. The list of edits runs
+  // them a few a frame (src/world/edits.js); invalidate() runs them all at once.
+  refreshSteps(rect, top) {
     const { gl } = this;
     const steps = [];
     const within = (box, draw) => {
@@ -222,29 +229,34 @@ export class TerrainMap {
     };
     for (let l = LEVELS - 1; l >= 0; l--) {
       const texel = TEXEL0 * 2 ** l;
-      steps.push({ name: `height ${l}`, run: () => {
+      steps.push({ order: 0, name: `height ${l}`, run: () => {
         if (!this.centers[l]) return 0;
         bindTarget(gl, this.heightTargets[l]);
         this.maker().use({ uSeed: this.seed, uMode: 0, uOrigin: [this.clip[l * 4], this.clip[l * 4 + 1]], uTexel: texel, uPoints: this.points }, edits.uniforms);
         return within(this.texelsOf(l, rect, texel), () => fullscreen(gl));
       } });
     }
-    // A shadow lies downsun of what cast it, as far as its height over the sun's rise; and
-    // the sky a texel sees is cut off by ground up to 18 texels (or 430 m) away.
-    const flat = Math.max(Math.hypot(keyDir[0], keyDir[2]), 1e-4);
-    const far = Math.min(24000, Math.max(top, 0) / Math.max(Math.max(keyDir[1], 0) / flat, 1e-4));
-    const sx = -keyDir[0] / flat * far, sz = -keyDir[2] / flat * far;
-    const cast = [Math.min(rect[0], rect[0] + sx), Math.min(rect[1], rect[1] + sz), Math.max(rect[2], rect[2] + sx), Math.max(rect[3], rect[3] + sz)];
     for (let l = LEVELS - 1; l >= 0; l--) {
       const texel = TEXEL0 * 2 ** l;
-      steps.push({ name: `shade ${l}`, run: () => {
+      steps.push({ order: 10, name: `shade ${l}`, run: () => {
         if (!this.centers[l]) return 0;
+        // A shadow lies downsun of what cast it, as far as its height over the sun's rise. The
+        // sky a texel sees is cut off by ground up to 18 texels (or 430 m) away. And every
+        // height the bake reads is a blend of texels: up to two levels coarser for the sky,
+        // and coarser with distance along the line to the sun (about a seventh of it).
+        const keyDir = this.keyDir;
+        const flat = Math.max(Math.hypot(keyDir[0], keyDir[2]), 1e-4);
+        const far = Math.min(24000, Math.max(top, 0) / Math.max(Math.max(keyDir[1], 0) / flat, 1e-4));
+        const sx = -keyDir[0] / flat * far, sz = -keyDir[2] / flat * far;
+        const cast = [Math.min(rect[0], rect[0] + sx), Math.min(rect[1], rect[1] + sz), Math.max(rect[2], rect[2] + sx), Math.max(rect[3], rect[3] + sz)];
+        const coarse = TEXEL0 * 2 ** Math.min(l + 2, LEVELS - 1);
+        const pad = Math.max(Math.max(texel * 18, 430) + 1.5 * coarse, 0.14 * far + 3 * texel) + texel;
         bindTarget(gl, this.shadeTargets[l]);
         this.bake.use({ uSeed: this.seed, uHeight: this.height, uClip: this.clip, uLevel: l, uKeyDir: keyDir });
-        return within(this.texelsOf(l, cast, Math.max(texel * 18, 430) + texel), () => fullscreen(gl));
+        return within(this.texelsOf(l, cast, pad), () => fullscreen(gl));
       } });
     }
-    steps.push({ name: 'probes', run: () => {
+    steps.push({ order: 20, name: 'probes', run: (immediate) => {
       this.fine.refresh(immediate);
       this.wide.refresh(immediate);
       return this.fine.size ** 2 + this.wide.size ** 2;
@@ -253,7 +265,8 @@ export class TerrainMap {
   }
 
   invalidate(rect, top, keyDir, immediate = false) {
-    return this.refreshSteps(rect, top, keyDir, immediate).reduce((n, step) => n + step.run(), 0);
+    this.keyDir = [...keyDir];
+    return this.refreshSteps(rect, top).reduce((n, step) => n + step.run(immediate), 0);
   }
 
   // Recentring by one snap exposes a 64-texel strip in a 1024-texel layer. The rest
@@ -291,7 +304,9 @@ export class TerrainMap {
   }
 
   // Synchronous height queries, for placing things. Returns [{h, ridge, temp, moist}].
-  query(list, texel = 8) {
+  // The answer is for the land as it was made, whatever has been done to it since: what the
+  // seed places must stand where it always stood. `now` asks for the land as it is.
+  query(list, texel = 8, now = false) {
     const { gl } = this;
     const out = [];
     for (let at = 0; at < list.length; at += QUERY_MAX) {
@@ -303,7 +318,7 @@ export class TerrainMap {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, part.length, 1, gl.RG, gl.FLOAT, input);
       bindTarget(gl, this.queryTarget);
       gl.viewport(0, 0, part.length, 1);
-      this.maker().use({ uSeed: this.seed, uMode: 1, uOrigin: [0, 0], uTexel: texel, uPoints: this.points }, edits.uniforms);
+      (now ? this.maker() : this.gen).use({ uSeed: this.seed, uMode: 1, uOrigin: [0, 0], uTexel: texel, uPoints: this.points }, edits.uniforms);
       fullscreen(gl);
       const data = new Float32Array(part.length * 4);
       gl.readPixels(0, 0, part.length, 1, gl.RGBA, gl.FLOAT, data);
@@ -317,6 +332,10 @@ export class TerrainMap {
   // Keep the nested squares centred. `all` rebuilds everything that is stale at once.
   update(x, z, keyDir, { all = false, immediate = false } = {}) {
     const { gl } = this;
+    this.keyDir = keyDir;
+    // Whatever a change to the land has left to do comes first, so that a level which moves
+    // this frame is then made from the land as it now is.
+    if (edits.queue.length) edits.run(immediate || all);
     const stale = [];
     for (let l = LEVELS - 1; l >= 0; l--) {
       const texel = TEXEL0 * 2 ** l;
@@ -416,7 +435,7 @@ export class TerrainMap {
       // The player can open the journal on the first frame after a distant relocation.
       const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), viewport = gl.getParameter(gl.VIEWPORT);
       const points = Array.from(elevations, (_, i) => [left + i % size * step, top + Math.floor(i / size) * step]);
-      this.query(points, step).forEach((sample, i) => { elevations[i] = sample.h; });
+      this.query(points, step, true).forEach((sample, i) => { elevations[i] = sample.h; });
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
       gl.viewport(...viewport);
     }

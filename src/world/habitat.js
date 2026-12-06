@@ -6,7 +6,7 @@ import { BIOME_GLSL } from '../shaders/biome.js';
 import { WORLD_GLSL } from '../shaders/world.js';
 import { LAND_GLSL } from '../shaders/terrain-gen.js';
 import { dominantBiome } from './biomes.js';
-import { EDITS_ON, edits, editedLand } from './edits.js';
+import { EDITS_ON, edits, editedLand, touches } from './edits.js';
 
 export const HAB_SIZE = 384;
 export const HAB_TEXEL = 12;
@@ -29,12 +29,22 @@ void main() {
 }`;
 
 export class Habitat {
-  constructor(gl, seed) {
+  // `made` keeps a map of the land as it was made, whatever has been done to it since.
+  constructor(gl, seed, { made = false } = {}) {
     this.gl = gl;
     this.seed = seed >>> 0;
     this.program = program(gl, 'habitat', null, FS);
     // The same map with the list of edits laid over the land (src/world/edits.js).
-    if (EDITS_ON) this.programEdited = program(gl, 'habitat-edited', null, FS.replace(LAND_GLSL, () => editedLand(LAND_GLSL)));
+    if (EDITS_ON && !made) {
+      this.programEdited = program(gl, 'habitat-edited', null, FS.replace(LAND_GLSL, () => editedLand(LAND_GLSL)));
+      // When the land changes under the map it is made again where it lies, after the land's own stores.
+      edits.watch(({ rect }) => [{ order: 30, name: 'habitat', run: (immediate) => {
+        const origin = (this.pending || this).origin;
+        if (!origin || !touches(rect, [origin[0], origin[1], origin[0] + HAB_SIZE * HAB_TEXEL, origin[1] + HAB_SIZE * HAB_TEXEL])) return 0;
+        this.refresh(immediate);
+        return HAB_SIZE * HAB_SIZE;
+      } }]);
+    }
     this.tex = texture(gl, { w: HAB_SIZE, h: HAB_SIZE, format: 'rgba32f', filter: 'nearest' });
     this.target = target(gl, [this.tex]);
     this.pbo = gl.createBuffer();
@@ -48,17 +58,7 @@ export class Habitat {
   // Keeps the map around (x, z). Immediate waits for the GPU, for stepped and headless runs.
   update(x, z, immediate = false) {
     const { gl } = this;
-    if (this.pending) {
-      const s = gl.clientWaitSync(this.pending.sync, 0, 0);
-      if (immediate || s === gl.ALREADY_SIGNALED || s === gl.CONDITION_SATISFIED) {
-        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
-        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.data);
-        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-        gl.deleteSync(this.pending.sync);
-        this.publish(this.pending.origin, this.pending.centre);
-        this.pending = null;
-      } else return;
-    }
+    if (!this.collect(immediate)) return;
     if (this.centre && Math.abs(x - this.centre[0]) < RECENTRE && Math.abs(z - this.centre[1]) < RECENTRE) return;
     const centre = [Math.round(x / HAB_TEXEL) * HAB_TEXEL, Math.round(z / HAB_TEXEL) * HAB_TEXEL];
     const origin = [centre[0] - (HAB_SIZE / 2 + 0.5) * HAB_TEXEL, centre[1] - (HAB_SIZE / 2 + 0.5) * HAB_TEXEL];
@@ -76,6 +76,21 @@ export class Habitat {
       this.pending = { origin, centre, sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) };
       gl.flush();
     }
+  }
+
+  // Takes in a map that has come back from the GPU. False while one is still on its way.
+  collect(immediate = false) {
+    const { gl } = this;
+    if (!this.pending) return true;
+    const s = gl.clientWaitSync(this.pending.sync, 0, 0);
+    if (!(immediate || s === gl.ALREADY_SIGNALED || s === gl.CONDITION_SATISFIED)) return false;
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.data);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.deleteSync(this.pending.sync);
+    this.publish(this.pending.origin, this.pending.centre);
+    this.pending = null;
+    return true;
   }
 
   maker() {

@@ -1,9 +1,13 @@
-// The page's side of tools/cleft-spike.mjs. It is imported into the running game (booted with
+// The page's side of tools/land-edits.mjs. It is imported into the running game (booted with
 // ?edits), where it shares the game's own list of edits, and hangs its tools on window.__spike.
-import { edits, cleftBounds } from '../src/world/edits.js';
+import { edits, boundsOf as editBounds, union } from '../src/world/edits.js';
+import { planCleave, heapVolume } from '../src/world/cleave.js';
 
 const F = window.__fernweh, land = F.debug.land, gl = land.gl, habitat = F.debug.living.habitat, plants = F.debug.plants;
 const key = () => [...F.debug.clock.state().key];
+// Drawn frames move the sun. Each judge starts from the hour the page woke at, or the one asked for.
+let HOUR = F.debug.clock.hours;
+const sun = (hours = HOUR) => { HOUR = hours; F.debug.clock.hours = hours; };
 const SIZE = 1024, LEVELS = 7;
 
 // The ridge the spike cuts, found by `find` on seed 42: a point on its crest, and the way across it.
@@ -12,10 +16,28 @@ const RIDGE = { x: -800, z: -4600, across: [Math.SQRT1_2, Math.SQRT1_2] };
 const FLOOR = { from: 420, to: -420, fa: 540, fb: 500, mouth: 290 };
 const along = (s, d = 0) => [RIDGE.x + RIDGE.across[0] * s - RIDGE.across[1] * d, RIDGE.z + RIDGE.across[1] * s + RIDGE.across[0] * d];
 
-const cleft = (width, shift = 0) => ({ a: along(FLOOR.from, shift), b: along(FLOOR.to, shift), fa: FLOOR.fa, fb: FLOOR.fb, half: width / 2, wall: 3.7 });
+// Heights at many points, exactly as land() gives them for a texel of this size: the land as
+// it was made, or with `now` the land as it is.
+const heights = (points, texel = 2, now = false) => land.query(points, texel, now).map((s) => s.h);
 
-// Heights at many points, exactly as land() gives them for a texel of this size.
-const heights = (points, texel = 2) => land.query(points, texel).map((s) => s.h);
+// The highest the ground as it was made stands where a cleft could reach, and a little over.
+function topOf(e) {
+  const wide = editBounds({ ...e, kind: 'cleft', top: 2900 }), pts = [];
+  for (let z = wide[1]; z <= wide[3]; z += 24) for (let x = wide[0]; x <= wide[2]; x += 24) pts.push([x, z]);
+  let top = -1e9;
+  for (const h of heights(pts, 2)) top = Math.max(top, h);
+  return top + 40;
+}
+const tops = new Map();
+function cleft(width, shift = 0) {
+  const e = { kind: 'cleft', a: along(FLOOR.from, shift), b: along(FLOOR.to, shift), fa: FLOOR.fa, fb: FLOOR.fb, half: width / 2, wall: 3.7 };
+  const k = `${width},${shift}`;
+  if (!tops.has(k)) tops.set(k, topOf(e));
+  return { ...e, top: tops.get(k) };
+}
+
+// The cast the game would make of the spike's line at this width: the cleft, and the heap of its rock.
+const planned = (width = 40, shift = 0, guarded = []) => planCleave(land, along(FLOOR.from, shift), along(FLOOR.to, shift), { half: width / 2, guarded });
 
 // Ridges: high ground that falls away on both sides one way and carries on the other.
 function find(reach = 12000, step = 200) {
@@ -49,21 +71,8 @@ function profile(x, z, dir, half = 900, step = 10, texel = 2) {
   return heights(pts, texel).map((h, i) => [-half + i * step, Math.round(h * 10) / 10]);
 }
 
-// The rectangle a list of edits can change, and the highest the ground they meet stands
-// (asked of the land as it was made).
-function boundsOf(list) {
-  const held = edits.list;
-  edits.set([]);
-  const union = (rs) => [Math.min(...rs.map((r) => r[0])), Math.min(...rs.map((r) => r[1])), Math.max(...rs.map((r) => r[2])), Math.max(...rs.map((r) => r[3]))];
-  const wide = union(list.map((e) => cleftBounds(e, 2900)));
-  const pts = [];
-  for (let z = wide[1]; z <= wide[3]; z += 24) for (let x = wide[0]; x <= wide[2]; x += 24) pts.push([x, z]);
-  let top = -1e9;
-  for (const h of heights(pts, 2)) top = Math.max(top, h);
-  top += 40;
-  edits.set(held);
-  return { rect: union(list.map((e) => cleftBounds(e, top))), top };
-}
+// The rectangle a list of edits can change, and the highest the ground they meet stands.
+const boundsOf = (list) => ({ rect: union(list.map(editBounds)), top: Math.max(...list.map((e) => e.top)) });
 
 // Where to look at the cut from: `out` metres beyond its north-east mouth, `off` degrees round
 // from its axis, at least `up` metres high, and high enough to see its middle over what lies between.
@@ -147,25 +156,16 @@ function compare(K, shade = true) {
 // Everything made again from nothing, by the list as it stands.
 function rebuild(K = key()) {
   const [cx, cz] = land.centers[0];
+  edits.queue.length = 0;
   land.centers.fill(null);
   for (const p of [land.fine, land.wide]) p.origin = null;
   land.update(cx, cz, K, { all: true, immediate: true });
   habitat.refresh(true);
-  for (const ring of plants.rings) ring.cache.clear();
+  for (const ring of plants.rings) ring.cache.rows.clear();
   F.debug.renderer.resetHistory();
 }
 
-// Planted ground is kept. Forget what was planted on ground that changed, so it is planted again.
-function evictPlants(rect) {
-  let n = 0;
-  for (const ring of plants.rings) for (const t of ring.cache.values()) {
-    if (t.x + t.size < rect[0] || t.z + t.size < rect[1] || t.x > rect[2] || t.z > rect[3]) continue;
-    if (t.data) n++;
-    t.data = null;
-    t.asked = false;
-  }
-  return n;
-}
+const evictPlants = (rect) => plants.evict(rect);
 const plantsMissing = (rect) => {
   let n = 0;
   for (const ring of plants.rings) for (const t of ring.cache.values()) {
@@ -175,20 +175,33 @@ const plantsMissing = (rect) => {
   return n;
 };
 
-// The cut made (or unmade), and every store brought up to date at once, waiting for the GPU.
-function cutNow(list, was = edits.list) {
-  const touched = boundsOf([...list, ...was].length ? [...list, ...was] : [cleft(40)]);
+// The list replaced, and every store brought up to date at once by the engine's own steps,
+// waiting for the GPU.
+function cutNow(list) {
+  const was = edits.list;
   edits.set(list);
-  const texels = land.invalidate(touched.rect, touched.top, key(), true);
-  habitat.refresh(true);
-  evictPlants(touched.rect);
+  const touched = [...was, ...edits.list];
+  if (!touched.length) return { rect: null, texels: 0 };
+  edits.changed(touched);
+  const texels = edits.run(true);
   F.debug.renderer.resetHistory();
-  return { ...touched, texels };
+  return { ...boundsOf(touched), texels };
+}
+
+// The steps a change queued, run here one by one: [name, texels made again].
+function runQueue(immediate = true, skip = null) {
+  const done = [];
+  while (edits.queue.length) {
+    const step = edits.queue.shift();
+    if (step.name !== skip) done.push([step.name, step.run(immediate)]);
+  }
+  return done;
 }
 
 // --- the judge: is anything stale after the refresh? ---
 
 function judge(width = 40) {
+  sun();
   F.teleport(vantage({ out: -40, up: FLOOR.fa + 30 }));   // inside the mouth, so the fine window lies on the cut
   const K = key();
   edits.set([]);
@@ -196,12 +209,20 @@ function judge(width = 40) {
   const clean = compare(K);
   const shadeBefore = [];
   for (let l = 0; l < LEVELS; l++) shadeBefore.push(shadeStored(l));
-  const list = [cleft(width)];
+  const plan = planned(width);
+  if (!plan.ok) return { width, refused: plan.why };
+  const list = [plan.cleft, plan.heap];
   const { rect, top } = boundsOf(list);
+  const made = levelStored(1);
   edits.set(list);
   const control = compare(K, false);
-  const steps = land.refreshSteps(rect, top, K, true).map((s) => [s.name, s.run()]);
-  habitat.refresh(true);
+  edits.changed(edits.list);
+  const steps = runQueue(true);
+  // The rock, from the heights as they are stored (4 m texels): what the gap lost, what the heap gained.
+  const now = levelStored(1), mass = { lost: 0, gained: 0, planned: Math.round(plan.volume), heap: Math.round(heapVolume(plan.heap)) };
+  for (let i = 0; i < now.length; i += 4) { const d = (now[i] - made[i]) * 16; if (d < 0) mass.lost -= d; else mass.gained += d; }
+  mass.lost = Math.round(mass.lost); mass.gained = Math.round(mass.gained);
+  const heap = { long: Math.round(plan.heap.long), wide: Math.round(plan.heap.wide), high: Math.round(plan.heap.high), at: plan.heap.at.map(Math.round) };
   const shadeAfter = [];
   for (let l = 0; l < LEVELS; l++) shadeAfter.push(shadeStored(l));
   const after = compare(K);
@@ -209,22 +230,26 @@ function judge(width = 40) {
   const shadeChanged = shadeBefore.map((b, l) => differ(b, shadeAfter[l], SIZE).differ);
   // And back again: the land as it was made, by the same route.
   edits.set([]);
-  land.refreshSteps(rect, top, K, true).forEach((s) => s.run());
-  habitat.refresh(true);
+  edits.changed(list);
+  runQueue(true);
   const undone = compare(K);
-  return { width, rect: rect.map(Math.round), top: Math.round(top), clean, control, steps, shadeChanged, after, undone };
+  return { width, rect: rect.map(Math.round), top: Math.round(top), floor: [plan.cleft.fa, plan.cleft.fb].map(Math.round), deepest: Math.round(plan.deepest), heap, mass, slabs: plan.slabs.length, clean, control, steps, shadeChanged, after, undone };
 }
 
 // --- what the collision probes make of the slot before the fine window reaches it ---
 
 // The same question on the path flight takes: start with the cut outside the two finest levels,
 // then fly in along it, so that the cut's ground arrives in the strips that stream in as the
-// levels follow the traveller (rationed, never the whole-rebuild path). With `blind` the list
-// is emptied while flying and put back before judging: the control, whose strips must be stale.
-function judgeMoving(width = 40, blind = false) {
+// levels follow the traveller (rationed, never the whole-rebuild path). Two more arms beside it:
+// 'blind', the list emptied while flying and put back before judging, whose strips must be
+// stale; and 'bare', no cut at all, because shadows near a level's edge are a little out on
+// this path on land nobody has touched, and the cut must be no worse by the same measure.
+function judgeMoving(width = 40, arm = 'cut') {
+  sun();
+  const blind = arm === 'blind';
   const list = [cleft(width)];
   const { rect } = boundsOf(list);
-  cutNow(list);
+  cutNow(arm === 'bare' ? [] : list);
   F.teleport(vantage({ out: 3500, up: 900 }));
   const K = key(), out = [];
   const inside = (l) => { const c = land.centers[l], r = SIZE * 2 ** l;   // half the level's width, in metres
@@ -241,9 +266,11 @@ function judgeMoving(width = 40, blind = false) {
     if (blind) edits.set(list);
     const c = compare(K, !blind);
     if (blind) edits.set([]);
-    out.push({ at: [Math.round(x), Math.round(z)], cutInside: [0, 1].filter(inside), stale: Object.entries(c).filter(([, v]) => v.differ).map(([k, v]) => `${k}: ${v.differ}`) });
+    const shade = Array.from({ length: LEVELS }, (_, l) => c[`shade ${l}`]?.differ ?? 0);
+    out.push({ at: [Math.round(x), Math.round(z)], cutInside: [0, 1].filter(inside), shade,
+      stale: Object.entries(c).filter(([k, v]) => v.differ && !k.startsWith('shade')).map(([k, v]) => `${k}: ${v.differ}`) });
   }
-  edits.set(list);
+  edits.set(arm === 'bare' ? [] : list);
   cutNow([]);
   return { outsideAtStart, moved: [...moved].sort(), stops: out };
 }
@@ -279,7 +306,7 @@ async function time(width = 40, trials = 16) {
   const list = [cleft(width)];
   const { rect, top } = boundsOf(list);
   const start = vantage({ out: 500, up: 700 });
-  const out = { width, rect: rect.map(Math.round), top: Math.round(top), compileMs: edits.compileMs, plain: [], whole: [], sliced: [], regen: { 0: [], 1: [], 16: [] } };
+  const out = { width, rect: rect.map(Math.round), top: Math.round(top), compileMs: edits.compileMs, budget: edits.budget, plain: [], whole: [], paced: [], sliced: [], regen: { 0: [], 1: [], 16: [], 64: [] } };
   const after = async (trial) => {
     // Frames until the windows collision reads have come back, and until the ground is planted again.
     trial.follow = [];
@@ -297,82 +324,111 @@ async function time(width = 40, trials = 16) {
   for (let i = 0; i < 30; i++) { await breathe(); frame(); }
 
   // Whole: the cut and all of its refresh in one frame, between runs of plain frames.
+  const pace = edits.budget;
   for (let t = 0; t < trials; t++) {
     for (let i = 0; i < 6; i++) { await breathe(); out.plain.push(frame()[0]); }
     await breathe();
     const trial = { on: t % 2 === 0 };
     [trial.ms, trial.note] = frame(() => {
       edits.set(trial.on ? list : []);
-      const texels = land.invalidate(rect, top, key(), false);
-      habitat.refresh(false);
-      return { texels, evicted: evictPlants(rect) };
+      edits.changed(list);
+      edits.budget = Infinity;
+      const texels = edits.run(false);
+      edits.budget = pace;
+      return { texels, left: edits.queue.length };
     });
     await after(trial);
     out.whole.push(trial);
   }
 
-  // Sliced: one step of the refresh to a frame.
+  // Paced: as the game does it, the land running what is queued up to its share of texels a frame.
   edits.set([]);
   rebuild();
   F.teleport(start);
   for (let i = 0; i < 30; i++) { await breathe(); frame(); }
   for (let t = 0; t < trials; t++) {
     for (let i = 0; i < 6; i++) { await breathe(); out.plain.push(frame()[0]); }
+    const trial = { on: t % 2 === 0, frames: [] };
+    edits.set(trial.on ? list : []);
+    edits.changed(list);
+    while (edits.queue.length && trial.frames.length < 90) {
+      await breathe();
+      const left = edits.queue.length;
+      trial.frames.push([frame()[0], left - edits.queue.length]);
+    }
+    await after(trial);
+    out.paced.push(trial);
+  }
+
+  // Sliced: one step of the refresh to a frame, to see what each costs.
+  edits.set([]);
+  rebuild();
+  F.teleport(start);
+  for (let i = 0; i < 30; i++) { await breathe(); frame(); }
+  edits.budget = 1;
+  for (let t = 0; t < trials; t++) {
+    for (let i = 0; i < 6; i++) { await breathe(); out.plain.push(frame()[0]); }
     const trial = { on: t % 2 === 0, steps: [] };
     edits.set(trial.on ? list : []);
-    const steps = [
-      ...land.refreshSteps(rect, top, key(), false),
-      { name: 'habitat', run: () => (habitat.refresh(false), 384 * 384) },
-      { name: 'plants', run: () => evictPlants(rect) },
-    ];
-    for (const step of steps) {
+    edits.changed(list);
+    while (edits.queue.length && trial.steps.length < 90) {
       await breathe();
-      const [ms, n] = frame(() => step.run());
-      trial.steps.push([step.name, ms, n]);
+      const step = edits.queue[0], run = step.run;
+      let n = null;
+      step.run = (immediate) => (n = run(immediate));
+      const [ms] = frame();
+      step.run = run;
+      if (n !== false) trial.steps.push([step.name, ms, n]);
     }
     await after(trial);
     out.sliced.push(trial);
   }
+  edits.budget = pace;
 
   // What the list costs wherever the land is made: one whole level, with 0, 1 and 16 edits.
   const sixteen = Array.from({ length: 16 }, (_, i) => cleft(width, (i - 8) * 130));
+  const full = Array.from({ length: 64 }, (_, i) => ({ ...cleft(width, ((i % 16) - 8) * 130), fa: FLOOR.fa + (i >> 4) * 3 }));
   const level = () => {
     const t0 = performance.now();
     land.generate(land.nextHeightTarget, [land.clip[0], land.clip[1]], 2);
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, new Float32Array(4));
     return performance.now() - t0;
   };
-  for (let i = 0; i < 4; i++) for (const [n, l] of [[0, []], [1, list], [16, sixteen]]) { edits.set(l); level(); }
-  for (let i = 0; i < 14; i++) for (const [n, l] of [[0, []], [1, list], [16, sixteen]]) { edits.set(l); out.regen[n].push(level()); }
+  const arms = [[0, []], [1, list], [16, sixteen], [64, full]];
+  for (let i = 0; i < 4; i++) for (const [, l] of arms) { edits.set(l); level(); }
+  for (let i = 0; i < 14; i++) for (const [n, l] of arms) { edits.set(l); out.regen[n].push(level()); }
   edits.set([]);
   rebuild();
   return out;
 }
 
-// The same question once more on the path live play takes: the refresh one step to a drawn
-// frame, the probes and the animals' map read back through a buffer and a fence, the renderer's
-// own land.update running between the steps. Shadows are left to `judge` (frames move the sun).
-// `skip` leaves one step out: the control.
+// The same question once more on the path live play takes: the cast told to the stores, the
+// land running what is queued at its own pace from the renderer's update, the probes and the
+// animals' map read back through a buffer and a fence. Shadows are left to `judge` (frames
+// move the sun). `skip` leaves one step out: the control.
 async function judgeLive(width = 40, skip = null) {
+  sun();
   edits.set([]);
   rebuild();
   F.teleport(vantage({ out: -40, up: FLOOR.fa + 30 }));
   for (let i = 0; i < 12; i++) { await breathe(); frame(); }
-  const list = [cleft(width)];
-  const { rect, top } = boundsOf(list);
+  const plan = planned(width);
+  const list = [plan.cleft, plan.heap];
+  const { rect } = boundsOf(list);
   edits.set(list);
-  const steps = [
-    ...land.refreshSteps(rect, top, key(), false),
-    { name: 'habitat', run: () => (habitat.refresh(false), 0) },
-    { name: 'plants', run: () => evictPlants(rect) },
-  ].filter((s) => s.name !== skip);
-  for (const step of steps) { await breathe(); frame(() => step.run()); }
-  let frames = 0;
-  for (; frames < 240 && !(settled() && plantsMissing(rect) === 0); frames++) { await breathe(); frame(); }
+  edits.changed(list);
+  const steps = edits.queue.length;
+  if (skip) edits.queue = edits.queue.filter((s) => s.name !== skip);
+  let frames = 0, worked = 0;
+  for (; frames < 240 && !(edits.settled && settled() && plantsMissing(rect) === 0); frames++) {
+    await breathe();
+    if (edits.queue.length) worked++;
+    frame();
+  }
   const c = compare(key(), false);
   edits.set([]);
   rebuild();
-  return { steps: steps.length, frames, settled: frames < 240, stale: Object.entries(c).filter(([, v]) => v.differ).map(([k, v]) => `${k}: ${v.differ} (worst ${v.worst} m)`) };
+  return { steps, worked, frames, settled: frames < 240, stale: Object.entries(c).filter(([, v]) => v.differ).map(([k, v]) => `${k}: ${v.differ} (worst ${v.worst} m)`) };
 }
 
-window.__spike = { F, land, gl, habitat, plants, edits, key, RIDGE, FLOOR, along, cleft, heights, find, profile, boundsOf, vantage, compare, rebuild, evictPlants, plantsMissing, cutNow, judge, judgeMoving, judgeLive, probeView, time };
+window.__spike = { F, land, gl, habitat, plants, edits, key, sun, RIDGE, FLOOR, along, cleft, planned, heights, find, profile, boundsOf, vantage, compare, rebuild, evictPlants, plantsMissing, cutNow, runQueue, judge, judgeMoving, judgeLive, probeView, time };

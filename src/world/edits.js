@@ -1,26 +1,40 @@
 // What has been done to the land since it was made: a list of edits that land() applies last,
-// so every store of the land (the drawn levels, the collision probes, the animals' map, point
-// queries) gets them from the one definition.
+// so every store of the land (the drawn levels, the collision probes, the animals' map) gets
+// them from the one definition. The list is that world's save, and the sandbox's undo stack.
 //
-// A spike (5 December 2026): one shape, the cleft, behind `?edits` in the address. Without
-// that word nothing here is compiled and the land's shader is the one it was.
+// Behind `?edits` or `?sandbox` in the address. Without either nothing here is compiled, and
+// with an empty list the land's shader is the one it always was.
 
-export const EDITS_MAX = 16;
-export const EDITS_ON = typeof location !== 'undefined' && new URLSearchParams(location.search).has('edits');
+const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
+export const SANDBOX = !!params?.has('sandbox');
+export const EDITS_ON = SANDBOX || !!params?.has('edits');
+// How many edits one world may hold. A cast is two: what it cut, and the heap of what it took.
+export const EDITS_MAX = 64;
+const ROWS = 3;
+// Where a world's list is kept. The sandbox keeps its own, apart from anything the adventure
+// saves; a stepped run (?paused=1) keeps nothing, as nothing else in it does. `?edits=keep` is
+// for judging a reload.
+export function storageKey(seed) {
+  if (!EDITS_ON) return null;
+  if (params.get('edits') === 'keep') return `fernweh:edits-kept:${seed}`;
+  return SANDBOX && params.get('paused') !== '1' ? `fernweh:sandbox:${seed}:edits` : null;
+}
 
 // A cleft: a level floor between two points, `half` metres to each side of the line between
 // them, at `fa` metres high at `a` and `fb` at `b`. Its walls lean back, rising `wall` metres
 // for each metre out, until they meet the ground as it was. Past either end the floor rises
 // at the same rate, so a cut that stops inside a hill is closed by a wall.
 //
+// A heap: rock laid on the ground about a point, `long` metres each way along `dir` and `wide`
+// across it, `high` in the middle, falling away to nothing with no edge to it.
+//
 // Each sample of the land stands for a whole texel, and the far levels' texels are wider than
-// the cut. So the rock taken is the average over the texel across the cut, which has a closed
-// form: far away the cleft becomes a shallower, wider dip of the same cross-section, and
-// never a hole that comes and goes with where the samples fall.
+// a cut. So an edit gives its average over the texel, which for both shapes has a closed form:
+// far away a cleft becomes a shallower, wider dip of the same cross-section, and never a hole
+// that comes and goes with where the samples fall.
 export const EDITS_GLSL = `
+uniform sampler2D uEdits;     // a column to an edit: its two rows of numbers, then its kind
 uniform int uEditCount;
-uniform vec4 uEditA[${EDITS_MAX}];   // a.xz, b.xz
-uniform vec4 uEditB[${EDITS_MAX}];   // floor height at a, at b; half the floor's width; the walls' rise
 
 // The cross-section's area from the middle out to x: full depth over the floor, falling to
 // nothing up the wall.
@@ -30,6 +44,7 @@ float cleftArea(float x, float depth, float hw, float rise) {
   return sign(x) * (depth * a - 0.5 * rise * wall * wall);
 }
 
+// A: a.xz, b.xz. B: the floor's height at a, at b; half its width; the walls' rise.
 float cleftTake(vec2 p, float texel, float h, vec4 A, vec4 B) {
   vec2 ab = A.zw - A.xy;
   float len = max(length(ab), 1e-3);
@@ -45,9 +60,32 @@ float cleftTake(vec2 p, float texel, float h, vec4 A, vec4 B) {
   return (cleftArea(d + reach, depth, B.z, B.w) - cleftArea(d - reach, depth, B.z, B.w)) / texel;
 }
 
+// A heap's profile each way is (1 - t*t) squared. This is that, summed from the middle out to t.
+float heapRun(float t) {
+  t = clamp(t, -1.0, 1.0);
+  float t2 = t * t;
+  return t * (1.0 - t2 * 0.6666667 + t2 * t2 * 0.2);
+}
+float heapMean(float x, float reach, float span) {
+  return (heapRun((x + reach) / span) - heapRun((x - reach) / span)) * span / (2.0 * reach);
+}
+
+// A: its middle, the way it lies (a unit vector). B: half its length, half its width, its height.
+float heapGive(vec2 p, float texel, vec4 A, vec4 B) {
+  vec2 q = p - A.xy;
+  float u = dot(q, A.zw), v = dot(q, vec2(-A.w, A.z));
+  float reach = 0.5 * texel;
+  if (abs(u) - reach >= B.x || abs(v) - reach >= B.y) return 0.0;
+  return B.z * heapMean(u, reach, B.x) * heapMean(v, reach, B.y);
+}
+
 vec4 land(vec2 p, float texel) {
   vec4 t = landMade(p, texel);
-  for (int i = 0; i < uEditCount; i++) t.x -= cleftTake(p, texel, t.x, uEditA[i], uEditB[i]);
+  for (int i = 0; i < uEditCount; i++) {
+    vec4 A = texelFetch(uEdits, ivec2(i, 0), 0), B = texelFetch(uEdits, ivec2(i, 1), 0);
+    if (texelFetch(uEdits, ivec2(i, 2), 0).x > 0.5) t.x += heapGive(p, texel, A, B);
+    else t.x -= cleftTake(p, texel, t.x, A, B);
+  }
   return t;
 }
 `;
@@ -60,29 +98,175 @@ export function editedLand(landGlsl) {
   return landGlsl.replace(made, 'vec4 landMade(vec2 p, float texel) {') + EDITS_GLSL;
 }
 
-// The one list, and its uniforms. An empty list means today's shader runs, not this one.
-export const edits = {
-  list: [],
-  uniforms: { uEditCount: 0, uEditA: new Float32Array(EDITS_MAX * 4), uEditB: new Float32Array(EDITS_MAX * 4) },
-  get count() { return EDITS_ON ? this.list.length : 0; },
-  // [{ a: [x, z], b: [x, z], fa, fb, half, wall }]
-  set(list) {
-    if (list.length > EDITS_MAX) throw new Error(`edits: at most ${EDITS_MAX}`);
-    this.list = list.map((e) => ({ ...e }));
-    const { uEditA, uEditB } = this.uniforms;
-    uEditA.fill(0);
-    uEditB.fill(0);
-    this.list.forEach((e, i) => {
-      uEditA.set([e.a[0], e.a[1], e.b[0], e.b[1]], i * 4);
-      uEditB.set([e.fa, e.fb, e.half, e.wall], i * 4);
-    });
-    this.uniforms.uEditCount = this.list.length;
-  },
-};
-
-// The rectangle [x0, z0, x1, z1] outside which a cleft changes nothing, given the highest
-// the ground it meets stands. The walls reach out by their height over their rise.
-export function cleftBounds(e, top) {
-  const out = e.half + Math.max(top - Math.min(e.fa, e.fb), 0) / e.wall;
+// The rectangle [x0, z0, x1, z1] outside which an edit changes nothing. A cleft's walls reach
+// out by their height over their rise, so it must say how high the ground it meets stands (`top`).
+export function boundsOf(e) {
+  if (e.kind === 'heap') {
+    const [ux, uz] = e.dir;
+    const x = Math.abs(ux) * e.long + Math.abs(uz) * e.wide, z = Math.abs(uz) * e.long + Math.abs(ux) * e.wide;
+    return [e.at[0] - x, e.at[1] - z, e.at[0] + x, e.at[1] + z];
+  }
+  const out = e.half + Math.max(e.top - Math.min(e.fa, e.fb), 0) / e.wall;
   return [Math.min(e.a[0], e.b[0]) - out, Math.min(e.a[1], e.b[1]) - out, Math.max(e.a[0], e.b[0]) + out, Math.max(e.a[1], e.b[1]) + out];
 }
+export const union = (rects) => rects.reduce((u, r) => (u ? [Math.min(u[0], r[0]), Math.min(u[1], r[1]), Math.max(u[2], r[2]), Math.max(u[3], r[3])] : [...r]), null);
+export const touches = (a, b) => !(a[2] < b[0] || a[0] > b[2] || a[3] < b[1] || a[1] > b[3]);
+
+const tidy = (e) => (e.kind === 'heap'
+  ? { kind: 'heap', at: [...e.at], dir: [...e.dir], long: e.long, wide: e.wide, high: e.high, top: e.top }
+  : { kind: 'cleft', a: [...e.a], b: [...e.b], fa: e.fa, fb: e.fb, half: e.half, wall: e.wall, top: e.top });
+const sound = (e) => [...(e.kind === 'heap' ? [...e.at, ...e.dir, e.long, e.wide, e.high] : [...e.a, ...e.b, e.fa, e.fb, e.half, e.wall]), e.top].every(Number.isFinite);
+
+export const edits = {
+  // What has been cast on this world, oldest first: [{ id, edits: [...], pending: [...] }].
+  // A cast's pending edits are saved with it and not yet in the land: rock still in the air.
+  casts: [],
+  // What land() applies now, in order.
+  list: [],
+  uniforms: { uEditCount: 0 },
+  key: null,              // where this world's list is kept, if it is kept
+  queue: [],              // what is left to do to bring every store of the land up to date
+  budget: 400000,         // texels a frame may make again while there is a queue
+  version: 0,
+  nextId: 1,
+  watchers: new Set(),
+  get count() { return EDITS_ON ? this.list.length : 0; },
+
+  // The list as the shader reads it, made for the first store of the land that asks.
+  attach(gl, make) {
+    if (this.gl === gl) return;
+    this.gl = gl;
+    this.data = new Float32Array(EDITS_MAX * ROWS * 4);
+    this.tex = make(gl, { w: EDITS_MAX, h: ROWS, format: 'rgba32f', filter: 'nearest' });
+    this.uniforms.uEdits = this.tex;
+    this.pack();
+  },
+
+  pack() {
+    this.list = this.casts.flatMap((c) => c.edits);
+    this.uniforms.uEditCount = this.list.length;
+    if (!this.gl) return;
+    const { gl, data } = this;
+    data.fill(0);
+    this.list.forEach((e, i) => {
+      const heap = e.kind === 'heap';
+      data.set(heap ? [e.at[0], e.at[1], e.dir[0], e.dir[1]] : [e.a[0], e.a[1], e.b[0], e.b[1]], i * 4);
+      data.set(heap ? [e.long, e.wide, e.high, 0] : [e.fa, e.fb, e.half, e.wall], (EDITS_MAX + i) * 4);
+      data[(2 * EDITS_MAX + i) * 4] = heap ? 1 : 0;
+    });
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.tex.tex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, EDITS_MAX, ROWS, gl.RGBA, gl.FLOAT, data);
+  },
+
+  room(n = 1) { return this.casts.reduce((k, c) => k + c.edits.length + c.pending.length, 0) + n <= EDITS_MAX; },
+
+  // The whole list at once, with nothing told to the stores: for loading, and for judges that
+  // refresh by hand. Each item is one cast of one edit.
+  set(list) {
+    if (list.length > EDITS_MAX) throw new Error(`edits: at most ${EDITS_MAX}`);
+    this.casts = list.map((e) => ({ id: this.nextId++, edits: [tidy(e)], pending: [] }));
+    this.pack();
+  },
+
+  // One cast: what it does to the land now, and what it will do when its rock has come down.
+  // Every store of the land is told. Returns the cast, or null where the world can hold no more.
+  cast(now, later = []) {
+    if (!this.room(now.length + later.length)) return null;
+    const cast = { id: this.nextId++, edits: now.map(tidy), pending: later.map(tidy) };
+    this.casts.push(cast);
+    this.pack();
+    this.changed(cast.edits);
+    this.save();
+    return cast;
+  },
+
+  // The rock has landed: what a cast was still to do is done.
+  settle(id) {
+    const cast = this.casts.find((c) => c.id === id);
+    if (!cast || !cast.pending.length) return false;
+    const landed = cast.pending;
+    cast.edits.push(...landed);
+    cast.pending = [];
+    this.pack();
+    this.changed(landed);
+    this.save();
+    return true;
+  },
+
+  // The last cast taken back, whether or not its rock had landed.
+  undo() {
+    const cast = this.casts.pop();
+    if (!cast) return null;
+    this.pack();
+    this.changed(cast.edits);
+    this.save();
+    return cast;
+  },
+
+  clear() {
+    const all = this.list;
+    this.casts = [];
+    this.pack();
+    this.changed(all);
+    this.save();
+  },
+
+  // Whoever keeps a copy of the land says here what it must do when the land changes inside a
+  // rectangle: fn({ rect, top }) returns steps, each { order, name, run(immediate) }. A step
+  // returns how many texels it made again, or false if it must wait and be asked again.
+  watch(fn) {
+    this.watchers.add(fn);
+    return () => this.watchers.delete(fn);
+  },
+
+  // The land is different inside these edits' bounds. In order: every level's heights first,
+  // because one level's shadows are cast by the others, then the shadows, then the rest.
+  changed(touched) {
+    if (!touched.length) return;
+    const change = { rect: union(touched.map(boundsOf)), top: Math.max(...touched.map((e) => e.top)) };
+    const steps = [];
+    for (const fn of this.watchers) steps.push(...(fn(change) || []));
+    steps.sort((a, b) => a.order - b.order);
+    this.queue.push(...steps);
+    this.version++;
+  },
+
+  // Called once a frame by the land. Does what is queued, up to a frame's share of it; all of
+  // it when `immediate`, waiting for the GPU.
+  run(immediate = false) {
+    let spent = 0;
+    while (this.queue.length && (immediate || spent < this.budget)) {
+      const done = this.queue[0].run(immediate);
+      if (done === false) break;
+      this.queue.shift();
+      spent += done || 0;
+    }
+    return spent;
+  },
+  get settled() { return !this.queue.length; },
+
+  // A world's list is kept under its seed. A cast still falling when the page went away is
+  // found finished: its rock is on the ground.
+  load(key) {
+    this.key = key;
+    this.casts = [];
+    if (!key) return this.pack();
+    try {
+      const kept = JSON.parse(localStorage.getItem(key) || 'null');
+      for (const c of kept?.casts || []) {
+        const all = [...(c.edits || []), ...(c.pending || [])];
+        if (!all.length || !all.every(sound) || !this.room(all.length)) continue;
+        this.casts.push({ id: this.nextId++, edits: all.map(tidy), pending: [] });
+      }
+    } catch { /* Private storage or a broken save leaves the land as it was made. */ }
+    this.pack();
+  },
+
+  save() {
+    if (!this.key) return;
+    try {
+      localStorage.setItem(this.key, JSON.stringify({ v: 1, casts: this.casts.map((c) => ({ edits: c.edits, pending: c.pending })) }));
+    } catch { /* The cut still stands for this flight if storage is full. */ }
+  },
+};
