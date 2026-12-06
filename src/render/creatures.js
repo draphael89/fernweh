@@ -169,15 +169,11 @@ export class CreatureView {
     }
     gl.bindVertexArray(null);
     this.shadowVao = vao;
-    this.wanderer = new Wanderer(gl);
-    // Keep count of the figure's mesh as it is built, so the sun can draw it again.
-    const build = this.wanderer.build.bind(this.wanderer);
-    this.wanderer.build = (a, B) => {
-      const n = build(a, B);
-      this.walker = { n: Math.min(n, this.wanderer.capacity), sing: a.sing };
-      return n;
-    };
     this.stats = { drawn: 0, near: 0, shadows: 0 };
+  }
+
+  async loadWizard() {
+    if (!this.wanderer) this.wanderer = await Wanderer.load(this.gl);
   }
 
   // Once a frame, before anything is drawn: pose whatever will be seen, and whatever is near
@@ -240,6 +236,9 @@ export class CreatureView {
       }
     }
     const w = view.wanderer;
+    if (w && this.wanderer && cam.mode !== 'eyes' && (w.appear ?? 1) > 0.001) {
+      this.wanderer.prepare(w, dt, time);
+    }
     if (!view.submerged && w && ns < this.shadowCap && (w.appear ?? 1) > 0.05 && w.anim !== 'swim') {
       sd.set([w.x, w.z, w.heading, 0.55, 0.55, 1.7, 0.9 * (w.appear ?? 1), w.y], ns * 8);
       ns++;
@@ -265,10 +264,9 @@ export class CreatureView {
     this.stats.near = near;
     this.stats.shadows = ns;
     this.drapes = ns;
-    this.frameTime = [dt, time];
   }
 
-  // Bodies seen from the sun: the creatures, and the walker as it was last drawn.
+  // Draw the creatures and the prepared wizard pose from the sun.
   drawShadow(frame, view, planes, cascade) {
     const { gl } = this;
     for (const sp in this.species) {
@@ -281,16 +279,8 @@ export class CreatureView {
       }
     }
     const w = view.wanderer;
-    if (w && this.walker && cascade < 2 && view.camera.mode !== 'eyes' && (w.appear ?? 1) > 0.3) {
-      const cam = view.camera.pos;
-      const fwd = [Math.sin(w.heading), 0, -Math.cos(w.heading)], right = [Math.cos(w.heading), 0, Math.sin(w.heading)];
-      this.wanderer.program.use(frame, {
-        uOffset: [w.x - cam[0], w.y - cam[1], w.z - cam[2]],
-        uBasis: [...right, 0, 1, 0, ...fwd],
-        uAppear: w.appear ?? 1, uSing: this.walker.sing,
-      });
-      gl.bindVertexArray(this.wanderer.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, this.walker.n);
+    if (w && this.wanderer && cascade < 2 && view.camera.mode !== 'eyes' && (w.appear ?? 1) > 0.3) {
+      this.wanderer.draw(frame, view, true);
     }
     gl.bindVertexArray(null);
   }
@@ -298,8 +288,7 @@ export class CreatureView {
   draw(frame, view, planes) {
     const { gl } = this;
     const cam = view.camera;
-    if (!this.frameTime) this.makeReady(frame, view, planes);
-    const [dt, time] = this.frameTime;
+    if (this.lastTime === null) this.makeReady(frame, view, planes);
     const ns = this.drapes;
 
     // Contact shadows first, multiplied into the colour target only.
@@ -322,7 +311,7 @@ export class CreatureView {
     }
 
     this.drawBodies(frame, this.program, { uLodMin: 6, uFarSight: view.farSight || 0 });
-    if (view.wanderer && cam.mode !== 'eyes') this.wanderer.draw(frame, view, dt, time);
+    if (view.wanderer && cam.mode !== 'eyes' && (view.wanderer.appear ?? 1) > 0.001) this.wanderer?.draw(frame, view);
   }
 
   prepareUnderwater() {
