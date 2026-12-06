@@ -9,19 +9,11 @@ const KIND = { arch: 'Stone arch', tree: 'World tree', isles: 'Floating isles', 
 const TINT = { arch: '#ffd9a0', tree: '#d6f29a', isles: '#a8e8ff', spire: '#ffbf6e', whale: '#9fb8ff', stone: '#8ff0cf', heart: '#ffd27a', reefArch: '#ffae92', ventField: '#97eedb', choirPillars: '#ceb3ff', fossilReef: '#dbba94', abyssalEye: '#b7b389', glassGarden: '#b4e3dd', oarfish: '#efaaa0', blueHole: '#83cedd', friend: '#ff9ec2' };
 
 const MARKUP = `
-<div id="loading"><p></p></div>
 <section id="title" hidden>
   <div class="words">
     <h1>Fernweh</h1>
     <p class="def"><i>noun.</i> An ache for places you have never been.</p>
     <button type="button" id="begin">Take wing</button>
-    <button type="button" id="sea">Enter the sea</button>
-    <div class="sub-actions">
-      <button type="button" id="hunt">Hunt</button>
-      <button type="button" id="duel-btn">Wizard Duel</button>
-    </div>
-    <p class="small keys">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and run<br>D-pad or left stick to choose &middot; A or Start to begin</p>
-    <p class="small fingers">Left thumb steers &middot; hold Beat to beat your wings &middot; Dive to fold and fall &middot; Land to set down and run</p>
   </div>
 </section>
 <div id="hud" hidden>
@@ -132,9 +124,15 @@ const MARKUP = `
 
 export function createUi() {
   const root = document.getElementById('ui');
-  root.innerHTML = MARKUP;
+  let loading = root.querySelector('#loading');
+  if (!loading) {
+    root.innerHTML = '<div id="loading" role="status" aria-live="polite" data-stage="0" style="--progress: 0.08"><p class="loading-status"></p></div>';
+    loading = root.querySelector('#loading');
+  }
+  root.insertAdjacentHTML('beforeend', MARKUP);
   const $ = (s) => root.querySelector(s);
-  const loading = $('#loading'), title = $('#title'), hud = $('#hud'), compass = $('#compass'), chart = $('#chart');
+  const title = $('#title'), hud = $('#hud'), compass = $('#compass'), chart = $('#chart');
+  let loadingStage = 0;
   const timers = {};
   const flash = (el, ms, key = el.id) => {
     clearTimeout(timers[key]);
@@ -353,9 +351,26 @@ export function createUi() {
         else note('Going back', data.figure, 'It returns to its stars.');
       }
     },
-    loading(text) { loading.querySelector('p').textContent = text; },
-    ready() { loading.classList.add('gone'); setTimeout(() => loading.remove(), 1400); },
-    failed(message) { loading.querySelector('p').textContent = message; },
+    loading(text, progress) {
+      const p = loading.querySelector('p');
+      if (p) p.textContent = text;
+      loadingStage += 1;
+      loading.dataset.stage = String(loadingStage);
+      if (typeof progress === 'number') {
+        loading.style.setProperty('--progress', String(Math.max(0.08, Math.min(1, progress))));
+      }
+    },
+    ready() {
+      loading.dataset.stage = '5';
+      loading.style.setProperty('--progress', '1');
+      loading.classList.add('gone');
+      setTimeout(() => loading.remove(), 1500);
+    },
+    failed(message) {
+      loading.classList.add('failed');
+      const p = loading.querySelector('p');
+      if (p) p.textContent = message;
+    },
     // The picture was taken away (main.js). again: asked for it back. soon: it comes back by itself.
     lost(again, soon) {
       root.className = '';
@@ -373,6 +388,7 @@ export function createUi() {
     },
     navigateTitle(action) {
       const choices = [...title.querySelectorAll('button')];
+      if (!choices.length) return;
       const active = Math.max(0, choices.indexOf(document.activeElement));
       if (action === 'accept') choices[active].click();
       else {
@@ -381,7 +397,6 @@ export function createUi() {
       }
     },
     onBegin(fn) { $('#begin').addEventListener('click', fn); },
-    onSea(fn) { $('#sea').addEventListener('click', fn); },
     // The words that stand in for keys (the menu, a sheet's close, the photograph's bar) say which key.
     onWord(fn) { root.addEventListener('click', (e) => { const key = e.target.closest('[data-key]')?.dataset.key; if (key) fn(key); }); },
     menu(show) {
@@ -389,8 +404,6 @@ export function createUi() {
       $('#screen').hidden = !document.fullscreenEnabled;
       $('#screen').textContent = document.fullscreenElement ? 'Leave the full screen' : 'Fill the screen';
     },
-    onHunt(fn) { $('#hunt').addEventListener('click', fn); },
-    onDuel(fn) { $('#duel-btn').addEventListener('click', fn); },
     hud(show) { hud.hidden = !show; },
     compass(show) { compass.style.visibility = show ? '' : 'hidden'; },
     clue(ms = 16000) { flash($('#clue'), ms); },
