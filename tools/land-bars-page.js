@@ -9,7 +9,15 @@ const SIZE = 1024, LEVELS = land.heightTargets.length;
 const TOLERANCE = 0.05;      // metres: float error asking land() one point at a time is far under this; a stale texel far over
 const breathe = () => new Promise((r) => setTimeout(r, 0));   // fences only signal between tasks
 const px = new Uint8Array(4);
-const frame = () => { F.frame(); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); };
+// A frame as live play draws it. The traveller is a bird on the wing when the page opens; `still`
+// is where it is held, put back after every frame, so that no level of the land moves under a judge.
+let still = null;
+const frame = () => {
+  F.frame();
+  if (still) { const p = F.debug.flight.state.pos; p[0] = still[0]; p[1] = still[1]; p[2] = still[2]; }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+};
 const quiet = () => edits.settled && !land.fine.pending && !land.wide.pending && !habitat.pending;
 async function drain(limit = 240) {
   let frames = 0;
@@ -113,6 +121,7 @@ async function begin(salt = 1) {
   S.sun();
   edits.set([]);
   S.rebuild();
+  still = [...F.debug.flight.state.pos];
   for (let i = 0; i < 12; i++) { await breathe(); frame(); }
   rand = rng(salt * 7919 + 13);
   here = where();
@@ -152,8 +161,8 @@ async function planted(rect) {
 // forgotten and planted again, and compared bit for bit with what it held. A patch that was
 // planted on the old ground differs. (Planting reads the land's levels, so a level that moved
 // between the two plantings is said, and the comparison then proves nothing.)
-async function replanted(rect) {
-  const levels = JSON.stringify(land.centers), held = new Map();
+async function replanted(rect, levels = JSON.stringify(land.centers)) {
+  const held = new Map();
   const inside = (t) => !(t.x + t.size < rect[0] || t.z + t.size < rect[1] || t.x > rect[2] || t.z > rect[3]);
   plants.rings.forEach((ring, r) => {
     for (const t of ring.cache.values()) if (t.data && inside(t)) held.set(`${r}:${t.x}:${t.z}`, t.data.map((d) => d && d.slice()));
@@ -173,11 +182,16 @@ async function replanted(rect) {
         const a = was[k], b = t.data[k];
         if (!a || !b) { same = same && !a === !b; continue; }
         out.plants += a.length / stride;
-        if (a.length !== b.length) { same = false; continue; }
+        if (a.length !== b.length) {
+          same = false;
+          out.first ||= { ring: r, patch: [t.x, t.z, t.size], kind: k, plants: [a.length / stride, b.length / stride] };
+          continue;
+        }
         const ua = new Uint32Array(a.buffer, a.byteOffset, a.length), ub = new Uint32Array(b.buffer, b.byteOffset, b.length);
         for (let i = 0; i < a.length; i++) {
           if (ua[i] === ub[i]) continue;
           same = false;
+          out.first ||= { ring: r, patch: [t.x, t.z, t.size], kind: k, plant: [a[i - i % stride], a[i - i % stride + 1], a[i - i % stride + 2]].map((v) => round(v, 100)), number: i % stride, was: a[i], is: b[i] };
           if (i % stride === 1) out.worst = Math.max(out.worst, Math.abs(a[i] - b[i]));
         }
       }
@@ -188,13 +202,34 @@ async function replanted(rect) {
   return out;
 }
 
+// The control for that: rock laid on the patch of trees that holds the most, with the plants
+// never told. They stand where the old ground was, under the new.
+async function unplanted() {
+  let best = null;
+  for (const ring of plants.rings) {
+    if (ring.grass || ring.clutter) continue;
+    for (const t of ring.cache.values()) {
+      if (!t.data) continue;
+      const n = t.data.reduce((k, d) => k + (d ? d.length / 12 : 0), 0);
+      if (!best || n > best.n) best = { n, at: [t.x + t.size / 2, t.z + t.size / 2] };
+    }
+  }
+  if (!best || !best.n) return { refused: 'no trees are held' };
+  const ground = land.query([best.at], 4, true)[0].h;
+  const heap = { kind: 'heap', at: best.at, dir: [1, 0], long: 70, wide: 50, high: 30, top: ground + 60, over: ground + 600 };
+  edits.cast([heap]);
+  edits.queue = edits.queue.filter((s) => s.name !== 'plants');
+  const frames = await drain();
+  return { trees: best.n, at: best.at.map(Math.round), frames, again: await replanted(boundsOf(heap)) };
+}
+
 // One more cast, left to the land's own pace: frame by frame until nothing is queued, then
 // every store against itself made whole, and against land() at its own sample points.
 // `withhold` leaves out the steps whose names it matches: the control.
 async function cut(n, withhold = null, near = n === 0 || n === 5) {
   const found = line(near);
   if (!found.plan) return { n, refused: found.why };
-  const { plan } = found;
+  const { plan } = found, levels = JSON.stringify(land.centers);
   const keep = () => { if (withhold) edits.queue = edits.queue.filter((s) => !withhold.test(s.name)); };
   const cast = edits.cast([plan.cleft], [plan.heap]);
   const steps = edits.queue.map((s) => s.name);
@@ -206,7 +241,7 @@ async function cut(n, withhold = null, near = n === 0 || n === 5) {
   const f2 = await drain();
   const afterSettle = stale(S.key(), false);
   const f3 = await planted(union(rectsOf([...plans, plan])));
-  const again = await replanted(union(rectsOf([plan])));
+  const again = await replanted(union(rectsOf([plan])), levels);
   if (!withhold) plans.push(plan);
   const at = where();
   return {
@@ -241,6 +276,55 @@ function end() {
   edits.set([]);
   S.rebuild();
   return true;
+}
+
+// --- smooth: what a cast costs, frame by frame ---
+
+const timed = () => {
+  const t0 = performance.now();
+  frame();
+  return round(performance.now() - t0, 100);
+};
+// A change to the land run as the game runs it, a frame's share at a time: each frame's
+// milliseconds and the steps it finished.
+async function paced(change) {
+  change();
+  const frames = [];
+  while (!edits.settled && frames.length < 240) {
+    await breathe();
+    const before = edits.queue.map((q) => q.name);
+    const ms = timed();
+    frames.push([ms, before.slice(0, before.length - edits.queue.length)]);
+  }
+  // And the frames after it, while the windows collision reads and the plants come back.
+  const follow = [];
+  for (let i = 0; i < 12; i++) { await breathe(); follow.push(timed()); }
+  return { frames, follow };
+}
+
+// The cast of the spike's ridge and the landing of its heap, over and over, between runs of
+// plain frames in the same page from the same place.
+async function smooth(width = 40, reach = 420, trials = 8) {
+  still = null;
+  S.sun();
+  edits.set([]);
+  S.rebuild();
+  const plan = S.planned(width, 0, [], reach);
+  if (!plan.ok) return { refused: plan.why };
+  F.teleport(S.vantage({ out: 500, up: 700 }));
+  for (let i = 0; i < 30; i++) { await breathe(); frame(); }
+  const out = { ...facts(plan, width / 2), budget: edits.budget, plain: [], cast: [], landing: [], undo: [] };
+  for (let t = 0; t < trials; t++) {
+    for (let i = 0; i < 8; i++) { await breathe(); out.plain.push(timed()); }
+    let cast = null;
+    out.cast.push(await paced(() => { cast = edits.cast([plan.cleft], [plan.heap]); }));
+    for (let i = 0; i < 8; i++) { await breathe(); out.plain.push(timed()); }
+    out.landing.push(await paced(() => edits.settle(cast.id)));
+    for (let i = 0; i < 8; i++) { await breathe(); out.plain.push(timed()); }
+    out.undo.push(await paced(() => edits.undo()));
+    await planted(union(rectsOf([plan])));
+  }
+  return out;
 }
 
 // --- kept across a reload ---
@@ -309,4 +393,4 @@ function landNow(points) {
 const atBoot = () => ({ list: edits.list.map((e) => e.kind), stale: stale(S.key(), true) });
 const forget = () => { const key = edits.key; if (key) localStorage.removeItem(key); return key; };
 
-window.__bars = { begin, cut, pinned, end, direct, plantSpread, placed, castToKeep, landNow, atBoot, forget, drain, plans: () => plans };
+window.__bars = { begin, cut, pinned, end, direct, plantSpread, placed, castToKeep, landNow, atBoot, forget, drain, smooth, unplanted, plans: () => plans };

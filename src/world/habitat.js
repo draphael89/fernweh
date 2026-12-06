@@ -36,7 +36,10 @@ export class Habitat {
     this.program = program(gl, 'habitat', null, FS);
     // The same map with the list of edits laid over the land (src/world/edits.js).
     if (EDITS_ON && !made) {
-      this.programEdited = program(gl, 'habitat-edited', null, FS.replace(LAND_GLSL, () => editedLand(LAND_GLSL)));
+      // No forest stands on ground an edit laid bare.
+      const bare = 'forestDensity(p, t.x, steep, t.zw)';
+      if (FS.split(bare).length !== 2) throw new Error('habitat: its forest is not where it was');
+      this.programEdited = program(gl, 'habitat-edited', null, FS.replace(LAND_GLSL, () => editedLand(LAND_GLSL)).replace(bare, `${bare} * (1.0 - freshOf(t.y))`));
       // When the land changes under the map it is made again where it lies, after the land's own stores.
       // So it is when the list of edits gains its first or loses its last: the two shaders agree
       // on the land's height to the bit, but not on the last bit of how much forest stands on it,

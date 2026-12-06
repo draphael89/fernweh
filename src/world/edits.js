@@ -32,9 +32,20 @@ export function storageKey(seed) {
 // a cut. So an edit gives its average over the texel, which for both shapes has a closed form:
 // far away a cleft becomes a shallower, wider dip of the same cross-section, and never a hole
 // that comes and goes with where the samples fall.
+//
+// Ground an edit has laid bare says so in the land's second number, the one that is its gullies
+// and crests and never leaves -1 to 1: at FRESH nothing of the old ground is left, and between
+// is the worn edge of it. Whatever draws the ground or plants it reads that back with these two.
+export const FRESH_GLSL = `
+const float FRESH = 8.0;
+float freshOf(float y) { return clamp((y - 1.0) / (FRESH - 1.0), 0.0, 1.0); }
+float ridgeOf(float y) { return clamp(y, -1.0, 1.0) * (1.0 - freshOf(y)); }
+`;
+
 export const EDITS_GLSL = `
 uniform sampler2D uEdits;     // a column to an edit: its two rows of numbers, then its kind
 uniform int uEditCount;
+${FRESH_GLSL}
 
 // The cross-section's area from the middle out to x: full depth over the floor, falling to
 // nothing up the wall.
@@ -81,11 +92,15 @@ float heapGive(vec2 p, float texel, vec4 A, vec4 B) {
 
 vec4 land(vec2 p, float texel) {
   vec4 t = landMade(p, texel);
+  float moved = 0.0;      // the most any one edit took from this ground or laid on it, m
   for (int i = 0; i < uEditCount; i++) {
     vec4 A = texelFetch(uEdits, ivec2(i, 0), 0), B = texelFetch(uEdits, ivec2(i, 1), 0);
-    if (texelFetch(uEdits, ivec2(i, 2), 0).x > 0.5) t.x += heapGive(p, texel, A, B);
-    else t.x -= cleftTake(p, texel, t.x, A, B);
+    float by;
+    if (texelFetch(uEdits, ivec2(i, 2), 0).x > 0.5) { by = heapGive(p, texel, A, B); t.x += by; }
+    else { by = cleftTake(p, texel, t.x, A, B); t.x -= by; }
+    moved = max(moved, by);
   }
+  t.y = mix(t.y, FRESH, smoothstep(0.1, 1.0, moved));
   return t;
 }
 `;
@@ -103,6 +118,50 @@ export function editedLand(landGlsl) {
 // high, and the far levels blend an edit's texels with the ground beside them, so it is this
 // height, and not the edit's own, that says how far downsun the shadows must be made again.
 export const ABOUT = 400;
+
+// The shaders that draw the ground and plant it, taught to read the mark. They are the game's
+// own, changed here line by line, so that without an edit in the list the game runs the very
+// shaders it always did; a line that has moved is said at once.
+function swap(src, from, to, what) {
+  if (src.split(from).length !== 2) throw new Error(`edits: ${what} is not where it was`);
+  return src.replace(from, () => to);
+}
+function after(src, line, add, what) {
+  const found = src.match(new RegExp(line.source, 'g'));
+  if (!found || found.length !== 1) throw new Error(`edits: ${what} is not where it was`);
+  return src.replace(found[0], () => found[0] + add);
+}
+// No tree stands on ground laid bare, in the forest drawn far off as in the trees planted.
+const markedWorld = (src) => swap(src, `float treeStands(vec2 p, vec4 land, float steep, Biome b) {
+  return woodland(p, land.x, steep, land.zw, b, land.y, true);
+}`, `${FRESH_GLSL}float treeStands(vec2 p, vec4 land, float steep, Biome b) {
+  return woodland(p, land.x, steep, land.zw, b, ridgeOf(land.y), true) * (1.0 - freshOf(land.y));
+}`, 'treeStands()');
+
+export function markedTerrain(fs) {
+  fs = markedWorld(fs);
+  fs = swap(fs, '\n  float ridge = t.y;\n', '\n  float fresh = freshOf(t.y);\n  float ridge = ridgeOf(t.y);\n', "the terrain's ridge");
+  // Bare ground is rock to everything that asks how steep the ground is before it grows turf.
+  fs = after(fs, /\n  float slant = [^\n]*;\n/, '  slant = max(slant, 0.45 * fresh);\n', "the terrain's slant");
+  fs = after(fs, /\n  float soil = [^\n]*;\n/, '  soil *= 1.0 - fresh;\n', "the terrain's soil");
+  fs = after(fs, /\n  float ledges = [^\n]*;\n/, '  ledges *= 1.0 - fresh;\n', "the terrain's ledges");
+  fs = after(fs, /\n  vec3 albedo = mix\(rock, meadow, soil\);\n/, `  if (fresh > 0.0) {
+    // Laid bare by an edit: unweathered rock, paler and its beds showing; broken stone where it lies level.
+    vec3 bare = rock * (1.2 + 0.28 * strata + 0.16 * seam) * vec3(1.04, 1.0, 0.95);
+    bare = mix(bare, bare * (0.46 + 0.96 * fine.z), (1.0 - smoothstep(0.16, 0.42, steep)) * rockKeep);
+    albedo = mix(albedo, bare, fresh);
+  }
+`, "the terrain's albedo");
+  fs = swap(fs, 'ledge * (1.0 - soil) * 0.9)', 'ledge * (1.0 - soil) * 0.9 * (1.0 - fresh))', "the terrain's karst ledges");
+  fs = after(fs, /\n  snow \*= smoothstep\(0\.5, 3\.0, h\) \* \(1\.0 - b\.desert\);\n/, '  snow *= 1.0 - fresh;\n', "the terrain's snow");
+  return fs;
+}
+
+export function markedPlanting(fs) {
+  fs = markedWorld(fs);
+  return after(fs, /\n  float cutFrom = cut\.y > 0\.0 \? cutReach\(cut\.x, cut\.z\) : 1000\.0;\n/,
+    '  // Nothing has grown yet where an edit laid the ground bare.\n  if (freshOf(t.y) > 0.3) return;\n', 'the planting');
+}
 
 // The rectangle [x0, z0, x1, z1] outside which an edit changes nothing. A cleft's walls reach
 // out by their height over their rise, so it must say how high the ground it meets stands (`top`).

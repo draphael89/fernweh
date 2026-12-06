@@ -7,7 +7,7 @@ import { pcg } from '../core/rng.js';
 export const BREEZE = [0.8291, 0.5592];
 const SPACING = 140;     // metres between places a front may be, along the wind
 const SPEED = 15;        // metres a second the fronts travel
-const UPWIND = [35, 90, 190];
+export const UPWIND = [35, 90, 190];
 
 let calm = false;
 // For judging: a world with no wind at all.
