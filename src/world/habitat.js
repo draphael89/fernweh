@@ -6,6 +6,7 @@ import { BIOME_GLSL } from '../shaders/biome.js';
 import { WORLD_GLSL } from '../shaders/world.js';
 import { LAND_GLSL } from '../shaders/terrain-gen.js';
 import { dominantBiome } from './biomes.js';
+import { EDITS_ON, edits, editedLand } from './edits.js';
 
 export const HAB_SIZE = 384;
 export const HAB_TEXEL = 12;
@@ -32,6 +33,8 @@ export class Habitat {
     this.gl = gl;
     this.seed = seed >>> 0;
     this.program = program(gl, 'habitat', null, FS);
+    // The same map with the list of edits laid over the land (src/world/edits.js).
+    if (EDITS_ON) this.programEdited = program(gl, 'habitat-edited', null, FS.replace(LAND_GLSL, () => editedLand(LAND_GLSL)));
     this.tex = texture(gl, { w: HAB_SIZE, h: HAB_SIZE, format: 'rgba32f', filter: 'nearest' });
     this.target = target(gl, [this.tex]);
     this.pbo = gl.createBuffer();
@@ -60,9 +63,36 @@ export class Habitat {
     const centre = [Math.round(x / HAB_TEXEL) * HAB_TEXEL, Math.round(z / HAB_TEXEL) * HAB_TEXEL];
     const origin = [centre[0] - (HAB_SIZE / 2 + 0.5) * HAB_TEXEL, centre[1] - (HAB_SIZE / 2 + 0.5) * HAB_TEXEL];
     bindTarget(gl, this.target);
-    this.program.use({ uSeed: this.seed, uHabOrigin: origin });
+    this.maker().use({ uSeed: this.seed, uHabOrigin: origin }, edits.uniforms);
     fullscreen(gl);
     if (immediate || !this.origin) {
+      gl.readPixels(0, 0, HAB_SIZE, HAB_SIZE, gl.RGBA, gl.FLOAT, this.data);
+      this.publish(origin, centre);
+    } else {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, this.data.byteLength, gl.STREAM_READ);
+      gl.readPixels(0, 0, HAB_SIZE, HAB_SIZE, gl.RGBA, gl.FLOAT, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      this.pending = { origin, centre, sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) };
+      gl.flush();
+    }
+  }
+
+  maker() {
+    return this.programEdited && edits.count ? this.programEdited : this.program;
+  }
+
+  // The land changed under the map: make it again where it lies.
+  refresh(immediate = false) {
+    const { gl } = this;
+    const { origin, centre } = this.pending || this;
+    if (!origin) return;
+    if (this.pending) gl.deleteSync(this.pending.sync);
+    this.pending = null;
+    bindTarget(gl, this.target);
+    this.maker().use({ uSeed: this.seed, uHabOrigin: origin }, edits.uniforms);
+    fullscreen(gl);
+    if (immediate) {
       gl.readPixels(0, 0, HAB_SIZE, HAB_SIZE, gl.RGBA, gl.FLOAT, this.data);
       this.publish(origin, centre);
     } else {
