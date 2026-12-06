@@ -269,8 +269,9 @@ void main() {
   sun = horizonLight(world.y, max(ground, 0.0), sh.r) * cloudShadow(world);
   #endif
 
-  // Colour from the coat's palette.
-  int coat = int(i1.z + 0.5) & 3;
+  // Colour from the coat's palette. Special coat >= 4 encodes supernatural forms (Follower / Ground Rival).
+  int rawCoat = int(i1.z + 0.5);
+  int coat = rawCoat & 3;
   vec3 base = uPal[coat * 4], belly = uPal[coat * 4 + 1], dark = uPal[coat * 4 + 2], accent = uPal[coat * 4 + 3];
   float tint = i1.y;
   base *= mix(0.78, 1.18, tint);
@@ -280,7 +281,15 @@ void main() {
   col = mix(col, dark, aMat.y);
   col = mix(col, accent, aMat.z);
   float glow = 0.0;
-  if (body == 3) {
+  if (rawCoat >= 8) {
+    // Ground Rival Wizard in Ash-Ember Wolf form: dark charcoal coat with glowing ember eyes.
+    col = mix(vec3(0.042, 0.022, 0.024), vec3(0.11, 0.04, 0.03), aMat.x);
+    if (aMat.w > 0.01) { col = vec3(1.0, 0.28, 0.08); glow = 2.4; }
+  } else if (rawCoat >= 4) {
+    // The Follower: pitch-black shadowless obsidian stalker with piercing pale-violet eyes.
+    col = mix(vec3(0.012, 0.010, 0.018), vec3(0.028, 0.022, 0.042), aMat.x);
+    if (aMat.w > 0.01) { col = vec3(0.74, 0.48, 1.0); glow = 2.2; }
+  } else if (body == 3) {
     // The pod's authored common-dolphin markings carry linear RGB and wetness.
     // Natural variation warms or cools the same hourglass pattern per individual.
     col = aMat.rgb * mix(vec3(.87,.94,.99), vec3(1.10,1.025,.94), tint);
@@ -290,7 +299,7 @@ void main() {
   else if (aMat.w > 0.01) { glow = aMat.w; }
   vColor = col;
   vLight = vec2(sun, glow);
-  vFur = body == 0 ? 1.0 : 0.0;
+  vFur = rawCoat >= 8 ? 3.0 : rawCoat >= 4 ? 2.0 : (body == 0 ? 1.0 : 0.0);
   vLocal = aPos * (body == 4 ? 0.5 : 6.0) + i1.w * 17.0;
   vRel = world - uCamPos;
   vNormal = nw;
@@ -299,10 +308,12 @@ void main() {
 
 export const CREATURE_FS = `
 ${SHARED}
+uniform float uTime;
 uniform float uFrame;
 uniform float uNight;
 uniform vec3 uGlowCol;
 uniform float uSheen;        // iridescence (raven, serpent)
+uniform float uFarSight;     // Eagle Far-Sight golden rim-sense in Hunt mode
 in vec3 vRel;
 in vec3 vNormal;
 in vec3 vColor;
@@ -322,16 +333,30 @@ void main() {
   float near = 1.0 - smoothstep(8.0, 40.0, dist);
   if (near > 0.0) {
     float g = gnoise(vLocal.xy * 3.0 + vLocal.z * 1.7) * 0.5 + gnoise(vLocal.zy * 7.0) * 0.3;
-    albedo *= 1.0 + g * 0.22 * near * (0.4 + vFur * 0.6);
+    albedo *= 1.0 + g * 0.22 * near * (0.4 + min(vFur, 1.0) * 0.6);
   }
   float shadow = vLight.x * (uSunReach.w > 0.001 ? keyShadow(wp, n, 0.09, ign(gl_FragCoord.xy, uFrame) * TAU) : birdMark(wp));
   // The ground close under a belly is half the world: less sky reaches it.
   vec3 col = litSurface(albedo, n, wp.y, shadow, 0.72 + 0.28 * smoothstep(-0.8, 0.5, n.y));
   col += albedo * vec3(0.62, 0.58, 0.32) * sunLight(wp.y) * max(0.4 - n.y * 0.6, 0.0) * max(uSunDir.y, 0.0) * 0.07;
   vec3 sun = sunLight(wp.y) * shadow;
-  // Soft light through fur and feathers at the rim, brighter against the sun.
-  float rim = pow(1.0 - max(-dot(view, n), 0.0), 3.0);
-  col += rim * (sun * pow(max(dot(view, uSunDir), 0.0), 2.0) * 0.08 + skyLight(vec3(0.0, 1.0, 0.0)) * 0.05) * (0.3 + albedo);
+  // Soft light through fur and feathers at the rim, brighter against the sun so wildlife separates cleanly from terrain.
+  float rim = pow(1.0 - max(-dot(view, n), 0.0), 2.7);
+  if (vFur > 2.5) {
+    // Ash-Ember Ground Rival: charred volcanic charcoal pelt with a razor-thin smoldering ember rim.
+    float edge = pow(1.0 - max(-dot(view, n), 0.0), 4.2);
+    col += vec3(1.0, 0.24, 0.05) * edge * (0.7 + 0.3 * sin(uTime * 4.5 + vLocal.z)) * 0.16;
+  } else if (vFur > 1.5) {
+    // The Follower: true pitch-black obsidian silhouette with only a whisper of dark indigo-violet at the razor edge.
+    float edge = pow(1.0 - max(-dot(view, n), 0.0), 4.8);
+    col += vec3(0.32, 0.14, 0.68) * edge * (0.035 + 0.06 * uNight);
+  } else {
+    col += rim * (sun * (0.045 + pow(max(dot(view, uSunDir), 0.0), 2.0) * 0.14) + skyLight(vec3(0.0, 1.0, 0.0)) * 0.085) * (0.35 + albedo);
+  }
+  if (uFarSight > 0.01 && dist > 18.0 && dist < 340.0) {
+    float farFade = smoothstep(18.0, 48.0, dist) * (1.0 - smoothstep(260.0, 340.0, dist));
+    col += vec3(1.0, 0.80, 0.34) * (0.18 + rim * 1.65) * uFarSight * farFade * (0.55 + 0.45 * uNight);
+  }
   // Oil-slick sheen on raven feathers and serpent scales.
   if (vLight.y < 0.0) {
     float rough = -vLight.y;
@@ -345,12 +370,13 @@ void main() {
     float spec = pow(max(dot(n, h), 0.0), 40.0);
     col += film * (sun * spec * 0.6 + skyLight(n) * f * f * 0.12) * uSheen;
   }
-  // Eyes catch the light, and at dusk some of them shine.
+  // Eyes catch the light, and at dusk (or on supernatural forms) they shine unmistakably.
   float glow = vLight.y;
   if (glow > 0.0) {
     vec3 h = normalize(uSunDir - view);
     col += vec3(1.0) * pow(max(dot(n, h), 0.0), 60.0) * sunLight(wp.y) * 0.4 * shadow;
-    col += uGlowCol * glow * (0.04 + 0.6 * uNight + 0.1 * (1.0 - shadow));
+    vec3 eyeTint = glow > 1.5 ? vColor : uGlowCol;
+    col += eyeTint * glow * (glow > 1.5 ? 1.2 : (0.06 + 0.65 * uNight + 0.12 * (1.0 - shadow)));
   }
   col += albedo * vec3(0.020, 0.036, 0.064) * uNight * (1.0 + rim * 4.0);
   oColor = vec4(col, 1.0);

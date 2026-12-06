@@ -465,7 +465,11 @@ void main() {
 
   // Backlit grass burns gold when you look into a low sun.
   float rim = pow(max(dot(view, uSunDir), 0.0), 5.0) * soil * (1.0 - snow) * (1.0 - b.desert) * (1.0 - beach) * (1.0 - scorch.x) * (1.0 - groveShade * 0.7);
-  col += albedo * vec3(1.5, 1.15, 0.45) * sunLight(h) * rim * shadow * 0.23;
+  col += albedo * vec3(1.55, 1.18, 0.46) * sunLight(h) * rim * shadow * 0.27;
+  // Sun-grazed ridge shoulders catch warm atmospheric rim light, separating distant mountain layers.
+  float crest = smoothstep(0.04, 0.58, ridge) * (1.0 - smoothstep(180.0, 5400.0, dist) * 0.35) * smoothstep(20.0, 180.0, dist);
+  float graze = pow(1.0 - max(-dot(view, n), 0.0), 2.5) * (0.35 + 0.65 * pow(max(dot(view, uSunDir), 0.0), 3.0));
+  col += sunLight(h) * mix(vec3(0.95, 0.88, 0.76), vec3(1.08, 0.74, 0.42), 1.0 - smoothstep(0.05, 0.42, uSunDir.y)) * crest * graze * shadow * 0.085;
   // Snow glints.
   if (snow > 0.2 && close > 0.0) {
     float g = step(0.992, hash12(ivec2(floor(p * 3.0)), 5u));

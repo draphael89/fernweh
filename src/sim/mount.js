@@ -251,6 +251,11 @@ export function createMount(land) {
           if (down > 15 && !sinks) {
             hold('hurt', 0.8);
             m.stagger = Math.max(0, m.speed) * 0.65;
+          } else if (m.leapt && !sinks && away > 0.10 && fast > 8 && -m.vy > 3.5) {
+            // Downhill slope-surfing: landing a leap onto a clean descent turns fall energy into gallop speed.
+            const boost = clamp(away * (-m.vy) * 1.15, 2.2, 9.5);
+            m.speed += boost;
+            m.events.push(['slopeSurf', { speed: m.speed, strength: clamp(away * 2.5) }]);
           }
           m.y = rest;
           m.vy = 0;

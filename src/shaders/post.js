@@ -115,7 +115,7 @@ out vec4 oColor;
 void main() {
   float sky = step(60000.0, abs(texture(uDist, vUv).r));
   vec2 d = (vUv - uSunUv) * vec2(uAspect, 1.0);
-  float near = exp(-dot(d, d) * 7.0);
+  float near = exp(-dot(d, d) * 5.2);
   vec3 c = min(texture(uColor, vUv).rgb, vec3(34.0));
   oColor = vec4(c * sky * near, 1.0);
 }`;
@@ -234,7 +234,7 @@ void main() {
     col = max(c + clamp(c - around, -c * 0.22, c * 0.22) * 0.65, 0.0);
   }
   vec3 bloom = texture(uBloom, uv).rgb;
-  col = mix(col, bloom, 0.045);
+  col = mix(col, bloom, 0.054);
   col += texture(uShafts, uv).rgb * uShaftAmount;
   float seen = 0.0;
   for (int j = 0; j < 3; j++) for (int i = 0; i < 5; i++) {

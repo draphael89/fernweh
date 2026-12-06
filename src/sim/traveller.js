@@ -281,13 +281,16 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
       leap.t += dt;
       if (before[1] < 0 && s.pos[1] >= 0) splash('breach', before, s.pos, leap.velocity);
       if (leap.t >= 0.36) {
-        flight.place({ x: s.pos[0], y: s.pos[1], z: s.pos[2], yaw: s.course, pitch: s.pitch, roll: s.roll, speed: s.speed });
+        const launchSpeed = s.speed > 12 ? Math.max(s.speed * 1.45, 34) : s.speed;
+        const launchPitch = s.speed > 12 ? Math.max(s.pitch, 0.32) : s.pitch;
+        flight.place({ x: s.pos[0], y: s.pos[1], z: s.pos[2], yaw: s.course, pitch: launchPitch, roll: s.roll, speed: launchSpeed });
         t.form = 'bird';
         t.lift = 1.0;
         t.look.yaw = s.course;
         camera.blend(0.55, true);
-        burst(s.pos, s.course, s.speed);
+        burst(s.pos, s.course, launchSpeed);
         t.events.push(['transform', { to: 'bird' }]);
+        if (s.speed > 12) t.events.push(['launch', { strength: clamp(s.speed / 24, 0.45, 1) }]);
         leap = null;
       }
       return;

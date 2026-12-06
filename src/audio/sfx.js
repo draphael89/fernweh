@@ -625,5 +625,129 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     voices.add('ui', end + 0.05, [n, hp, g, o, og]);
   }
 
-  return { flap, gate, roll, splash, dolphinClick, abyssalEye, choirNote, reefBreath, ridgeLift, gillTurn, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch };
+  // A luminous starfire lance cast from the wings (brighter & richer when Riposte-empowered).
+  function skybolt(empowered, now) {
+    if (voices.count('spell') >= 5) return;
+    const t = now + 0.004;
+    const nodes = [];
+    const o = ctx.createOscillator(), o2 = ctx.createOscillator();
+    o.type = 'triangle';
+    o2.type = 'sine';
+    const base = empowered ? 1120 : 880;
+    o.frequency.setValueAtTime(base * 0.65, t);
+    o.frequency.exponentialRampToValueAtTime(base * 2.1, t + 0.09);
+    o.frequency.exponentialRampToValueAtTime(base * 0.55, t + 0.42);
+    o2.frequency.setValueAtTime(base * 1.5, t);
+    o2.frequency.exponentialRampToValueAtTime(base * 3.0, t + 0.11);
+    o2.frequency.exponentialRampToValueAtTime(base * 1.1, t + 0.45);
+    const g = ctx.createGain(), g2 = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(empowered ? 0.16 : 0.12, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.46);
+    g2.gain.setValueAtTime(0, t);
+    g2.gain.linearRampToValueAtTime(empowered ? 0.11 : 0.075, t + 0.015);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    const lp = filt('lowpass', empowered ? 6200 : 4400, 1.2);
+    o.connect(g).connect(lp);
+    o2.connect(g2).connect(lp);
+    lp.connect(buses.near);
+    lp.connect(buses.far);
+    const n = src(noise.white, 1), bp = filt('bandpass', 2400, 1.4), ng = ctx.createGain();
+    ng.gain.setValueAtTime(0, t);
+    ng.gain.linearRampToValueAtTime(0.11, t + 0.014);
+    ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+    n.connect(bp).connect(ng).connect(buses.near);
+    o.start(t); o.stop(t + 0.48);
+    o2.start(t); o2.stop(t + 0.52);
+    n.start(t, rng() * 3); n.stop(t + 0.28);
+    nodes.push(o, o2, g, g2, lp, n, bp, ng);
+    voices.add('spell', t + 0.58, nodes);
+  }
+
+  // The rival's crimson Cinderbolt: ominous rising whistle while charging, fire-crack when loosed.
+  function cinderbolt(charge, now) {
+    if (voices.count('spell') >= 5) return;
+    const t = now + 0.004;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    if (charge) {
+      o.type = 'sawtooth';
+      const bp = filt('bandpass', 420, 3.2);
+      o.frequency.setValueAtTime(210, t);
+      o.frequency.exponentialRampToValueAtTime(620, t + 0.85);
+      bp.frequency.setValueAtTime(360, t);
+      bp.frequency.exponentialRampToValueAtTime(1450, t + 0.85);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.11, t + 0.65);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.92);
+      o.connect(bp).connect(g).connect(buses.far);
+      o.start(t); o.stop(t + 0.94);
+      voices.add('spell', t + 0.98, [o, bp, g]);
+    } else {
+      o.type = 'sawtooth';
+      const lp = filt('lowpass', 1900, 1.4);
+      o.frequency.setValueAtTime(520, t);
+      o.frequency.exponentialRampToValueAtTime(130, t + 0.34);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.14, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
+      o.connect(lp).connect(g).connect(buses.near);
+      const n = src(noise.pink, 1), nf = filt('bandpass', 1200, 0.9), ng = ctx.createGain();
+      ng.gain.setValueAtTime(0, t);
+      ng.gain.linearRampToValueAtTime(0.13, t + 0.018);
+      ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+      n.connect(nf).connect(ng).connect(buses.near);
+      o.start(t); o.stop(t + 0.4);
+      n.start(t, rng() * 3); n.stop(t + 0.35);
+      voices.add('spell', t + 0.45, [o, lp, g, n, nf, ng]);
+    }
+  }
+
+  // Gale Ward or Perfect Evade crystalline shimmer.
+  function parry(perfect, now) {
+    if (voices.count('parry') >= 4) return;
+    rush(now, 0.14, 0.36, -0.35, 0.35, 700, 3200);
+    const base = perfect ? 76 : 71;
+    tone('parry', base, now + 0.005, [[1, 0.11, 0.9], [2.005, 0.06, 0.7], [3.01, 0.032, 0.45]], { attack: 0.004, air: 1.0 });
+    if (perfect) tone('parry', base + 7, now + 0.055, [[1, 0.10, 1.1], [2, 0.045, 0.8]], { attack: 0.004, air: 1.2, where: 0.25 });
+  }
+
+  // Deflecting a rival spell straight back: resonant metallic bell-clash + sub-punch.
+  function clash(strength, now) {
+    const s = clamp(strength, 0.2, 1);
+    thud(s * 0.9, now);
+    if (voices.count('clash') >= 3) return;
+    tone('clash', 74, now + 0.004, [[1, 0.14, 1.4], [1.498, 0.09, 1.1], [2.38, 0.065, 0.75], [3.76, 0.04, 0.45]], { vel: s, attack: 0.003, air: 1.2 });
+    tone('clash', 86, now + 0.035, [[1, 0.09, 1.2], [2, 0.04, 0.8]], { vel: s, attack: 0.003, air: 1.3, where: -0.2 });
+  }
+
+  // Sweeping arcane wind-slash on foot.
+  function groundSlash(heavy, now) {
+    if (voices.count('slash') >= 4) return;
+    rush(now, heavy ? 0.20 : 0.14, heavy ? 0.36 : 0.28, -0.55, 0.55, 480, heavy ? 3100 : 2300);
+    tone('slash', heavy ? 69 : 64, now + 0.01, [[1, 0.08, 0.42], [2.02, 0.04, 0.28], [3.5, 0.018, 0.16]], { attack: 0.005, air: 0.7 });
+  }
+
+  // Triumphant harmonic fanfare when vanquishing a rival wizard or shadow stalker.
+  function victory(rootMidi, now) {
+    const root = rootMidi < 55 ? rootMidi + 12 : rootMidi;
+    const chord = [root, root + 7, root + 12, root + 14, root + 19];
+    chord.forEach((m, i) => {
+      tone('bell', m, now + 0.04 + i * 0.16, BELL, { vel: 0.72 - i * 0.07, attack: 0.014, air: 1.35, where: (i - 2) * 0.22 });
+    });
+  }
+
+  // Diegetic World Calling ripple + distant panned harmonic answer from the nearest unfound landmark.
+  function worldEcho(rootMidi, panDir, resonance, now) {
+    if (voices.count('echo') >= 4) return;
+    const root = rootMidi < 54 ? rootMidi + 12 : rootMidi;
+    tone('echo', root, now + 0.01, [[1, 0.075, 1.9], [2.002, 0.028, 1.3]], { vel: 0.8, attack: 0.025, air: 1.1 });
+    if (resonance > 0.15) {
+      const delay = 0.38 + (1 - resonance) * 0.55;
+      tone('echo', root + 7, now + delay, [[1, 0.068, 2.8], [2, 0.024, 1.9], [3.005, 0.012, 1.1]], {
+        vel: 0.45 + 0.45 * resonance, attack: 0.045, air: 1.5, where: clamp(panDir, -0.9, 0.9),
+      });
+    }
+  }
+
+  return { flap, gate, roll, splash, dolphinClick, abyssalEye, choirNote, reefBreath, ridgeLift, gillTurn, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch, skybolt, cinderbolt, parry, clash, groundSlash, victory, worldEcho };
 }

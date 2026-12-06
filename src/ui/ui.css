@@ -20,8 +20,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1018; }
 @media (max-width: 560px) {
   #title #sea { display: block; margin: 10px 0 0; }
 }
-#title #hunt { display: block; margin-top: 14px; padding: 10px 28px 10px 32px; font-size: 12px; background: none; border-color: rgba(255, 244, 224, 0.3); opacity: 0.78; }
-#title #hunt:hover, #title #hunt:focus-visible { background: rgba(255, 244, 224, 0.16); color: inherit; opacity: 1; }
+#title .sub-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+#title #hunt, #title #duel-btn { display: inline-block; margin-top: 0; padding: 10px 26px 10px 30px; font-size: 12px; background: rgba(12, 18, 30, 0.28); border-color: rgba(255, 244, 224, 0.34); opacity: 0.84; }
+#title #duel-btn { border-color: rgba(255, 168, 134, 0.52); color: #ffe4d6; }
+#title #hunt:hover, #title #hunt:focus-visible { background: rgba(255, 244, 224, 0.18); color: #f6efe2; opacity: 1; }
+#title #duel-btn:hover, #title #duel-btn:focus-visible { background: rgba(255, 132, 92, 0.24); border-color: rgba(255, 188, 156, 0.85); color: #fff6f0; opacity: 1; }
 #title .small { margin-top: 34px; font-size: 13px; opacity: 0.74; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
 
 #hud { position: absolute; inset: 0; transition: opacity 2s ease; }

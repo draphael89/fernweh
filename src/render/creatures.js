@@ -210,7 +210,7 @@ export class CreatureView {
       const y = (c.y ?? 0) - cam.pos[1];
       const grounded = S.realm !== 'water' && (entry.grounded || c.grounded);
       const flat = Math.sqrt(d2);
-      const casts = flat < CAST_REACH[2] && S.realm !== 'water' && (grounded || Math.abs(y) < 90);
+      const casts = !c.shadowless && flat < CAST_REACH[2] && S.realm !== 'water' && (grounded || Math.abs(y) < 90);
       const seen = boxVisible(planes, dx - r, grounded ? -4000 : y - r, dz - r, dx + r, grounded ? y + 400 + r : y + r + (c.sp === 'serpent' ? 14 : 0), dz + r);
       if (!seen && !casts) continue;
       const dist = Math.sqrt(d2 + y * y);
@@ -227,7 +227,7 @@ export class CreatureView {
       body.n++;
       if (casts) casters.push({ c, st, flat, entry, at: body.data.subarray(o, o + STRIDE) });
       // Contact patches for those on the ground, and shadows draped beneath low fliers.
-      if (ns < this.shadowCap && dist < SHADOW_FAR && S.realm !== 'water') {
+      if (!c.shadowless && ns < this.shadowCap && dist < SHADOW_FAR && S.realm !== 'water') {
         const onGround = body.data[o + 28] > 0.5;
         const sk = QUADRUPEDS[c.sp] ? skeleton(c.sp) : null;
         const len = S.length * size * (sk ? 0.85 : 0.6);
@@ -321,7 +321,7 @@ export class CreatureView {
       gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     }
 
-    this.drawBodies(frame, this.program, { uLodMin: 6 });
+    this.drawBodies(frame, this.program, { uLodMin: 6, uFarSight: view.farSight || 0 });
     if (view.wanderer && cam.mode !== 'eyes') this.wanderer.draw(frame, view, dt, time);
   }
 

@@ -59,7 +59,8 @@ vec4 cloudLight(vec3 rd, float scene, float jitter, out float mean) {
   vec3 key = uSunDir.y > -0.06 ? uSunDir : uMoonDir;
   vec3 keyLight = uSunDir.y > -0.06 ? sunLight(2600.0) : uMoonLight * 1.5;
   float nu = dot(rd, key);
-  float phase = mix(hg(nu, 0.62), hg(nu, -0.18), 0.32) + hg(nu, 0.9) * 0.07;
+  float golden = smoothstep(0.42, 0.04, uSunDir.y) * smoothstep(-0.06, 0.02, uSunDir.y);
+  float phase = mix(hg(nu, 0.66), hg(nu, -0.18), 0.30) + hg(nu, 0.88) * (0.11 + 0.07 * golden);
   vec3 skyUp = skyLight(vec3(0.0, 1.0, 0.0)) / PI;
   vec3 skyDown = skyLight(vec3(0.0, -1.0, 0.0)) / PI;
 

@@ -16,7 +16,10 @@ const MARKUP = `
     <p class="def"><i>noun.</i> An ache for places you have never been.</p>
     <button type="button" id="begin">Take wing</button>
     <button type="button" id="sea">Enter the sea</button>
-    <button type="button" id="hunt">Hunt</button>
+    <div class="sub-actions">
+      <button type="button" id="hunt">Hunt</button>
+      <button type="button" id="duel-btn">Wizard Duel</button>
+    </div>
     <p class="small">Mouse or W A S D to steer &middot; Space to beat your wings &middot; Shift to dive &middot; F to set down and run<br>D-pad or left stick to choose &middot; A or Start to begin</p>
   </div>
 </section>
@@ -46,14 +49,15 @@ const MARKUP = `
   <dl>
     <dt>Mouse, W A S D, arrows</dt><dd>Steer. Push toward S to sink, W to climb.</dd>
     <dt>Space or left button</dt><dd>Beat your wings. Keep beating to sprint, while your breath lasts.</dd>
-    <dt>Shift or right button</dt><dd>Fold and dive. Pull up to turn speed back into height.</dd>
-    <dt>Q &middot; E</dt><dd>Roll aside.</dd>
+    <dt>Shift or right button</dt><dd>Fold and dive. Pull sharply up out of a fast dive for an aerodynamic slingshot surge.</dd>
+    <dt>Q &middot; E</dt><dd>Roll aside. In a Wizard Duel, rolling just before a blow or bolt triggers a golden Riposte.</dd>
     <dt>F</dt><dd>Set down as a horse. Hold Shift to keep your speed (as much of it as hooves can take), W to come in at a canter, S to halt. Press F again to take wing.</dd>
     <dt>Into the sea</dt><dd>Dive into open water or press F above it to become a dolphin. Walking a horse into deep water also changes your shape.</dd>
     <dt>Swim</dt><dd>A and D turn, S dives, W or Space rises. Hold Shift to swim fast and release to glide. Q and E roll, as do the controller bumpers. Press F to rise and take wing, or follow a beach onto land.</dd>
     <dt>Look and listen</dt><dd>Hold C and move the mouse or steering keys to look around while coasting. On a controller, press and hold the right stick while tilting it. Release to look ahead. Point the dolphin’s nose and press R or the controller’s View/Back button to sound for formations, the seafloor or something moving in the dark. A nearby pod may whistle back and swim alongside.</dd>
-    <dt>On hooves</dt><dd>W runs where you look (mouse; without it A and D turn), and the run never stops gathering: the faster you go, the faster you gain. Shift spurs it on, and held alone keeps the pace you have. S pulls up. Space leaps, C creeps. At a run you go through what gives and are stopped by what does not.</dd>
-    <dt>E &middot; R (hold)</dt><dd>On hooves: read what is written &middot; call.</dd>
+    <dt>On hooves</dt><dd>W runs where you look (mouse; without it A and D turn), and the run never stops gathering: the faster you go, the faster you gain. Shift spurs it on, and held alone keeps the pace you have. S pulls up. Space leaps (landing on a downhill slope surges forward!), C creeps. At a run you go through what gives and are stopped by what does not.</dd>
+    <dt>E &middot; R</dt><dd>On hooves: read what is written &middot; call out across the land to hear distant wonders and stone choirs answer in harmony.</dd>
+    <dt>Hunt &amp; Wizard Duel</dt><dd>G (or left-click on foot) strikes with talons, beasts, or an Arcane Wind-Slash (hold G on a kill to eat and grow stronger). R casts Skybolt in the air, Starfire Nova / Ground Duel challenge on foot, or your worn beast’s special. C raises a Gale Ward in flight to deflect enemy Cinderbolts right back! Z cycles skins, X goes plain, Y looks back.</dd>
     <dt>T (hold)</dt><dd>Hurry the sun.</dd>
     <dt>V</dt><dd>Change the view.</dd>
     <dt>P</dt><dd>Hold the moment and photograph it.</dd>
@@ -346,6 +350,7 @@ export function createUi() {
     onBegin(fn) { $('#begin').addEventListener('click', fn); },
     onSea(fn) { $('#sea').addEventListener('click', fn); },
     onHunt(fn) { $('#hunt').addEventListener('click', fn); },
+    onDuel(fn) { $('#duel-btn').addEventListener('click', fn); },
     hud(show) { hud.hidden = !show; },
     compass(show) { compass.style.visibility = show ? '' : 'hidden'; },
     clue(ms = 16000) { flash($('#clue'), ms); },
@@ -384,10 +389,17 @@ export function createUi() {
       if (v !== null) el.firstElementChild.style.width = `${Math.round(v * 100)}%`;
     },
     // What is left of two wizards, yours first, each 0..1, while they fight. Null takes it away.
-    duel(pair) {
+    duel(pair, labels = null) {
       const el = $('#duel');
       el.classList.toggle('show', !!pair);
-      if (pair) el.querySelectorAll('b').forEach((b, i) => { b.style.width = `${Math.round(pair[i] * 100)}%`; });
+      if (pair) {
+        el.querySelectorAll('b').forEach((b, i) => { b.style.width = `${Math.round(pair[i] * 100)}%`; });
+        if (labels) {
+          const names = el.querySelectorAll('small');
+          if (names[0] && labels.youName) names[0].textContent = labels.youName;
+          if (names[1] && labels.rivalName) names[1].textContent = labels.rivalName;
+        }
+      }
     },
     // Where the other wizard is: on it while it is in view, on the edge of the screen toward it
     // while it is not. `at` is in camera space, x and y already over tan(fov / 2). Null takes it away.
