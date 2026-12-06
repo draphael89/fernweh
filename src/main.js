@@ -44,6 +44,7 @@ import { createTouch, forFingers } from './ui/touch.js';
 import { createAudio } from './audio/audio.js';
 import { createCalls } from './world/calls.js';
 import { createSleeper } from './world/sleeper.js';
+import { protectLandmarks } from './world/guarded.js';
 import { SleeperView } from './render/sleeper.js';
 import { Signs } from './render/signs.js';
 import { createFlow } from './sim/flow.js';
@@ -204,6 +205,7 @@ async function boot() {
     ],
   });
   mystery.attach(sleeper);
+  protectLandmarks({ land, seed, spawn, wonders, sleeper });   // under ?edits: what no cast may cut or bury
   // Seeded home sites use the original survey. At departure the journal and local animals
   // need the habitat under the bird, including when the player opens the book immediately.
   living.habitat.update(departure.x, departure.z, true);

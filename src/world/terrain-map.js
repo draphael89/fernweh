@@ -481,21 +481,23 @@ export class TerrainMap {
   // A landmark can first be seen beyond the CPU's 128 m fine probe. Read the
   // actual 2 m terrain texels once when choosing a foundation, so the choice is
   // independent of the swimmer's approach. Consume the sampler before the next read.
-  readBedPatch(x, z) {
+  // `made` reads the land as it was made, as what the seed places is laid; it differs only
+  // once something has been cut (src/world/edits.js).
+  readBedPatch(x, z, made = false) {
     const { gl, fine } = this, size = fine.size, texel = fine.texel;
     const x0 = (Math.round(x / texel) - size / 2) * texel;
     const z0 = (Math.round(z / texel) - size / 2) * texel;
     const ix = Math.round((x0 - this.clip[0]) / texel - 0.5);
     const iz = Math.round((z0 - this.clip[1]) / texel - 0.5);
     const data = this.footingPixels ??= new Float32Array(size * size * 4);
-    const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
-    if (this.centers[0] && ix >= 0 && iz >= 0 && ix + size <= SIZE && iz + size <= SIZE) {
+    const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), asMade = made && edits.count > 0;
+    if (!asMade && this.centers[0] && ix >= 0 && iz >= 0 && ix + size <= SIZE && iz + size <= SIZE) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.heightTargets[0].fb);
       gl.readPixels(ix, iz, size, size, gl.RGBA, gl.FLOAT, data);
     } else {
       // Explicit remote queries and teleports can precede a clipmap recenter.
       const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), viewport = gl.getParameter(gl.VIEWPORT);
-      this.generate(fine.target, [x0 - texel / 2, z0 - texel / 2], texel);
+      this.generate(fine.target, [x0 - texel / 2, z0 - texel / 2], texel, asMade ? this.gen : this.maker());
       gl.readPixels(0, 0, size, size, gl.RGBA, gl.FLOAT, data);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
       gl.viewport(...viewport);

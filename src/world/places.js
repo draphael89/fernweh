@@ -30,8 +30,8 @@ export const nameFor = (kind, rng) => ({ name: `The ${rng.pick(FIRST)} ${rng.pic
 
 // The waking world's one journey (tools/journey.mjs). Nothing that lifts may stand near it,
 // and nothing at all near the carving or the grove, which are kept quiet.
-const JOURNEY = [[929, 4896], [262, 5612], [186, 5672], [1560, 5000], [1735, 5560], [1760, 6150], [1745, 5990], [1730, 5560], [1712, 5879], [1622, 5886], [1634, 5850], [1648, 5760], [1664, 5660], [1680, 5540], [1688, 5440], [1662, 5384], [1612, 5368], [1548, 5352], [1380, 5240]];
-const QUIET = [[1548, 5352, 380], [CUT.x, CUT.z, 330]];
+export const JOURNEY = [[929, 4896], [262, 5612], [186, 5672], [1560, 5000], [1735, 5560], [1760, 6150], [1745, 5990], [1730, 5560], [1712, 5879], [1622, 5886], [1634, 5850], [1648, 5760], [1664, 5660], [1680, 5540], [1688, 5440], [1662, 5384], [1612, 5368], [1548, 5352], [1380, 5240]];
+export const QUIET = [[1548, 5352, 380], [CUT.x, CUT.z, 330]];
 
 function segDistance(x, z, a, b) {
   const dx = b[0] - a[0], dz = b[1] - a[1];

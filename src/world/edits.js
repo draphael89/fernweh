@@ -324,6 +324,19 @@ export const edits = {
   },
   get settled() { return !this.queue.length; },
 
+  // What no cast may cut or bury, by kind: fn(rect) returns the guards near the rectangle
+  // (src/world/guarded.js). The planner asks before every cast.
+  protectors: new Map(),
+  protect(kind, fn) {
+    this.protectors.set(kind, fn);
+    return () => this.protectors.delete(kind);
+  },
+  guarded(rect) {
+    const out = [];
+    for (const fn of this.protectors.values()) out.push(...fn(rect));
+    return out;
+  },
+
   // A world's list is kept under its seed. A cast still falling when the page went away is
   // found finished: its rock is on the ground.
   load(key) {
