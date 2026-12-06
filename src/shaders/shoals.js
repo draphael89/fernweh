@@ -163,8 +163,8 @@ float oarPigment(vec2 yz){
 void main(){
   vec3 eye=normalize(uCamPos-vWorld), n=normalize(vNormal);
   if(dot(n,eye)<0.0)n=-n;
-  vec3 sun=normalize(vec3(-0.61,0.86,-0.35));
-  float day=exp(min(0.0,vWorld.y)*0.013)*(1.0-uNight*0.83);
+  vec3 sun=uWaterKey.xyz;
+  float day=exp(min(0.0,vWorld.y)*0.013)*(1.0-uNight*0.83)*uWaterKey.w;
   float side=1.0-abs(n.y), skim=1.0-max(0.0,dot(n,eye));
   vec3 albedo=vPaint.rgb;
   if(uKind==22){

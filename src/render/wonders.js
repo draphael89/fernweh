@@ -389,8 +389,8 @@ const BEACON = { arch: [1.0, 0.8, 0.5], tree: [0.8, 1.0, 0.55], isles: [0.5, 0.9
 const FLOCKS = 5, EACH = 34;
 
 export class WonderView {
-  constructor(gl, wonders, land, seed) {
-    Object.assign(this, { gl, wonders, land });
+  constructor(gl, wonders, land, seed, coastalArch) {
+    Object.assign(this, { gl, wonders, land, coastalArch });
     this.programs = {
       prop: program(gl, 'prop', PROP_VS, PROP_FS),
       cast: program(gl, 'prop-shadow', PROP_VS, PROP_DEPTH_FS),
@@ -451,8 +451,8 @@ export class WonderView {
       const d = Math.hypot(cam[0] - w.pos[0], cam[2] - w.pos[2]);
       const have = this.built.get(w.id);
       if (!have && d < 17000) {
-        const shape = BUILDERS[w.kind](createRng(w.seed), w.biome);
-        w.solids = shape.solids;
+        const shape = (w.id === 'home-arch' && this.coastalArch) || BUILDERS[w.kind](createRng(w.seed), w.biome);
+        this.wonders.setSolids(w, shape.solids);
         this.built.set(w.id, { solid: this.upload(shape.geo), falls: shape.falls.length ? this.fallsMesh(shape.falls) : null, w });
         if (!all) return;
       } else if (have && d > 25000) {

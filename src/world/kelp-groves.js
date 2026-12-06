@@ -26,9 +26,14 @@ function homeBanks(seed, land, plants) {
         const rng = createRng(hashInts(seed, row, side, bank, 181127));
         if (bank === 1 && rng() < 0.26) continue;
         const gateDistance = (along - 48) / 12;
-        const opening = 4.4 * Math.exp(-gateDistance * gateDistance);
+        // The left bank recedes behind the dolphin at entry, then closes
+        // in again beyond the arch. Stagger the right bank to frame the opening.
+        const entryClearing = Math.exp(-((along - 22) ** 2) / 310);
+        const opening = 9.5 * Math.exp(-gateDistance * gateDistance) +
+          entryClearing * (side < 0 ? 15 : 6);
+        const bankCurve = 3.8 * (1 + Math.sin(along * .09 + side * 1.4));
         const t = along + rng.range(-2.8, 2.8);
-        const offset = side * (rng.range(8.3, 12.9) + opening + bank * rng.range(7.1, 12.2));
+        const offset = side * (rng.range(11.5, 16.0) + opening + bankCurve + bank * rng.range(7.1, 12.2));
         const x = 10 - 0.2085 * t + 0.978 * offset;
         const z = 48 - 0.978 * t - 0.2085 * offset;
         const angle = (side < 0 ? 0 : Math.PI) + rng.range(-0.54, 0.54);

@@ -37,6 +37,7 @@ uniform sampler2D uAmbient;
 uniform float uSunE;
 uniform vec3 uMoonDir, uNightAmbient, uMoonLight;
 uniform float uTime, uNight, uSeaSparkle;
+uniform vec4 uWaterKey;
 ${VENT_LIGHT}
 in vec3 vRel, vNormal, vColor, vRest;
 in vec4 vSurface; // base roughness, occlusion, wet-film coverage and roughness
@@ -62,8 +63,8 @@ vec3 reflection(vec3 ray, vec3 p, float daylight, float rough) {
 void main() {
   vec3 n = normalize(vNormal), eye = -normalize(vRel);
   vec3 world = uCamPos + vRel;
-  float daylight = exp(min(0.0, world.y) * 0.012) * (1.0 - 0.85 * uNight);
-  vec3 key = normalize(vec3(uSunDir.x * .69, .88, uSunDir.z * .69));
+  float daylight = exp(min(0.0, world.y) * 0.012) * (1.0 - 0.85 * uNight) * uWaterKey.w;
+  vec3 key = uWaterKey.xyz;
   float keyDot = dot(n, key), up = .5 + .5 * n.y;
   float facing = clamp(dot(n,eye), 0., 1.);
   float rough = clamp(vSurface.x, .1, .56);
@@ -107,7 +108,7 @@ void main() {
   // slides from shoulder to dorsal fin as the animal banks in open water.
   float moonlight=uNight*smoothstep(-.018,.21,uMoonDir.y)*exp(-depth*.033);
   if (moonlight>.001) {
-    vec3 moon=-refract(-uMoonDir,vec3(0,1,0),1./1.333);
+    vec3 moon=uWaterKey.xyz;
     float bearing=max(0.,dot(ray,moon));
     float openSky=smoothstep(-.12,.64,ray.y+.20*rough);
     float film=(.09+.65*pow(1.-facing,1.8))*openSky;
@@ -131,7 +132,7 @@ void main() {
   float normalVariance = .15 * (dot(dx,dx) + dot(dy,dy));
   float spec = .134*pow(highlight, 10.0 + (1.0-rough)*13.);
   if (vSurface.w == 0.) spec += .295*pow(highlight, 2./(rough2*rough2+.005));
-  col += mix(vec3(.24,.63,.90),vec3(1.30,1.49,1.43),daylight) * spec;
+  col += mix(vec3(.24,.63,.90),vec3(1.30,1.49,1.43),daylight) * spec * uWaterKey.w;
   if (vSurface.w > .0 && vEye == 0) {
     // A second lobe reflects a stripe of the rippled ceiling across the melon
     // and shoulder. Both its extent and its spread come from the Substance bake.
@@ -146,7 +147,7 @@ void main() {
     float glint = min(2.1,.015*a2/(denominator*denominator));
     col += vec3(1.23,1.45,1.40)*coat*glint*max(keyDot,0.)*daylight;
   }
-  vec2 lightPos = (mod(uCamPos.xz,4096.) + vRel.xz) * 1.68 + world.y * key.xz * .49;
+  vec2 lightPos = (mod(uCamPos.xz,4096.) + vRel.xz) * 1.68 - world.y * key.xz / key.y * 1.68;
   vec2 waves = sin(lightPos + .62 * sin(lightPos.yx * 1.31) + uTime * vec2(.66,-.51));
   float caustic = pow(max(0.,1.-abs(waves.x+.83*waves.y)*2.7), 2.3);
   col += (base + .09) * vec3(.89,1.01,.70) * caustic * max(0.,keyDot) * daylight;
@@ -167,7 +168,7 @@ void main() {
     float tear = .036 + .57*pow(1.-facing,4.);
     col = base * (.45+.58*up) + env*tear;
     col += vec3(.18,.28,.30)*pow(skyWindow,3.)*(.32+.68*daylight);
-    col += vec3(1.7,2.,1.94)*glint;
+    col += vec3(1.7,2.,1.94)*glint*uWaterKey.w;
   }
   // Downwelling light loses its warm wavelengths first. At the chimneys a
   // diffuse amber reflection returns on whichever flank faces the source.

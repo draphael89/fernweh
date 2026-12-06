@@ -88,7 +88,7 @@ void main() {
   if(tissue==2. && residents==0.) discard;
   float height=clamp(vLocal.y/uBasketHeight,0.,1.);
   float front=smoothstep(-.49,.60,dot(eye,outward));
-  vec3 key=normalize(vec3(-.59,.73,-.43));
+  vec3 key=uWaterKey.xyz;
   float light=.5+.5*dot(n,key);
   float rim=1.-clamp(dot(n,eye),0.,1.);
   float sky=smoothstep(-.24,.84,reflect(-eye,n).y);

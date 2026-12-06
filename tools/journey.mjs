@@ -90,8 +90,9 @@ const BOT = `(() => {
       if (H.cutAt(b.x, b.z) > 0.35) { for (const a of ['left', 'right']) hold(a, false); mark('rode into the carved cut', +H.cutAt(b.x, b.z).toFixed(2)); next('inmark'); }
       else if (J.since > 120 * 40) { J.log.push([J.t / 120, 'never found the cut', Math.round(dist(b, MARK.entry))]); next('leave'); }
     } else if (J.stage === 'inmark') {
-      // Only forward: the horse keeps the curve, and the eyes find the notch by themselves.
-      hold('left', false); hold('right', false); hold('dive', false); hold('up', true);
+      // Creep along the coil so the horse can stop before the path bends away
+      // from the notch. The player leaves both steering and looking alone.
+      hold('left', false); hold('right', false); hold('dive', false); hold('crouch', true); hold('up', true);
       const off = Math.abs(wrap(D.traveller.look.yaw - NOTCH)) * 180 / Math.PI;
       if (J.since > 240 && off < 9 && H.cutAt(b.x, b.z) > 0.35) { J.facing = 0; next('breath'); }
       else if (J.since > 120 * 30) { J.log.push([J.t / 120, 'the eyes never came round (deg off)', Math.round(off)]); next('leave'); }
@@ -101,7 +102,7 @@ const BOT = `(() => {
       if (J.since > 90 && b.speed < 0.3 && off <= 20 && H.cutAt(b.x, b.z) > 0.25) J.facing += 2 / 120;
       if (J.since > 120 * 5.5) { mark('a breath in the mark, facing the notch (s)', +J.facing.toFixed(1)); next('leave'); }
     } else if (J.stage === 'leave') {
-      for (const a of ['up', 'dive', 'left', 'right']) hold(a, false);
+      for (const a of ['up', 'dive', 'left', 'right', 'crouch']) hold(a, false);
       if (J.since === 20 && D.traveller.form === 'human') tap('transform');
       // Out over the headland first, so the ridge is met running along it, not across it.
       if (J.since > 120 * 3) next('around');

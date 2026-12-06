@@ -12,9 +12,10 @@ import { COMPOSITE_FS } from '../shaders/composite.js';
 import { Clouds } from './clouds.js';
 import { Shadows } from './shadows.js';
 import { WaterCrossing } from './water-crossing.js';
-import { Undersea, prepareReef } from './undersea.js';
+import { Undersea, prepareReef, waterKey } from './undersea.js';
 
 const BLANK = new Float32Array(16);
+const DRY_KEY = [0, 1, 0, 0];
 const FAR = 260000;
 const NEAR = 0.6;
 export const CLOUD_BASE = 1500;
@@ -97,6 +98,7 @@ export class Renderer {
       uViewProj: M.mul(jittered, rot),
       uLogDepth: view.submerged ? 0 : 2 / Math.log2(FAR + 1),
       uSunDir: sky.sun, uMoonDir: sky.moon, uSunE: sky.sunE,
+      uWaterKey: view.submerged || view.form === 'dolphin' ? waterKey(sky) : DRY_KEY,
       uMoonLight: sky.moonLight, uNightAmbient: sky.nightAmbient,
       uNight: sky.night, uAurora: sky.aurora, uStarRot: sky.starRot,
       uMie: sky.mie, uMist: sky.mist, uAirScale: sky.airScale,

@@ -180,14 +180,14 @@ export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefA
     const blend = ((ticks % TICKS) + alpha) / TICKS;
     // The water column has absorbed even blue light by this distance.
     const creatures = life.records(blend, camera.pos[0], camera.pos[2], submerged ? 900 : 2100, records, submerged ? 'water' : null);
-    if (submerged) return { sky, creatures, flash: 0, meteors: 0 };
+    const under = underWeather(sky, weather);
+    if (submerged) return { sky: under, creatures, flash: 0, meteors: 0 };
     if (fire.version !== uploaded) {
       uploaded = fire.version;
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, scorch.tex);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, FIRE_SIZE, FIRE_SIZE, gl.RGBA, gl.UNSIGNED_BYTE, fire.bytes);
     }
-    const under = underWeather(sky, weather);
     under.rainbow = weather.rainbow * smoothstep(0.0, 0.06, sky.sun[1]) * (1 - smoothstep(0.45, 0.68, sky.sun[1]));
     return {
       sky: under,

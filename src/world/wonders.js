@@ -46,7 +46,7 @@ export class Wonders {
     this.list = [];
     this.gates = [];
     this.events = [];
-    this.near = [];
+    this.solidSites = new Map();
     this.timer = 0;
     this.layHome();
     this.makeWhale();
@@ -240,11 +240,9 @@ export class Wonders {
       this.timer = 0.4;
       this.explore(p[0], p[2]);
     }
-    this.near.length = 0;
     for (const w of this.list) {
       const d = Math.hypot(p[0] - w.pos[0], p[2] - w.pos[2]);
       w.distance = d;
-      if (d < 800) this.near.push(w);
       const focusY = w.pos[1] + (w.kind === 'tree' ? 170 : w.kind === 'spire' ? 110 : w.kind === 'arch' ? 90 : 0);
       const reach = w.kind === 'isles' ? 380 : w.kind === 'arch' ? 240 : 300;
       if (!w.found && Math.hypot(d, p[1] - focusY) < reach) this.discover(w);
@@ -281,11 +279,57 @@ export class Wonders {
     } else w.away = 0;
   }
 
+  // A large authored formation contains many small fitted shapes along its
+  // tide line. Bin their world positions once so contact queries at flight
+  // speed only visit the handful around the traveller's current tile.
+  setSolids(w, solids) {
+    if (w.solids === solids) return;
+    if (!w.solids && solids.length) {
+      // Register every area from which a traveller can touch this site. A
+      // first-frame or teleport query works before the discovery update runs.
+      const cx = Math.floor(w.pos[0] / 800), cz = Math.floor(w.pos[2] / 800);
+      for (let i = cx - 1; i <= cx + 1; i++) {
+        for (let j = cz - 1; j <= cz + 1; j++) {
+          const key = i + ',' + j;
+          if (!this.solidSites.has(key)) this.solidSites.set(key, []);
+          this.solidSites.get(key).push(w);
+        }
+      }
+    }
+    w.solids = solids;
+    w.solidTiles = null;
+    if (solids.length < 80) return;
+    w.solidTiles = new Map();
+    const cos = Math.cos(w.yaw), sin = Math.sin(w.yaw);
+    for (const o of solids) {
+      const x = w.pos[0] + o.c[0] * cos + o.c[2] * sin;
+      const z = w.pos[2] - o.c[0] * sin + o.c[2] * cos;
+      const sphere = { c: [x, w.pos[1] + o.c[1], z], r: o.r, ry: o.ry || o.r };
+      const reach = o.r + 30;
+      for (let i = Math.floor((x - reach) / 48); i <= Math.floor((x + reach) / 48); i++) {
+        for (let j = Math.floor((z - reach) / 48); j <= Math.floor((z + reach) / 48); j++) {
+          const key = i + ',' + j;
+          if (!w.solidTiles.has(key)) w.solidTiles.set(key, []);
+          w.solidTiles.get(key).push(sphere);
+        }
+      }
+    }
+  }
+
   // Spheres the bird cannot pass through, for what is close.
   obstacles(p) {
     const out = [];
-    for (const w of this.near) {
-      if (!w.solids) continue;
+    const sites = this.solidSites.get(Math.floor(p[0] / 800) + ',' + Math.floor(p[2] / 800));
+    if (!sites) return out;
+    for (const w of sites) {
+      if ((p[0] - w.pos[0]) ** 2 + (p[2] - w.pos[2]) ** 2 >= 800 ** 2) continue;
+      if (w.solidTiles) {
+        const tile = w.solidTiles.get(Math.floor(p[0] / 48) + ',' + Math.floor(p[2] / 48));
+        if (tile) for (const o of tile) {
+          if (Math.abs(o.c[0] - p[0]) < o.r + 30 && Math.abs(o.c[2] - p[2]) < o.r + 30) out.push(o);
+        }
+        continue;
+      }
       const c = Math.cos(w.yaw), s = Math.sin(w.yaw);
       for (const o of w.solids) {
         const world = [w.pos[0] + o.c[0] * c + o.c[2] * s, w.pos[1] + o.c[1], w.pos[2] - o.c[0] * s + o.c[2] * c];

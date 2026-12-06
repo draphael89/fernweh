@@ -41,9 +41,9 @@ void main(){
   if(dot(n,view)<0.)n=-n;
   float tissue=floor(vPaint.a+.0001),finish=fract(vPaint.a),emission=0.;
   vec3 reflected=reflect(-view,n);
-  float day=exp(min(0.,vWorld.y)*.014)*(1.-uNight*.92);
+  float day=exp(min(0.,vWorld.y)*.014)*(1.-uNight*.92)*uWaterKey.w;
   float radiance=.12+.88*day;
-  vec3 sun=normalize(vec3(-.61,.86,-.35));
+  vec3 sun=uWaterKey.xyz;
   float face=max(0.,dot(n,normalize(sun+view)));
   vec3 color=waterLight(vPaint.rgb,n,vWorld,0.);
   if(tissue<.5){
@@ -99,8 +99,8 @@ void main(){
   eye/=max(.001,depth);
   vec3 n=normalize(vNormal);
   if(dot(n,eye)<0.)n=-n;
-  vec3 sun=normalize(vec3(-.61,.86,-.35));
-  float day=exp(min(0.,vWorld.y)*.02)*(1.-uNight*.87),skim=1.-dot(n,eye);
+  vec3 sun=uWaterKey.xyz;
+  float day=exp(min(0.,vWorld.y)*.02)*(1.-uNight*.87)*uWaterKey.w,skim=1.-dot(n,eye);
   float silver=pow(max(0.,dot(n,normalize(eye+sun))),22.);
   vec3 color=waterLight(vPaint.rgb,n,vWorld,0.)*vec3(.82,.94,1.)
     +(.16+.84*day)*(.07+.37*silver+.13*skim*skim)*vec3(.78,.89,.86);
