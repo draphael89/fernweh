@@ -94,7 +94,8 @@ function kit() {
       F.tick(1);
       out.stood = look();
       F.input.tap('transform');
-      for (let i = 1; i <= 30; i++) {
+      const limit = gallop ? 30 : 65;
+      for (let i = 1; i <= limit; i++) {
         F.tick(1);
         if (i === 5 && shift && T.launch) T.launch.from = { ...T.launch.from, x: T.launch.from.x + shift };
         out.ticks.push(look());
@@ -186,11 +187,11 @@ try {
     row(3, ran && runsOn && g.largest <= g.bound && c.largest > c.bound,
       `no stop and no jump: gathering, it covers ${num(least, 3)} to ${num(most, 3)} m a tick, and its gallop covered ${num(g.stride, 3)} (bar within a tenth of that); its largest move in one tick is ${num(g.largest, 3)} m at tick ${g.jumpAt} (bar ${num(g.bound, 3)}: the bird's ${num(fast.wings * STEP, 3)} m a tick at ${num(fast.wings, 1)} m/s and its share of the way up to it). Control, moved 3 m by hand at tick 5: ${num(c.largest, 3)} m at tick ${c.jumpAt} (bar ${num(c.bound, 3)}, must be over)`);
 
-    // Row 4. Only a run is carried. From a standstill the horse is drawn where it was drawn before
-    // the fix, and from a gallop it is not.
+    // Row 4. Only a run is carried. From a standstill the horse takes wing after its peaceful windup
+    // and is drawn where it was drawn before the fix; from a gallop it is carried forward.
     const off = Math.max(0, ...s.planted) * 1000, carried = Math.max(0, ...g.planted);
-    row(4, still.form === 'human' && still.speed < 0.01 && s.drawn.length >= 20 && off <= 1 && ran && carried >= 1,
-      `only a run is carried: from a standstill (${num(still.speed, 2)} m/s) the horse is drawn for ${s.drawn.length} ticks and is never more than ${num(off, 3)} mm from the old path, planted and then straight to the bird (bar 1 mm); from the gallop it is up to ${num(carried)} m from it (bar at least 1 m)`);
+    row(4, still.form === 'human' && still.speed < 0.01 && still.after === 'bird' && s.drawn.length >= 20 && off <= 1 && ran && carried >= 1,
+      `only a run is carried: from a standstill (${num(still.speed, 2)} m/s) it takes wing (${still.after}), the horse is drawn for ${s.drawn.length} ticks and is never more than ${num(off, 3)} mm from the old path, planted and then straight to the bird (bar 1 mm); from the gallop it is up to ${num(carried)} m from it (bar at least 1 m)`);
 
     const bad = logs.filter((l) => /^(exception|error)/.test(l));
     if (bad.length) {

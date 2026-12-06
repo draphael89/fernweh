@@ -185,7 +185,11 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
   };
 
   // ?duel=1: the other wizard (duel.js), which is only here when asked for.
-  duel = createDuel?.({ w, land, habitat: living.habitat, traveller, flight, feel, ui, say, obstaclesAt }) || null;
+  function attachDuel(fn) {
+    if (!duel && fn) duel = fn({ w, land, habitat: living.habitat, traveller, flight, feel, ui, say, obstaclesAt }) || null;
+    return duel;
+  }
+  attachDuel(createDuel);
 
   // What the rules say happened, for the ears, the eyes and the few words.
   function told(type, d) {
@@ -469,6 +473,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     prompt,
     view,
     summary,
+    attachDuel,
     rematch: () => duel?.rematch?.() ?? false,
     wearing: () => (on && traveller.form !== 'dolphin' ? rules.wearing : null),
     get stamina() { return w.beast ? w.beast.breath : 1; },
@@ -485,7 +490,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     debug: {
       get on() { return on; }, set on(v) { on = v; },
       get tells() { return tells; }, set tells(v) { tells = v; },
-      w, rules, log, stats: feel.stats, state, duel: duel?.debug, summary,
+      w, rules, log, stats: feel.stats, state, get duel() { return duel?.debug; }, summary,
       info: () => ({
         back: state.back, form: traveller.form,
         wearing: rules.wearing, plain: rules.plain, body: w.beast?.kind || (traveller.form === 'human' ? 'horse' : traveller.form),

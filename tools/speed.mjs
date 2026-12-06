@@ -11,14 +11,14 @@ try {
   await withPage({ width: 480, height: 270 }, async ({ send, evaluate, waitFor }) => {
     await send('Page.navigate', { url: `${server.url}index.html?seed=42&paused=1` });
     await waitFor('window.__fernweh && window.__fernweh.ready', 'boot');
-    const horse = (press) => evaluate(`(() => {
+    const horse = (press, spur = true) => evaluate(`(() => {
       const F = __fernweh, T = F.debug.traveller;
       F.setMode('fly');
       F.walk({ x: 3320, z: 1433, heading: 1.9 });
       F.step(240);
-      ${press ? "F.input.hold('up'); F.input.hold('dive');" : ''}
+      ${press ? `F.input.hold('up');${spur ? " F.input.hold('dive');" : ''}` : ''}
       let reach = null, top = 0;
-      for (let i = 1; i <= 600; i++) {
+      for (let i = 1; i <= ${spur ? 600 : 1200}; i++) {
         F.step(1);
         const v = T.body().speed;
         top = Math.max(top, v);
@@ -61,18 +61,16 @@ try {
       F.input.releaseAll();
       return { from, reach, top };
     })()`);
-    const h = await horse(true), h0 = await horse(false);
+    const h = await horse(true), h0 = await horse(false), g = await horse(true, false);
     say(h.reach !== null && h.reach <= 2.5 && h.top >= 17, 'standing to full gallop', `17 m/s after ${h.reach?.toFixed(2)} s, top ${h.top.toFixed(1)} m/s`);
     say(h0.top < 2, 'control: no input, no gallop', `top ${h0.top.toFixed(1)} m/s`);
-    const r = await run(['up']), u = await run(['up', 'dive']);
+    const u = await run(['up', 'dive']);
     const list = (a) => a.map((v) => v.toFixed(0)).join(', ');
-    // Over real ground a hill or a tree broken through costs a little, so the claim is not
-    // that every stretch gains more than the last: it never loses, and the last ten seconds
-    // gain more than the first ten.
+    // Plain W stays a grounded gallop (<= 18.5 m/s on level ground); Shift unleashes the unbounded fire-run.
     const rising = (a) => a.every((v, i) => i === 0 || v > a[i - 1]) && a[4] - a[2] > a[2] - a[0];
-    say(rising(r.at) && r.at[4] > 100, 'forward alone runs without a top, and the faster the faster', `m/s at 5, 10, 15, 20, 25 s: ${list(r.at)}`);
-    say(rising(u.at) && u.at.every((v, i) => v > r.at[i]), 'urged, it gathers harder', `m/s at 5, 10, 15, 20, 25 s: ${list(u.at)}`);
-    say(Math.abs(r.kept - r.at[4]) < r.at[4] * 0.05, 'control: a pace only kept does not grow', `${r.at[4].toFixed(0)} m/s, then ${r.kept.toFixed(0)} after five seconds kept`);
+    say(g.top >= 14 && g.top <= 18.5, 'plain W stays at grounded gallop (<= 18.5 m/s)', `top ${g.top.toFixed(2)} m/s over 10 s`);
+    say(rising(u.at) && u.at[4] > 100 && u.at.every((v) => v > g.top), 'W+Shift fire-run surges without a top', `m/s at 5, 10, 15, 20, 25 s: ${list(u.at)}`);
+    say(Math.abs(u.kept - u.at[4]) < u.at[4] * 0.05, 'control: a pace only kept does not grow', `${u.at[4].toFixed(0)} m/s, then ${u.kept.toFixed(0)} after five seconds kept`);
     const b = await bird(true), b0 = await bird(false);
     say(b.reach !== null && b.reach <= 3, 'bird sprint from cruise', `from ${b.from.toFixed(0)} m/s, 90 m/s after ${b.reach?.toFixed(2)} s, top ${b.top.toFixed(0)}`);
     say(b0.top < 75, 'control: no input, no sprint', `top ${b0.top.toFixed(0)} m/s`);

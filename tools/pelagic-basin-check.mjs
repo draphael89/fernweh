@@ -55,7 +55,8 @@ async function checkBasin() {
   camera.sample = sample;
 
   game.input.hold('dive');
-  game.step(1320);
+  // Scale ticks for the 36 m/s dolphin burst speed so the test crosses the same >740 m basin distance.
+  game.step(2700);
   game.input.releaseAll();
   const body = traveller.body();
   return {

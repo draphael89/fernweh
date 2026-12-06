@@ -41,7 +41,7 @@ try {
     assert.ok(b.found.includes('sea-0.0'), 'swimming up to the reef arch writes it in the journal');
     await key('ShiftLeft', true);
     b = await step(92);
-    assert.ok(b.speed > 24, 'the dolphin accelerates from cruising speed');
+    assert.ok(b.speed > 28, 'the dolphin accelerates from cruising speed');
     await key('KeyS', true);
     let deepest = 0;
     for (let i = 0; i < 15; i++) {
@@ -117,7 +117,7 @@ try {
       const swimmer = createSwimmer(land), chase = createCamera(land);
       swimmer.place(at);
       let distance = Infinity, framing = 0, obstruction = 0;
-      for (let i = 0; i < 150; i++) {
+      for (let i = 0; i < 315; i++) {
         const pose = swimmer.pose(1);
         chase.swim(1/120, pose);
         const view = chase.sample(1), delta = V.sub(pose.pos, view.pos);
@@ -160,7 +160,7 @@ try {
       return { y: prev[1], settled: traveller.pose(1).pitch, speed, clearance, command, error };
     })()`);
     await key('ShiftLeft', false);
-    assert.ok(climb.y > -26 && climb.clearance > .84 && climb.speed <= 75.1, JSON.stringify(climb));
+    assert.ok(climb.y > -26 && climb.clearance > .84 && climb.speed <= 36.1, JSON.stringify(climb));
     assert.ok(climb.error < .09 && Math.abs(climb.settled) < .02 && climb.command < .001, JSON.stringify(climb));
     console.log('Followed the offshore shelf at swimming speed and leveled beyond its crest');
   });

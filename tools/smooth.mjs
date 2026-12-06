@@ -179,9 +179,9 @@ const LIB = `(() => {
         F.teleport({ x: s.x, y: s.h + 5 + rnd() * rnd() * 500, z: s.z, yaw: rnd() * 6.283, pitch: 0, speed: 30 + rnd() * 40 });
         const before = refusals.length;
         F.input.tap('transform', 2);
-        for (let t = 0; t < 40 && D.traveller.form !== 'human'; t++) (F.tick || F.step)(60);
+        for (let t = 0; t < 40 && D.traveller.form !== 'human' && D.traveller.form !== 'dolphin'; t++) (F.tick || F.step)(60);
         if (refusals.length > before) refused++;
-        if (D.traveller.form === 'human') down++;
+        if (D.traveller.form === 'human' || D.traveller.form === 'dolphin') down++;
       }
       return { n, down, refused };
     },

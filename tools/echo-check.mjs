@@ -55,9 +55,12 @@ assert.match(floor.text, /34 m below your click/);
 assert.ok(!('target' in floor), 'a floor return does not create a chart pin');
 body.agl = 300;
 click();
-assert.equal(listen(), undefined, 'deep open water gives an outbound click and no invented fix');
+const abyss1 = listen();
+assert.equal(abyss1?.kind, 'abyss', 'deep open water returns an open-abyss echo and no invented fix');
+assert.ok(!('target' in abyss1), 'open abyss return does not create a chart pin');
 click();
-assert.equal(listen(), undefined, 'the next sounding works after a silent interval');
+const abyss2 = listen();
+assert.equal(abyss2?.kind, 'abyss', 'the next sounding works after the open-abyss interval');
 
 const wall = { kind: 'rockFace', x: 0, y: -90, z: -22 };
 const canyon = createEcholocation({ soundSeabed: () => wall });

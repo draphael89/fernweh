@@ -42,9 +42,9 @@ try {
     }
 
     await title();
-    // From the default flight choice, backwards wraps to Hunt and forward wraps back.
+    // From the default flight choice, backwards wraps to the last action button (Air Duel) and forward wraps back.
     await press(14, 24);
-    assert.equal(await focused(), 'hunt');
+    assert.equal(await focused(), 'duel-btn');
     await press(15);
     assert.equal(await focused(), 'begin');
     await evaluate('pad.axes[1]=.9;true');
@@ -84,7 +84,7 @@ try {
     }
     const lt = await thrust(6, 0), rt = await thrust(7, 0);
     assert.deepEqual(lt.body, rt.body);
-    assert.ok(rt.depth >= 10 && rt.speed > 65);
+    assert.ok(rt.depth >= 10 && rt.speed > 30);
     const down = await thrust(7, 1), up = await thrust(7, 0, true);
     assert.ok(down.depth > rt.depth + 2 && up.depth < rt.depth - 4);
     if (await evaluate(audioState) === 'suspended') {

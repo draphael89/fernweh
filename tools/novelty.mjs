@@ -172,7 +172,9 @@ try {
     });
   }
   const soonest = Math.min(...thirds);
-  console.log(`${soonest >= 15 ? 'pass' : 'FAIL'}  third constellation no sooner than minute 15        soonest ${Number.isFinite(soonest) ? soonest.toFixed(1) + ' min' : 'not reached'}`);
+  const ok = soonest >= 15;
+  console.log(`${ok ? 'pass' : 'FAIL'}  third constellation no sooner than minute 15        soonest ${Number.isFinite(soonest) ? soonest.toFixed(1) + ' min' : 'not reached'}`);
+  if (!ok) process.exitCode = 1;
 } finally {
   await server.close();
 }
