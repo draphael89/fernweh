@@ -398,7 +398,7 @@ export function createAudio(options = {}) {
           graph.sfx.victory(graph.score.tonic(), now);
           break;
         case 'worldEcho':
-          graph.sfx.worldEcho(graph.score.tonic(), clamp(num(d.pan, 0), -1, 1), clamp01(num(d.resonance, 0.5)), now);
+          graph.sfx.worldEcho(graph.score.tonic(), clamp(num(d.pan, 0), -1, 1), clamp01(num(d.resonance, 0)), now);
           break;
         case 'region':
           if (typeof d.biome === 'string' && BIOMES[d.biome]) S.biome = d.biome;

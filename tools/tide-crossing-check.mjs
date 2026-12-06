@@ -165,6 +165,17 @@ try {
       const previous = rows[wing.tick - 1];
       assert.ok(Math.abs(wing.pitch - previous.pitch) < .05 && Math.abs(wing.yaw - previous.yaw) < .02);
       assert.ok(distance(previous.pos, wing.pos) * 120 <= previous.speed + 1, 'wings inherit the arc');
+      const horizontal = previous.speed * Math.cos(previous.pitch);
+      const vertical = previous.speed * Math.sin(previous.pitch) - 9.81 / 120;
+      const stepXZ = Math.hypot(wing.pos[0] - previous.pos[0], wing.pos[2] - previous.pos[2]);
+      const stepY = vertical / 120 + .5 * 9.81 / 120 ** 2;
+      assert.ok(Math.abs(stepXZ - horizontal / 120) < 1e-6 && Math.abs(wing.pos[1] - previous.pos[1] - stepY) < 1e-6,
+        'the handoff advances one more tick along the same arc');
+      assert.ok(Math.abs(wing.speed - Math.hypot(horizontal, vertical)) < 1e-6, 'wings inherit ballistic speed');
+      assert.ok(Math.abs(wing.pitch - Math.atan2(vertical, horizontal)) < 1e-6, 'wings inherit ballistic pitch');
+      const climb = rows.slice(wing.tick + 1, wing.tick + 31);
+      assert.ok(climb.every(b => Math.abs(b.speed - rows[b.tick - 1].speed) <= 1.300001), 'bounded launch acceleration');
+      assert.ok(climb.at(-1).speed > wing.speed + 8, 'fast breaches gain speed over the first quarter second');
       const wrongMedium = pictures.find(p => p.wet !== (p.y < 0));
       assert.equal(wrongMedium, undefined, 'surface medium should agree with the eye: ' + JSON.stringify(wrongMedium));
       if (!reef) {
@@ -174,6 +185,23 @@ try {
       }
       assert.equal(await evaluate('__fernweh.debug.renderer.gl.getError()'), 0);
       if (!pad) assert.equal(await evaluate('__fernweh.debug.audio._debug().contextState'), 'running');
+      if (reef) {
+        // Interrupt a fast launch with a shallow, slow breach at the same reef.
+        const [x, , z] = rows[0].pos;
+        for (const speed of [20, 10]) {
+          const at = { x, y: -.65, z, yaw: rows[0].yaw, pitch: 1.1, speed, quiet: true };
+          assert.ok(await evaluate('__fernweh.debug.traveller.dive(' + JSON.stringify(at) + ')'));
+          await key('KeyF', true); await advance(1); await key('KeyF', false);
+          assert.equal((await advance(90, 'bird')).form, 'bird');
+          const reserve = await evaluate('__fernweh.debug.flight.state.surge');
+          if (speed === 20) {
+            assert.ok(reserve > 8, 'fast breach stores momentum');
+            await advance(8);
+            const remaining = await evaluate('__fernweh.debug.flight.state.surge');
+            assert.ok(remaining > 0 && remaining < reserve, 'momentum arrives over multiple ticks');
+          } else assert.equal(reserve, 0, 'slow breach inherits no leftover launch bonus');
+        }
+      }
       console.log('Seed',seed,reef ? 'reef' : pad ? 'controller' : assist ? 'set-down' : 'keyboard',hits.map(h => h.kind+' at '+h.tick).join(', '),
         'with',wing.tick-launch.tick,'ticks above water before taking wing');
     }

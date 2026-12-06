@@ -20,7 +20,7 @@ const TIER_HP = [100, 120, 145];
 const GOLD = [1.0, 0.84, 0.36];
 const CRIMSON = [1.0, 0.24, 0.12];
 
-export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say, spells, effects, juice, audio, stories }) {
+export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say, spells, effects, juice, audio, recordTale }) {
   const wizard = (id, wings, seat) => ({
     id, flight: wings, hp: TUNE.hp, maxHp: TUNE.hp, seat, source: SEATS[seat](0), cmd: idle(), phase: null, shown: id === 0,
     // Where it was before this tick's move and where it is after, the way it faced, and how it is moving.
@@ -144,7 +144,7 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say,
       flight.state.breath = 1;
       juice?.event('victory', {});
       audio?.event('victory', {});
-      stories?.unshift({
+      recordTale?.({
         title: `${beaten} vanquished`,
         text: onGround
           ? `On open ground, ${beaten} fell in a shower of embers before your hand.`
@@ -636,4 +636,3 @@ export function createDuel({ w, land, habitat, traveller, flight, feel, ui, say,
     },
   };
 }
-

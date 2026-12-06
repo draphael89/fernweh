@@ -1,7 +1,7 @@
 // R1. You can wear what you have eaten; whatever eats that comes for it; what takes it keeps it.
 import { SPECIES } from '../../life/species.js';
 import { createRng, hashInts } from '../../core/rng.js';
-import { clamp } from '../../core/math.js';
+import { clamp, V } from '../../core/math.js';
 import { swept, talons } from './senses.js';
 
 export const CLASS = { hare: 1, fish: 1, flamingo: 1, raven: 1, deer: 2, wolf: 2, eagle: 2, bear: 3, aurochs: 3, follower: 4 };
@@ -10,6 +10,7 @@ export const SPEED = { fish: 45, hare: 45, flamingo: 45, raven: 45, eagle: 55, d
 export const EATING = { hare: 3, raven: 2, flamingo: 3, deer: 5, eagle: 3, wolf: 5, bear: 8, aurochs: 9, dolphin: 8 };
 const EATERS = { hare: ['wolf', 'bear', 'eagle'], deer: ['wolf', 'bear'], aurochs: ['wolf'], flamingo: ['eagle'], fish: ['eagle', 'bear'], bird: ['eagle'] };
 const REACH = 800;
+export const FOLLOWER_CENTER_HEIGHT = 0.8;
 const APEX = new Set(['wolf', 'bear', 'eagle', 'raven', 'follower']);
 const GROUND = new Set(['hare', 'deer', 'wolf', 'bear', 'aurochs']);
 const AIR = new Set(['eagle', 'raven', 'flamingo']);
@@ -19,6 +20,7 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
   const rng = createRng(hashInts(w.seed, 0x5ca1));
   const { life, traveller, flight } = w;
   const r = {
+    shapes,
     name: person ? 'R1h' : 'R1', skins: new Map(), eaten: {}, wearing: null, plain: 'bird', meal: null, shift: null, torn: 0, top: 0, fell: 0,
     window: 0, lostFor: 0, heat: 0, follow: null, trail: [], bringAt: 1e9, worn: 0, warned: {}, first: {}, takers: new Map(), calls: [], raw: null, jink: 0, grace: 0, dropped: 0, striking: 0,
   };
@@ -276,7 +278,7 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
       }
       if (r.follow && r.follow.lag > 3) {
         const q = r.follow.at;
-        const hit = q && Math.hypot(q[0] - p1[0], q[1] - p1[1], q[2] - p1[2]);
+        const hit = q && V.dist(p1, q);
         if (q && ((flying && hit < 6 && s.speed >= SPEED.follower && p1[1] > q[1] - 1) || (!flying && hit < 3.5 && ['wolf', 'bear', 'aurochs'].includes(r.wearing)))) {
           note('kill', { sp: 'follower', as: r.plain });
           r.eaten.follower = (r.eaten.follower || 0) + 1;
@@ -308,7 +310,7 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
     if (r.wearing) r.worn += dt;
     r.after2(dt, me, flying);
     if (on) bring(dt, me, flying);
-    if (on && shapes) follower(dt, me, flying, p1);
+    if (on && r.shapes) follower(dt, me, p1);
   };
   function swallow(kind) {
     eat(kind);
@@ -391,7 +393,7 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
   };
 
   // ---------------------------------------------------------------- the Follower
-  function follower(dt, me, flying, p1) {
+  function follower(dt, me, p1) {
     if (w.ticks % 12 === 0) {
       r.trail.push({ t: w.time, p: p1, still: me.speed < 1 });
       if (r.trail.length > 1500) r.trail.shift();
@@ -411,10 +413,15 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
     let i = r.trail.length - 1;
     while (i > 0 && r.trail[i].t > cursor) i--;
     const k = r.trail[i];
-    F.lag -= dt * (k.still ? 2.2 : 0.15);
-    F.at = k.p;
+    F.lag = Math.max(0, F.lag - dt * (k.still ? 2.2 : 0.15));
+    // It walks the recorded route, including beneath a flying player. Cache the body's centre per trail sample.
+    if (!k.followerAt) {
+      const [x, , z] = k.p;
+      k.followerAt = [x, Math.max(w.land.heightAt(x, z), -0.4) + FOLLOWER_CENTER_HEIGHT, z];
+    }
+    F.at = k.followerAt;
     if (w.weather.rain > 0.28) { F.lag += dt * 1.5; if (F.lag > 90) { r.follow = null; note('followEnd', { why: 'rain' }); } }
-    if (F.lag < 1.4) {
+    if (F.lag < 1.4 && V.dist(p1, F.at) < 3.5) {
       r.follow = { ...F };
       w.seize('follower', null);
       if (traveller.caught || !r.wearing) r.follow = null;

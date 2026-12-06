@@ -5,7 +5,8 @@ import { PACE } from '../sim/mount.js';
 
 const turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 export const bearing = (x, z, tx, tz) => Math.atan2(tx - x, -(tz - z));
-export const idle = () => ({ x: 0, y: 0, flap: false, dive: false, rollLeft: false, rollRight: false, transform: false, jump: false, run: false, crouch: false, sing: false, lookX: 0, lookY: 0 });
+// The duel pilots fly their authored approach and pull-out speeds.
+export const idle = () => ({ allowSlingshot: false, x: 0, y: 0, flap: false, dive: false, rollLeft: false, rollRight: false, transform: false, jump: false, run: false, crouch: false, sing: false, lookX: 0, lookY: 0 });
 
 // Fly toward a point at a height above the surface there.
 export function flyTo(w, tx, tz, opts) {

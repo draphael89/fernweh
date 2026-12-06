@@ -42,9 +42,13 @@ try {
     }
 
     await title();
-    // From the default flight choice, backwards wraps to Hunt and forward wraps back.
+    // From Take Wing, backwards wraps to Wizard Duel, then Hunt. Forward visits both ends.
     await press(14, 24);
+    assert.equal(await focused(), 'duel-btn');
+    await press(14);
     assert.equal(await focused(), 'hunt');
+    await press(15);
+    assert.equal(await focused(), 'duel-btn');
     await press(15);
     assert.equal(await focused(), 'begin');
     await evaluate('pad.axes[1]=.9;true');

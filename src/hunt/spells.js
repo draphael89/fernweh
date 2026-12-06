@@ -34,8 +34,9 @@ export function createSpells({ seed, land, flight = null, effects, juice, audio 
     });
   }
 
-  function castSkybolt(me, { targetPos = null, power = 1, empowered = false } = {}) {
+  function castSkybolt(me, { targetPos = null, power = 1 } = {}) {
     if (state.castCd > 0) return false;
+    const empowered = consumeRiposte();
     state.castCd = Math.max(1.5, 2.55 / Math.sqrt(power));
     const fwd = forwardOf(me.yaw, me.pitch ?? 0);
     let dir = fwd;

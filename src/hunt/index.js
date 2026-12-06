@@ -6,7 +6,7 @@
 // The rules are the very files the bots measured (rules/; the bots in tools/hunt-model use them too);
 // this file only joins them to the real game, and gives them hands, eyes and a voice. It wraps the
 // traveller and the animals from outside, so the game's own code does not know.
-import { skinRules, CLASS } from './rules/skins.js';
+import { skinRules, CLASS, FOLLOWER_CENTER_HEIGHT } from './rules/skins.js';
 import { createLegs, GAIT } from './legs.js';
 import { createFeel } from './feel.js';
 import { createSpells } from './spells.js';
@@ -18,7 +18,7 @@ const SKIN_ORDER = ['hare', 'deer', 'wolf', 'bear', 'aurochs', 'flamingo', 'eagl
 // How close the eye comes to a worn body, and the height it looks at: a small thing must not be lost.
 const NEAR = { hare: [0.48, 0.25], wolf: [0.74, 0.6], deer: [0.9, 1.0], bear: [1, 1.0], aurochs: [1.12, 1.2] };
 
-export function createHunt({ seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, createDuel }) {
+export function createHunt({ seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, recordTale }) {
   const { life } = living;
   const feel = createFeel({ seed, effects, juice, audio, life, land, calm });
   const spells = createSpells({ seed, land, flight, effects, juice, audio });
@@ -131,8 +131,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
 
   // ------------------------------------------------------------ the rules over the world
   // ?hunt-rule=off keeps the hands and takes the hunters' lever away: the judges' control.
-  // With another wizard in the sky, the hunter that has no body yet stays away.
-  const rules = skinRules(w, { person: true, on: new URLSearchParams(location.search).get('hunt-rule') !== 'off', shapes: !createDuel });
+  const rules = skinRules(w, { person: true, on: new URLSearchParams(location.search).get('hunt-rule') !== 'off' });
   const setPlayer = life.setPlayer.bind(life);
   life.setPlayer = (b) => {
     setPlayer(b);
@@ -161,7 +160,12 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
   };
 
   // ?duel=1 or Wizard Duel button: the other wizard (duel.js), which is only here when asked for.
-  const duel = createDuel?.({ w, land, habitat: living.habitat, traveller, flight, feel, ui, say, spells, effects, juice, audio, stories: living.stories });
+  let duel = null;
+  function attachDuel(createDuel) {
+    if (duel) return;
+    duel = createDuel({ w, land, habitat: living.habitat, traveller, flight, feel, ui, say, spells, effects, juice, audio, recordTale });
+    rules.shapes = false;  // The Follower stays away when the other wizard is present.
+  }
 
   function updatePower() {
     const bonus = Math.min(0.6, rules.standing() * 0.06);
@@ -265,8 +269,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
             if (d < best && (to[0] * fx + to[2] * fz) / (d || 1) > 0.72) { best = d; targetPos = [c.x, c.y + 0.8, c.z]; }
           });
         }
-        const empowered = spells.consumeRiposte();
-        spells.castSkybolt(me, { targetPos, power: spells.state.power, empowered });
+        spells.castSkybolt(me, { targetPos, power: spells.state.power });
       }
       if (h.ward && spells.triggerWard(me)) {
         // Knock back any stooping wild eagles within 28 m!
@@ -322,18 +325,20 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
       if (plainPerson && spells.triggerGroundSlash(me, { reach: 6.4, crimson: spells.state.riposte > 0 })) {
         const empowered = spells.consumeRiposte();
         const power = spells.state.power * (empowered ? 1.45 : 1);
+        const slashY = me.y + 1.1;
         if (duel?.groundActive) {
           const rPos = duel.rivalPos;
           const dx = rPos[0] - me.x, dz = rPos[2] - me.z, d = Math.hypot(dx, dz);
-          if (d < 7.2 && (d < 1.5 || (dx * fx + dz * fz) / d > 0.25)) {
+          if (Math.hypot(d, rPos[1] - slashY) < 7.2 && (d < 1.5 || (dx * fx + dz * fz) / d > 0.25)) {
             duel.damageRival(20 * power, rPos, [fx, 0.15, fz], { heavy: empowered, spell: false });
           }
         }
-        if (rules.follow?.at && Math.hypot(rules.follow.at[0] - me.x, rules.follow.at[2] - me.z) < 6.0) slayFollower();
+        if (rules.follow?.at && V.dist(rules.follow.at, [me.x, slashY, me.z]) < 6) slayFollower();
         life.near(me.x, me.z, 7.2, (c) => {
           if (!c.alive || c.id === 0 || c.sp === 'serpent' || c.sp === 'dolphin') return;
           const dx = c.x - me.x, dz = c.z - me.z, d = Math.hypot(dx, dz);
-          if (d < 6.5 && (d < 1.4 || (dx * fx + dz * fz) / d > 0.2)) {
+          const dy = Math.max(0, c.y - slashY, slashY - (c.y + c.S.height * c.size));
+          if (Math.hypot(d, dy) < 6.5 && (d < 1.4 || (dx * fx + dz * fz) / d > 0.2)) {
             if (['hare', 'deer', 'wolf', 'raven', 'flamingo'].includes(c.sp) || c.health < 0.7) slayPrey(c, me);
             else {
               c.health = Math.max(0.35, c.health - 0.45);
@@ -425,7 +430,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
               duel.damageRival((empowered ? 34 : 24) * spells.state.power, rPos, [fx, 0.25, fz], { heavy: true });
             }
           }
-          if (rules.follow?.at && Math.hypot(rules.follow.at[0] - me.x, rules.follow.at[2] - me.z) < 16) slayFollower();
+          if (rules.follow?.at && V.dist(rules.follow.at, [me.x, me.y + 0.6, me.z]) < 16) slayFollower();
           life.near(me.x, me.z, 16, (c) => {
             if (!c.alive || c.id === 0 || c.S.realm !== 'land') return;
             if (c.sp === 'wolf' || c.sp === 'bear') {
@@ -510,7 +515,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     feel.update(dt, me);
     // Today's wolves howl in the dark and over a kill, not as they set out after you. They must.
     if (w.ticks % 30 === 0) for (const g of life.groups) if (g.sp === 'wolf' && g.hunt?.id === 0 && !packs.has(g.hunt)) { packs.add(g.hunt); if (tells) feel.called('wolf', me, g); }
-    // What follows has no body yet: motes where it walks, and a voice, so it can still be heard coming.
+    // Motes and a voice accompany the Follower along the player's trail.
     const trail = tells && rules.follow?.at;
     if (trail) {
       feel.shade(dt, trail[0], trail[2]);
@@ -564,12 +569,12 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     }
     // True 3D shadowless Obsidian Wolf body for The Follower walking silently along your footsteps!
     if (tells && rules.follow?.at) {
-      const [fx, , fz] = rules.follow.at;
-      const fy = Math.max(land.heightAt(fx, fz), -0.4);
+      const [fx, centreY, fz] = rules.follow.at;
+      const fy = centreY - FOLLOWER_CENTER_HEIGHT;
       const me = here();
       const head = Math.atan2(me.x - fx, -(me.z - fz));
       v.creatures = (v.creatures || []).concat({
-        id: 1e9 + 1, sp: 'wolf', x: fx, y: fy, z: fz, grounded: true,
+        id: 1e9 + 1, sp: 'wolf', x: fx, y: fy, z: fz, grounded: fy > -0.4,
         heading: head, pitch: 0, speed: 6.5, phase: w.time * 2.6,
         anim: 'move', t: w.time, size: 1.28, tint: 0.2, coat: 5, shadowless: true,
       });
@@ -588,6 +593,8 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
   }
 
   return {
+    get hasDuel() { return !!duel; },
+    attachDuel,
     frozen: feel.frozen,
     input,
     after,
@@ -598,7 +605,8 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     debug: {
       get on() { return on; }, set on(v) { on = v; },
       get tells() { return tells; }, set tells(v) { tells = v; },
-      w, rules, log, stats: feel.stats, state, duel: duel?.debug,
+      w, rules, log, stats: feel.stats, state,
+      get duel() { return duel?.debug; },
       info: () => ({
         back: state.back, form: traveller.form,
         wearing: rules.wearing, plain: rules.plain, body: w.beast?.kind || (traveller.form === 'human' ? 'horse' : traveller.form),
