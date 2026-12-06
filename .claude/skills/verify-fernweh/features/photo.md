@@ -39,10 +39,10 @@ Preconditions:
   node .claude/skills/verify-fernweh/fernweh.mjs drive photo-1 eval "JSON.stringify([__fernweh.info().pos, __fernweh.info().hours])" , keep still , ticks 240 , expect "JSON.stringify([__fernweh.info().pos, __fernweh.info().hours]) === kept.still.value"
   ```
 
-- **Turn the sun** (`photo-sun`). Press `]` twice: the hour is half an hour on. Press `[` once: it is a quarter of an hour on from where it began.
+- **Turn the sun** (`photo-sun`). Press `]` twice: the hour is half an hour on. Press `[` once: it is a quarter of an hour on from where it began. Press `]` three times more: it is an hour on, and from the default evening start the sun is setting, which an eye can tell where a quarter of an hour it cannot.
 
   ```bash
-  node .claude/skills/verify-fernweh/fernweh.mjs drive photo-1 eval "__fernweh.info().hours" , keep hour , press BracketRight BracketRight , expect "Math.abs(__fernweh.info().hours - kept.hour.value - 0.5) < 0.002" , press BracketLeft , expect "Math.abs(__fernweh.info().hours - kept.hour.value - 0.25) < 0.002" , shot later "the same scene as the picture before it, under a later sun"
+  node .claude/skills/verify-fernweh/fernweh.mjs drive photo-1 eval "__fernweh.info().hours" , keep hour , press BracketRight BracketRight , expect "Math.abs(__fernweh.info().hours - kept.hour.value - 0.5) < 0.002" , press BracketLeft , expect "Math.abs(__fernweh.info().hours - kept.hour.value - 0.25) < 0.002" , press BracketRight BracketRight BracketRight , expect "Math.abs(__fernweh.info().hours - kept.hour.value - 1) < 0.002" , shot later "the same scene as the picture before it, an hour later: the light gone red with the sun setting"
   ```
 
 - **Move with the wheel** (`photo-wheel`). Turn the wheel once. The camera is at least a twentieth further from the bird than before.
