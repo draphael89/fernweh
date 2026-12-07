@@ -789,6 +789,262 @@ try {
 
       claim('no page errors (Phase 2)', errors(seen2).length === 0, errors(seen2)[0]);
     }
+
+    if (phaseArg >= 3) {
+      console.log('\nPhase 3: The sea — parting to the seabed, coastal breach, and dry inland pit');
+      const seen3 = logs.length;
+
+      // 1. Find clean open water (~12-40 m deep) and stroke across it with real mouse events.
+      const seaPose = await evaluate(`(async () => {
+        const { strike } = await import('/src/spell/stroke.js');
+        const F = __fernweh, land = F.debug.land, s = F.debug.spells;
+        s.reset();
+        const cands = [
+          { x: 1274, y: 185, z: -4465, yaw: 0.4, pitch: -0.34, speed: 30 },
+          { x: 2600, y: 185, z: -3800, yaw: -0.5, pitch: -0.34, speed: 30 },
+          { x: -1200, y: 185, z: -2600, yaw: 1.0, pitch: -0.34, speed: 30 },
+        ];
+        for (const pose of cands) {
+          F.teleport(pose); F.step(4); F.capture(2);
+          const pts = Array.from({ length: 11 }, (_, i) => [0.28 + i * 0.044, 0.58]);
+          const hits = strike(land, s.blade.eye, s.blade.aspect, pts);
+          if (hits.every((h) => h.kind === 'sea' && h.at)) {
+            const midH = land.query([hits[5].at], 4, false)[0].h;
+            if (midH < -5 && midH > -65) return { pose, mid: hits[5].at, midH };
+          }
+        }
+        return null;
+      })()`);
+
+      if (!seaPose) {
+        claim('open water bay found to test sea parting', false);
+      } else {
+        await evaluate(`__fernweh.teleport(${JSON.stringify(seaPose.pose)}), __fernweh.step(4), true`);
+        const seaUncutUrl = await evaluate(`__fernweh.capture(12)`);
+        savePng('p3-sea-uncut', seaUncutUrl);
+
+        await right(true, 640, 380);
+        await adv(360);
+        await dragStroke(0.28, 0.60, 0.72, 0.56, 8, 20);
+        savePng('p3-sea-mark', await evaluate(`__fernweh.capture(4)`));
+        const seaPlan = await evaluate(`(() => { const p = __fernweh.debug.spells.stroke?.plan; return p ? { ok: p.ok, medium: p.medium, force: p.force, why: p.why } : null; })()`);
+        const bPx = px(0.72, 0.56);
+        await mouse('mouseReleased', bPx[0], bPx[1], 'left', 2);
+        await adv(64);
+        await right(false, 640, 380);
+        await adv(300);
+
+        const seaCheck = await evaluate(`(async () => {
+          const { seaRendAt } = await import('/src/world/sea-rend.js');
+          const { edits } = await import('/src/world/edits.js');
+          const F = __fernweh, land = F.debug.land, s = F.debug.spells;
+          const sr = s.seaRend.list[0];
+          if (!sr) return { ok: false, editsLen: edits.list.length };
+          const mid = [(sr.a[0] + sr.b[0]) * 0.5, (sr.a[1] + sr.b[1]) * 0.5];
+          const abx = sr.b[0] - sr.a[0], abz = sr.b[1] - sr.a[1], l = Math.hypot(abx, abz) || 1;
+          const px = -abz / l, pz = abx / l;
+          const midH = land.query([mid], 4, false)[0].h;
+          const wallPt = [mid[0] + px * (sr.half + 11), mid[1] + pz * (sr.half + 11)];
+          const wallH = land.query([wallPt], 4, false)[0].h;
+          const shots = {};
+          const stepSec = (sec) => {
+            const ticks = Math.round(sec * 120);
+            F.step(ticks);
+            s.advance(Math.round(sec * 1000));
+          };
+          const tBase = sr.t0;
+          // +0.65 s: parted wide open down to the seabed!
+          stepSec(0.65);
+          const t06 = tBase + 0.65;
+          const at06 = seaRendAt(mid[0], mid[1], t06, midH);
+          const wall06 = seaRendAt(wallPt[0], wallPt[1], t06, wallH);
+          const surf06 = land.surfaceAt(mid[0], mid[1]);
+          shots.open = F.capture(4);
+          // +2.2 s: towering walls right before dam-break collapse
+          stepSec(1.55);
+          shots.hold = F.capture(4);
+          // +6.5 s: walls crashing together in a white spray plume
+          stepSec(4.3);
+          shots.close = F.capture(4);
+          // +16 s: healed whole again!
+          stepSec(9.5);
+          const t16 = tBase + 16.0;
+          const at16 = seaRendAt(mid[0], mid[1], t16, midH);
+          shots.healed = F.capture(4);
+          return { ok: true, editsLen: edits.list.length, half: sr.half, midH, at06, wall06, surf06, at16, shots };
+        })()`);
+        if (seaCheck.shots) {
+          savePng('p3-sea-06s', seaCheck.shots.open);
+          savePng('p3-sea-22s', seaCheck.shots.hold);
+          savePng('p3-sea-65s', seaCheck.shots.close);
+          savePng('p3-sea-16s', seaCheck.shots.healed);
+        }
+        const seaPixelDiff = seaCheck.shots ? await evaluate(`(async () => {
+          const load = async (src) => { const im = new Image(); im.src = src; await im.decode(); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
+          const a = await load(${JSON.stringify(seaUncutUrl)}), b = await load(${JSON.stringify(seaCheck.shots.open)});
+          let diff = 0;
+          for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 22) diff++;
+          return diff;
+        })()`) : 0;
+
+        claim('sea stroke accepted, parted to seabed by +0.65 s, and temporary (edits.list unchanged)',
+          seaPlan?.ok && seaPlan.medium === 'sea' && seaCheck.ok && seaCheck.editsLen === 0
+          && seaCheck.at06.dry > 0.8 && seaCheck.wall06.y > 5.0 && seaCheck.surf06 < -2.0 && seaPixelDiff > 4000,
+          `dry=${seaCheck.at06?.dry.toFixed(2)} wallY=+${seaCheck.wall06?.y.toFixed(1)}m surfAt=${seaCheck.surf06?.toFixed(1)}m (bed ${seaCheck.midH?.toFixed(1)}m) edits=${seaCheck.editsLen} pxDiff=${seaPixelDiff}`);
+        claim('parted sea closes and heals cleanly by +16 s',
+          seaCheck.ok && seaCheck.at16.dry < 0.05 && Math.abs(seaCheck.at16.y) < 2.0,
+          `at +16s: dry=${seaCheck.at16?.dry.toFixed(2)} y=${seaCheck.at16?.y.toFixed(2)}m`);
+      }
+
+      // 2. Script == shader parity for SEA_REND_GLSL (<= 0.02 m) with shifted-clock control.
+      const seaParity = await evaluate(`(async () => {
+        const { seaRend, seaRendAt, SEA_REND_GLSL } = await import('/src/world/sea-rend.js');
+        const { program, texture, target, bindTarget, fullscreen } = await import('/src/gl/gl.js');
+        const gl = __fernweh.debug.renderer.gl;
+        seaRend.clear();
+        seaRend.add([1000, -4000], [1800, -4000], 20.0, 1.3);
+        const fs = \`vec4 terrainAt(vec2 p, float lod) { return vec4(0.0); }
+        float finestLod(vec2 p) { return 0.0; }
+        uniform float uTime;
+        \${SEA_REND_GLSL}
+        uniform vec4 uPts[32];
+        out vec4 o;
+        void main() { vec4 q = uPts[int(gl_FragCoord.x)]; o = seaRendAt(q.xy, q.z, q.w); }\`;
+        const prog = program(gl, 'sea-parity', null, fs);
+        const tex = texture(gl, { w: 32, h: 1, format: 'rgba32f', filter: 'nearest' });
+        const fb = target(gl, [tex]);
+        const pts = [];
+        for (let i = 0; i < 32; i++) {
+          const x = 1100 + (i % 8) * 90;
+          const d = (Math.floor(i / 8)) * 28; // 0 (trench), 28, 56 (wall), 84 (outer wave)
+          const t = 20.0 + [0.8, 2.5, 5.5, 9.0][i % 4];
+          const landH = -18.0;
+          pts.push([x, -4000 + d, t, landH]);
+        }
+        const prevFb = gl.getParameter(gl.FRAMEBUFFER_BINDING), prevVp = gl.getParameter(gl.VIEWPORT);
+        bindTarget(gl, fb);
+        prog.use(seaRend.uniforms, { uPts: new Float32Array(pts.flat()) });
+        fullscreen(gl);
+        const out = new Float32Array(32 * 4);
+        gl.readPixels(0, 0, 32, 1, gl.RGBA, gl.FLOAT, out);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, prevFb);
+        gl.viewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
+        let worstY = 0, worstDry = 0, shiftedY = 0;
+        for (let i = 0; i < 32; i++) {
+          const js = seaRendAt(pts[i][0], pts[i][1], pts[i][2], pts[i][3]);
+          const sh = seaRendAt(pts[i][0], pts[i][1], pts[i][2] + 3.0, pts[i][3]);
+          worstY = Math.max(worstY, Math.abs(js.y - out[i * 4]));
+          worstDry = Math.max(worstDry, Math.abs(js.dry - out[i * 4 + 1]));
+          shiftedY = Math.max(shiftedY, Math.abs(sh.y - out[i * 4]));
+        }
+        seaRend.clear();
+        return { worstY, worstDry, shiftedY };
+      })()`);
+      claim('sea-rend script == shader (<= 0.02 m across trench, wall, plume, and waves)',
+        seaParity.worstY <= 0.02 && seaParity.worstDry <= 0.01,
+        `worstY=${seaParity.worstY.toFixed(5)}m worstDry=${seaParity.worstDry.toFixed(5)}`);
+      control('sea-rend shader with 3.0 s shifted clock disagrees (> 4.0 m)',
+        seaParity.shiftedY > 4.0,
+        `shiftedY=${seaParity.shiftedY.toFixed(2)}m`);
+
+      // 3. Coastal breach (advancing bore that floods & stays flooded) + dry inland pit below y = 0.
+      const breachAndPit = await evaluate(`(async () => {
+        const { planCleave } = await import('/src/world/cleave.js');
+        const { edits } = await import('/src/world/edits.js');
+        const { seaRend, seaRendAt } = await import('/src/world/sea-rend.js');
+        const F = __fernweh, land = F.debug.land, s = F.debug.spells;
+        s.reset();
+
+        // A. Find a coastal shoreline segment where a furrow crosses from beach (h ~ 1 m) inland (h ~ 18 m) so floor < 0 & sea connects!
+        let breachPlan = null;
+        for (let ang = 0; ang < 16 && !breachPlan; ang++) {
+          const ux = Math.cos(ang * Math.PI / 8), uz = Math.sin(ang * Math.PI / 8);
+          // Search outward from NW bay [1600, -4200]
+          for (let r = 200; r <= 3200 && !breachPlan; r += 120) {
+            const x = 1600 + ux * r, z = -4200 + uz * r;
+            const h0 = land.query([[x, z]], 4, false)[0].h;
+            if (h0 > -3 && h0 < 3) {
+              const p1 = [x - ux * 20, z - uz * 20], p2 = [x + ux * 360, z + uz * 360];
+              const hEnd = land.query([p2], 4, false)[0].h;
+              if (hEnd > 8 && hEnd < 45) {
+                const pl = planCleave(land, p1, p2, { dig: true, split: true, force: 1.2, allowBreach: true, guarded: () => [] });
+                if (pl.ok && pl.cleft.breach) breachPlan = pl;
+              }
+            }
+          }
+        }
+        let breachOut = { found: false };
+        if (breachPlan) {
+          const cast = edits.cast(breachPlan.now, breachPlan.later);
+          for (let i = 0; i < 30 && !edits.settled; i++) edits.run(true);
+          seaRend.syncEdits();
+          const c = breachPlan.cleft;
+          const abx = c.b[0] - c.a[0], abz = c.b[1] - c.a[1], len = Math.hypot(abx, abz);
+          const nearMouth = c.breach.mouth < 0
+            ? [c.a[0] + abx * 0.12, c.a[1] + abz * 0.12]
+            : [c.a[0] + abx * 0.88, c.a[1] + abz * 0.88];
+          const farInland = c.breach.mouth < 0
+            ? [c.a[0] + abx * 0.82, c.a[1] + abz * 0.82]
+            : [c.a[0] + abx * 0.18, c.a[1] + abz * 0.18];
+          const hNear = land.query([nearMouth], 4, true)[0].h;
+          const hFar = land.query([farInland], 4, true)[0].h;
+          // Step 2.5 s: bore should have passed nearMouth (wet!) while farInland is still ahead of bore (dry!).
+          for (let k = 0; k < 300; k++) seaRend.step(F.info().time + k / 120, 1 / 120);
+          const reachedMid = seaRend.breaches[0]?.reached ?? 0;
+          const atNearMid = seaRendAt(nearMouth[0], nearMouth[1], F.info().time, hNear);
+          const atFarMid = seaRendAt(farInland[0], farInland[1], F.info().time, hFar);
+          // Step another 18 s: bore reaches full length -> farInland permanently flooded (dry === 0)!
+          for (let k = 0; k < 2160; k++) seaRend.step(F.info().time + 2.5 + k / 120, 1 / 120);
+          const reachedEnd = seaRend.breaches[0]?.reached ?? 0;
+          const atFarEnd = seaRendAt(farInland[0], farInland[1], F.info().time, hFar);
+          breachOut = { found: true, len, reachedMid, reachedEnd, hNear, hFar, nearWetMid: atNearMid.dry < 0.2, farDryMid: atFarMid.dry > 0.8, farWetEnd: atFarEnd.dry < 0.1 };
+          edits.undo();
+          for (let i = 0; i < 30 && !edits.settled; i++) edits.run(true);
+          seaRend.syncEdits();
+        }
+
+        // B. Dry inland pit: dig a deep furrow on a level inland meadow (h ~ 15..65 m, floor < -10 m, no sea connection).
+        let pitPlan = null;
+        const sp = F.debug.wonders.spawn;
+        for (let r = 200; r <= 4800 && !pitPlan; r += 260) {
+          for (let k = 0; k < 16 && !pitPlan; k++) {
+            const a = k * Math.PI / 8, x = sp.x + Math.cos(a) * r, z = sp.z + Math.sin(a) * r;
+            const p1 = [x, z], p2 = [x + Math.cos(a + 1.2) * 420, z + Math.sin(a + 1.2) * 420];
+            const mid = [(p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5];
+            const hs = land.query([p1, mid, p2], 4, false).map((q) => q.h);
+            if (hs.every((v) => v > 12 && v < 65) && Math.max(...hs) - Math.min(...hs) < 22) {
+              const pl = planCleave(land, p1, p2, { dig: true, split: true, force: 1.6, allowBreach: true, guarded: () => [] });
+              if (pl.ok && pl.cleft.dryPit) pitPlan = pl;
+            }
+          }
+        }
+        let pitOut = { found: false };
+        if (pitPlan) {
+          edits.cast(pitPlan.now, pitPlan.later);
+          for (let i = 0; i < 30 && !edits.settled; i++) edits.run(true);
+          seaRend.syncEdits();
+          const c = pitPlan.cleft, mid = [(c.a[0] + c.b[0]) * 0.5, (c.a[1] + c.b[1]) * 0.5];
+          const midH = land.query([mid], 4, true)[0].h;
+          const atPit = seaRendAt(mid[0], mid[1], F.info().time, midH);
+          const atOcean = seaRendAt(1274, -4465, F.info().time, -18);
+          pitOut = { found: true, midH, pitDry: atPit.dry > 0.8, oceanDry: atOcean.dry < 0.1 };
+          edits.undo();
+          for (let i = 0; i < 30 && !edits.settled; i++) edits.run(true);
+          seaRend.syncEdits();
+        }
+        return { breachOut, pitOut };
+      })()`);
+
+      const bo = breachAndPit.breachOut, po = breachAndPit.pitOut;
+      claim('coastal breach floods from sea mouth as advancing bore and stays flooded',
+        bo.found && bo.reachedMid > 20 && bo.reachedEnd >= bo.len - 2 && bo.nearWetMid && bo.farDryMid && bo.farWetEnd,
+        bo.found ? `len=${bo.len.toFixed(0)}m reached=${bo.reachedMid.toFixed(0)}->${bo.reachedEnd.toFixed(0)}m nearWet=${bo.nearWetMid} farDryMid=${bo.farDryMid} farWetEnd=${bo.farWetEnd}` : 'no coastal breach site found');
+      claim('inland pit cut below y=0 with no sea path stays dry',
+        po.found && po.midH < -2 && po.pitDry && po.oceanDry,
+        po.found ? `pitFloor=${po.midH.toFixed(1)}m pitDry=${po.pitDry} (oceanControlDry=${!po.oceanDry})` : 'no dry pit site found');
+
+      claim('no page errors (Phase 3)', errors(seen3).length === 0, errors(seen3)[0]);
+    }
   });
 } finally {
   server.close?.();

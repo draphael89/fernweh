@@ -165,7 +165,7 @@ function walkToRoots(land, anchor, wx, wz, spanMin, spanMax, exitedSky, allowBre
 
 // Fit a single contiguous land run [first..last] of `seen` to a world line, carrying both ends
 // to the mountain's roots whenever the stroke crossed a crest.
-export function fitLandRun(land, eye, aspect, points, seen, first, last, { allowBreach = false } = {}) {
+export function fitLandRun(land, eye, aspect, points, seen, first, last, { allowBreach = true } = {}) {
   const n = seen.length;
   // Refine each boundary where the run leaves dry land.
   const ends = [[first, first - 1], [last, last + 1]].map(([on, off]) => (off < 0 || off >= n ? null : { on, off }));

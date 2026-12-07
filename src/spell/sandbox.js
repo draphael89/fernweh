@@ -10,9 +10,10 @@ import { edits } from '../world/edits.js';
 import { planCleave, planning, landsAt } from '../world/cleave.js';
 import { planRockfall, createRockfall, stepRockfall } from '../world/rockfall.js';
 import { shock, shockAt, SHOCK } from '../world/shock.js';
+import { seaRend, seaRendSurfaceAt } from '../world/sea-rend.js';
 import { setGustExtra } from '../world/gust.js';
 import { SlabView } from '../render/slab-view.js';
-import { BladeView, cutOf, alongOf, SEEN, INK } from '../render/blade-view.js';
+import { BladeView, cutOf, seaCutOf, alongOf, SEEN, INK } from '../render/blade-view.js';
 import { fitStroke, strike, onPicture } from './stroke.js';
 import { buildRend, strokeForce, REND } from './rend.js';
 
@@ -43,6 +44,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toast, feel = () => {}, sound = () => {}, startle = () => {}, pushBird = () => {}, time = () => 0, calm = false }) {
   // Made now, so that no shader is built in the frame of the first stroke or the first break.
   setGustExtra(shockAt);
+  land.setSurfaceHook?.((x, z, h) => seaRendSurfaceAt(x, z, time(), h));
   const slabs = new SlabView(gl);
   renderer.solids.push(slabs);
   const blade = new BladeView(gl, () => scene());
@@ -114,20 +116,26 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     const stale = !stroke.b || stroke.b[0] !== b[0] || stroke.b[1] !== b[1] || stroke.version !== edits.version;
     if (stale && (now || (!stroke.making && clock - stroke.thought >= BLADE.think))) {
       Object.assign(stroke, { thought: clock, b: [...b], version: edits.version, making: null });
-      const settle = (line, plan, rend = null) => Object.assign(stroke, { line, plan, rend, cut: line && shownAs(line, plan) });
+      const settle = (line, plan, rend = null, cutOverride = null) => Object.assign(stroke, {
+        line, plan, rend,
+        cut: cutOverride || (line && plan ? shownAs(line, plan) : null),
+      });
       if (Math.hypot((b[0] - a[0]) * blade.aspect, b[1] - a[1]) < BLADE.click) settle(null, null);
       else {
         const dur = Math.max(clock - (stroke.began ?? clock), 0.04);
         const force = strokeForce(a, b, blade.aspect, dur);
-        const rend = buildRend(land, blade.eye, blade.aspect, a, b, { force });
+        const rend = buildRend(land, blade.eye, blade.aspect, a, b, { force, allowBreach: true });
         const landRun = rend.landRun;
+        const seaRuns = rend.runs.filter((r) => r.medium === 'sea');
         const line = landRun ? { from: landRun.from, to: landRun.to, crossedCrest: landRun.crossedCrest } : null;
-        if (!landRun) {
-          const why = rend.seen.some((s) => s.kind === 'sea') ? 'The sea cannot be cut. Not yet' : 'Draw the cut across the land';
-          settle(null, { ok: false, why }, rend);
+        if (!landRun && seaRuns.length) {
+          if (scars.length >= BLADE.scars) settle(null, { ok: false, why: MANY }, rend);
+          else settle(seaRuns[0], { ok: true, medium: 'sea', seaRuns, force }, rend, seaCutOf(seaRuns[0], force));
+        } else if (!landRun) {
+          settle(null, { ok: false, why: 'Draw the cut across the land' }, rend);
         } else if (scars.length >= BLADE.scars) settle(line, { ok: false, why: MANY }, rend);
         else if (!edits.room(4 * (scars.length + 1))) settle(line, { ok: false, why: FULL }, rend);
-        else stroke.making = { line, rend, plan: planning(land, line.from, line.to, { dig: true, trim: true, split: true, force }), settle };
+        else stroke.making = { line, rend, plan: planning(land, line.from, line.to, { dig: true, trim: true, split: true, force, allowBreach: true }), settle };
       }
       if (!now) return;
     }
@@ -147,7 +155,8 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     if (!moved && clock - looked < BLADE.rest) return;
     looked = clock;
     lookedAt = [...cursor];
-    hover = strike(land, blade.eye, blade.aspect, [cursor])[0].kind === 'land';
+    const under = strike(land, blade.eye, blade.aspect, [cursor])[0].kind;
+    hover = under === 'land' || under === 'sea';
   }
 
   function hold(who) {
@@ -211,21 +220,65 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
   function breakNext() {
     const scar = breaking.queue.shift(), first = breaking.n++ === 0;
     const force = scar.force ?? 1;
-    // An earlier break has changed the land: the same line, the one the scar showed, is asked
-    // about again.
-    const plan = scar.version === edits.version ? scar.plan : planCleave(land, scar.line.from, scar.line.to, { dig: true, trim: true, split: true, force });
-    // What stands up out of it stands on the ground as it was before it opened.
-    const cut = plan === scar.plan ? scar.cut : plan.ok ? shownAs(scar.line, plan) : null;
-    if (plan.ok && !plan.rockfall) planRockfall(land, plan);
-    const nowEdits = plan.ok ? (plan.now || [plan.cleft]) : [];
-    const laterEdits = plan.ok ? (plan.later || [plan.heap]) : [];
-    const made = plan.ok ? edits.cast(nowEdits, laterEdits) : null;
     const gap = BLADE.between[0] + (BLADE.between[1] - BLADE.between[0]) * clamp((breaking.of - 2) / (BLADE.scars - 2), 0, 1);
     breaking.next = clock + gap;
     if (first) {
       // Time comes back with the first break, behind the frame of ink.
       slow = 0;
       shown = 0;
+    }
+
+    const addSeaRun = (r, nowT) => {
+      const m = [(r.from[0] + r.to[0]) * 0.5, (r.from[1] + r.to[1]) * 0.5];
+      const d = Math.max(-land.query([m], 8, false)[0].h, 4);
+      seaRend.add(r.from, r.to, nowT, force, d);
+    };
+
+    // Sea-only stroke: parts the water down to the seabed; temporary, never saved or counted in EDITS_MAX.
+    if (scar.plan?.medium === 'sea') {
+      const seaRuns = scar.plan.seaRuns || [scar.line];
+      const primary = seaRuns[0];
+      const nowT = time();
+      for (const r of seaRuns) addSeaRun(r, nowT);
+      broken.push({ cut: scar.cut, at: clock });
+      const fScale = clamp(0.88 + 0.10 * force, 0.88, 1.04);
+      frozen = Math.max(frozen, clock + BLADE.freeze[first ? 0 : 1] * fScale);
+      if (!calm) {
+        if (first && clock - inkAt >= BLADE.inkGap) {
+          const all = [scar.cut, ...breaking.queue.map((s) => s.cut)].slice(0, INK);
+          ink = { at: clock, lines: all.map((c) => c.uLine), halves: all.map((c) => c.uHalf) };
+          inkAt = clock;
+        }
+        if (ink) after = Math.max(after, BLADE.glare[first ? 0 : 1]);
+        else glare = Math.max(glare, BLADE.glare[first ? 0 : 1]);
+      }
+      const eye = blade.eye, mid = [(primary.from[0] + primary.to[0]) / 2, (primary.from[1] + primary.to[1]) / 2];
+      const dx = eye ? mid[0] - eye.pos[0] : 0, dz = eye ? mid[1] - eye.pos[2] : 0, far = Math.hypot(dx, dz);
+      const near = clamp(1 - far / 4500, 0, 1);
+      shock.add(primary.from, primary.to, nowT, force * 0.9);
+      if (!calm) feel('cleave', { strength: 0.08 + 0.06 * near, first });
+      arrivals.push({ a: [...primary.from], b: [...primary.to], tick0: tick, force: force * 0.85, near, first, speed: SHOCK.speed });
+      sound('groundSlash', { heavy: true });
+      sound('thud', { strength: clamp(0.42 + 0.38 * near * force, 0.25, 0.85) });
+      sound('thunder', { distance: far, pan: eye && far > 1 ? clamp((dx * eye.right[0] + dz * eye.right[2]) / far, -1, 1) : 0, size: clamp(0.45 * force, 0.35, 1) });
+      if (!breaking.queue.length) breaking = null;
+      return;
+    }
+
+    // An earlier break has changed the land: the same line, the one the scar showed, is asked
+    // about again.
+    const plan = scar.version === edits.version ? scar.plan : planCleave(land, scar.line.from, scar.line.to, { dig: true, trim: true, split: true, force, allowBreach: true });
+    // What stands up out of it stands on the ground as it was before it opened.
+    const cut = plan === scar.plan ? scar.cut : plan.ok ? shownAs(scar.line, plan) : null;
+    if (plan.ok && !plan.rockfall) planRockfall(land, plan);
+    const nowEdits = plan.ok ? (plan.now || [plan.cleft]) : [];
+    const laterEdits = plan.ok ? (plan.later || [plan.heap]) : [];
+    const made = plan.ok ? edits.cast(nowEdits, laterEdits) : null;
+    // Also part any sea runs crossed by this same stroke!
+    const extraSea = scar.rend?.runs?.filter((r) => r.medium === 'sea') || [];
+    for (const sr of extraSea) {
+      addSeaRun(sr, time());
+      broken.push({ cut: seaCutOf(sr, force), at: clock });
     }
     if (made) {
       const sim = createRockfall(plan, tick);
@@ -306,8 +359,10 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     arrivals.length = 0;
     lastArrival = null;
     shock.clear();
+    seaRend.clear();
     ink = null;
     edits.clear();
+    seaRend.syncEdits();
   }
 
   // One frame of the blade's own time, `ms` long by the clock on the wall.
@@ -421,6 +476,7 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     // How far the whole picture is whitened by a break.
     get glare() { return glare; },
     get shock() { return shock; },
+    get seaRend() { return seaRend; },
     get lastArrival() { return lastArrival; },
     slabs, blade,
     // Asked every frame by the loop: how much of real time to let through.
@@ -439,17 +495,22 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     each() {
       tick++;
       slabs.tick = tick;
-      shock.prune(time());
+      const nowT = time();
+      shock.prune(nowT);
+      seaRend.step(nowT, 1 / 120);
       if (impactCd > 0) impactCd--;
       const eyePos = blade.eye?.pos;
       // Step deterministic rigid-body rockfalls (zero land.query calls inside ticks).
       for (const fall of [...falling]) {
         if (fall.sim) {
           const evs = stepRockfall(fall.sim);
-          if (evs.length && impactCd <= 0) {
+          if (evs.length) {
             let best = 0;
-            for (const ev of evs) best = Math.max(best, ev.impulse);
-            if (best > 28) {
+            for (const ev of evs) {
+              if (ev.water) seaRend.addSplash(ev.x, ev.z, nowT, clamp(ev.impulse / 42, 0.4, 2.5));
+              else best = Math.max(best, ev.impulse);
+            }
+            if (best > 28 && impactCd <= 0) {
               sound('thud', { strength: clamp(best / 110, 0.2, 0.85) });
               impactCd = 18;
             }

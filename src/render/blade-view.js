@@ -39,6 +39,7 @@ uniform vec4 uCutA, uCutB;       // the cut as the land keeps one
 uniform float uSag;              // parabolic floor drop under the crest, m
 uniform vec4 uPart;              // gap, fade, relief, force (for mountain splits)
 uniform float uCrack;            // travelling break front speed, m/s
+uniform float uMedium;           // 0 land, 1 sea, 2 sky
 uniform float uDug;              // 1: it is a furrow
 uniform vec2 uSpan;              // how far along the line its rock begins and ends
 uniform vec4 uHeapA, uHeapB;     // the heap its rock would make
@@ -171,7 +172,10 @@ void main() {
       float f = clamp(1.0 - max(at.y, 0.0) / tall, 0.0, 1.0);
       float lit = f * f * at.z * smoothstep(0.0, 10.0, min(at.x, len - at.x)) * (0.55 + 0.45 * billow(vec2(at.x * 0.09, at.y * 0.16 - uBeat * 5.0)));
       if (lit <= 0.004) discard;
-      oColor = vec4(mix(vec3(1.0, 0.16, 0.02), vec3(1.0, 0.8, 0.42), f * f) * lit * 1.5 * uGain, 0.0);
+      vec3 waitCol = uMedium > 0.5 && uMedium < 1.5
+        ? mix(vec3(0.08, 0.72, 0.92), vec3(0.82, 0.98, 1.0), f * f)
+        : mix(vec3(1.0, 0.16, 0.02), vec3(1.0, 0.8, 0.42), f * f);
+      oColor = vec4(waitCol * lit * 1.5 * uGain, 0.0);
       return;
     }
     if (uPass > 1.5) {
@@ -187,9 +191,11 @@ void main() {
       float rays = 0.45 + wobble(at.x * 0.55 + 1.7) * wobble(at.x * 0.17 + 4.0) * 1.8;
       float lit = exp(-max(at.y, 0.0) / (tall * 0.38)) * exp(-travel / 0.065) * at.z * rays * smoothstep(0.0, 0.08 * len, min(at.x, len - at.x));
       if (lit <= 0.004) discard;
-      oColor = vec4(vec3(1.0, 0.93, 0.78) * lit * 3.4 * scale * uGain, clamp(lit * 0.65, 0.0, 0.85));
+      vec3 flashCol = uMedium > 0.5 && uMedium < 1.5 ? vec3(0.76, 0.96, 1.0) : vec3(1.0, 0.93, 0.78);
+      oColor = vec4(flashCol * lit * 3.4 * scale * uGain, clamp(lit * 0.65, 0.0, 0.85));
       return;
     }
+    if (uMedium > 0.5) discard;
     // The dust of it: a curtain rising behind the travelling crack front.
     float relief = max(uPart.z, 40.0);
     float thick = 0.0;
@@ -236,9 +242,11 @@ void main() {
       float broad = max(uHalf * (0.45 + 1.15 * flash), 3.0 * dist * uPixelAngle);
       float streak = (1.0 - smoothstep(broad * 0.35, broad, abs(d))) * (1.0 - smoothstep(0.0, broad, past)) * flash;
       if (streak <= 0.004) discard;
-      oColor = vec4(vec3(1.0, 0.94, 0.84) * streak * 10.0 * (0.78 + 0.3 * uPart.w) * uGain, clamp(streak * 0.8, 0.0, 0.85));
+      vec3 sCol = uMedium > 0.5 && uMedium < 1.5 ? vec3(0.76, 0.97, 1.0) : vec3(1.0, 0.94, 0.84);
+      oColor = vec4(sCol * streak * 10.0 * (0.78 + 0.3 * uPart.w) * uGain, clamp(streak * 0.8, 0.0, 0.85));
       return;
     }
+    if (uMedium > 0.5) discard;
     // The heat left in it: how far down the cut this ground lies, 0 at its lip and 1 on its floor.
     float down;
     if (uDug > 0.5) {
@@ -266,7 +274,9 @@ void main() {
     float drawn = step(along, run);
     float seam = (1.0 - smoothstep(w * 0.6, w * 1.7, abs(d))) * (1.0 - smoothstep(0.0, w * 2.0, past));
     float fire = exp(-abs(d) / max(uHalf * 0.8, w * 2.5)) * (1.0 - smoothstep(0.0, uHalf, past));
-    vec3 hue = mix(vec3(1.0, 0.42, 0.1), vec3(1.0, 0.94, 0.82), seam);
+    vec3 hue = uMedium > 0.5 && uMedium < 1.5
+      ? mix(vec3(0.10, 0.78, 0.96), vec3(0.88, 0.99, 1.0), seam)
+      : mix(vec3(1.0, 0.42, 0.1), vec3(1.0, 0.94, 0.82), seam);
     if (uPass > 1.5) {
       float front = exp(-abs(along - run) * len / 50.0) * step(run, 1.4);
       float lit = front * (seam * 10.0 + fire * 2.0);
@@ -287,6 +297,24 @@ void main() {
   float end = (1.0 - smoothstep(0.5 * fw, fw, min(abs(s), abs(s - len)))) * step(abs(d), uHalf);
   float line = max(side, end);
   // The rock that would go, the flanks that would part, and where the fans would lie.
+  if (uMedium > 0.5 && uMedium < 1.5) {
+    // Sea parting mark: glowing cyan-aqua trench with outward-parting ripples.
+    float band = (1.0 - smoothstep(uHalf * 0.72, uHalf * 1.15, abs(d))) * within * uWill;
+    float rip = fract((abs(d) - uBeat * 34.0) / 22.0);
+    float chev = smoothstep(0.72, 0.82, rip) * (1.0 - smoothstep(0.90, 0.98, rip)) * band;
+    float breath = 0.92 + 0.08 * sin(uBeat * 4.0);
+    vec3 seaHue = mix(vec3(0.22, 0.85, 0.98), vec3(0.75, 0.98, 1.0), clamp((uPart.w - 0.7) * 0.8, 0.0, 1.0));
+    if (uMode == 0) {
+      float lit = (band * 1.1 + chev * 2.2) * breath;
+      if (lit <= 0.003) discard;
+      oColor = vec4(seaHue * lit, 0.0);
+      return;
+    }
+    float lit = line * (2.1 + 0.5 * uPart.w) * breath;
+    if (lit <= 0.003) discard;
+    oColor = vec4(seaHue * lit * uGain, clamp(lit * 0.45, 0.0, 0.65));
+    return;
+  }
   float take = uWill * (uDug > 0.5 ? furrowTake(wp.xz, 1.0, uCutA, uCutB) : cleftTake(wp.xz, 1.0, wp.y, uCutA, uCutB, uSag));
   float rock = smoothstep(0.0, 3.0, take);
   float partGlow = 0.0;
@@ -315,7 +343,7 @@ void main() {
 
 // A cut that lights nothing: every part of the shader run once, before any stroke is drawn.
 const FAR = [1e7, 1e7, 1e7 + 1, 1e7];
-const NOTHING = { uLine: FAR, uWill: 0, uHalf: 1, uCutA: [0, 0, 1, 0], uCutB: [1e7, 1e7, 1, 1], uSag: 0, uPart: [0, 0, 40, 1], uCrack: 2400, uDug: 0, uSpan: [0, 0], uHeapA: [0, 0, 1, 0], uHeapB: [1, 1, 0, 0], uOut: 1, uGround: new Float32Array(ALONG) };
+const NOTHING = { uLine: FAR, uWill: 0, uHalf: 1, uCutA: [0, 0, 1, 0], uCutB: [1e7, 1e7, 1, 1], uSag: 0, uPart: [0, 0, 40, 1], uCrack: 2400, uMedium: 0, uDug: 0, uSpan: [0, 0], uHeapA: [0, 0, 1, 0], uHeapB: [1, 1, 0, 0], uOut: 1, uGround: new Float32Array(ALONG) };
 const WARM = {
   clock: 0, held: 0.001, cursor: [0.5, 0.5], from: [0.5, 0.5], stroking: true, onLand: false,
   mark: NOTHING, scars: [{ cut: NOTHING, age: 0 }], broken: [{ cut: NOTHING, age: 0 }], ink: { lines: [FAR], halves: [1], flip: 0 },
@@ -336,8 +364,20 @@ export function cutOf(line, plan, ground) {
     uLine: [...plan.cleft.a, ...plan.cleft.b], uWill: 1, uHalf: plan.cleft.half,
     uCutA: A, uCutB: B, uSag: plan.cleft.sag || 0,
     uPart: [part ? part.gap : 0, part ? part.fade : 0, plan.relief || plan.deepest || 40, plan.force ?? 1],
-    uCrack: 2400, uDug: plan.dug ? 1 : 0,
+    uCrack: 2400, uMedium: 0, uDug: plan.dug ? 1 : 0,
     uSpan: [Math.min(...plan.slabs.map((p) => p.s0)), Math.max(...plan.slabs.map((p) => p.s1))], uHeapA: HA, uHeapB: HB, uOut: plan.sign,
+  };
+}
+
+// Uniform bag for a sea parting mark / waiting scar / break flash.
+export function seaCutOf(run, force = 1) {
+  const half = Math.min(94, Math.max(46, 44 + 28 * force));
+  return {
+    ...NOTHING,
+    uLine: [...run.from, ...run.to],
+    uWill: 1, uHalf: half, uMedium: 1, uCrack: 3200,
+    uPart: [0, 0, 28, force],
+    uGround: new Float32Array(ALONG),
   };
 }
 

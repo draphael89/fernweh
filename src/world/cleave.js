@@ -356,9 +356,10 @@ function sparing(from, to, hit, near, reach) {
 }
 
 function planLine(land, from, to, opts = {}) {
-  const { guarded = (rect) => edits.guarded(rect), dig = false, force = 1, allowBreach = false } = opts;
+  const { guarded = (rect) => edits.guarded(rect), dig = false, force = 1 } = opts;
   const legacy = opts.half !== undefined && !opts.split;
   const split = opts.split ?? !legacy;
+  const allowBreach = opts.allowBreach ?? split;
   const len = Math.hypot(to[0] - from[0], to[1] - from[1]);
   if (!(len >= CLEAVE.shortest)) return refuse('Too short a line to cut by');
   if (len > CLEAVE.longest) return refuse('Too long a line to cut at once');
@@ -420,9 +421,11 @@ function planLine(land, from, to, opts = {}) {
   const top = Math.max(crestH, ...land.query(grid, 4, true).map((p) => p.h)) + 20;
   const cleft = { kind: 'cleft', a: [...from], b: [...to], fa, fb, half, wall, ...(sag > 0.05 ? { sag } : {}), top };
 
-  // Mark coastal breach or dry inland pit when the floor dips below sea level (Phase 3).
+  // Mark coastal breach or dry inland pit when the floor dips below sea level.
   if (allowBreach && minFloor < 0) {
-    const seaA = fa <= 1.5, seaB = fb <= 1.5;
+    const beyond = land.query([at(-36), at(len + 36)], 4, true);
+    const seaA = fa <= 1.5 || beyond[0].h < 0.5;
+    const seaB = fb <= 1.5 || beyond[1].h < 0.5;
     if (seaA || seaB) {
       cleft.breach = { mouth: seaA && seaB ? 2 : seaA ? -1 : 1, reached: 0, depth: Math.max(4, -minFloor) };
     } else {

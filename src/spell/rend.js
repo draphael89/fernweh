@@ -106,9 +106,14 @@ export function buildRend(land, eye, aspect, a, b, opts = {}) {
       if (p0 && p1) {
         let dx = p1[0] - p0[0], dz = p1[1] - p0[1], len = Math.hypot(dx, dz);
         if (len < REND.seaMinLen) {
-          const midRay = lookThrough(eye, aspect, between(points[r.i0], points[r.i1], 0.5));
-          const ml = Math.hypot(midRay[0], midRay[2]) || 1;
-          dx = midRay[0] / ml; dz = midRay[2] / ml;
+          const dir = cross(plane.normal, [0, 1, 0]);
+          const dl = Math.hypot(dir[0], dir[2]);
+          if (dl > 1e-3) { dx = dir[0] / dl; dz = dir[2] / dl; }
+          else {
+            const midRay = lookThrough(eye, aspect, between(points[r.i0], points[r.i1], 0.5));
+            const ml = Math.hypot(midRay[0], midRay[2]) || 1;
+            dx = midRay[0] / ml; dz = midRay[2] / ml;
+          }
           const mx = (p0[0] + p1[0]) * 0.5, mz = (p0[1] + p1[1]) * 0.5;
           p0 = [mx - dx * REND.seaMinLen * 0.5, mz - dz * REND.seaMinLen * 0.5];
           p1 = [mx + dx * REND.seaMinLen * 0.5, mz + dz * REND.seaMinLen * 0.5];

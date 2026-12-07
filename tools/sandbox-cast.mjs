@@ -540,7 +540,7 @@ try {
     // A stroke only a part of which may be cut, looked for about the waking place.
     const partly = await evaluate(`(async () => {
       const { fitStroke } = await import('/src/spell/stroke.js'), { planCleave } = await import('/src/world/cleave.js');
-      const F = __fernweh, land = F.debug.land, s = ${S}, [sx, , sz] = F.info().body;
+      const F = __fernweh, land = F.debug.land, s = ${S}, sp = F.debug.wonders.spawn, sx = sp.x, sz = sp.z;
       for (const r of [500, 1100, 1900, 2800]) for (let k = 0; k < 8; k++) for (const up of [140, 280]) {
         const a = k * Math.PI / 4, x = sx + Math.sin(a) * r, z = sz - Math.cos(a) * r;
         const pose = { x, y: Math.max(land.query([[x, z]], 2, true)[0].h, 0) + up, z, yaw: a + Math.PI, pitch: -0.3 };
@@ -598,10 +598,11 @@ try {
       const wet = await said();
       await mouse('mouseReleased', ...px(water.B), 'left', 2);
       await adv(60);
-      const none = await blade();
+      const marked = await blade();
       await right(false);
       await adv(300);
-      claim('a stroke that lies on the sea is refused in words, and marks nothing', wet === 'The sea cannot be cut. Not yet' && none.scars === 0 && await evaluate(LIST) === 'none', `"${wet}"`);
+      const parted = await evaluate(`${S}.seaRend.list.length`);
+      claim('a stroke that lies on the sea parts the water without adding a saved land edit', marked.scars === 1 && parted === 1 && await evaluate(LIST) === 'none', `scars=${marked.scars} parted=${parted} list=${await evaluate(LIST)}`);
     }
     claim('no page errors', errors(seen).length === 0, errors(seen)[0]);
 

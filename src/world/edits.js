@@ -481,7 +481,12 @@ export const edits = {
       for (const c of kept?.casts || []) {
         const all = [...(c.edits || []), ...(c.pending || [])];
         if (!all.length || !all.every(sound) || !this.room(all.length)) continue;
-        this.casts.push({ id: this.nextId++, edits: all.map(tidy), pending: [] });
+        const clean = all.map((e) => {
+          const t = tidy(e);
+          if (t.breach) t.breach.reached = Math.hypot(t.b[0] - t.a[0], t.b[1] - t.a[1]);
+          return t;
+        });
+        this.casts.push({ id: this.nextId++, edits: clean, pending: [] });
       }
     } catch { /* Private storage or a broken save leaves the land as it was made. */ }
     this.pack();

@@ -518,8 +518,13 @@ export class TerrainMap {
   }
 
   // The surface a bird can hit: land or sea.
+  setSurfaceHook(fn) {
+    this.surfaceHook = fn;
+  }
+
   surfaceAt(x, z) {
-    return Math.max(this.heightAt(x, z), 0);
+    const h = this.heightAt(x, z);
+    return this.surfaceHook ? this.surfaceHook(x, z, h) : Math.max(h, 0);
   }
 
   infoAt(x, z) {
