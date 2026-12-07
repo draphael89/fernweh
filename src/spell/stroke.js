@@ -1,19 +1,22 @@
 // From a stroke of the mouse across the picture to the line a cut is laid along
-// (src/spell/sandbox.js). The stroke is looked along from the eye; the cut is the longest
-// stretch of dry land it crosses, end to end. An end the stroke left the land by over a skyline
-// is carried on down the far side, so that a stroke up a mountain and into the sky goes through
-// the mountain. An end at the shore stops there: the sea is not yet cut. Whether the line may
-// be cut, and how, is the planner's to say (src/world/cleave.js).
+// (src/spell/sandbox.js, src/spell/rend.js). A stroke that crosses a crest splits the mountain
+// from root to root wherever on the flank the hand began: both ends are carried outward and
+// downhill to the mountain's feet (or the shore). A stroke that stays on one face lies where
+// it was drawn and digs a canyon there.
 import { CLEAVE } from '../world/cleave.js';
 
 export const STROKE = {
   reach: 12000,     // how far off the land may lie and still be struck, m
   dry: 2.5,         // ground lower than this is the sea's, m
-  looks: 20,        // how many times a stroke is looked along
+  looks: 24,        // how many times a stroke is looked along
   edge: 8,          // and how many more between the last look on the land and the first off it
-  carry: 1400,      // how far past a skyline an end is carried looking for the far side, m
-  past: 3,          // it is carried until the ground is this far below the other end, m
-  fall: 10,         // or, failing that, to the lowest ground beyond if that is this far below the skyline
+  carry: 2400,      // how far outward from a crest each end is walked looking for the mountain's foot, m
+  step: 16,         // spacing along the root-finding profile, m
+  crestGap: 28,     // interior rise above both stroke ends that counts as crossing a crest, m
+  climbStop: 30,    // minimum uphill climb past a valley floor before stopping the downhill walk, m
+  climbShare: 0.08, // or this share of the descent from the crest
+  flatRun: 220,     // metres with no further descent that count as reaching a valley floor, m
+  flatDrop: 10,     // minimum further drop inside flatRun to keep walking downhill, m
 };
 
 // How far along a look the ground is asked: every few metres near the eye, more thinly farther off.
@@ -74,10 +77,159 @@ export function strike(land, eye, aspect, points) {
 
 const between = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
 
-// The line a stroke from `a` to `b` on the picture lays on the land. Returns { fit: true, from,
-// to, carried } with from and to as [x, z], `carried` saying which ends were taken past a
-// skyline; or { fit: false, why }. `seen` is what each look along the stroke met.
-export function fitStroke(land, eye, aspect, a, b) {
+// Walk outward from a ridge crest along (wx, wz) in both directions to find both mountain feet
+// (where the slope bottoms out before climbing another hill, flattens into a valley, or meets the shore).
+function walkToRoots(land, anchor, wx, wz, spanMin, spanMax, exitedSky, allowBreach) {
+  const step = STROKE.step;
+  const sLo = Math.floor((spanMin - STROKE.carry) / step) * step;
+  const sHi = Math.ceil((spanMax + STROKE.carry) / step) * step;
+  const count = Math.round((sHi - sLo) / step) + 1;
+  const pts = [];
+  for (let i = 0; i < count; i++) {
+    const s = sLo + i * step;
+    pts.push([anchor[0] + wx * s, anchor[1] + wz * s]);
+  }
+  const hs = land.query(pts, 4, true).map((g) => g.h);
+  const idxOf = (s) => Math.min(count - 1, Math.max(0, Math.round((s - sLo) / step)));
+
+  // Locate the crest crossed by the stroke.
+  let cLo, cHi;
+  if (exitedSky) {
+    // A stroke exiting over a skyline: the true crest sits near the skyline point (anchor, s = 0),
+    // occasionally a little past the visible rim due to perspective. Symmetric for up or down strokes.
+    cLo = idxOf(-280);
+    cHi = idxOf(280);
+  } else {
+    cLo = idxOf(spanMin);
+    cHi = idxOf(spanMax);
+  }
+  let crestI = cLo;
+  for (let i = cLo; i <= cHi; i++) if (hs[i] > hs[crestI]) crestI = i;
+  const crestH = hs[crestI];
+  const hStart = hs[idxOf(spanMin)], hEnd = hs[idxOf(spanMax)];
+  const crossedCrest = exitedSky || (crestH - Math.max(hStart, hEnd) >= STROKE.crestGap);
+  if (!crossedCrest) return { crossedCrest: false, crest: pts[crestI], crestH };
+
+  const walk = (dir) => {
+    let lowI = crestI, lowH = crestH;
+    let lastDropI = crestI, lastDropH = crestH;
+    const flatSteps = Math.round(STROKE.flatRun / step);
+    const maxSteps = Math.round(STROKE.carry / step);
+    for (let k = 1; k <= maxSteps; k++) {
+      const i = crestI + dir * k;
+      if (i < 0 || i >= count) break;
+      const h = hs[i];
+      if (h <= STROKE.dry) {
+        if (allowBreach) {
+          // Step slightly past the shoreline into shallow water so the sea can flood straight in.
+          const wetI = Math.min(count - 1, Math.max(0, i + dir * 2));
+          return { i: wetI, at: pts[wetI], h: hs[wetI], shore: true };
+        }
+        // Keep the mouth on the last dry ground right above the shore.
+        const dryI = Math.min(count - 1, Math.max(0, i - dir));
+        const useI = hs[dryI] >= STROKE.dry ? dryI : lowI;
+        return { i: useI, at: pts[useI], h: hs[useI], shore: true };
+      }
+      if (h < lowH) {
+        if (lastDropH - h >= STROKE.flatDrop) { lastDropI = i; lastDropH = h; }
+        lowH = h;
+        lowI = i;
+      }
+      const drop = crestH - lowH;
+      const rise = h - lowH;
+      if (drop >= 75 && rise >= Math.max(STROKE.climbStop, STROKE.climbShare * drop)) break;
+      if (drop >= 110 && Math.abs(i - lastDropI) >= flatSteps) break;
+    }
+    return { i: lowI, at: pts[lowI], h: lowH, shore: false };
+  };
+
+  let f1 = walk(-1), f2 = walk(1);
+  // If one side climbed straight into a high plateau rather than dropping, still include the stroke's own span.
+  let sA = sLo + f1.i * step, sB = sLo + f2.i * step;
+  const sCrest = sLo + crestI * step;
+  // Cap total length symmetrically about the crest so wide ranges stay within CLEAVE.longest.
+  if (sB - sA > CLEAVE.longest - 2) {
+    const halfMax = (CLEAVE.longest - 2) / 2;
+    sA = Math.max(sA, sCrest - halfMax);
+    sB = Math.min(sB, sCrest + halfMax);
+  }
+  const atS = (s) => [anchor[0] + wx * s, anchor[1] + wz * s];
+  return {
+    crossedCrest: true,
+    from: atS(sA), to: atS(sB),
+    crest: pts[crestI], crestH,
+    shore: [f1.shore, f2.shore],
+    carried: [sA < spanMin - 8, sB > spanMax + 8],
+  };
+}
+
+// Fit a single contiguous land run [first..last] of `seen` to a world line, carrying both ends
+// to the mountain's roots whenever the stroke crossed a crest.
+export function fitLandRun(land, eye, aspect, points, seen, first, last, { allowBreach = false } = {}) {
+  const n = seen.length;
+  // Refine each boundary where the run leaves dry land.
+  const ends = [[first, first - 1], [last, last + 1]].map(([on, off]) => (off < 0 || off >= n ? null : { on, off }));
+  const finer = ends.flatMap((e) => (e ? Array.from({ length: STROKE.edge }, (_, k) => between(points[e.on], points[e.off], (k + 1) / (STROKE.edge + 1))) : []));
+  const more = finer.length ? strike(land, eye, aspect, finer) : [];
+  const end = ends.map((e, which) => {
+    const hit = seen[which ? last : first];
+    if (!e) return { hit, beyond: null };
+    const at = more.slice(ends[0] && which ? STROKE.edge : 0).slice(0, STROKE.edge);
+    let best = hit;
+    for (const m of at) { if (m.kind !== 'land') break; best = m; }
+    return { hit: best, beyond: seen[e.off].kind };
+  });
+  let from = end[0].hit, to = end[1].hit;
+
+  // Which way the cut runs over the ground. For short runs on a steep face, take the horizontal
+  // bearing of the stroke's ray through the skyline so strokes begun at any height share one line.
+  let wx = to.at[0] - from.at[0], wz = to.at[1] - from.at[1], l = Math.hypot(wx, wz);
+  if (l < 45) {
+    const d = lookThrough(eye, aspect, between(points[first], points[last], 0.5));
+    wx = d[0]; wz = d[2]; l = Math.hypot(wx, wz) || 1;
+  }
+  wx /= l; wz /= l;
+
+  const sky0 = end[0].beyond === 'sky', sky1 = end[1].beyond === 'sky';
+  // Anchor on the skyline point when exiting into sky so foot, mid and crest strokes on one flank
+  // share the exact same profile origin and find the exact same mountain roots.
+  const anchor = sky1 ? to.at : sky0 ? from.at : [(from.at[0] + to.at[0]) * 0.5, (from.at[1] + to.at[1]) * 0.5];
+  const s0 = (from.at[0] - anchor[0]) * wx + (from.at[1] - anchor[1]) * wz;
+  const s1 = (to.at[0] - anchor[0]) * wx + (to.at[1] - anchor[1]) * wz;
+  const spanMin = Math.min(s0, s1), spanMax = Math.max(s0, s1);
+
+  const roots = walkToRoots(land, anchor, wx, wz, spanMin, spanMax, sky0 || sky1, allowBreach);
+  let p, q, carried = [false, false], shore = [end[0].beyond === 'sea', end[1].beyond === 'sea'];
+  if (roots.crossedCrest) {
+    p = roots.from;
+    q = roots.to;
+    carried = roots.carried;
+    shore = roots.shore;
+  } else {
+    p = [...from.at];
+    q = [...to.at];
+  }
+
+  // Keep within the planner's length bounds.
+  const dx = q[0] - p[0], dz = q[1] - p[1], length = Math.hypot(dx, dz);
+  if (length < CLEAVE.shortest) {
+    const ux = length > 1e-3 ? dx / length : wx, uz = length > 1e-3 ? dz / length : wz;
+    const mx = (p[0] + q[0]) / 2, mz = (p[1] + q[1]) / 2, h = CLEAVE.shortest / 2 + 0.5;
+    p = [mx - ux * h, mz - uz * h];
+    q = [mx + ux * h, mz + uz * h];
+  } else if (length > CLEAVE.longest) {
+    q = [p[0] + dx / length * (CLEAVE.longest - 1), p[1] + dz / length * (CLEAVE.longest - 1)];
+  }
+  return {
+    fit: true, from: p, to: q, carried,
+    crossedCrest: roots.crossedCrest, crest: roots.crest, crestH: roots.crestH, shore,
+  };
+}
+
+// The line a stroke from `a` to `b` on the picture lays on the land. Kept for callers that only
+// ask about the land (tools/blade-strokes.mjs, tools/sandbox-cast.mjs); the full multi-medium
+// record lives in src/spell/rend.js.
+export function fitStroke(land, eye, aspect, a, b, opts = {}) {
   const n = STROKE.looks, points = Array.from({ length: n }, (_, k) => between(a, b, k / (n - 1)));
   const seen = strike(land, eye, aspect, points);
 
@@ -92,57 +244,6 @@ export function fitStroke(land, eye, aspect, a, b) {
   }
   if (first < 0) return { fit: false, seen, why: seen.some((s) => s.kind === 'sea') ? 'The sea cannot be cut. Not yet' : 'Draw the cut across the land' };
 
-  // Each end more nearly: the last of the land before the look next to it, which fell off it.
-  const ends = [[first, first - 1], [last, last + 1]].map(([on, off]) => (off < 0 || off >= n ? null : { on, off }));
-  const finer = ends.flatMap((e) => (e ? Array.from({ length: STROKE.edge }, (_, k) => between(points[e.on], points[e.off], (k + 1) / (STROKE.edge + 1))) : []));
-  const more = finer.length ? strike(land, eye, aspect, finer) : [];
-  const end = ends.map((e, which) => {
-    const hit = seen[which ? last : first];
-    if (!e) return { hit, beyond: null };
-    const at = more.slice(ends[0] && which ? STROKE.edge : 0).slice(0, STROKE.edge);
-    let best = hit;
-    for (const m of at) { if (m.kind !== 'land') break; best = m; }
-    return { hit: best, beyond: seen[e.off].kind };
-  });
-  let from = end[0].hit, to = end[1].hit;
-
-  // Which way the cut runs over the ground. Two ends on the same spot (a stroke straight away
-  // from the eye up a wall) run the way the eye looks.
-  let wx = to.at[0] - from.at[0], wz = to.at[1] - from.at[1], l = Math.hypot(wx, wz);
-  if (l < 12) {
-    const d = lookThrough(eye, aspect, between(a, b, 0.5));
-    wx = d[0]; wz = d[2]; l = Math.hypot(wx, wz) || 1;
-  }
-  wx /= l; wz /= l;
-
-  // An end the stroke left by the sky is on a skyline. It is carried on over it until the
-  // ground has come back down to the height of the other end.
-  const carry = (it, other, sx, sz) => {
-    const way = [];
-    for (let s = 8; s <= STROKE.carry; s += 8) way.push([it.at[0] + sx * s, it.at[1] + sz * s]);
-    const g = land.query(way, 4, true);
-    let lowest = 0;
-    for (let i = 0; i < way.length; i++) {
-      if (g[i].h < STROKE.dry) break;
-      if (g[i].h <= other.y - STROKE.past) return { at: way[i], y: g[i].h };
-      if (g[i].h < g[lowest].h) lowest = i;
-    }
-    return g[lowest].h >= STROKE.dry && g[lowest].h < it.y - STROKE.fall ? { at: way[lowest], y: g[lowest].h } : null;
-  };
-  const carried = [false, false];
-  if (end[1].beyond === 'sky') { const on = carry(to, from, wx, wz); if (on) { to = on; carried[1] = true; } }
-  if (end[0].beyond === 'sky') { const on = carry(from, to, -wx, -wz); if (on) { from = on; carried[0] = true; } }
-
-  // No shorter and no longer than a cut may be: a flick is drawn out about its middle, and a
-  // stroke across the whole country stops where one cut must.
-  let p = [...from.at], q = [...to.at];
-  const length = Math.hypot(q[0] - p[0], q[1] - p[1]);
-  if (length < CLEAVE.shortest) {
-    const mx = (p[0] + q[0]) / 2, mz = (p[1] + q[1]) / 2, h = CLEAVE.shortest / 2 + 0.5;
-    p = [mx - wx * h, mz - wz * h];
-    q = [mx + wx * h, mz + wz * h];
-  } else if (length > CLEAVE.longest) {
-    q = [p[0] + wx * (CLEAVE.longest - 1), p[1] + wz * (CLEAVE.longest - 1)];
-  }
-  return { fit: true, from: p, to: q, carried, seen };
+  const fitted = fitLandRun(land, eye, aspect, points, seen, first, last, opts);
+  return { ...fitted, seen };
 }

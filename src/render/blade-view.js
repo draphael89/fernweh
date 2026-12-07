@@ -21,7 +21,7 @@ import { CLEAVE } from '../world/cleave.js';
 export const INK = 8;        // how many cuts the frame of ink can show at once
 // How long each part of a break is seen for, by the blade's own clock, seconds. The frame of
 // ink shows one face for half its time and the other for the rest.
-export const SEEN = { ink: 0.09, flash: 0.7, ring: 1.6, heat: 7, slash: 0.11, dust: 6 };
+export const SEEN = { ink: 0.09, flash: 0.45, ring: 2.0, heat: 8.5, slash: 0.11, dust: 8.5 };
 export const ALONG = 9;      // at how many places along its line a cut says how high the ground stands
 
 const FS = `
@@ -36,6 +36,9 @@ uniform float uGround[${ALONG}];  // how high the ground stands along the line, 
 uniform vec4 uLine;              // the cut's line: a.xz, b.xz
 uniform float uHalf;             // half its floor's width
 uniform vec4 uCutA, uCutB;       // the cut as the land keeps one
+uniform float uSag;              // parabolic floor drop under the crest, m
+uniform vec4 uPart;              // gap, fade, relief, force (for mountain splits)
+uniform float uCrack;            // travelling break front speed, m/s
 uniform float uDug;              // 1: it is a furrow
 uniform vec2 uSpan;              // how far along the line its rock begins and ends
 uniform vec4 uHeapA, uHeapB;     // the heap its rock would make
@@ -172,30 +175,39 @@ void main() {
       return;
     }
     if (uPass > 1.5) {
-      // The light of a cut as it breaks: rays up out of it, gone in a breath.
+      // The light of a cut as it breaks: races along the line behind the travelling crack front,
+      // crisp and golden-white rather than an enduring white wall.
       vec4 at = wall(rd, dist, uLine.xy, dir, len, 0.0);
-      if (at.x < 0.0 || at.y < -90.0) discard;
-      float tall = (36.0 + 1700.0 * uAge) * (0.45 + 1.1 * wobble(at.x * 0.045 + 3.0));
-      float rays = 0.5 + wobble(at.x * 0.55 + 1.7) * wobble(at.x * 0.17 + 4.0) * 2.0;
-      float lit = exp(-max(at.y, 0.0) / (tall * 0.4)) * exp(-uAge / 0.1) * at.z * rays * smoothstep(0.0, 0.12 * len, min(at.x, len - at.x));
+      if (at.x < 0.0 || at.y < -120.0) discard;
+      float crack = max(uCrack, len / 0.18);
+      float travel = uAge - at.x / crack;
+      if (travel < 0.0) discard;
+      float scale = 0.78 + 0.32 * uPart.w;
+      float tall = min(46.0 + uPart.z * 0.28 + 680.0 * travel, 320.0) * scale * (0.45 + 1.0 * wobble(at.x * 0.038 + 3.0));
+      float rays = 0.45 + wobble(at.x * 0.55 + 1.7) * wobble(at.x * 0.17 + 4.0) * 1.8;
+      float lit = exp(-max(at.y, 0.0) / (tall * 0.38)) * exp(-travel / 0.065) * at.z * rays * smoothstep(0.0, 0.08 * len, min(at.x, len - at.x));
       if (lit <= 0.004) discard;
-      oColor = vec4(vec3(1.0, 0.95, 0.84) * lit * 6.0 * uGain, clamp(lit * 0.7, 0.0, 0.9));
+      oColor = vec4(vec3(1.0, 0.93, 0.78) * lit * 3.4 * scale * uGain, clamp(lit * 0.65, 0.0, 0.85));
       return;
     }
-    // The dust of it: three walls of it side by side, billowing up and thinning.
-    float rise = 1.0 - exp(-uAge / 1.3), thick = 0.0;
+    // The dust of it: a curtain rising behind the travelling crack front.
+    float relief = max(uPart.z, 40.0);
+    float thick = 0.0;
     for (int k = -1; k <= 1; k++) {
-      vec4 at = wall(rd, dist, uLine.xy, dir, len, float(k) * uHalf * 2.0);
-      if (at.x < 0.0 || at.y < -60.0) continue;
-      float tall = (22.0 + (64.0 + 4.0 * uHalf) * rise) * (0.55 + 0.9 * wobble(at.x * 0.021 + float(k) * 5.0 + 11.0));
-      float high = max(at.y, 0.0) / tall;
-      float puff = billow(vec2(at.x * 0.03 + float(k) * 17.0, at.y * 0.04 - uAge * 0.45)) * 0.62 + billow(vec2(at.x * 0.1 - uAge * 0.2, at.y * 0.12 - uAge * 0.9 + float(k) * 9.0)) * 0.38;
-      // Thick at the ground and worn away upward, so that its top is ragged.
-      thick += smoothstep(0.0, 0.34, puff - 0.14 - 0.78 * high) * at.z * smoothstep(0.0, 0.18 * len, min(at.x, len - at.x));
+      vec4 at = wall(rd, dist, uLine.xy, dir, len, float(k) * max(uHalf, 16.0) * 1.35);
+      if (at.x < 0.0 || at.y < -120.0) continue;
+      float crack = max(uCrack, len / 0.18);
+      float travel = uAge - at.x / crack;
+      if (travel <= 0.0) continue;
+      float rise = 1.0 - exp(-travel / 1.4);
+      float tall = (28.0 + (relief * 0.52 + 2.4 * uHalf) * rise) * (0.6 + 0.8 * wobble(at.x * 0.015 + float(k) * 5.0 + 11.0));
+      float high = max(at.y, 0.0) / max(tall, 1.0);
+      float puff = billow(vec2(at.x * 0.02 + float(k) * 17.0, at.y * 0.025 - travel * 0.35)) * 0.62 + billow(vec2(at.x * 0.075 - travel * 0.18, at.y * 0.08 - travel * 0.75 + float(k) * 9.0)) * 0.38;
+      thick += smoothstep(0.0, 0.34, puff - 0.14 - 0.82 * high) * at.z * smoothstep(0.0, 0.12 * len, min(at.x, len - at.x)) * smoothstep(0.0, 0.35, travel);
     }
-    float cover = clamp(thick * 0.46, 0.0, 0.72) * smoothstep(0.04, 0.5, uAge) * (1.0 - smoothstep(${(SEEN.dust * 0.4).toFixed(2)}, ${SEEN.dust.toFixed(2)}, uAge));
+    float cover = clamp(thick * 0.42, 0.0, 0.62) * (1.0 - smoothstep(${(SEEN.dust * 0.45).toFixed(2)}, ${SEEN.dust.toFixed(2)}, uAge));
     if (cover <= 0.004) discard;
-    oColor = vec4(vec3(0.8, 0.71, 0.58) * 0.72 * uGain * cover, cover);
+    oColor = vec4(vec3(0.76, 0.68, 0.56) * 0.68 * uGain * cover, cover);
     return;
   }
 
@@ -216,12 +228,15 @@ void main() {
       return;
     }
     if (uPass > 1.5) {
-      // The flash along it, widest and whitest in the first instant.
-      float flash = exp(-uAge / 0.09);
-      float broad = max(uHalf * (0.6 + 2.4 * flash), 3.0 * dist * uPixelAngle);
+      // The flash races down the split behind the crack front, widest and whitest right at the front.
+      float crack = max(uCrack, len / 0.18);
+      float travel = uAge - clamp(s, 0.0, len) / crack;
+      if (travel < 0.0) discard;
+      float flash = exp(-travel / 0.065);
+      float broad = max(uHalf * (0.45 + 1.15 * flash), 3.0 * dist * uPixelAngle);
       float streak = (1.0 - smoothstep(broad * 0.35, broad, abs(d))) * (1.0 - smoothstep(0.0, broad, past)) * flash;
       if (streak <= 0.004) discard;
-      oColor = vec4(vec3(1.0, 0.96, 0.9) * streak * 26.0 * uGain, clamp(streak, 0.0, 0.9));
+      oColor = vec4(vec3(1.0, 0.94, 0.84) * streak * 10.0 * (0.78 + 0.3 * uPart.w) * uGain, clamp(streak * 0.8, 0.0, 0.85));
       return;
     }
     // The heat left in it: how far down the cut this ground lies, 0 at its lip and 1 on its floor.
@@ -231,8 +246,9 @@ void main() {
       down = deep <= 0.0 ? 0.0 : clamp((uHalf + deep / uCutB.w - abs(d)) * uCutB.w / uCutB.x, 0.0, 1.0);
     } else {
       float out_ = past + max(abs(d) - uHalf, 0.0);
-      float surface = mix(uCutB.x, uCutB.y, clamp(s / len, 0.0, 1.0)) + out_ * uCutB.w;
-      down = (1.0 - smoothstep(1.5, 8.0, abs(wp.y - surface))) * step(uSpan.x, s) * step(s, uSpan.y) * clamp(1.0 - out_ * uCutB.w / 70.0, 0.0, 1.0);
+      float tAlong = clamp(s / len, 0.0, 1.0);
+      float surface = mix(uCutB.x, uCutB.y, tAlong) - uSag * 4.0 * tAlong * (1.0 - tAlong) + out_ * uCutB.w;
+      down = (1.0 - smoothstep(1.5, 10.0, abs(wp.y - surface))) * step(uSpan.x, s) * step(s, uSpan.y) * clamp(1.0 - out_ * uCutB.w / 110.0, 0.0, 1.0);
     }
     // The floor glows and cools; the walls are left burnt.
     float cool = exp(-uAge / 1.5), last = 1.0 - smoothstep(${(SEEN.heat * 0.5).toFixed(2)}, ${SEEN.heat.toFixed(2)}, uAge);
@@ -265,29 +281,33 @@ void main() {
     return;
   }
 
-  // The mark of a stroke still being drawn. The line itself: its two sides and its two ends.
-  float side = (1.0 - smoothstep(0.5 * w, w, abs(abs(d) - uHalf))) * within;
-  float end = (1.0 - smoothstep(0.5 * w, w, min(abs(s), abs(s - len)))) * step(abs(d), uHalf);
+  // The mark of a stroke still being drawn. The line itself: its two sides (at full width) and ends.
+  float fw = w * (0.85 + 0.45 * uPart.w);
+  float side = (1.0 - smoothstep(0.5 * fw, fw, abs(abs(d) - uHalf))) * within;
+  float end = (1.0 - smoothstep(0.5 * fw, fw, min(abs(s), abs(s - len)))) * step(abs(d), uHalf);
   float line = max(side, end);
-  // The rock that would go, and where it would come to lie.
-  float take = uWill * (uDug > 0.5 ? furrowTake(wp.xz, 1.0, uCutA, uCutB) : cleftTake(wp.xz, 1.0, wp.y, uCutA, uCutB));
+  // The rock that would go, the flanks that would part, and where the fans would lie.
+  float take = uWill * (uDug > 0.5 ? furrowTake(wp.xz, 1.0, uCutA, uCutB) : cleftTake(wp.xz, 1.0, wp.y, uCutA, uCutB, uSag));
   float rock = smoothstep(0.0, 3.0, take);
+  float partGlow = 0.0;
+  if (uPart.x > 0.5 && uWill > 0.5) {
+    float pReach = uPart.x + uPart.y;
+    partGlow = (1.0 - smoothstep(uPart.x, pReach, abs(d))) * within * 0.45;
+  }
   float along = fract((s * uOut + abs(d) * 0.9 - uBeat * 30.0) / 44.0);
   float arrow = smoothstep(0.78, 0.84, along) * (1.0 - smoothstep(0.92, 0.98, along)) * within * step(abs(d), uHalf - w) * uWill * (1.0 - uDug);
   float lain = uWill * heapGive(wp.xz, 1.0, uHeapA, uHeapB) / max(uHeapB.z, 1e-3);
   float fan = smoothstep(0.01, 0.05, lain);
   float rim = fan * (1.0 - smoothstep(0.05, 0.14, lain));
   float breath = 0.92 + 0.08 * sin(uBeat * 4.0);
-  vec3 hue = mix(vec3(0.62, 0.64, 0.7), vec3(1.0, 0.82, 0.5), uWill);
+  vec3 hue = mix(vec3(0.62, 0.64, 0.7), mix(vec3(1.0, 0.82, 0.5), vec3(1.0, 0.56, 0.28), clamp((uPart.w - 0.8) * 0.9, 0.0, 1.0)), uWill);
   if (uMode == 0) {
-    // What would go and where it would lie are the ground's own colours made brighter, by the
-    // same share at noon and by night: this is added to the picture times the picture.
-    float lit = (rock * 1.5 + arrow * 2.6 + fan * (0.7 + 1.6 * lain)) * breath;
+    float lit = (rock * (1.4 + 0.4 * uPart.w) + partGlow + arrow * 2.4 + fan * (0.7 + 1.5 * lain)) * breath;
     if (lit <= 0.003) discard;
     oColor = vec4(hue * lit, 0.0);
     return;
   }
-  float lit = mix(line * 0.55, (line * 2.2 + rim * 0.9) * breath, uWill);
+  float lit = mix(line * 0.55, (line * (2.0 + 0.6 * uPart.w) + rim * 0.9) * breath, uWill);
   if (lit <= 0.003) discard;
   // A little of what lies under a line is covered, so that it shows on snow and bright sand too.
   oColor = vec4(hue * lit * uGain, clamp(lit * 0.4, 0.0, 0.6));
@@ -295,7 +315,7 @@ void main() {
 
 // A cut that lights nothing: every part of the shader run once, before any stroke is drawn.
 const FAR = [1e7, 1e7, 1e7 + 1, 1e7];
-const NOTHING = { uLine: FAR, uWill: 0, uHalf: 1, uCutA: [0, 0, 1, 0], uCutB: [1e7, 1e7, 1, 1], uDug: 0, uSpan: [0, 0], uHeapA: [0, 0, 1, 0], uHeapB: [1, 1, 0, 0], uOut: 1, uGround: new Float32Array(ALONG) };
+const NOTHING = { uLine: FAR, uWill: 0, uHalf: 1, uCutA: [0, 0, 1, 0], uCutB: [1e7, 1e7, 1, 1], uSag: 0, uPart: [0, 0, 40, 1], uCrack: 2400, uDug: 0, uSpan: [0, 0], uHeapA: [0, 0, 1, 0], uHeapB: [1, 1, 0, 0], uOut: 1, uGround: new Float32Array(ALONG) };
 const WARM = {
   clock: 0, held: 0.001, cursor: [0.5, 0.5], from: [0.5, 0.5], stroking: true, onLand: false,
   mark: NOTHING, scars: [{ cut: NOTHING, age: 0 }], broken: [{ cut: NOTHING, age: 0 }], ink: { lines: [FAR], halves: [1], flip: 0 },
@@ -310,9 +330,13 @@ export function cutOf(line, plan, ground) {
   const uGround = Float32Array.from(ground);
   if (!plan?.ok) return { ...NOTHING, uLine: [...line.from, ...line.to], uHalf: CLEAVE.half, uGround };
   const [A, B] = rowsOf(plan.cleft), [HA, HB] = rowsOf(plan.heap);
+  const part = plan.part;
   return {
     uGround,
-    uLine: [...plan.cleft.a, ...plan.cleft.b], uWill: 1, uHalf: plan.cleft.half, uCutA: A, uCutB: B, uDug: plan.dug ? 1 : 0,
+    uLine: [...plan.cleft.a, ...plan.cleft.b], uWill: 1, uHalf: plan.cleft.half,
+    uCutA: A, uCutB: B, uSag: plan.cleft.sag || 0,
+    uPart: [part ? part.gap : 0, part ? part.fade : 0, plan.relief || plan.deepest || 40, plan.force ?? 1],
+    uCrack: 2400, uDug: plan.dug ? 1 : 0,
     uSpan: [Math.min(...plan.slabs.map((p) => p.s0)), Math.max(...plan.slabs.map((p) => p.s1))], uHeapA: HA, uHeapB: HB, uOut: plan.sign,
   };
 }

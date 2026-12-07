@@ -11,6 +11,7 @@ import { planCleave, planning, landsAt } from '../world/cleave.js';
 import { SlabView } from '../render/slab-view.js';
 import { BladeView, cutOf, alongOf, SEEN, INK } from '../render/blade-view.js';
 import { fitStroke, strike, onPicture } from './stroke.js';
+import { buildRend, strokeForce, REND } from './rend.js';
 
 export const KEYS = { hold: 'KeyB', back: 'KeyU' };
 // How much of real time the loop lets through while time is held.
@@ -36,7 +37,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // free(): whether the blade may be out at this moment. drop(): lets go unread whatever the mouse
 // has moved. say(line) and toast(text) are the game's own two ways of speaking. feel(name, data)
 // and sound(name, data) are the game's eye and ear. calm: no frame of ink and no glare.
-export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toast, feel = () => {}, sound = () => {}, calm = false }) {
+export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toast, feel = () => {}, sound = () => {}, startle = () => {}, calm = false }) {
   // Made now, so that no shader is built in the frame of the first stroke or the first break.
   const slabs = new SlabView(gl);
   renderer.solids.push(slabs);
@@ -106,14 +107,20 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     const stale = !stroke.b || stroke.b[0] !== b[0] || stroke.b[1] !== b[1] || stroke.version !== edits.version;
     if (stale && (now || (!stroke.making && clock - stroke.thought >= BLADE.think))) {
       Object.assign(stroke, { thought: clock, b: [...b], version: edits.version, making: null });
-      const settle = (line, plan) => Object.assign(stroke, { line, plan, cut: line && shownAs(line, plan) });
+      const settle = (line, plan, rend = null) => Object.assign(stroke, { line, plan, rend, cut: line && shownAs(line, plan) });
       if (Math.hypot((b[0] - a[0]) * blade.aspect, b[1] - a[1]) < BLADE.click) settle(null, null);
       else {
-        const fit = fitStroke(land, blade.eye, blade.aspect, a, b), line = fit.fit ? { from: fit.from, to: fit.to } : null;
-        if (!fit.fit) settle(null, { ok: false, why: fit.why });
-        else if (scars.length >= BLADE.scars) settle(line, { ok: false, why: MANY });
-        else if (!edits.room(2 * (scars.length + 1))) settle(line, { ok: false, why: FULL });
-        else stroke.making = { line, plan: planning(land, line.from, line.to, { dig: true, trim: true }), settle };
+        const dur = Math.max(clock - (stroke.began ?? clock), 0.04);
+        const force = strokeForce(a, b, blade.aspect, dur);
+        const rend = buildRend(land, blade.eye, blade.aspect, a, b, { force });
+        const landRun = rend.landRun;
+        const line = landRun ? { from: landRun.from, to: landRun.to, crossedCrest: landRun.crossedCrest } : null;
+        if (!landRun) {
+          const why = rend.seen.some((s) => s.kind === 'sea') ? 'The sea cannot be cut. Not yet' : 'Draw the cut across the land';
+          settle(null, { ok: false, why }, rend);
+        } else if (scars.length >= BLADE.scars) settle(line, { ok: false, why: MANY }, rend);
+        else if (!edits.room(4 * (scars.length + 1))) settle(line, { ok: false, why: FULL }, rend);
+        else stroke.making = { line, rend, plan: planning(land, line.from, line.to, { dig: true, trim: true, split: true, force }), settle };
       }
       if (!now) return;
     }
@@ -122,7 +129,7 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     while (!making.plan.step() && now);
     if (!making.plan.result) return;
     stroke.making = null;
-    making.settle(making.line, making.plan.result);
+    making.settle(making.line, making.plan.result, making.rend);
   }
 
   // What the point of the blade lies on. Each asking waits on the graphics card, so a point
@@ -151,7 +158,7 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
   function press() {
     if (!out() || stroke) return false;
     const under = blade.eye ? strike(land, blade.eye, blade.aspect, [cursor])[0] : { kind: 'sky' };
-    stroke = { a: [...cursor], pin: under.at ? [under.at[0], under.y, under.at[1]] : null, thought: -1 };
+    stroke = { a: [...cursor], pin: under.at ? [under.at[0], under.y, under.at[1]] : null, began: clock, thought: -1 };
     return true;
   }
 
@@ -159,14 +166,14 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
   function lift() {
     if (!stroke) return false;
     think(true);
-    const { line, plan, cut } = stroke;
+    const { line, plan, cut, rend } = stroke;
     stroke = null;
     if (!plan) return false;          // a click
     if (!plan.ok) {
       toast(plan.why);
       return false;
     }
-    scars.push({ line, plan, cut, at: clock, version: edits.version });
+    scars.push({ line, plan, cut, rend, force: rend?.force ?? 1, at: clock, version: edits.version });
     sound('groundSlash', { heavy: false });
     return true;
   }
@@ -196,12 +203,15 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
 
   function breakNext() {
     const scar = breaking.queue.shift(), first = breaking.n++ === 0;
+    const force = scar.force ?? 1;
     // An earlier break has changed the land: the same line, the one the scar showed, is asked
     // about again.
-    const plan = scar.version === edits.version ? scar.plan : planCleave(land, scar.line.from, scar.line.to, { dig: true, trim: true });
+    const plan = scar.version === edits.version ? scar.plan : planCleave(land, scar.line.from, scar.line.to, { dig: true, trim: true, split: true, force });
     // What stands up out of it stands on the ground as it was before it opened.
     const cut = plan === scar.plan ? scar.cut : plan.ok ? shownAs(scar.line, plan) : null;
-    const made = plan.ok ? edits.cast([plan.cleft], [plan.heap]) : null;
+    const nowEdits = plan.ok ? (plan.now || [plan.cleft]) : [];
+    const laterEdits = plan.ok ? (plan.later || [plan.heap]) : [];
+    const made = plan.ok ? edits.cast(nowEdits, laterEdits) : null;
     const gap = BLADE.between[0] + (BLADE.between[1] - BLADE.between[0]) * clamp((breaking.of - 2) / (BLADE.scars - 2), 0, 1);
     breaking.next = clock + gap;
     if (first) {
@@ -212,7 +222,8 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     if (made) {
       falling.push({ id: made.id, plan, rock: slabs.add(plan, tick), at: tick, lands: landsAt(plan) });
       broken.push({ cut, at: clock });
-      frozen = Math.max(frozen, clock + BLADE.freeze[first ? 0 : 1]);
+      const fScale = clamp(0.88 + 0.10 * force, 0.88, 1.04);
+      frozen = Math.max(frozen, clock + BLADE.freeze[first ? 0 : 1] * fScale);
       if (!calm) {
         if (first && clock - inkAt >= BLADE.inkGap) {
           const all = [cut, ...breaking.queue.map((s) => s.cut)].slice(0, INK);
@@ -226,10 +237,13 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
       // How near the eye it broke, and to which side.
       const eye = blade.eye, mid = [(cut.uLine[0] + cut.uLine[2]) / 2, (cut.uLine[1] + cut.uLine[3]) / 2];
       const dx = eye ? mid[0] - eye.pos[0] : 0, dz = eye ? mid[1] - eye.pos[2] : 0, far = Math.hypot(dx, dz);
-      const near = clamp(1 - far / 4000, 0, 1);
-      feel('cleave', { strength: 0.45 + 0.55 * near, first });
+      const near = clamp(1 - far / 4500, 0, 1);
+      feel('cleave', { strength: (0.45 + 0.55 * near) * (0.75 + 0.35 * force), first });
+      // Ground rumble arrives first; the air crack and rolling thunder follow by true distance.
       sound('groundSlash', { heavy: true });
-      sound('thunder', { distance: far * 0.5, pan: eye && far > 1 ? clamp((dx * eye.right[0] + dz * eye.right[2]) / far, -1, 1) : 0, size: clamp(plan.volume / 1.2e6, 0.25, 1) });
+      sound('thud', { strength: clamp(0.55 + 0.45 * near * force, 0.35, 1) });
+      sound('thunder', { distance: far, pan: eye && far > 1 ? clamp((dx * eye.right[0] + dz * eye.right[2]) / far, -1, 1) : 0, size: clamp(plan.volume / 1.2e6, 0.35, 1) });
+      startle(mid[0], mid[1], 650 + 300 * force);
     } else if (first) {
       toast(plan.ok ? FULL : plan.why);
     }

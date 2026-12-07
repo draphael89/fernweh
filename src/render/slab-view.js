@@ -158,7 +158,9 @@ function build(gl, plan, k) {
   const ss = Array.from({ length: rows + 1 }, (_, i) => s0 + (s1 - s0) * i / rows);
   const ds = [...Array.from({ length: G.nd }, (_, j) => G.d0 + j * G.cell), -cleft.half, cleft.half].sort((a, b) => a - b);
   const middle = (s0 + s1) / 2, [fx, fz] = world(middle, 0);
-  const foot = [fx, cleft.kind === 'furrow' ? stood(middle, 0) - cleft.deep : cleft.fa + (cleft.fb - cleft.fa) * middle / length, fz];
+  const tMid = Math.min(Math.max(middle / length, 0), 1);
+  const floorMid = cleft.kind === 'furrow' ? stood(middle, 0) - cleft.deep : cleft.fa + (cleft.fb - cleft.fa) * tMid - (cleft.sag || 0) * 4 * tMid * (1 - tMid);
+  const foot = [fx, floorMid, fz];
   // Which way the old ground faced, from the grid: the top is one smooth hillside, not facets.
   const facing = (s, d) => {
     const c = G.cell, hs = (stood(s + c, d) - stood(s - c, d)) / (2 * c), hd = (stood(s, d + c) - stood(s, d - c)) / (2 * c);
@@ -247,7 +249,8 @@ export class SlabView {
   draw(frame) {
     for (const cast of this.casts) {
       const [ox, oz] = cast.plan.out, { a, b } = cast.plan.cleft, length = cast.plan.length;
-      const axis = [(b[0] - a[0]) / length, 0, (b[1] - a[1]) / length];
+      const along = [(b[0] - a[0]) / length, 0, (b[1] - a[1]) / length];
+      const axis = cast.plan.thrown?.alongOut ? [-oz, 0, ox] : along;
       cast.slabs.forEach((slab, k) => {
         const at = slabAt(cast.plan, k, this.tick - cast.tick);
         if (at.gone) return;

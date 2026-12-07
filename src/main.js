@@ -253,6 +253,7 @@ async function boot() {
     free: () => mode === 'fly' && !sheet && !traveller.caught && traveller.form === 'bird' && !coop.company,
     drop: () => input.takeLook(), say: (line) => say(line), toast: (text) => ui.toast(text),
     feel: (name, data) => juice.event(name, data), sound: (name, data) => audio.event(name, data),
+    startle: (x, z, r) => living.life.quake(x, z, r),
   }) : null;
   renderer.veils.push(signs);
   renderer.overlays.unshift(signs.overlay());   // crisper moving leaves, birds and motes
