@@ -309,7 +309,7 @@ uniform vec4 uLife;
 uniform vec3 uAwaken;
 uniform float uShut;
 uniform vec3 uCamRight,uCamUp;
-uniform vec2 uTan;
+uniform vec2 uTan,uUvScale;
 uniform sampler2D uScene,uSceneDist;
 in vec3 vWorld,vNormal,vLocal;
 in vec4 vPaint,vMotion;
@@ -326,8 +326,9 @@ void main() {
   float rim=1.-clamp(dot(n,eye),0.,1.);
   float ripple=.5+.5*sin(vMotion.y*17.+vMotion.w+1.85*sin(vLocal.z*.31-uTime*.38));
   bool cornea=floor(vPaint.a+.0001)==6.;
-  vec2 bend=vec2(dot(n,uCamRight),dot(n,uCamUp))*(cornea?.044:.11*(.41+.59*ripple))/(max(2.,dist)*uTan);
-  vec2 displaced=clamp(uv+bend,vec2(0.),vec2(1.));
+  vec2 bend=vec2(dot(n,uCamRight),dot(n,uCamUp))*(cornea?.044:.11*(.41+.59*ripple))/(max(2.,dist)*uTan)*uUvScale;
+  vec2 maxUv=max(uUvScale-0.5/size,vec2(0.001));
+  vec2 displaced=clamp(uv+bend,vec2(0.),maxUv);
   if(abs(texture(uSceneDist,displaced).r)<dist-.15) displaced=uv;
   vec3 image=texture(uScene,displaced).rgb;
   if(cornea) {

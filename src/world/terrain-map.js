@@ -311,10 +311,10 @@ export class TerrainMap {
         const aoBox = this.texelsOf(l, rect, Math.max(texel * 18, 430) + 1.5 * coarse, SHADE_SIZE);
         bindTarget(gl, this.aoTargets[l]);
         this.aoBake.use({ uSeed: this.seed, uHeight: this.height, uClip: this.clip, uLevel: l });
-        within(aoBox, () => fullscreen(gl));
+        const aoSpent = within(aoBox, () => fullscreen(gl));
         bindTarget(gl, this.shadeTargets[l]);
         this.bake.use({ uSeed: this.seed, uHeight: this.height, uSkyAo: this.skyAo, uClip: this.clip, uLevel: l, uKeyDir: keyDir });
-        return within(this.texelsOf(l, cast, pad, SHADE_SIZE), () => fullscreen(gl));
+        return aoSpent + within(this.texelsOf(l, cast, pad, SHADE_SIZE), () => fullscreen(gl));
       } });
     }
     steps.push({ order: 20, name: 'probes', run: (immediate) => {

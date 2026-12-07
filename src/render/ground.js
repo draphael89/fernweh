@@ -1,5 +1,5 @@
 // Draws the land as a quadtree of identical patches, finer near the traveller.
-import { program, mesh, texture, target, destroyTarget, bindTarget, fullscreen, generateMips, setCull } from '../gl/gl.js';
+import { program, mesh, texture, target, destroyTarget, destroyTexture, bindTarget, fullscreen, generateMips, setCull } from '../gl/gl.js';
 import { TERRAIN_VS, TERRAIN_FS } from '../shaders/terrain.js';
 import { DETAIL_BAKE_FS } from '../shaders/detail.js';
 import { boxVisible } from '../core/math.js';
@@ -41,7 +41,7 @@ function bakeDetail(gl, seed) {
   bindTarget(gl, null);
   destroyTarget(gl, meanTgt);
   meanProg.destroy();
-  gl.deleteTexture(meanTex.tex);
+  destroyTexture(gl, meanTex);
   tex.swardMean = px[2] / 255 - 0.02;
   return { detail: tex, detailNrm: extra };
 }

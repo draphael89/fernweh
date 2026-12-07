@@ -48,7 +48,7 @@ void main() {
   float radiusUv = clamp(radiusW / max(d0 * uTan.y * 2.0, 0.5), invRes.y * 3.0, 0.055);
   float aspect = uTan.y / max(uTan.x, 1e-4);
 
-  float jitter = ign(gl_FragCoord.xy, uFrame);
+  float jitter = ign(gl_FragCoord.xy, mod(uFrame, 8.0));
   float occ = 0.0;
   // 2 IGN-rotated orthogonal axes x 2 opposing directions = 4 taps (accumulated smoothly by blur + TAA).
   for (int i = 0; i < 2; i++) {
@@ -82,7 +82,7 @@ void main() {
       vec3 Q = P + sunStep * (float(k) - 0.5 + 0.5 * jitter);
       float qz = dot(Q, uCamFwd);
       if (qz <= 0.3) break;
-      vec2 quv = vec2(dot(Q, uCamRight) / (qz * uTan.x), dot(Q, uCamUp) / (qz * uTan.y)) * 0.5 + 0.5;
+      vec2 quv = (vec2(dot(Q, uCamRight) / (qz * uTan.x), dot(Q, uCamUp) / (qz * uTan.y)) + uJitter) * 0.5 + 0.5;
       if (any(lessThan(quv, vec2(0.002))) || any(greaterThan(quv, vec2(0.998)))) break;
       float qDist = length(Q);
       float sceneD = sampleDist(quv);

@@ -9,6 +9,13 @@ const REACH = [13, 48, 190];          // half-width of each map, metres
 const AHEAD = [0.62, 0.62, 0.5];      // how far each is pushed along the view, in half-widths
 const EVERY = [1, 2, 6];              // how often each is redrawn, in frames
 const DEPTH = 420;                    // metres either side of the centre along the light
+// Off-range matrix forces shadowCascade/sunShadow to bypass an unrendered cascade cleanly.
+const OFF_MAT = new Float32Array([
+  1e-4, 0, 0, 0,
+  0, 1e-4, 0, 0,
+  0, 0, 1e-4, 0,
+  100, 100, 100, 1,
+]);
 
 export class Shadows {
   constructor(gl, size = SHADOW_SIZE) {
@@ -72,9 +79,9 @@ export class Shadows {
   uniforms(cam, strength) {
     return {
       uSunMap: this.map,
-      uSunMat0: this.centres[0] ? this.matrix(0, cam) : this.mats[0],
-      uSunMat1: this.centres[1] ? this.matrix(1, cam) : this.mats[1],
-      uSunMat2: this.centres[2] ? this.matrix(2, cam) : this.mats[2],
+      uSunMat0: this.centres[0] ? this.matrix(0, cam) : OFF_MAT,
+      uSunMat1: this.centres[1] ? this.matrix(1, cam) : OFF_MAT,
+      uSunMat2: this.centres[2] ? this.matrix(2, cam) : OFF_MAT,
       uSunReach: [REACH[2], DEPTH, this.size, strength],
       uOrtho: 0,
     };
@@ -92,7 +99,10 @@ export class Shadows {
     const altFade = 1 - smoothstep(420, 620, agl);
     const strength = enabled ? smoothstep(0.02, 0.12, light[1]) * (sunUp ? 1 : 0.8) * (1 - 0.75 * overcast) * altFade : 0;
     this.stats.drawn = 0;
-    if (strength <= 0) return this.uniforms(view.camera.pos, 0);
+    if (strength <= 0) {
+      this.centres[0] = this.centres[1] = this.centres[2] = null;
+      return this.uniforms(view.camera.pos, 0);
+    }
     this.frame++;
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
@@ -106,8 +116,11 @@ export class Shadows {
     // Disable resting half-rate cadence whenever the camera orbits so shadows never lag behind turns.
     const resting = view.playerPos && view.bird.speed < 0.5 && !turning;
     for (let k = 0; k < 3; k++) {
-      // Skip tiny 13 m Cascade 0 when high above ground where texels fall outside the view.
-      if (k === 0 && agl > 75 && this.centres[0]) continue;
+      // Skip tiny 13 m Cascade 0 when high above ground, and bypass it cleanly via OFF_MAT so stale maps are never sampled.
+      if (k === 0 && agl > 75) {
+        this.centres[0] = null;
+        continue;
+      }
       const cadence = resting ? EVERY[k] * 2 : EVERY[k];
       // Stagger phases so Cascade 1 (odd frames) and Cascade 2 (even frames) never collide on the same frame.
       const phase = resting ? (1 << k) - 1 : k;

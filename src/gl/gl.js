@@ -39,6 +39,7 @@ function installStateCache(gl) {
   gl._state = st;
 
   const _useProgram = gl.useProgram.bind(gl);
+  const _delProgram = gl.deleteProgram.bind(gl);
   const _bindVao = gl.bindVertexArray.bind(gl);
   const _delVao = gl.deleteVertexArray.bind(gl);
   const _bindFb = gl.bindFramebuffer.bind(gl);
@@ -47,11 +48,31 @@ function installStateCache(gl) {
   const _activeTex = gl.activeTexture.bind(gl);
   const _bindTex = gl.bindTexture.bind(gl);
   const _delTex = gl.deleteTexture.bind(gl);
+  const _enable = gl.enable.bind(gl);
+  const _disable = gl.disable.bind(gl);
 
   gl.useProgram = (p) => {
     if (st.prog === p) return;
     st.prog = p;
     _useProgram(p);
+  };
+  gl.deleteProgram = (p) => {
+    if (st.prog === p) st.prog = null;
+    _delProgram(p);
+  };
+  gl.enable = (cap) => {
+    if (cap === gl.CULL_FACE) {
+      if (st.cull) return;
+      st.cull = true;
+    }
+    _enable(cap);
+  };
+  gl.disable = (cap) => {
+    if (cap === gl.CULL_FACE) {
+      if (!st.cull) return;
+      st.cull = false;
+    }
+    _disable(cap);
   };
   gl.bindVertexArray = (vao) => {
     if (st.vao === vao) return;
@@ -119,7 +140,6 @@ function installStateCache(gl) {
 
 export function setCull(gl, on) {
   if (gl._state.cull === on) return;
-  gl._state.cull = on;
   if (on) {
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
@@ -275,7 +295,8 @@ function bindProgram(gl, p, name) {
       case gl.FLOAT_VEC3: gl.uniform3fv(u.loc, v); break;
       case gl.FLOAT_VEC4: gl.uniform4fv(u.loc, v); break;
       case gl.INT: case gl.BOOL:
-        if (u.last !== v) { u.last = v; gl.uniform1i(u.loc, v); }
+        if (u.size > 1 || typeof v !== 'number') gl.uniform1iv(u.loc, v);
+        else if (u.last !== v) { u.last = v; gl.uniform1i(u.loc, v); }
         break;
       case gl.INT_VEC2: gl.uniform2iv(u.loc, v); break;
       case gl.UNSIGNED_INT:

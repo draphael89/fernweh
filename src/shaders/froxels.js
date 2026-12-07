@@ -68,7 +68,7 @@ void main() {
   int iy = px.y % ${FROXEL_XY};
   int iz = (px.x / ${FROXEL_XY}) + (px.y / ${FROXEL_XY}) * ${FROXEL_COLS};
 
-  vec2 uv = (vec2(float(ix), float(iy)) + 0.5) / ${FROXEL_XY}.0;
+  vec2 uv = vec2(float(ix), float(iy)) / ${FROXEL_XY - 1}.0;
   vec2 ndc = uv * 2.0 - 1.0;
   vec3 rd = normalize(uCamFwd + uCamRight * ndc.x * uTan.x + uCamUp * ndc.y * uTan.y);
 

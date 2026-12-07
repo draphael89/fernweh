@@ -404,7 +404,7 @@ out vec3 vEmit;
 out float vRise;          // metres above the plant's foot
 void main() {
   Placed o;
-  if (!place(o) || abs(o.fade) < 0.45) { skip(); return; }
+  if (!place(o)) { skip(); return; }
   vec2 wp = aA.xz;
   int mat = int(aExtra.y + 0.5);
   bool soft = softMat(mat);
@@ -802,7 +802,7 @@ void main() {
   if (vCulled > 0.5) discard;
   float af = abs(vFade);
   if (af < 0.999) {
-    float r = ign(gl_FragCoord.xy, uFrame);
+    float r = ign(gl_FragCoord.xy, 0.0);
     if ((vFade < 0.0 ? 1.0 - r : r) > af) discard;
   }
   ${leafy ? `

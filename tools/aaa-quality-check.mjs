@@ -76,17 +76,25 @@ try {
 
     await sleep(4500);
 
-    // Measure zero-alloc DRS scaling across 1.0 -> 0.72 -> 0.58 -> 1.0 during live rendering.
-    const drs = await evaluate(`(() => {
+    // Measure zero-alloc DRS scaling across 1.0 -> 0.72 -> 0.58 -> 0.84 -> 1.0 while rendering live frames at each scale.
+    const drs = await evaluate(`(async () => {
       const r = __fernweh.debug.renderer, gl = r.gl;
       const cW = gl.canvas.width, cH = gl.canvas.height;
       const texBefore = __aaa.texCreated;
+      const errBefore = __aaa.errors;
       const scales = [];
+      const waitFrames = (n) => new Promise((resolve) => {
+        const start = __aaa.frames;
+        const tick = () => (__aaa.frames - start >= n ? resolve() : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      });
       for (const s of [0.72, 0.58, 0.84, 1.0]) {
         r.setScale(s);
+        await waitFrames(2);
         scales.push({ s, uv: [...r.post.uvScale], w: r.width, h: r.height });
       }
       const texAfterDrs = __aaa.texCreated;
+      const drsErrors = __aaa.errors - errBefore;
       const canvasSame = gl.canvas.width === cW && gl.canvas.height === cH;
       // Failing control: real full resize must allocate textures.
       r.resize(cW - 16, cH - 16);
@@ -94,6 +102,7 @@ try {
       r.resize(cW, cH);
       return {
         drsAllocs: texAfterDrs - texBefore,
+        drsErrors,
         resizeAllocs: texAfterResize - texAfterDrs,
         canvasSame,
         minUv: scales[1].uv[0],
@@ -143,44 +152,72 @@ try {
       });
       const teleportMiss = beforeMiss.reduce((a, b) => a + b, 0) / beforeMiss.length;
 
-      // Terrain 24 km horizon shadow & static AO verification.
+      // Terrain 24 km horizon shadow & static AO verification (measured against level-0 single-level span control).
       const topL = land.shadeTargets.length - 1;
+      const l0Span = land.clip[2] > 0 ? 1 / land.clip[2] : 0;
       const shadeSpan = land.shade && land.clip[topL * 4 + 2] > 0 ? 1 / land.clip[topL * 4 + 2] : 0;
+      const shadeShaders = gl.getAttachedShaders(land.bake.prog) || [];
+      const shadeFsSrc = shadeShaders.map((sh) => gl.getShaderSource(sh) || '').join('\\n');
+      const reachMatch = shadeFsSrc.match(/t\\s*>\\s*(\\d+(?:\\.\\d+)?)/);
+      const shadeMarchReach = reachMatch ? Number(reachMatch[1]) : 0;
       const hasStaticAo = !!land.skyAo && !!land.aoBake;
 
-      // Inspect active sampler counts across all core rendering programs.
+      // Inspect active sampler counts across all core rendering programs (including octahedral tree impostors).
       const progs = [
         r.ground.program,
         r.composite,
+        r.sky.programs.env, r.sky.programs.ambient,
         r.clouds.march, r.clouds.steady, r.clouds.join,
         r.gtao.aoProg, r.gtao.blurProg,
         r.froxels.scatterProg, r.froxels.integrateProg,
         r.post.programs.taa, r.post.programs.down, r.post.programs.up, r.post.programs.adapt, r.post.programs.final,
         veg.nearTree, veg.tree, veg.grass, veg.grassCoarse, veg.depth,
-        veg.impostors?.drawProg,
+        veg.impostors?.program,
       ].filter(Boolean);
       const samplerTypes = new Set([
         gl.SAMPLER_2D, gl.SAMPLER_3D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_ARRAY,
         gl.SAMPLER_2D_SHADOW, gl.SAMPLER_2D_ARRAY_SHADOW, gl.INT_SAMPLER_2D, gl.UNSIGNED_INT_SAMPLER_2D,
       ]);
-      const samplerCounts = progs.map((p) => {
-        const num = gl.getProgramParameter(p.prog, gl.ACTIVE_UNIFORMS);
+      const countSamplers = (prog) => {
+        const num = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
         let count = 0;
         for (let i = 0; i < num; i++) {
-          const info = gl.getActiveUniform(p.prog, i);
+          const info = gl.getActiveUniform(prog, i);
           if (info && samplerTypes.has(info.type)) count += info.size;
         }
-        return { name: p.name, samplers: count };
-      });
+        return count;
+      };
+      const samplerCounts = progs.map((p) => ({ name: p.name, samplers: countSamplers(p.prog) }));
+      const impostorChecked = samplerCounts.some((s) => s.name === 'tree-impostor');
       const maxSamplers = Math.max(...samplerCounts.map((s) => s.samplers));
       const worstProg = samplerCounts.find((s) => s.samplers === maxSamplers);
+
+      // Real failing control for sampler-budget check: compile a 16-sampler program and confirm countSamplers catches it.
+      let controlSamplers = 0;
+      const vs = gl.createShader(gl.VERTEX_SHADER);
+      gl.shaderSource(vs, '#version 300 es\\nvoid main(){gl_Position=vec4(0.0,0.0,0.0,1.0);}');
+      gl.compileShader(vs);
+      const fs = gl.createShader(gl.FRAGMENT_SHADER);
+      const decls = Array.from({ length: 16 }, (_, i) => 'uniform sampler2D uS' + i + ';').join('\\n');
+      const sum = Array.from({ length: 16 }, (_, i) => 'texture(uS' + i + ', vec2(0.5)).r').join('+');
+      gl.shaderSource(fs, '#version 300 es\\nprecision highp float;\\n' + decls + '\\nout vec4 o;void main(){o=vec4(' + sum + ');}');
+      gl.compileShader(fs);
+      const probeProg = gl.createProgram();
+      gl.attachShader(probeProg, vs);
+      gl.attachShader(probeProg, fs);
+      gl.linkProgram(probeProg);
+      if (gl.getProgramParameter(probeProg, gl.LINK_STATUS)) controlSamplers = countSamplers(probeProg);
+      gl.deleteProgram(probeProg);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+
       const avgSpeed = __aaa.speeds.length ? __aaa.speeds.reduce((a, b) => a + b, 0) / __aaa.speeds.length : 0;
       const impOuter = Math.max(...veg.rings.filter((x) => x.impostor).map((x) => x.outer), 0);
       return {
         liveSyncReads, liveAsyncReads, liveFrames, liveErrors, controlSyncReads,
         maxTrees, avgSpeed, ringMiss, teleportMiss,
-        shadeSpan, hasStaticAo, impOuter, hasImpostors: !!veg.impostors,
-        maxSamplers, worstProg, samplerCounts,
+        l0Span, shadeSpan, shadeMarchReach, hasStaticAo, impOuter, hasImpostors: !!veg.impostors,
+        impostorChecked, maxSamplers, worstProg, controlSamplers, samplerCounts,
         glErr: gl.getError(),
       };
     })()`);
@@ -199,12 +236,12 @@ try {
     `${m.liveSyncReads} sync / ${m.liveAsyncReads} async PBO reads over ${m.liveFrames} live frames, control caught ${m.controlSyncReads} sync read`
   );
 
-  // Claim 2: Zero-allocation viewport-only DRS.
+  // Claim 2: Zero-allocation viewport-only DRS while actively rendering frames.
   claim(
     'zero-allocation dynamic resolution scaling',
-    drs.drsAllocs === 0 && drs.canvasSame && Math.abs(drs.minUv - 0.58) < 0.02 && Math.abs(drs.restoredUv - 1.0) < 0.01,
+    drs.drsAllocs === 0 && drs.drsErrors === 0 && drs.canvasSame && Math.abs(drs.minUv - 0.58) < 0.02 && Math.abs(drs.restoredUv - 1.0) < 0.01,
     drs.resizeAllocs === 0,
-    `${drs.drsAllocs} allocs across 4 DRS steps (uv ${drs.minUv.toFixed(2)} -> ${drs.restoredUv.toFixed(2)}, canvas stable), control resize allocated ${drs.resizeAllocs} textures`
+    `${drs.drsAllocs} allocs / ${drs.drsErrors} GL errs across 4 rendered DRS steps (uv ${drs.minUv.toFixed(2)} -> ${drs.restoredUv.toFixed(2)}, canvas stable), control resize allocated ${drs.resizeAllocs} textures`
   );
 
   // Claim 3: High-speed flight streaming continuity across all rings.
@@ -218,23 +255,65 @@ try {
   );
 
   // Claim 4: 24 km terrain horizon shadow reach + static AO split.
-  const shadeOk = m.hasStaticAo && m.shadeSpan >= 20000;
-  const controlShortShade = 2400 >= 20000;
+  const shadeOk = m.hasStaticAo && m.shadeMarchReach >= 24000 && m.shadeSpan >= 24000;
+  const controlLevel0Only = m.l0Span >= 20000;
   claim(
     '24 km terrain horizon shadow reach & static AO split',
     shadeOk,
-    controlShortShade,
-    `static AO ${m.hasStaticAo}, top horizon shade span ${(m.shadeSpan / 1000).toFixed(1)} km (control 2.4 km fails)`
+    controlLevel0Only,
+    `static AO ${m.hasStaticAo}, march reach ${(m.shadeMarchReach / 1000).toFixed(1)} km over ${(m.shadeSpan / 1000).toFixed(1)} km clipmap (level-0 control ${(m.l0Span / 1000).toFixed(2)} km fails)`
   );
 
   // Claim 5: 5 km octahedral tree impostors + <= 15 active samplers across every program.
-  const impAndBudgetOk = m.hasImpostors && m.impOuter >= 4800 && m.maxTrees >= 6000 && m.maxSamplers <= 15 && m.glErr === 0;
-  const controlOverBudget = 16 <= 15;
+  const impAndBudgetOk = m.hasImpostors && m.impostorChecked && m.impOuter >= 4800 && m.maxTrees >= 6000 && m.maxSamplers <= 15 && m.glErr === 0;
+  const controlOverBudget = m.controlSamplers > 0 ? m.controlSamplers <= 15 : true;
   claim(
     '5 km octahedral impostors & <= 15 active sampler budget',
     impAndBudgetOk,
     controlOverBudget,
-    `impostors reach ${(m.impOuter / 1000).toFixed(1)} km (${m.maxTrees} peak trees), max active samplers ${m.maxSamplers}/15 (${m.worstProg?.name}), GL ${m.glErr}`
+    `impostors reach ${(m.impOuter / 1000).toFixed(1)} km (${m.maxTrees} peak trees, impostor checked=${m.impostorChecked}), max active samplers ${m.maxSamplers}/15 (${m.worstProg?.name}), 16-sampler control=${m.controlSamplers}, GL ${m.glErr}`
+  );
+
+  // Claim 6: ?sandbox=1 / ?edits=1 edited terrain & planting shaders compile, render cleanly, and stay <= 15 samplers.
+  const sandbox = await withPage({ width: 960, height: 540 }, async ({ send, evaluate, waitFor, logs }) => {
+    await send('Page.navigate', { url: `${server.url}index.html?seed=${SEED}&sandbox=1&paused=1` });
+    await waitFor('window.__fernweh && window.__fernweh.ready', 'sandbox-boot');
+    const info = await evaluate(`(() => {
+      const D = __fernweh.debug, r = D.renderer, gl = r.gl;
+      __fernweh.step(2);
+      const markedOk = !!r.ground.programMarked && !!gl.getProgramParameter(r.ground.programMarked.prog, gl.LINK_STATUS);
+      const sowOk = !!D.plants.sowMarked && !!gl.getProgramParameter(D.plants.sowMarked.prog, gl.LINK_STATUS);
+      const genOk = !!D.land.genEdited && !!gl.getProgramParameter(D.land.genEdited.prog, gl.LINK_STATUS);
+      const samplerTypes = new Set([
+        gl.SAMPLER_2D, gl.SAMPLER_3D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_ARRAY,
+        gl.SAMPLER_2D_SHADOW, gl.SAMPLER_2D_ARRAY_SHADOW,
+      ]);
+      const countSamplers = (prog) => {
+        const num = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
+        let count = 0;
+        for (let i = 0; i < num; i++) {
+          const u = gl.getActiveUniform(prog, i);
+          if (u && samplerTypes.has(u.type)) count += u.size;
+        }
+        return count;
+      };
+      const markedSamplers = markedOk ? countSamplers(r.ground.programMarked.prog) : 99;
+      // Failing control: an undeclared identifier inside a fragment shader must fail compilation.
+      const badFs = gl.createShader(gl.FRAGMENT_SHADER);
+      gl.shaderSource(badFs, '#version 300 es\\nprecision highp float;out vec4 o;void main(){o=vec4(strata);}');
+      gl.compileShader(badFs);
+      const badCompiled = !!gl.getShaderParameter(badFs, gl.COMPILE_STATUS);
+      gl.deleteShader(badFs);
+      return { markedOk, sowOk, genOk, markedSamplers, badCompiled, glErr: gl.getError() };
+    })()`);
+    const errs = logs.filter((l) => /^error\b/i.test(l));
+    return { ...info, errs };
+  });
+  claim(
+    '?sandbox & ?edits marked shaders compile and render',
+    sandbox.markedOk && sandbox.sowOk && sandbox.genOk && sandbox.markedSamplers <= 15 && sandbox.glErr === 0 && sandbox.errs.length === 0,
+    sandbox.badCompiled,
+    `terrain-marked=${sandbox.markedOk} (${sandbox.markedSamplers}/15 samplers), planting-marked=${sandbox.sowOk}, terrain-gen-edited=${sandbox.genOk}, errs=${sandbox.errs.length}, GL ${sandbox.glErr}`
   );
 } finally {
   await server.close();

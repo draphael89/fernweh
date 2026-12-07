@@ -232,9 +232,10 @@ void main() {
   // Rock, banded by sediment and streaked down its faces. Skip on purely flat soil away from rocks.
   vec3 rock = vec3(0.20, 0.18, 0.15);
   vec3 rockBump = vec3(0.0);
+  float strata = 0.0, seam = 0.0;
   if (slant > 0.14 || b.karst > 0.01) {
-    float strata = gnoise(vec2((h + n2 * 11.0 + n1 * 30.0) / 19.0, n1 * 1.7));
-    float seam = gnoise(vec2((h + n2 * 5.0) / 5.5, n1 * 3.0 + 5.0)) * (1.0 - smoothstep(500.0, 2400.0, dist));
+    strata = gnoise(vec2((h + n2 * 11.0 + n1 * 30.0) / 19.0, n1 * 1.7));
+    seam = gnoise(vec2((h + n2 * 5.0) / 5.5, n1 * 3.0 + 5.0)) * (1.0 - smoothstep(500.0, 2400.0, dist));
     float streak = gnoise(vec2((p.x + p.y) / 13.0, h / 120.0)) * gnoise(vec2((p.x - p.y) / 31.0, h / 70.0 + 3.0));
     float massif = gnoise(p / 2300.0 + 12.0);
     float mottle = gnoise(p / 131.0 + vec2(h / 90.0, 2.0)) + n2 * 0.55;

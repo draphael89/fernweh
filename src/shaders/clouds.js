@@ -54,17 +54,25 @@ vec2 hitShellKm(float r0, float rdY, float rShell) {
   return vec2(-b - s, -b + s);
 }
 
-// Parabolic Earth curvature drop converts flat ray-space p into curved-planet altitude.
-vec3 planetPos(vec3 p) {
-  vec2 d = p.xz - uCamPos.xz;
-  return vec3(p.x, p.y - dot(d, d) * (0.5 / (RG * 1000.0)), p.z);
+// Cancellation-free radial altitude (metres above RG) matching hitShellKm() to float32 precision.
+float radialAltM(vec3 worldPos) {
+  vec2 xz = (worldPos.xz - uCamPos.xz) * 0.001;
+  float yKm = worldPos.y * 0.001;
+  float delta = yKm * (2.0 * RG + yKm) + dot(xz, xz);
+  float r = sqrt(max(RG * RG + delta, 1.0));
+  return (delta / (r + RG)) * 1000.0;
+}
+
+vec3 planetPos(vec3 worldPos) {
+  return vec3(worldPos.x, radialAltM(worldPos), worldPos.z);
 }
 
 vec4 cloudLight(vec3 rd, float scene, float jitter, bool applyFallbackHaze, out float mean) {
   vec3 light = vec3(0.0);
   float through = 1.0, weighted = 0.0;
 
-  float r0 = RG + max(uCamPos.y, -50.0) * 0.001;
+  vec3 camOrigin = vec3(uCamPos.x, max(uCamPos.y, -50.0), uCamPos.z);
+  float r0 = RG + camOrigin.y * 0.001;
   float rBase = RG + uCloud.y * 0.001;
   float rTop = RG + uCloud.z * 0.001;
   vec2 hBase = hitShellKm(r0, rd.y, rBase);
@@ -104,7 +112,8 @@ vec4 cloudLight(vec3 rd, float scene, float jitter, bool applyFallbackHaze, out 
     t += dt * jitter;
     for (int i = 0; i < 128; i++) {
       if (t >= t1 || through < 0.012) break;
-      vec3 p = planetPos(uCamPos + rd * t);
+      vec3 worldP = camOrigin + rd * t;
+      vec3 p = planetPos(worldP);
       float lod = clamp(log2(max(t, 1.0) / 2600.0), 0.0, 4.0);
       float d = cloudDensity(p, lod, t < 13000.0);
       dt = max(34.0, t * 0.0135);
@@ -113,7 +122,7 @@ vec4 cloudLight(vec3 rd, float scene, float jitter, bool applyFallbackHaze, out 
         float reach = 38.0, at = 0.0;
         for (int k = 0; k < 6; k++) {
           at += reach;
-          tau += cloudDensity(p + key * (at - reach * 0.5), lod + float(k) * 0.35, k < 2) * reach;
+          tau += cloudDensity(planetPos(worldP + key * (at - reach * 0.5)), lod + float(k) * 0.35, k < 2) * reach;
           reach *= 1.75;
         }
         tau *= SIGMA * 0.72;
@@ -200,7 +209,7 @@ void main() {
   float scene = max(max(abs(texture(uSceneDist, clamp(suv + tx, vec2(0.0), lim)).r), abs(texture(uSceneDist, clamp(suv - tx, vec2(0.0), lim)).r)),
                     max(abs(texture(uSceneDist, clamp(suv + vec2(tx.x, -tx.y), vec2(0.0), lim)).r), abs(texture(uSceneDist, clamp(suv - vec2(tx.x, -tx.y), vec2(0.0), lim)).r)));
   float mean;
-  oColor = cloudLight(rd, scene, ign(halfPx, uFrame), false, mean);
+  oColor = cloudLight(rd, scene, ign(halfPx, mod(uFrame, 8.0)), false, mean);
   oDist = vec2(mean, scene);
 }`;
 
@@ -272,8 +281,8 @@ void main() {
 
   vec2 ndc = vUv * 2.0 - 1.0 - uJitter;
   vec3 rd = normalize(uCamFwd + uCamRight * ndc.x * uTan.x + uCamUp * ndc.y * uTan.y);
-  // Advect reprojected clouds along world wind drift so moving cumulus stay razor sharp.
-  vec3 rel = rd * dist.x + uCamDelta - vec3(uWindDelta.x * 1.2, 0.0, uWindDelta.y * 1.2);
+  // Advect reprojected clouds along world wind drift (cloudDensity samples p + uWind * 1.2, so prev p = cur p + uWindDelta * 1.2).
+  vec3 rel = rd * dist.x + uCamDelta + vec3(uWindDelta.x * 1.2, 0.0, uWindDelta.y * 1.2);
   vec4 clip = uPrevViewProj * vec4(rel, 1.0);
   vec2 prev = vUv + (clip.xy / clip.w * 0.5 + 0.5) - (vUv - uJitter * 0.5);
 

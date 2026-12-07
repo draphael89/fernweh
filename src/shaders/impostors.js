@@ -68,6 +68,7 @@ void main() {
   float vein = 0.0;
   float shade = clamp(0.32 + 0.68 * vExtra.x, 0.15, 1.15);
   vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing && (mat == 3 || mat == 4 || mat == 5)) n = -n;
   vec3 col = vec3(1.0);
   float matCode = 0.7; // default thick crown
 
@@ -246,7 +247,8 @@ void main() {
 
   // Smooth sink matching the 3D tree rings (no discrete LOD altitude pop).
   float sink = smoothstep(500.0, 2400.0, distXZ) * 0.65;
-  vec3 centerOff = vec3(spin * (uBounds.xz * scale * aspect), uBounds.y * scale - sink);
+  vec2 cXZ = spin * (uBounds.xz * scale * aspect);
+  vec3 centerOff = vec3(cXZ.x, uBounds.y * scale - sink, cXZ.y);
   vec3 worldCenter = aA.xyz + centerOff;
 
   vec3 toCam = uCamPos - worldCenter;
@@ -256,7 +258,8 @@ void main() {
   vec3 rc, uc;
   octBasis(localView, rc, uc);
   vec3 pNorm = rc * aCorner.x + uc * aCorner.y;
-  vec3 worldOff = vec3(spin * (pNorm.xz * uBounds.w * scale * aspect), pNorm.y * uBounds.w * scale);
+  vec2 wXZ = spin * (pNorm.xz * uBounds.w * scale * aspect);
+  vec3 worldOff = vec3(wXZ.x, pNorm.y * uBounds.w * scale, wXZ.y);
   vec3 world = worldCenter + worldOff;
 
   vec2 sh = shadeAt(wp);
@@ -276,7 +279,6 @@ ${SHARED_LIT}
 uniform sampler2DArray uImpAlbedo;
 uniform sampler2DArray uImpNormal;
 uniform float uSpecies;
-uniform float uFrame;
 in vec3 vRel;
 in vec3 vLocalPos;
 in vec3 vLocalView;
@@ -291,6 +293,8 @@ void sampleView(vec2 cell, vec3 pNorm, out vec4 alb, out vec4 nrm) {
   vec3 r, u;
   octBasis(vd, r, u);
   vec2 uv = vec2(dot(pNorm, r), dot(pNorm, u)) * 0.5 + 0.5;
+  // Compute derivatives before early-out so quad lanes stay uniform and never spike mip LOD.
+  vec2 dx = dFdx(uv) / ${IMP_GRID}.0, dy = dFdy(uv) / ${IMP_GRID}.0;
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
     alb = vec4(0.0);
     nrm = vec4(0.5, 1.0, 0.5, 0.5);
@@ -299,7 +303,6 @@ void sampleView(vec2 cell, vec3 pNorm, out vec4 alb, out vec4 nrm) {
   vec2 cellUv = clamp(uv, vec2(0.012), vec2(0.988));
   vec2 atlasUv = (cell + cellUv) / ${IMP_GRID}.0;
   // Cap mip level at 5 (4x4 per cell) so neighboring octahedral cells never bleed together.
-  vec2 dx = dFdx(atlasUv), dy = dFdy(atlasUv);
   float rho = max(length(dx), length(dy)) * ${IMP_ATLAS}.0;
   float lod = clamp(log2(max(rho, 1.0)), 0.0, 5.0);
   alb = textureLod(uImpAlbedo, vec3(atlasUv, uSpecies), lod);
@@ -310,7 +313,7 @@ void main() {
   float fade = vMisc.z;
   float af = abs(fade);
   if (af < 0.999) {
-    float r = ign(gl_FragCoord.xy, uFrame);
+    float r = ign(gl_FragCoord.xy, 0.0);
     if ((fade < 0.0 ? 1.0 - r : r) > af) discard;
   }
 
@@ -367,7 +370,9 @@ void main() {
   if (thin > 0.05) {
     float into = max(dot(view, uSunDir), 0.0);
     float through = pow(into, 4.0) * 0.25 + max(-dot(n, uSunDir), 0.0) * 0.08 + 0.012;
-    col += albedo * vec3(1.75, 1.55, 0.42) * sun * through * thin * 0.85;
+    float greenness = clamp((albedo.g - max(albedo.r, albedo.b)) * 4.5 + 0.35, 0.0, 1.0);
+    vec3 sssTint = mix(vec3(1.45, 1.16, 1.04), vec3(1.75, 1.55, 0.42), greenness);
+    col += albedo * sssTint * sun * through * thin * 0.85;
   }
   col += albedo * vec3(0.62, 0.6, 0.3) * sunLight(wp.y) * max(0.55 - n.y * 0.55, 0.0) * max(uSunDir.y, 0.0) * 0.045 * vLight.y;
   oColor = vec4(col, 1.0);

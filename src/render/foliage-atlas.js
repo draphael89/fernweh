@@ -2,7 +2,7 @@
 // Each layer packs 4 spray variations in a 2x2 quadrant layout (256x256 each with 2% border padding).
 // Channels: r = anti-aliased alpha, g = encoded vein (0 = twig/midrib, 0.15..1.0 = blade vein),
 // b = tangent normal X, a = tangent normal Y. Includes silhouette edge dilation & coverage-preserving mips.
-import { program, texture, target, destroyTarget, bindTarget, fullscreen } from '../gl/gl.js';
+import { program, texture, target, destroyTarget, destroyTexture, bindTarget, fullscreen } from '../gl/gl.js';
 import { COMMON } from '../shaders/common.js';
 import { CUTS_GLSL } from '../shaders/plants.js';
 
@@ -203,11 +203,11 @@ export function bakeFoliageAtlas(gl) {
   gl.deleteFramebuffer(fbo);
   destroyTarget(gl, tA);
   destroyTarget(gl, tB);
-  gl.deleteTexture(scratchA.tex);
-  gl.deleteTexture(scratchB.tex);
+  destroyTexture(gl, scratchA);
+  destroyTexture(gl, scratchB);
   for (const ms of mipScratch) {
     destroyTarget(gl, ms.tgt);
-    gl.deleteTexture(ms.tex.tex);
+    destroyTexture(gl, ms.tex);
   }
   bakeProg.destroy();
   dilateProg.destroy();

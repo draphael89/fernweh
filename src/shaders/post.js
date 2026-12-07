@@ -75,15 +75,15 @@ void main() {
     oColor = vec4(unsquash(fromYCoCg(cur)), 1.0);
     return;
   }
-  // Depth disocclusion rejection: compare previous-frame distance against expected reprojected distance.
+  vec3 mean = m1 / 9.0, dev = sqrt(max(m2 / 9.0 - mean * mean, 0.0));
+  float motion = length((prevUv - vUv) / texel);
+  // Depth disocclusion only occurs under real screen-space motion; when still, depth flips come from
+  // sub-pixel Halton jitter or screen-door dither and must accumulate cleanly rather than flickering.
   vec2 dTex = 0.5 / vec2(textureSize(uPrevDist, 0));
   float prevD = abs(textureLod(uPrevDist, clamp(prevUv * uPrevUvScale, dTex, uPrevUvScale - dTex), 0.0).r);
   float expD = length(rel);
   float relDiff = abs(prevD - expD) / max(min(prevD, expD), 1.0);
-  float disocc = isHero ? 0.0 : smoothstep(0.12, 0.36, relDiff);
-
-  vec3 mean = m1 / 9.0, dev = sqrt(max(m2 / 9.0 - mean * mean, 0.0));
-  float motion = length((prevUv - vUv) / texel);
+  float disocc = isHero ? 0.0 : smoothstep(0.12, 0.36, relDiff) * smoothstep(0.35, 1.5, motion);
   float width = mix(mix(1.5, 0.9, clamp(motion / 20.0, 0.0, 1.0)), 0.55, disocc);
   vec3 hist = toYCoCg(historySquashed(prevUv));
   vec3 d = hist - mean;

@@ -181,7 +181,7 @@ vec4 waterSSR(vec3 pRel, vec3 r, float tw, float roughness, float jitter) {
     vec3 qRel = pRel + r * s;
     vec4 clip = uSteadyViewProj * vec4(qRel, 1.0);
     if (clip.w <= 0.1) break;
-    vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
+    vec2 uv = (clip.xy / clip.w + uJitter) * 0.5 + 0.5;
     if (any(lessThan(uv, vec2(0.002))) || any(greaterThan(uv, vec2(0.998)))) break;
     float sSigned = textureLod(uDist, uv * uUvScale, 0.0).r;
     float sceneD = abs(sSigned);
@@ -195,7 +195,7 @@ vec4 waterSSR(vec3 pRel, vec3 r, float tw, float roughness, float jitter) {
       vec2 hitUv = uv;
       float hitS = s, hitD = sceneD;
       if (mClip.w > 0.1) {
-        vec2 mUv = mClip.xy / mClip.w * 0.5 + 0.5;
+        vec2 mUv = (mClip.xy / mClip.w + uJitter) * 0.5 + 0.5;
         if (!any(lessThan(mUv, vec2(0.002))) && !any(greaterThan(mUv, vec2(0.998)))) {
           float md = abs(textureLod(uDist, mUv * uUvScale, 0.0).r);
           if (md < 140000.0 && length(mRel) > md) { hitUv = mUv; hitS = midS; hitD = md; }
@@ -338,7 +338,7 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {
     // A ruffled skin holds no sharp picture of a cloud: left sharp, its edges tear into holes.
     refl = mix(refl, cloudCol, smoothstep(0.04, 0.6 + 0.5 * paw, c) * smoothstep(0.025, 0.12, r.y) * 0.82 * (1.0 - 0.45 * paw));
   }
-  vec4 ssr = waterSSR(rd * tw, r, tw, roughness, jitter);
+  vec4 ssr = waterSSR(rd * tw, r, tw, roughness, mix(jitter, 0.5, smoothstep(450.0, 1800.0, tw)));
   vec4 mirrored = ssr.a < 0.95 ? reflectedLand(p, r, footprint, mix(jitter, 0.5, smoothstep(900.0, 4000.0, tw))) : vec4(0.0);
   mirrored.a *= 1.0 - paw * 0.75;
   refl = mix(refl, mirrored.rgb, mirrored.a);
@@ -542,7 +542,7 @@ void main() {
   vec2 suv = vUv * uUvScale;
   float tSigned = texture(uDist, suv).r;     // negative marks the traveller
   float tScene = abs(tSigned);
-  float jitter = ign(gl_FragCoord.xy, uFrame);
+  float jitter = ign(gl_FragCoord.xy, mod(uFrame, 8.0));
   float tw = rd.y < -0.0002 ? -uCamPos.y / rd.y : 1e9;
   tw = crossingHit(uCamPos,rd,tw);
   vec3 col;
