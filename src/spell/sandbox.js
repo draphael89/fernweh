@@ -21,6 +21,7 @@ export const BLADE = {
   click: 0.022,            // a stroke shorter than this much of the picture's height is a click
   scars: 8,                // how many cuts can wait at once
   think: 0.045,            // how often a stroke being drawn is fitted to the land again
+  rest: 0.5,               // how often the point of the blade asks what it lies on while it does not move
   breath: 0.14,            // from letting time go to the first cut breaking
   between: [0.15, 0.07],   // from one break to the next: with two waiting, with all eight
   freeze: [0.12, 0.045],   // how long the world stands still at the first break, and at each after
@@ -54,6 +55,7 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
   let cursor = [0.5, 0.5];   // the point of the blade on the picture, [u, v] with v downward
   let hover = false;         // whether it lies on land
   let looked = -1;           // when that was last asked
+  let lookedAt = null;       // and where the point of the blade then was
   let stroke = null;         // the stroke being drawn: { a, pin, line, plan, cut, b, thought, version }
   const scars = [];          // cuts that wait: { line, plan, cut, at, version }
   let breaking = null;       // time let go: { queue, next, n, of }
@@ -123,10 +125,14 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     making.settle(making.line, making.plan.result);
   }
 
-  // What the point of the blade lies on.
+  // What the point of the blade lies on. Each asking waits on the graphics card, so a point
+  // that has not moved asks again only now and then, for what the eye's own drift has changed.
   function look() {
     if (!blade.eye || clock - looked < BLADE.think) return;
+    const moved = !lookedAt || lookedAt[0] !== cursor[0] || lookedAt[1] !== cursor[1];
+    if (!moved && clock - looked < BLADE.rest) return;
     looked = clock;
+    lookedAt = [...cursor];
     hover = strike(land, blade.eye, blade.aspect, [cursor])[0].kind === 'land';
   }
 
