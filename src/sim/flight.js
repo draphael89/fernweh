@@ -476,6 +476,20 @@ export function createFlight(land) {
     s.boost = 4;
   }
 
+  // An external air blast or near-miss wake (e.g. a rend shock front): pushes the bird without harm.
+  function push(dx, dy, dz) {
+    const f = forwardOf(s.yaw, s.pitch);
+    const right = [Math.cos(s.yaw), 0, -Math.sin(s.yaw)];
+    const along = dx * f[0] + dy * f[1] + dz * f[2];
+    const side = dx * right[0] + dz * right[2];
+    s.speed = clamp(s.speed + along * 0.45, 16, TOP_SPEED * 1.35);
+    s.pitch = clamp(s.pitch + clamp(dy * 0.012, -0.25, 0.28), -0.95, 0.95);
+    s.roll = clamp(s.roll + clamp(side * 0.025, -0.45, 0.45), -1.25, 1.25);
+    s.pos[0] += clamp(dx * 0.08, -4, 4);
+    s.pos[1] = Math.max(s.pos[1] + clamp(dy * 0.08, -2, 5), surfaceAt(s.pos[0], s.pos[2]) + CLEAR);
+    s.pos[2] += clamp(dz * 0.08, -4, 4);
+  }
+
   // Smoothed pose between the last two ticks, for drawing.
   function pose(alpha) {
     const a = s.prev || snapshot(), b = snapshot();
@@ -508,5 +522,5 @@ export function createFlight(land) {
   }
 
   place({ x: 0, y: 120, z: 0 });
-  return Object.assign(api, { update, pose, place, guide, surge, autopilot, drain: () => s.events.splice(0) });
+  return Object.assign(api, { update, pose, place, guide, surge, push, autopilot, drain: () => s.events.splice(0) });
 }

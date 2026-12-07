@@ -9,8 +9,8 @@ import { readJson, writeJson } from '../core/storage.js';
 const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
 export const SANDBOX = !!params?.has('sandbox');
 export const EDITS_ON = SANDBOX || !!params?.has('edits');
-// How many edits one world may hold. A cast is two: what it cut, and the heap of what it took.
-export const EDITS_MAX = 64;
+// How many edits one world may hold. A mountain split can use up to four (part, cleft, two fans).
+export const EDITS_MAX = 128;
 const ROWS = 3;
 // Where a world's list is kept. The sandbox keeps its own, apart from anything the adventure
 // saves; a stepped run (?paused=1) keeps nothing, as nothing else in it does. `?edits=keep` is
@@ -60,7 +60,8 @@ float cleftArea(float x, float depth, float hw, float rise) {
 }
 
 // A: a.xz, b.xz. B: the floor's height at a, at b; half its width; the walls' rise.
-float cleftTake(vec2 p, float texel, float h, vec4 A, vec4 B) {
+// sag: how far the floor bows downward under the middle of the cut (0 at both mouths, deepest at t = 0.5).
+float cleftTake(vec2 p, float texel, float h, vec4 A, vec4 B, float sag) {
   vec2 ab = A.zw - A.xy;
   float len = max(length(ab), 1e-3);
   vec2 along = ab / len;
@@ -68,11 +69,45 @@ float cleftTake(vec2 p, float texel, float h, vec4 A, vec4 B) {
   float s = dot(q, along);
   float d = dot(q, vec2(-along.y, along.x));
   float past = max(max(-s, s - len), 0.0);
-  float depth = h - (mix(B.x, B.y, clamp(s / len, 0.0, 1.0)) + past * B.w);
+  float t = clamp(s / len, 0.0, 1.0);
+  float floorH = mix(B.x, B.y, t) - sag * 4.0 * t * (1.0 - t);
+  float depth = h - (floorH + past * B.w);
   if (depth <= 0.0) return 0.0;
   float reach = 0.5 * texel;
   if (abs(d) - reach >= B.z + depth / B.w) return 0.0;
   return (cleftArea(d + reach, depth, B.z, B.w) - cleftArea(d - reach, depth, B.z, B.w)) / texel;
+}
+float cleftTake(vec2 p, float texel, float h, vec4 A, vec4 B) {
+  return cleftTake(p, texel, h, A, B, 0.0);
+}
+
+// A mountain parted asunder: moves ground on each side of the line outward by gap metres,
+// fading smoothly to zero over fade metres beyond the rim, and buckling the compressed rims
+// upward in proportion to the lateral squeeze. A: a.xz, b.xz. B: gap, fade, baseH, heave.
+vec2 partShift(vec2 p, float texel, vec4 A, vec4 B, float endFade, out float lift, out float rim) {
+  lift = 0.0;
+  rim = 0.0;
+  vec2 ab = A.zw - A.xy;
+  float len = max(length(ab), 1e-3);
+  vec2 along = ab / len;
+  vec2 perp = vec2(-along.y, along.x);
+  vec2 q = p - A.xy;
+  float s = dot(q, along);
+  float d = dot(q, perp);
+  float ef = max(endFade, 1.0);
+  float alongW = smoothstep(-ef, ef * 0.4, s) * (1.0 - smoothstep(len - ef * 0.4, len + ef, s));
+  if (alongW <= 0.001) return vec2(0.0);
+  float gap = B.x, fade = max(B.y, 1.0);
+  float ad = abs(d);
+  if (ad >= gap + fade) return vec2(0.0);
+  float sgn = clamp(d / max(0.5 * texel, 2.0), -1.0, 1.0);
+  float u = clamp((ad - gap) / fade, 0.0, 1.0);
+  float om = 1.0 - u;
+  float w = om * om * om * (1.0 + 3.0 * u);
+  float dw = 12.0 * u * om * om;
+  lift = (gap / fade) * dw * alongW * B.w;
+  rim = alongW * (1.0 - smoothstep(gap, gap + fade * 0.22, ad));
+  return perp * (sgn * gap * w * alongW);
 }
 
 // A: a.xz, b.xz. B: how far under the ground its floor lies; nothing; half its width; the walls' rise.
@@ -116,14 +151,34 @@ uniform int uEditCount;
 ${FRESH_GLSL}
 ${SHAPES_GLSL}
 vec4 land(vec2 p, float texel) {
-  vec4 t = landMade(p, texel);
-  float moved = 0.0;      // the most any one edit took from this ground or laid on it, m
-  for (int i = 0; i < uEditCount; i++) {
+  vec2 sp = p;
+  float heaveMult = 0.0, heaveBase = 0.0, heaveW = 0.0, sheared = 0.0;
+  for (int i = uEditCount - 1; i >= 0; i--) {
+    vec4 C = texelFetch(uEdits, ivec2(i, 2), 0);
+    if (C.x < 2.5) continue;
     vec4 A = texelFetch(uEdits, ivec2(i, 0), 0), B = texelFetch(uEdits, ivec2(i, 1), 0);
-    float by, kind = texelFetch(uEdits, ivec2(i, 2), 0).x;
-    if (kind > 1.5) { by = furrowTake(p, texel, A, B); t.x -= by; }
+    float lift, rim;
+    sp -= partShift(sp, texel, A, B, C.y, lift, rim);
+    heaveMult += lift;
+    heaveBase += B.z * lift;
+    heaveW += lift;
+    sheared = max(sheared, rim);
+  }
+  vec4 t = landMade(sp, texel);
+  float moved = sheared * 0.55;      // the most any one edit took from this ground or laid on it, m
+  if (heaveW > 0.001) {
+    float baseH = heaveBase / heaveW;
+    float liftAmt = max(t.x - baseH, 0.0) * heaveMult;
+    t.x += liftAmt;
+    moved = max(moved, liftAmt * 0.12);
+  }
+  for (int i = 0; i < uEditCount; i++) {
+    vec4 A = texelFetch(uEdits, ivec2(i, 0), 0), B = texelFetch(uEdits, ivec2(i, 1), 0), C = texelFetch(uEdits, ivec2(i, 2), 0);
+    float by = 0.0, kind = C.x;
+    if (kind > 2.5) continue;
+    else if (kind > 1.5) { by = furrowTake(p, texel, A, B); t.x -= by; }
     else if (kind > 0.5) { by = heapGive(p, texel, A, B); t.x += by; }
-    else { by = cleftTake(p, texel, t.x, A, B); t.x -= by; }
+    else { by = cleftTake(p, texel, t.x, A, B, C.y); t.x -= by; }
     moved = max(moved, by);
   }
   t.y = mix(t.y, FRESH, smoothstep(0.1, 1.0, moved));
@@ -209,7 +264,12 @@ export function boundsOf(e) {
     const x = Math.abs(ux) * e.long + Math.abs(uz) * e.wide, z = Math.abs(uz) * e.long + Math.abs(ux) * e.wide;
     return [e.at[0] - x, e.at[1] - z, e.at[0] + x, e.at[1] + z];
   }
-  const out = e.half + (e.kind === 'furrow' ? e.deep : Math.max(e.top - Math.min(e.fa, e.fb), 0)) / e.wall;
+  if (e.kind === 'part') {
+    const out = Math.max(e.gap + e.fade, e.endFade || 220);
+    return [Math.min(e.a[0], e.b[0]) - out, Math.min(e.a[1], e.b[1]) - out, Math.max(e.a[0], e.b[0]) + out, Math.max(e.a[1], e.b[1]) + out];
+  }
+  const lowFloor = e.kind === 'furrow' ? 0 : Math.min(e.fa, e.fb) - (e.sag || 0);
+  const out = e.half + (e.kind === 'furrow' ? e.deep : Math.max(e.top - lowFloor, 0)) / e.wall;
   return [Math.min(e.a[0], e.b[0]) - out, Math.min(e.a[1], e.b[1]) - out, Math.max(e.a[0], e.b[0]) + out, Math.max(e.a[1], e.b[1]) + out];
 }
 export const union = (rects) => rects.reduce((u, r) => (u ? [Math.min(u[0], r[0]), Math.min(u[1], r[1]), Math.max(u[2], r[2]), Math.max(u[3], r[3])] : [...r]), null);
@@ -218,18 +278,55 @@ export const touches = (a, b) => !(a[2] < b[0] || a[0] > b[2] || a[3] < b[1] || 
 const tidy = (e) => (e.kind === 'heap'
   ? { kind: 'heap', at: [...e.at], dir: [...e.dir], long: e.long, wide: e.wide, high: e.high, top: e.top, over: e.over ?? e.top }
   : e.kind === 'furrow'
-    ? { kind: 'furrow', a: [...e.a], b: [...e.b], deep: e.deep, half: e.half, wall: e.wall, top: e.top, over: e.over ?? e.top }
-    : { kind: 'cleft', a: [...e.a], b: [...e.b], fa: e.fa, fb: e.fb, half: e.half, wall: e.wall, top: e.top, over: e.over ?? e.top });
+    ? { kind: 'furrow', a: [...e.a], b: [...e.b], deep: e.deep, half: e.half, wall: e.wall, top: e.top, over: e.over ?? e.top, ...(e.dryPit ? { dryPit: true } : {}), ...(e.breach ? { breach: { ...e.breach } } : {}) }
+    : e.kind === 'part'
+      ? { kind: 'part', a: [...e.a], b: [...e.b], gap: e.gap, fade: e.fade, baseH: e.baseH, heave: e.heave, endFade: e.endFade ?? 220, top: e.top, over: e.over ?? e.top }
+      : { kind: 'cleft', a: [...e.a], b: [...e.b], fa: e.fa, fb: e.fb, half: e.half, wall: e.wall, ...(e.sag ? { sag: e.sag } : {}), top: e.top, over: e.over ?? e.top, ...(e.dryPit ? { dryPit: true } : {}), ...(e.breach ? { breach: { ...e.breach } } : {}) });
 const numbers = (e) => (e.kind === 'heap' ? [...e.at, ...e.dir, e.long, e.wide, e.high]
-  : e.kind === 'furrow' ? [...e.a, ...e.b, e.deep, e.half, e.wall] : [...e.a, ...e.b, e.fa, e.fb, e.half, e.wall]);
+  : e.kind === 'furrow' ? [...e.a, ...e.b, e.deep, e.half, e.wall]
+    : e.kind === 'part' ? [...e.a, ...e.b, e.gap, e.fade, e.baseH, e.heave, e.endFade ?? 220]
+      : [...e.a, ...e.b, e.fa, e.fb, e.half, e.wall, e.sag ?? 0]);
 const sound = (e) => [...numbers(e), e.top, e.over ?? e.top].every(Number.isFinite);
 
 // An edit's two rows of numbers, as SHAPES_GLSL reads them.
 export const rowsOf = (e) => (e.kind === 'heap'
   ? [[e.at[0], e.at[1], e.dir[0], e.dir[1]], [e.long, e.wide, e.high, 0]]
-  : [[e.a[0], e.a[1], e.b[0], e.b[1]], e.kind === 'furrow' ? [e.deep, 0, e.half, e.wall] : [e.fa, e.fb, e.half, e.wall]]);
-// And its kind, as the land's third row keeps it.
-export const kindOf = (e) => (e.kind === 'heap' ? 1 : e.kind === 'furrow' ? 2 : 0);
+  : e.kind === 'part'
+    ? [[e.a[0], e.a[1], e.b[0], e.b[1]], [e.gap, e.fade, e.baseH, e.heave]]
+    : [[e.a[0], e.a[1], e.b[0], e.b[1]], e.kind === 'furrow' ? [e.deep, 0, e.half, e.wall] : [e.fa, e.fb, e.half, e.wall]]);
+// And its kind + per-edit metadata, as the land's third row keeps it.
+export const kindOf = (e) => (e.kind === 'heap' ? 1 : e.kind === 'furrow' ? 2 : e.kind === 'part' ? 3 : 0);
+export const metaOf = (e) => [
+  kindOf(e),
+  e.kind === 'part' ? (e.endFade ?? 220) : (e.sag ?? 0),
+  e.dryPit ? -1 : (e.breach ? e.breach.mouth : 0),
+  e.breach ? e.breach.reached : 0,
+];
+
+// Script copy of partShift (identical to SHAPES_GLSL) so the planner weighs the exact shift.
+export function partEval(e, x, z, texel = 4) {
+  const abx = e.b[0] - e.a[0], abz = e.b[1] - e.a[1], len = Math.max(Math.hypot(abx, abz), 1e-3);
+  const ux = abx / len, uz = abz / len, px = -uz, pz = ux;
+  const qx = x - e.a[0], qz = z - e.a[1];
+  const s = qx * ux + qz * uz, d = qx * px + qz * pz;
+  const ef = Math.max(e.endFade ?? 220, 1);
+  const ss = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const alongW = ss(-ef, ef * 0.4, s) * (1 - ss(len - ef * 0.4, len + ef, s));
+  if (alongW <= 0.001) return { sx: x, sz: z, lift: 0, rim: 0, moved: false };
+  const gap = e.gap, fade = Math.max(e.fade, 1), ad = Math.abs(d);
+  if (ad >= gap + fade) return { sx: x, sz: z, lift: 0, rim: 0, moved: false };
+  const sgn = Math.min(1, Math.max(-1, d / Math.max(0.5 * texel, 2)));
+  const u = Math.min(1, Math.max(0, (ad - gap) / fade)), om = 1 - u;
+  const w = om * om * om * (1 + 3 * u), dw = 12 * u * om * om;
+  const shift = gap * w * alongW;
+  return {
+    sx: x - px * (sgn * shift),
+    sz: z - pz * (sgn * shift),
+    lift: (gap / fade) * dw * alongW * e.heave,
+    rim: alongW * (1 - ss(gap, gap + fade * 0.22, ad)),
+    moved: true,
+  };
+}
 
 export const edits = {
   // What has been cast on this world, oldest first: [{ id, edits: [...], pending: [...] }].
@@ -266,7 +363,7 @@ export const edits = {
       const [A, B] = rowsOf(e);
       data.set(A, i * 4);
       data.set(B, (EDITS_MAX + i) * 4);
-      data[(2 * EDITS_MAX + i) * 4] = kindOf(e);
+      data.set(metaOf(e), (2 * EDITS_MAX + i) * 4);
     });
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tex.tex);
@@ -384,7 +481,12 @@ export const edits = {
     for (const c of kept?.casts || []) {
       const all = [...(c.edits || []), ...(c.pending || [])];
       if (!all.length || !all.every(sound) || !this.room(all.length)) continue;
-      this.casts.push({ id: this.nextId++, edits: all.map(tidy), pending: [] });
+      const clean = all.map((e) => {
+        const t = tidy(e);
+        if (t.breach) t.breach.reached = Math.hypot(t.b[0] - t.a[0], t.b[1] - t.a[1]);
+        return t;
+      });
+      this.casts.push({ id: this.nextId++, edits: clean, pending: [] });
     }
     this.pack();
   },

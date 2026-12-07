@@ -16,6 +16,10 @@ import { bakeWaterWaves } from './water-waves.js';
 import { Shadows } from './shadows.js';
 import { WaterCrossing } from './water-crossing.js';
 import { Undersea, prepareReef, waterKey } from './undersea.js';
+import { EDITS_ON } from '../world/edits.js';
+import { shock, markedGust } from '../world/shock.js';
+import { seaRend, markedSeaRend } from '../world/sea-rend.js';
+import { skyRend, markedSkyRend } from '../world/sky-rend.js';
 import { TREE_FADE } from './vegetation.js';
 
 const BLANK = new Float32Array(16);
@@ -51,6 +55,8 @@ export class Renderer {
     this.noise = bakeNoise(gl, this.seed);
     this.unburnt = texture(gl, { w: 1, h: 1, data: new Uint8Array(4) });
     this.composite = program(gl, 'composite', null, COMPOSITE_FS);
+    this.compositeAir = EDITS_ON ? program(gl, 'composite-air', null, markedSkyRend(markedGust(COMPOSITE_FS))) : null;
+    this.compositeMarked = EDITS_ON ? program(gl, 'composite-marked', null, markedSkyRend(markedSeaRend(markedGust(COMPOSITE_FS)))) : null;
     this.solids = [];     // drawn into the opaque pass
     this.veils = [];      // drawn over the finished scene, then filtered with it
     this.overlays = [];   // drawn after filtering: small fast things
@@ -213,11 +219,18 @@ export class Renderer {
 
     probe?.mark('composite');
     bindTarget(gl, post.world.target);
-    this.composite.use(frame, this.froxels.uniforms, {
-      uColor: post.opaque.tex, uDist: post.opaque.dist,
-      uAoTex: this.gtao.tex, uAoScale: this.gtao.uvScale, uUseAo: runAo ? 1 : 0,
-      uWake: view.wake, uWindwardBank: view.windwardBank || [0, 0, 0, 0],
-    });
+    const useSea = !!(this.compositeMarked && seaRend.active);
+    const useAir = !useSea && !!(this.compositeAir && (shock.count || skyRend.active));
+    const comp = useSea ? this.compositeMarked : useAir ? this.compositeAir : this.composite;
+    comp.use(frame, this.froxels.uniforms,
+      useSea || useAir ? shock.uniforms : {},
+      useSea ? seaRend.uniforms : {},
+      useSea || useAir ? skyRend.uniforms : {},
+      {
+        uColor: post.opaque.tex, uDist: post.opaque.dist,
+        uAoTex: this.gtao.tex, uAoScale: this.gtao.uvScale, uUseAo: runAo ? 1 : 0,
+        uWake: view.wake, uWindwardBank: view.windwardBank || [0, 0, 0, 0],
+      });
     if (!this.skip.composite) fullscreen(gl);
 
     probe?.mark('clouds');

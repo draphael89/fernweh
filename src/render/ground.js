@@ -5,6 +5,8 @@ import { DETAIL_BAKE_FS } from '../shaders/detail.js';
 import { boxVisible } from '../core/math.js';
 import { nearCut } from '../world/carving.js';
 import { EDITS_ON, edits, markedTerrain, firstDraw } from '../world/edits.js';
+import { shock, markedGust } from '../world/shock.js';
+import { skyRend, markedSkyRend } from '../world/sky-rend.js';
 
 const DETAIL = 1024;
 
@@ -61,8 +63,8 @@ export class Ground {
     this.detail = baked.detail;
     this.detailNrm = baked.detailNrm;
     this.program = program(gl, 'terrain', TERRAIN_VS, TERRAIN_FS);
-    // Once the land has an edit, ground laid bare is drawn as bare (src/world/edits.js).
-    this.programMarked = EDITS_ON ? program(gl, 'terrain-marked', TERRAIN_VS, markedTerrain(TERRAIN_FS)) : null;
+    // Once the land has an edit or active shock/sky rend, bare ground, gusts, and cloud rift shadows run marked.
+    this.programMarked = EDITS_ON ? program(gl, 'terrain-marked', TERRAIN_VS, markedSkyRend(markedGust(markedTerrain(TERRAIN_FS)))) : null;
     const grid = new Float32Array((GRID + 1) * (GRID + 1) * 2);
     for (let j = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) grid.set([i, j], (j * (GRID + 1) + i) * 2);
     const idx = [];
@@ -134,12 +136,14 @@ export class Ground {
       const { gl } = this, func = gl.getParameter(gl.DEPTH_FUNC);
       this.markedDrawn = true;
       gl.depthFunc(gl.NEVER);
-      this.programMarked.use(frame, mine);
+      this.programMarked.use(frame, mine, shock.uniforms, skyRend.uniforms);
       firstDraw(gl, () => this.mesh.draw(this.count));
       gl.depthFunc(func);
     }
     setCull(this.gl, true);
-    (this.programMarked && edits.count ? this.programMarked : this.program).use(frame, mine);
+    const prog = this.programMarked && (edits.count || shock.count || skyRend.active) ? this.programMarked : this.program;
+    if (prog === this.programMarked) prog.use(frame, mine, shock.uniforms, skyRend.uniforms);
+    else prog.use(frame, mine);
     this.mesh.draw(this.count);
     setCull(this.gl, false);
   }

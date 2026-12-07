@@ -8,6 +8,8 @@ import { SPECIES, CLUTTER, TRUNK_RADIUS, FLOATS, grassClump, layGrove } from './
 import { TreeImpostors } from './tree-impostors.js';
 import { bakeFoliageAtlas } from './foliage-atlas.js';
 import { EDITS_ON, edits, markedPlanting, firstDraw } from '../world/edits.js';
+import { shock, markedGust } from '../world/shock.js';
+import { skyRend, markedSkyRend } from '../world/sky-rend.js';
 import { BREEZE, UPWIND } from '../world/gust.js';
 
 const WIDTH = BATCH_WIDTH, ROWS = 16;     // one planting batch: this many cells
@@ -59,6 +61,10 @@ export class Vegetation {
     this.nearTree = program(gl, 'near-tree', TREE_VS, plantFs(true, true));
     this.grass = program(gl, 'grass', GRASS_VS, plantFs(true, false));
     this.grassCoarse = program(gl, 'grass-coarse', GRASS_VS, GRASS_COARSE_FS);
+    this.treeShock = EDITS_ON ? program(gl, 'tree-shock', markedSkyRend(markedGust(TREE_VS)), plantFs(false, false)) : null;
+    this.nearTreeShock = EDITS_ON ? program(gl, 'near-tree-shock', markedSkyRend(markedGust(TREE_VS)), plantFs(true, true)) : null;
+    this.grassShock = EDITS_ON ? program(gl, 'grass-shock', markedSkyRend(markedGust(GRASS_VS)), plantFs(true, false)) : null;
+    this.grassCoarseShock = EDITS_ON ? program(gl, 'grass-coarse-shock', markedSkyRend(markedGust(GRASS_VS)), GRASS_COARSE_FS) : null;
     this.depth = program(gl, 'plant-shadow', TREE_DEPTH_VS, PLANT_DEPTH_FS);
     this.motes = program(gl, 'fireflies', MOTE_VS, MOTE_FS);
     this.foliageAtlas = bakeFoliageAtlas(gl);
@@ -722,9 +728,15 @@ export class Vegetation {
       gl.viewport(vp[0], vp[1], vp[2], vp[3]);
     }
     this.stats.trees = this.stats.grass = this.stats.clutter = 0;
+    const shockOn = EDITS_ON && (shock.count > 0 || skyRend.active);
+    const pGrass = shockOn ? this.grassShock : this.grass;
+    const pGrassCoarse = shockOn ? this.grassCoarseShock : this.grassCoarse;
+    const pTree = shockOn ? this.treeShock : this.tree;
+    const pNear = shockOn ? this.nearTreeShock : this.nearTree;
     let last = null;
     const use = (prog, a, b) => {
       if (prog === last) prog.use(a, b);
+      else if (shockOn) prog.use(frame, this.atlasUniform, shock.uniforms, skyRend.uniforms, a, b);
       else prog.use(frame, this.atlasUniform, a, b);
       last = prog;
     };
@@ -755,7 +767,7 @@ export class Vegetation {
           const v = nearViews[s];
           if (!v.count) return;
           setCull(gl, !!kind.solidCull);
-          use(this.nearTree, CLEAR, { uOuter: ring.split, uInner: 0, uSoft: 0.45, uGroup: 0, uBlend: 0, uBlendOut: 20, uPixelLit: 1 });
+          use(pNear, CLEAR, { uOuter: ring.split, uInner: 0, uSoft: 0.45, uGroup: 0, uBlend: 0, uBlendOut: 20, uPixelLit: 1 });
           drawShape(gl, v.vao, kind.shape, v.count);
           this.stats.trees += v.count;
         });
@@ -764,7 +776,7 @@ export class Vegetation {
           const v = closeViews[s];
           if (!v.count || !kind.alt) return;
           setCull(gl, !!kind.solidCull);
-          use(this.nearTree, CLEAR, { uOuter: ring.outer, uInner: ring.split, uSoft: 0.45, uGroup: 0, uBlend: 20, uBlendOut: ring.blendOut, uPixelLit: 1 });
+          use(pNear, CLEAR, { uOuter: ring.outer, uInner: ring.split, uSoft: 0.45, uGroup: 0, uBlend: 20, uBlendOut: ring.blendOut, uPixelLit: 1 });
           drawShape(gl, v.vao, kind.alt, v.count);
           this.stats.trees += v.count;
         });
@@ -776,22 +788,22 @@ export class Vegetation {
         if (!v.count) return;
         setCull(gl, !!kind.solidCull);
         if (ring.grass) {
-          use(ring.fine ? this.grass : this.grassCoarse, {
+          use(ring.fine ? pGrass : pGrassCoarse, {
             uOuter: ring.outer, uInner: ring.inner, uSoft: 0.7, uFine: ring.fine ? 1 : 0, uClear: 0,
             uGrassDensity: ring.fine ? 1 : this.grassReach,
           });
           this.stats.grass += v.count;
         } else if (ring.clutter) {
-          use(this.nearTree, CLEAR, { uOuter: ring.outer, uInner: 0, uSoft: 0.55, uGroup: 1, uBlend: 0, uBlendOut: 0, uPixelLit: 1 });
+          use(pNear, CLEAR, { uOuter: ring.outer, uInner: 0, uSoft: 0.55, uGroup: 1, uBlend: 0, uBlendOut: 0, uPixelLit: 1 });
           this.stats.clutter += v.count;
         } else {
-          use(this.tree, CLEAR, { uOuter: ring.outer, uInner: ring.inner, uSoft: 0.45, uGroup: 0, uBlend: ring.blendIn, uBlendOut: ring.blendOut, uPixelLit: 0 });
+          use(pTree, CLEAR, { uOuter: ring.outer, uInner: ring.inner, uSoft: 0.45, uGroup: 0, uBlend: ring.blendIn, uBlendOut: ring.blendOut, uPixelLit: 0 });
           this.stats.trees += v.count;
         }
         drawShape(gl, v.vao, kind.shape, v.count);
       });
     });
-    this.drawSet(this.nearTree, frame, cam, { uClear: 0, uSoft: 0.35, uPixelLit: 1 }, false);
+    this.drawSet(pNear, shockOn ? { ...frame, ...shock.uniforms, ...skyRend.uniforms } : frame, cam, { uClear: 0, uSoft: 0.35, uPixelLit: 1 }, false);
     setCull(gl, false);
   }
 }

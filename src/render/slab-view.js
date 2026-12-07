@@ -9,6 +9,7 @@ import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
 import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL } from '../shaders/world.js';
 import { GROUND_GLSL } from '../shaders/terrain.js';
 import { cleftGround, slabAt } from '../world/cleave.js';
+import { RockView } from './rock-view.js';
 
 const SHARED = `
 ${COMMON}
@@ -158,7 +159,9 @@ function build(gl, plan, k) {
   const ss = Array.from({ length: rows + 1 }, (_, i) => s0 + (s1 - s0) * i / rows);
   const ds = [...Array.from({ length: G.nd }, (_, j) => G.d0 + j * G.cell), -cleft.half, cleft.half].sort((a, b) => a - b);
   const middle = (s0 + s1) / 2, [fx, fz] = world(middle, 0);
-  const foot = [fx, cleft.kind === 'furrow' ? stood(middle, 0) - cleft.deep : cleft.fa + (cleft.fb - cleft.fa) * middle / length, fz];
+  const tMid = Math.min(Math.max(middle / length, 0), 1);
+  const floorMid = cleft.kind === 'furrow' ? stood(middle, 0) - cleft.deep : cleft.fa + (cleft.fb - cleft.fa) * tMid - (cleft.sag || 0) * 4 * tMid * (1 - tMid);
+  const foot = [fx, floorMid, fz];
   // Which way the old ground faced, from the grid: the top is one smooth hillside, not facets.
   const facing = (s, d) => {
     const c = G.cell, hs = (stood(s + c, d) - stood(s - c, d)) / (2 * c), hd = (stood(s, d + c) - stood(s, d - c)) / (2 * c);
@@ -222,13 +225,17 @@ export class SlabView {
   constructor(gl) {
     this.gl = gl;
     this.program = program(gl, 'slabs', VS, FS);
+    this.rocks = new RockView(gl);
     this.casts = [];
     this.tick = 0;        // the game's tick now; whoever steps the game says
   }
 
-  // A cast's rock, made from its plan. `tick` is the tick of the cast.
-  add(plan, tick = this.tick) {
-    const cast = { plan, tick, slabs: plan.slabs.map((_, k) => build(this.gl, plan, k)) };
+  // A cast's rock, made from its plan. When a simulated rockfall (`sim`) is supplied, renders its
+  // instanced rigid-body boulders and dust trails; otherwise builds legacy slab meshes.
+  add(plan, tick = this.tick, sim = null) {
+    const cast = sim
+      ? { plan, tick, sim, slabs: [] }
+      : { plan, tick, sim: null, slabs: plan.slabs.map((_, k) => build(this.gl, plan, k)) };
     this.casts.push(cast);
     return cast;
   }
@@ -245,9 +252,12 @@ export class SlabView {
   }
 
   draw(frame) {
+    const sims = [];
     for (const cast of this.casts) {
+      if (cast.sim) { sims.push(cast.sim); continue; }
       const [ox, oz] = cast.plan.out, { a, b } = cast.plan.cleft, length = cast.plan.length;
-      const axis = [(b[0] - a[0]) / length, 0, (b[1] - a[1]) / length];
+      const along = [(b[0] - a[0]) / length, 0, (b[1] - a[1]) / length];
+      const axis = cast.plan.thrown?.alongOut ? [-oz, 0, ox] : along;
       cast.slabs.forEach((slab, k) => {
         const at = slabAt(cast.plan, k, this.tick - cast.tick);
         if (at.gone) return;
@@ -255,5 +265,10 @@ export class SlabView {
         slab.mesh.draw();
       });
     }
+    if (sims.length) this.rocks.draw(sims, frame);
+  }
+
+  drawGlow(frame) {
+    this.rocks.drawGlow(frame);
   }
 }

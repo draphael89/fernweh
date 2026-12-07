@@ -12,6 +12,7 @@
     "check:music": "node tools/music-check.mjs",
     "check:coop": "node tools/coop-check.mjs",
     "check:sandbox": "node tools/sandbox-cast.mjs",
+    "check:rend": "node tools/rend-check.mjs",
     "check:strokes": "node tools/blade-strokes.mjs",
     "capture": "node tools/capture.mjs",
     "bench": "node tools/bench.mjs"

@@ -141,7 +141,8 @@ function withEdits(list, fn) {
   edits.set(list);
   try { return fn(); } finally { edits.casts = kept; edits.pack(); }
 }
-const reachOf = (plan) => union([boundsOf(plan.cleft), boundsOf(plan.heap)]);
+const editsOf = (plan) => [...(plan.now || [plan.cleft]), ...(plan.later || (plan.heaps || (plan.heap ? [plan.heap] : [])))];
+const reachOf = (plan) => union(editsOf(plan).map(boundsOf));
 // Each kind it harms: how many points, by how much at worst, of what, and where (on an 8 m grid).
 function harmOf(plan) {
   const rect = reachOf(plan), inside = (q) => q.x >= rect[0] && q.x <= rect[2] && q.z >= rect[1] && q.z <= rect[3];
@@ -155,7 +156,7 @@ function harmOf(plan) {
   for (const { out } of seaSeen.values()) for (const q of out) if (inside(q)) ask.push(['sea', q]);
   if (!ask.length) return {};
   const pts = ask.map(([, q]) => [q.x, q.z]);
-  const was = land.query(pts, 2), is = withEdits([plan.cleft, plan.heap], () => land.query(pts, 2, true));
+  const was = land.query(pts, 2), is = withEdits(editsOf(plan), () => land.query(pts, 2, true));
   const harm = {};
   ask.forEach(([kind, q], k) => {
     const moved = is[k].h - was[k].h;
@@ -378,7 +379,7 @@ const differ = (before, after) => {
 };
 function castAndCompare(k) {
   const rect = reachOf(k.plan), before = sitesAbout(rect, seaLand());
-  const cast = edits.cast([k.plan.cleft], [k.plan.heap]);
+  const cast = edits.cast(k.plan.now || [k.plan.cleft], k.plan.later || [k.plan.heap]);
   drain();
   edits.settle(cast.id);
   drain();
@@ -400,11 +401,12 @@ function changedOf(k) {
       if (h - cleftGround(plan.cleft, x, z, h) > HARM) out.push(x, z, g.cell / 2);
     }
   }
-  const e = plan.heap;
-  for (let u = -e.long; u <= e.long; u += 4) {
-    for (let v = -e.wide; v <= e.wide; v += 4) {
-      const x = e.at[0] + u * e.dir[0] - v * e.dir[1], z = e.at[1] + u * e.dir[1] + v * e.dir[0];
-      if (heapRise(e, x, z) > HARM) out.push(x, z, 2);
+  for (const e of plan.heaps || (plan.heap ? [plan.heap] : [])) {
+    for (let u = -e.long; u <= e.long; u += 4) {
+      for (let v = -e.wide; v <= e.wide; v += 4) {
+        const x = e.at[0] + u * e.dir[0] - v * e.dir[1], z = e.at[1] + u * e.dir[1] + v * e.dir[0];
+        if (heapRise(e, x, z) > HARM) out.push(x, z, 2);
+      }
     }
   }
   return (k.changed = out);
@@ -560,7 +562,7 @@ window.__guards = {
       out.margins.push(round(Math.max(...edge.map((p, i) => eh[i].h + heapRise(e, p[0], p[1]))) - (g.pos[1] - 25), 10));
       const pass = [];
       disc(pass, g.pos[0], g.pos[2], 19, 2, g.id);
-      const at = pass.map((q) => [q.x, q.z]), was = land.query(at, 2), is = withEdits([k.plan.cleft, k.plan.heap], () => land.query(at, 2, true));
+      const at = pass.map((q) => [q.x, q.z]), was = land.query(at, 2), is = withEdits(editsOf(k.plan), () => land.query(at, 2, true));
       out.into.push(round(Math.max(...is.map((p, i) => (p.h - was[i].h > HARM ? p.h - (g.pos[1] - 19) : -Infinity))), 10));
     }
     return out;
@@ -583,7 +585,7 @@ window.__guards = {
         if (Math.hypot(dx, dz) > 19) continue;
         const pass = [];
         disc(pass, g.pos[0], g.pos[2], 19, 2, g.id);
-        const at = pass.map((q) => [q.x, q.z]), was = land.query(at, 2), is = withEdits([k.plan.cleft, k.plan.heap], () => land.query(at, 2, true));
+        const at = pass.map((q) => [q.x, q.z]), was = land.query(at, 2), is = withEdits(editsOf(k.plan), () => land.query(at, 2, true));
         is.forEach((p, i) => {
           const over = p.h - (g.pos[1] - 19);
           if (p.h - was[i].h > HARM && over > top) { top = over; hit = { line: said(k.line), ring: g.id }; }

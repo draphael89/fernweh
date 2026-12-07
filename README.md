@@ -86,21 +86,28 @@ a spark and has its sound, and only the heaviest hold the world still for a mome
 alone, for now. This is the first fight of a game still being built: `tools/duel-check.mjs` holds it to its rules,
 `tools/duel-feel.mjs` the weight of a blow and the rival's marks, and `tools/fight-camera.mjs` the view.
 
-Add `?sandbox` to the address and the land itself can be cut. Hold the **right mouse button** (or **B**): the
-world slows until it all but stops, the picture cools, and the mouse is a blade. Drag across the land with the left
-button and let go: the stroke is laid on the ground as a cut that waits, burning. Draw as many as eight. Let time go
-and they break in the order you drew them, a breath apart: a frame of ink, the rock thrown up along the line and
-heaped where it comes down, dust, and the world running again. A stroke that runs up a mountainside and off into
-the sky cuts the mountain through, as high as the stroke climbed; a stroke across open ground digs a canyon where it
-lay; and a stroke that runs on into ground too near the sea, or past something that may not be cut, is cut along
-the stretch of it that may be. **U** takes back the stroke in hand, then the last cut that waits, then the last cut made; **Escape** puts the
-blade away with nothing cut. A grey stroke will not be cut, and the words under it say why: the wonders, the
-journey's places, the Sleeper and the sea's sites are not to be cut or buried, the sea is not let in, and a world
-holds thirty-two cuts. Cuts are kept with their world from one visit to the next. With `?sandbox` the right button
-is the blade, so the dive is on **Shift** alone. With `?calm=1` there is no frame of ink, no glare and no shake. The
-thrown rock does not stop you in the air, and a cut taken back around you leaves you inside the hill for a moment,
-until the land lifts you out. `npm run check:sandbox` holds all of this to its word with the mouse and keys
-themselves, and `npm run check:strokes` counts how many strokes drawn at random are taken as cuts.
+Add `?sandbox` to the address and the world itself can be rent. Hold the **right mouse button** (or **B**): the
+world slows until it all but stops, the picture cools, and the mouse is a blade. Drag across land, sea or sky with the
+left button and let go: the stroke is laid on the world as a mark that waits, burning. Draw as many as eight, or sweep
+one stroke across shore, peak and cloud together. Let time go and they break in the order you drew them, a breath
+apart: a frame of ink, a travelling shock front, the rock thrown free under gravity to bounce, shatter and heap where it
+comes down, dust, and the world running again. Any stroke that crosses a mountain's skyline splits it from crest to
+root and parts its halves regardless of how high on the flank the hand began; a faster, longer stroke cuts deeper and
+wider and throws harder. A stroke across open ground digs a canyon where it lay; a coastal cut below sea level breaches
+the shore and floods inland as a foaming bore, while an inland pit with no path to the sea stays dry. A stroke across
+the sea parts the water to the seabed between rising walls that slam back together and send out wave trains before
+healing; a stroke across the sky tears a wide rift through the clouds (casting sunbeams onto the ground and mirroring in
+the sea) that drifts with the wind and heals, or leaves a wispy shear veil in clear air. **U** takes back the stroke in
+hand, then the last cut that waits, then the last land cut made; **Escape** puts the blade away with nothing cut. A grey
+stroke will not be cut, and the words under it say why: the wonders, the journey's places, the Sleeper and the sea's
+sites are not to be cut or buried, and a world holds 128 saved land edit slots (sea and sky rends heal and are not
+saved). Land cuts are kept with their world from one visit to the next. With `?sandbox` the right button is the blade,
+so the dive is on **Shift** alone. With `?calm=1` there is no frame of ink, no glare, no shake and no air push. The
+thrown rock does not stop you in the air (near misses push your flight velocity without harm), and a cut taken back
+around you leaves you inside the hill for a moment, until the land lifts you out. `npm run check:rend` proves mountain
+splits, rockfall physics, shock waves, sea parting, coastal breach, cloud rifts and multi-media strokes against
+controls; `npm run check:sandbox` holds the controls and timing to their word; and `npm run check:strokes` counts how
+many strokes drawn at random are taken as cuts.
 
 ## Things to find
 

@@ -72,7 +72,7 @@ const LIST = `import('/src/world/edits.js').then((m) => m.edits.list.map((e) => 
 const DRAG = 'Drag across the land with the left button to cut it';
 const MARK = 'Let go of the button to mark the cut';
 const RIDGE = { x: 4800, z: -5600 };
-const CUT = /^(cleft|furrow)$/, DONE = /^(cleft|furrow)\+heap$/;
+const CUT = /^((part\+)?cleft|furrow)$/, DONE = /^((part\+)?cleft|furrow)(\+heap)+$/;
 
 const server = await startServer({ quiet: true });
 try {
@@ -279,7 +279,8 @@ try {
     const skyward = await blade();
     await right(false);
     await sleep(400);
-    claim('a stroke across the sky is refused in words, and marks nothing', sky === 'Draw the cut across the land' && await toast() === sky && skyward.scars === 0 && await evaluate(LIST) === 'none', `"${sky}"`);
+    const rifts = await evaluate(`${S}.skyRend.list.length`);
+    claim('a stroke across the sky tears a cloud rift without adding a saved land edit', skyward.scars === 1 && rifts === 1 && await evaluate(LIST) === 'none', `scars=${skyward.scars} rifts=${rifts} list=${await evaluate(LIST)}`);
 
     await there();
     await right(true);
@@ -496,7 +497,7 @@ try {
       await right(false);
       await adv(400);
       const crest = await ground(skyline.crest);
-      claim('a stroke up the mountain and into the sky cuts through the mountain', over.dug === false && await evaluate(LIST) === 'cleft' && skyline.high - crest > 30, over.why || `the crest from ${skyline.high.toFixed(0)} m to ${crest.toFixed(0)} m`);
+      claim('a stroke up the mountain and into the sky cuts through the mountain', over.dug === false && /^(part\+)?cleft$/.test(await evaluate(LIST)) && skyline.high - crest > 30, over.why || `the crest from ${skyline.high.toFixed(0)} m to ${crest.toFixed(0)} m`);
       await evaluate(`(() => { for (let i = 0; i < 20; i++) { ${S}.advance(16); __fernweh.step(12); } return true; })()`);
       await take('13-through', 4);
       await evaluate(`${S}.reset()`);
@@ -505,7 +506,7 @@ try {
     // A stroke the guards refuse, looked for about the waking place.
     const guard = await evaluate(`(async () => {
       const { fitStroke } = await import('/src/spell/stroke.js'), { planCleave } = await import('/src/world/cleave.js');
-      const F = __fernweh, land = F.debug.land, s = ${S}, [sx, , sz] = F.info().body;
+      const F = __fernweh, land = F.debug.land, s = ${S}, sp = F.debug.wonders.spawn, sx = sp.x, sz = sp.z;
       for (const r of [500, 1100, 1900, 2800]) for (let k = 0; k < 8; k++) for (const up of [140, 280]) {
         const a = k * Math.PI / 4, x = sx + Math.sin(a) * r, z = sz - Math.cos(a) * r;
         const pose = { x, y: Math.max(land.query([[x, z]], 2, true)[0].h, 0) + up, z, yaw: a + Math.PI, pitch: -0.3 };
@@ -540,7 +541,7 @@ try {
     // A stroke only a part of which may be cut, looked for about the waking place.
     const partly = await evaluate(`(async () => {
       const { fitStroke } = await import('/src/spell/stroke.js'), { planCleave } = await import('/src/world/cleave.js');
-      const F = __fernweh, land = F.debug.land, s = ${S}, [sx, , sz] = F.info().body;
+      const F = __fernweh, land = F.debug.land, s = ${S}, sp = F.debug.wonders.spawn, sx = sp.x, sz = sp.z;
       for (const r of [500, 1100, 1900, 2800]) for (let k = 0; k < 8; k++) for (const up of [140, 280]) {
         const a = k * Math.PI / 4, x = sx + Math.sin(a) * r, z = sz - Math.cos(a) * r;
         const pose = { x, y: Math.max(land.query([[x, z]], 2, true)[0].h, 0) + up, z, yaw: a + Math.PI, pitch: -0.3 };
@@ -598,10 +599,11 @@ try {
       const wet = await said();
       await mouse('mouseReleased', ...px(water.B), 'left', 2);
       await adv(60);
-      const none = await blade();
+      const marked = await blade();
       await right(false);
       await adv(300);
-      claim('a stroke that lies on the sea is refused in words, and marks nothing', wet === 'The sea cannot be cut. Not yet' && none.scars === 0 && await evaluate(LIST) === 'none', `"${wet}"`);
+      const parted = await evaluate(`${S}.seaRend.list.length`);
+      claim('a stroke that lies on the sea parts the water without adding a saved land edit', marked.scars === 1 && parted === 1 && await evaluate(LIST) === 'none', `scars=${marked.scars} parted=${parted} list=${await evaluate(LIST)}`);
     }
     claim('no page errors', errors(seen).length === 0, errors(seen)[0]);
 

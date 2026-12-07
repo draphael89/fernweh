@@ -512,6 +512,32 @@ export class Life {
     }
   }
 
+  // The ground itself splits nearby: herds bolt and flocks flush away from the break.
+  quake(x, z, radius = 900) {
+    this.rebuild();
+    const groups = new Set();
+    this.near(x, z, radius, (o) => {
+      if (!o.alive || o === this.player || o.guest || o.S.realm === 'water') return;
+      if (o.group) groups.add(o.group);
+    });
+    const ev = this.emit('quake', [], { x, z });
+    for (const g of groups) {
+      const first = g.members.find((c) => c.alive);
+      if (!first) continue;
+      const startle = this.emit('startle', [first], { cause: ev });
+      g.alarm = { x, z, until: this.time + 15, ev: startle };
+      for (const c of g.members) {
+        if (!c.alive) continue;
+        this.setState(c, 'flee');
+        c.fear = 1;
+        c.tx = x;
+        c.tz = z;
+        this.mark(c, startle);
+      }
+    }
+    return groups.size;
+  }
+
   // ---------------------------------------------------------------- decisions
 
   think(c, dt) {
