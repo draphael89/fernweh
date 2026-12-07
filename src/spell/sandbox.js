@@ -11,9 +11,10 @@ import { planCleave, planning, landsAt } from '../world/cleave.js';
 import { planRockfall, createRockfall, stepRockfall } from '../world/rockfall.js';
 import { shock, shockAt, SHOCK } from '../world/shock.js';
 import { seaRend, seaRendSurfaceAt } from '../world/sea-rend.js';
+import { skyRend } from '../world/sky-rend.js';
 import { setGustExtra } from '../world/gust.js';
 import { SlabView } from '../render/slab-view.js';
-import { BladeView, cutOf, seaCutOf, alongOf, SEEN, INK } from '../render/blade-view.js';
+import { BladeView, cutOf, seaCutOf, skyCutOf, alongOf, SEEN, INK } from '../render/blade-view.js';
 import { fitStroke, strike, onPicture } from './stroke.js';
 import { buildRend, strokeForce, REND } from './rend.js';
 
@@ -41,7 +42,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // free(): whether the blade may be out at this moment. drop(): lets go unread whatever the mouse
 // has moved. say(line) and toast(text) are the game's own two ways of speaking. feel(name, data)
 // and sound(name, data) are the game's eye and ear. calm: no frame of ink and no glare.
-export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toast, feel = () => {}, sound = () => {}, startle = () => {}, pushBird = () => {}, time = () => 0, calm = false }) {
+export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toast, feel = () => {}, sound = () => {}, startle = () => {}, pushBird = () => {}, time = () => 0, wind = () => [0, 0], calm = false }) {
   // Made now, so that no shader is built in the frame of the first stroke or the first break.
   setGustExtra(shockAt);
   land.setSurfaceHook?.((x, z, h) => seaRendSurfaceAt(x, z, time(), h));
@@ -69,7 +70,9 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
   const falling = [];        // breaks whose rock is still in the air: { id, plan, rock, sim, at, lands }
   const broken = [];         // breaks still seen as light: { cut, at }
   const arrivals = [];       // travelling shock fronts yet to reach the eye
+  const pendingRuns = [];    // ordered secondary media breaks for a single multi-media stroke
   let lastArrival = null;
+  let lastBreakOrder = [];   // [{ medium, t, clock }] for the most recent multi-media stroke
   let impactCd = 0;          // ticks before the next rock-impact rumble plays
   let ink = null;            // the frame of ink: { lines, halves, at }
   let inkAt = -9;
@@ -127,10 +130,14 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
         const rend = buildRend(land, blade.eye, blade.aspect, a, b, { force, allowBreach: true });
         const landRun = rend.landRun;
         const seaRuns = rend.runs.filter((r) => r.medium === 'sea');
+        const skyRuns = rend.runs.filter((r) => r.medium === 'sky');
         const line = landRun ? { from: landRun.from, to: landRun.to, crossedCrest: landRun.crossedCrest } : null;
         if (!landRun && seaRuns.length) {
           if (scars.length >= BLADE.scars) settle(null, { ok: false, why: MANY }, rend);
-          else settle(seaRuns[0], { ok: true, medium: 'sea', seaRuns, force }, rend, seaCutOf(seaRuns[0], force));
+          else settle(seaRuns[0], { ok: true, medium: 'sea', seaRuns, skyRuns, force }, rend, seaCutOf(seaRuns[0], force));
+        } else if (!landRun && skyRuns.length) {
+          if (scars.length >= BLADE.scars) settle(null, { ok: false, why: MANY }, rend);
+          else settle(skyRuns[0], { ok: true, medium: 'sky', skyRuns, force }, rend, skyCutOf(skyRuns[0], force));
         } else if (!landRun) {
           settle(null, { ok: false, why: 'Draw the cut across the land' }, rend);
         } else if (scars.length >= BLADE.scars) settle(line, { ok: false, why: MANY }, rend);
@@ -156,7 +163,7 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     looked = clock;
     lookedAt = [...cursor];
     const under = strike(land, blade.eye, blade.aspect, [cursor])[0].kind;
-    hover = under === 'land' || under === 'sea';
+    hover = under === 'land' || under === 'sea' || under === 'sky';
   }
 
   function hold(who) {
@@ -228,59 +235,88 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
       shown = 0;
     }
 
-    const addSeaRun = (r, nowT) => {
+    const addSeaRun = (r, nowT, f = force) => {
       const m = [(r.from[0] + r.to[0]) * 0.5, (r.from[1] + r.to[1]) * 0.5];
       const d = Math.max(-land.query([m], 8, false)[0].h, 4);
-      seaRend.add(r.from, r.to, nowT, force, d);
+      seaRend.add(r.from, r.to, nowT, f, d);
+    };
+    const addSkyRun = (r, nowT, f = force) => {
+      skyRend.add(r.from, r.to, nowT, f, wind());
     };
 
-    // Sea-only stroke: parts the water down to the seabed; temporary, never saved or counted in EDITS_MAX.
-    if (scar.plan?.medium === 'sea') {
-      const seaRuns = scar.plan.seaRuns || [scar.line];
-      const primary = seaRuns[0];
-      const nowT = time();
-      for (const r of seaRuns) addSeaRun(r, nowT);
-      broken.push({ cut: scar.cut, at: clock });
-      const fScale = clamp(0.88 + 0.10 * force, 0.88, 1.04);
+    const triggerBeat = (primaryCut, primaryFrom, primaryTo, f, volScale = 0.5) => {
+      broken.push({ cut: primaryCut, at: clock });
+      const fScale = clamp(0.88 + 0.10 * f, 0.88, 1.04);
       frozen = Math.max(frozen, clock + BLADE.freeze[first ? 0 : 1] * fScale);
       if (!calm) {
         if (first && clock - inkAt >= BLADE.inkGap) {
-          const all = [scar.cut, ...breaking.queue.map((s) => s.cut)].slice(0, INK);
+          const all = [primaryCut, ...breaking.queue.map((s) => s.cut)].slice(0, INK);
           ink = { at: clock, lines: all.map((c) => c.uLine), halves: all.map((c) => c.uHalf) };
           inkAt = clock;
         }
         if (ink) after = Math.max(after, BLADE.glare[first ? 0 : 1]);
         else glare = Math.max(glare, BLADE.glare[first ? 0 : 1]);
       }
-      const eye = blade.eye, mid = [(primary.from[0] + primary.to[0]) / 2, (primary.from[1] + primary.to[1]) / 2];
+      const eye = blade.eye, mid = [(primaryFrom[0] + primaryTo[0]) / 2, (primaryFrom[1] + primaryTo[1]) / 2];
       const dx = eye ? mid[0] - eye.pos[0] : 0, dz = eye ? mid[1] - eye.pos[2] : 0, far = Math.hypot(dx, dz);
       const near = clamp(1 - far / 4500, 0, 1);
-      shock.add(primary.from, primary.to, nowT, force * 0.9);
+      shock.add(primaryFrom, primaryTo, time(), f * 0.85);
       if (!calm) feel('cleave', { strength: 0.08 + 0.06 * near, first });
-      arrivals.push({ a: [...primary.from], b: [...primary.to], tick0: tick, force: force * 0.85, near, first, speed: SHOCK.speed });
+      arrivals.push({ a: [...primaryFrom], b: [...primaryTo], tick0: tick, force: f * 0.8, near, first, speed: SHOCK.speed });
       sound('groundSlash', { heavy: true });
-      sound('thud', { strength: clamp(0.42 + 0.38 * near * force, 0.25, 0.85) });
-      sound('thunder', { distance: far, pan: eye && far > 1 ? clamp((dx * eye.right[0] + dz * eye.right[2]) / far, -1, 1) : 0, size: clamp(0.45 * force, 0.35, 1) });
+      sound('thud', { strength: clamp(0.38 + 0.36 * near * f, 0.22, 0.85) });
+      sound('thunder', { distance: far, pan: eye && far > 1 ? clamp((dx * eye.right[0] + dz * eye.right[2]) / far, -1, 1) : 0, size: clamp(volScale * f, 0.35, 1) });
+    };
+
+    // Sea-only or sea+sky stroke (no land edits).
+    if (scar.plan?.medium === 'sea') {
+      const seaRuns = scar.plan.seaRuns || [scar.line];
+      const skyRuns = scar.plan.skyRuns || [];
+      const nowT = time();
+      lastBreakOrder = [];
+      for (const r of seaRuns) { addSeaRun(r, nowT, force); lastBreakOrder.push({ medium: 'sea', t: nowT, clock }); }
+      triggerBeat(scar.cut, seaRuns[0].from, seaRuns[0].to, force, 0.5);
+      for (let i = 0; i < skyRuns.length; i++) {
+        pendingRuns.push({ atClock: clock + 0.09 * (i + 1), medium: 'sky', run: skyRuns[i], force });
+      }
       if (!breaking.queue.length) breaking = null;
       return;
     }
 
-    // An earlier break has changed the land: the same line, the one the scar showed, is asked
-    // about again.
+    // Sky-only stroke: tears a drifting cloud rift & clear-sky condensation shear; never saved.
+    if (scar.plan?.medium === 'sky') {
+      const skyRuns = scar.plan.skyRuns || [scar.line];
+      const nowT = time();
+      lastBreakOrder = [];
+      for (const r of skyRuns) { addSkyRun(r, nowT, force); lastBreakOrder.push({ medium: 'sky', t: nowT, clock }); }
+      triggerBeat(scar.cut, skyRuns[0].from, skyRuns[0].to, force * 0.85, 0.45);
+      if (!breaking.queue.length) breaking = null;
+      return;
+    }
+
+    // Land stroke (which may ALSO have crossed sea and/or sky along the same stroke, broken in draw order!).
     const plan = scar.version === edits.version ? scar.plan : planCleave(land, scar.line.from, scar.line.to, { dig: true, trim: true, split: true, force, allowBreach: true });
-    // What stands up out of it stands on the ground as it was before it opened.
     const cut = plan === scar.plan ? scar.cut : plan.ok ? shownAs(scar.line, plan) : null;
     if (plan.ok && !plan.rockfall) planRockfall(land, plan);
     const nowEdits = plan.ok ? (plan.now || [plan.cleft]) : [];
     const laterEdits = plan.ok ? (plan.later || [plan.heap]) : [];
     const made = plan.ok ? edits.cast(nowEdits, laterEdits) : null;
-    // Also part any sea runs crossed by this same stroke!
-    const extraSea = scar.rend?.runs?.filter((r) => r.medium === 'sea') || [];
-    for (const sr of extraSea) {
-      addSeaRun(sr, time());
+    const allRuns = scar.rend?.runs || [];
+    const landU0 = scar.rend?.landRun?.u0 ?? 0.5;
+    const beforeSea = allRuns.filter((r) => r.medium === 'sea' && r.u0 <= landU0);
+    const afterRuns = allRuns.filter((r) => (r.medium === 'sea' && r.u0 > landU0) || r.medium === 'sky').sort((a, b) => a.u0 - b.u0);
+    const nowT = time();
+    lastBreakOrder = [];
+    for (const sr of beforeSea) {
+      addSeaRun(sr, nowT, force);
       broken.push({ cut: seaCutOf(sr, force), at: clock });
+      lastBreakOrder.push({ medium: 'sea', t: nowT, clock });
     }
     if (made) {
+      lastBreakOrder.push({ medium: 'land', t: nowT + (beforeSea.length ? 0.001 : 0), clock });
+      for (let i = 0; i < afterRuns.length; i++) {
+        pendingRuns.push({ atClock: clock + 0.08 * (i + 1), medium: afterRuns[i].medium, run: afterRuns[i], force });
+      }
       const sim = createRockfall(plan, tick);
       falling.push({ id: made.id, plan, sim, rock: slabs.add(plan, tick, sim), at: tick, lands: landsAt(plan) });
       broken.push({ cut, at: clock });
@@ -357,9 +393,12 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     for (const fall of falling.splice(0)) slabs.remove(fall.rock);
     broken.length = 0;
     arrivals.length = 0;
+    pendingRuns.length = 0;
     lastArrival = null;
+    lastBreakOrder = [];
     shock.clear();
     seaRend.clear();
+    skyRend.clear();
     ink = null;
     edits.clear();
     seaRend.syncEdits();
@@ -394,6 +433,19 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
       else look();
     }
     while (breaking && clock >= breaking.next) breakNext();
+    while (pendingRuns.length && clock >= pendingRuns[0].atClock) {
+      const pr = pendingRuns.shift(), nowT = time();
+      if (pr.medium === 'sea') {
+        const m = [(pr.run.from[0] + pr.run.to[0]) * 0.5, (pr.run.from[1] + pr.run.to[1]) * 0.5];
+        const d = Math.max(-land.query([m], 8, false)[0].h, 4);
+        seaRend.add(pr.run.from, pr.run.to, nowT, pr.force, d);
+        broken.push({ cut: seaCutOf(pr.run, pr.force), at: clock });
+      } else if (pr.medium === 'sky') {
+        skyRend.add(pr.run.from, pr.run.to, nowT, pr.force, wind());
+        broken.push({ cut: skyCutOf(pr.run, pr.force), at: clock });
+      }
+      lastBreakOrder.push({ medium: pr.medium, t: nowT, clock });
+    }
     glare = Math.max(0, glare - dt * 1.6);
     if (ink && clock - ink.at >= SEEN.ink) {
       ink = null;
@@ -477,7 +529,9 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     get glare() { return glare; },
     get shock() { return shock; },
     get seaRend() { return seaRend; },
+    get skyRend() { return skyRend; },
     get lastArrival() { return lastArrival; },
+    get lastBreakOrder() { return lastBreakOrder; },
     slabs, blade,
     // Asked every frame by the loop: how much of real time to let through.
     rate() {
@@ -498,6 +552,7 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
       const nowT = time();
       shock.prune(nowT);
       seaRend.step(nowT, 1 / 120);
+      skyRend.step(nowT);
       if (impactCd > 0) impactCd--;
       const eyePos = blade.eye?.pos;
       // Step deterministic rigid-body rockfalls (zero land.query calls inside ticks).

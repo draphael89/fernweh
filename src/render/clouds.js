@@ -1,6 +1,8 @@
 // The cloud passes, and a one-pixel probe that tells the traveller when they are inside one.
 import { program, texture, target, destroyTarget, destroyTexture, bindTarget, fullscreen } from '../gl/gl.js';
 import { CLOUD_MARCH_FS, CLOUD_STEADY_FS, CLOUD_JOIN_FS, CLOUD_PROBE_FS } from '../shaders/clouds.js';
+import { EDITS_ON } from '../world/edits.js';
+import { skyRend, markedSkyRend, markedCloudSteady } from '../world/sky-rend.js';
 
 export class Clouds {
   constructor(gl) {
@@ -9,6 +11,10 @@ export class Clouds {
     this.steady = program(gl, 'cloud-steady', null, CLOUD_STEADY_FS);
     this.join = program(gl, 'cloud-join', null, CLOUD_JOIN_FS);
     this.probe = program(gl, 'cloud-probe', null, CLOUD_PROBE_FS);
+    this.marchMarked = EDITS_ON ? program(gl, 'cloud-march-marked', null, markedSkyRend(CLOUD_MARCH_FS)) : null;
+    this.steadyMarked = EDITS_ON ? program(gl, 'cloud-steady-marked', null, markedCloudSteady(CLOUD_STEADY_FS)) : null;
+    this.probeMarked = EDITS_ON ? program(gl, 'cloud-probe-marked', null, markedSkyRend(CLOUD_PROBE_FS)) : null;
+    this.disableSkyReject = false;
     const tex = texture(gl, { w: 1, h: 1, format: 'rgba32f', filter: 'nearest' });
     this.probeTarget = target(gl, [tex]);
     this.pbo = gl.createBuffer();
@@ -62,7 +68,8 @@ export class Clouds {
       this.inside = out[0];
     }
     bindTarget(gl, this.probeTarget);
-    this.probe.use(frame, { uProbe: point });
+    const probeProg = this.probeMarked && skyRend.active ? this.probeMarked : this.probe;
+    probeProg.use(frame, probeProg === this.probeMarked ? skyRend.uniforms : {}, { uProbe: point });
     fullscreen(gl);
     if (immediate) {
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, out);
@@ -81,12 +88,15 @@ export class Clouds {
     const { gl, slots } = this;
     const raw = slots[2];
     const next = slots[this.flip], past = slots[1 - this.flip];
+    const skyOn = !!(this.marchMarked && skyRend.active);
     bindTarget(gl, raw.target);
-    this.march.use(frame, { uSceneDist: post.world.dist });
+    (skyOn ? this.marchMarked : this.march).use(frame, skyOn ? skyRend.uniforms : {}, { uSceneDist: post.world.dist });
     fullscreen(gl);
     bindTarget(gl, next.target);
-    this.steady.use(frame, { uRaw: raw.color, uRawDist: raw.dist, uPast: past.color, uReset: this.reset ? 1 : 0 });
+    const useSteady = skyOn && !this.disableSkyReject ? this.steadyMarked : this.steady;
+    useSteady.use(frame, skyOn && !this.disableSkyReject ? skyRend.uniforms : {}, { uRaw: raw.color, uRawDist: raw.dist, uPast: past.color, uReset: this.reset ? 1 : 0 });
     fullscreen(gl);
+    if (skyOn) skyRend.onFrame();
     bindTarget(gl, post.scene.target);
     this.join.use({ uColor: post.world.tex, uDist: post.world.dist, uCloudColor: next.color, uCloudDist: next.dist });
     fullscreen(gl);

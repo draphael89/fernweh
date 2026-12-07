@@ -7,6 +7,7 @@ import { boxVisible } from '../core/math.js';
 import { SPECIES, CLUTTER, TRUNK_RADIUS, FLOATS, grassClump, layGrove } from './plant-meshes.js';
 import { EDITS_ON, edits, markedPlanting, firstDraw } from '../world/edits.js';
 import { shock, markedGust } from '../world/shock.js';
+import { skyRend, markedSkyRend } from '../world/sky-rend.js';
 import { BREEZE, UPWIND } from '../world/gust.js';
 
 const WIDTH = BATCH_WIDTH, ROWS = 16;     // one planting batch: this many cells
@@ -48,9 +49,9 @@ export class Vegetation {
     this.tree = program(gl, 'tree', TREE_VS, plantFs(false, false));
     this.nearTree = program(gl, 'near-tree', TREE_VS, plantFs(true, true));
     this.grass = program(gl, 'grass', GRASS_VS, plantFs(true, false));
-    this.treeShock = EDITS_ON ? program(gl, 'tree-shock', markedGust(TREE_VS), plantFs(false, false)) : null;
-    this.nearTreeShock = EDITS_ON ? program(gl, 'near-tree-shock', markedGust(TREE_VS), plantFs(true, true)) : null;
-    this.grassShock = EDITS_ON ? program(gl, 'grass-shock', markedGust(GRASS_VS), plantFs(true, false)) : null;
+    this.treeShock = EDITS_ON ? program(gl, 'tree-shock', markedSkyRend(markedGust(TREE_VS)), plantFs(false, false)) : null;
+    this.nearTreeShock = EDITS_ON ? program(gl, 'near-tree-shock', markedSkyRend(markedGust(TREE_VS)), plantFs(true, true)) : null;
+    this.grassShock = EDITS_ON ? program(gl, 'grass-shock', markedSkyRend(markedGust(GRASS_VS)), plantFs(true, false)) : null;
     this.depth = program(gl, 'plant-shadow', TREE_DEPTH_VS, PLANT_DEPTH_FS);
     this.motes = program(gl, 'fireflies', MOTE_VS, MOTE_FS);
     this.out = [0, 1, 2, 3].map(() => texture(gl, { w: WIDTH, h: ROWS, format: 'rgba32f', filter: 'nearest' }));
@@ -617,14 +618,14 @@ export class Vegetation {
     this.stats.trees = this.stats.grass = this.stats.clutter = 0;
     // A program keeps the frame's own values and textures for as long as no other is used: they are
     // set when the program changes, and after that only what differs from ring to ring.
-    const shockOn = EDITS_ON && shock.count > 0;
+    const shockOn = EDITS_ON && (shock.count > 0 || skyRend.active);
     const pGrass = shockOn ? this.grassShock : this.grass;
     const pTree = shockOn ? this.treeShock : this.tree;
     const pNear = shockOn ? this.nearTreeShock : this.nearTree;
     let last = null;
     const use = (prog, a, b) => {
       if (prog === last) prog.use(a, b);
-      else if (shockOn) prog.use(frame, shock.uniforms, a, b);
+      else if (shockOn) prog.use(frame, shock.uniforms, skyRend.uniforms, a, b);
       else prog.use(frame, a, b);
       last = prog;
     };
@@ -653,7 +654,7 @@ export class Vegetation {
         }
       });
     });
-    this.drawSet(pNear, shockOn ? { ...frame, ...shock.uniforms } : frame, cam, { uClear: 0, uSoft: 0.35, uPixelLit: 1 }, false);
+    this.drawSet(pNear, shockOn ? { ...frame, ...shock.uniforms, ...skyRend.uniforms } : frame, cam, { uClear: 0, uSoft: 0.35, uPixelLit: 1 }, false);
     gl.bindVertexArray(null);
   }
 }

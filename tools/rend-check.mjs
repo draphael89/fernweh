@@ -1045,6 +1045,357 @@ try {
 
       claim('no page errors (Phase 3)', errors(seen3).length === 0, errors(seen3)[0]);
     }
+
+    if (phaseArg >= 4) {
+      console.log('\nPhase 4: The sky — cloud rifts, ground sunbeams, steady rejection, and clear-sky shear');
+      const seen4 = logs.length;
+
+      // 1. Sky stroke across a dense cloud deck: tears rift (cov < 0.05 in 0.7 s), drifts with wind, heals over ~185 s, edits.list unchanged.
+      // Altitude 1200 m clears peak-6 (991 m) cleanly so the camera looks up into the thick cloud deck (1500..3500 m).
+      const skyPose = { x: 4810, y: 1200, z: -930, yaw: 0.25, pitch: 0.48, speed: 30 };
+      const setOvercast = (g) => `(() => { const w = __fernweh.debug.living.weather; w.follow = true; w.phase = ${g > 0 ? "'gathering'" : "'clear'"}; w.t = 35; w.length = 35; w.target = ${g}; w.gloom = ${g}; w.rain = 0; __fernweh.debug.renderer.clouds.reset = true; return true; })()`;
+      await evaluate(`__fernweh.debug.spells.reset(), __fernweh.teleport(${JSON.stringify(skyPose)}), ${setOvercast(0.78)}, __fernweh.step(4), true`);
+      const skyUncutUrl = await evaluate(`__fernweh.capture(18)`);
+      savePng('p4-sky-uncut', skyUncutUrl);
+
+      await right(true, 640, 380);
+      await adv(360);
+      await dragStroke(0.20, 0.34, 0.80, 0.28, 8, 18);
+      savePng('p4-sky-mark', await evaluate(`__fernweh.capture(4)`));
+      const skyPlan = await evaluate(`(() => { const p = __fernweh.debug.spells.stroke?.plan; return p ? { ok: p.ok, medium: p.medium, force: p.force } : null; })()`);
+      const sbPx = px(0.80, 0.28);
+      await mouse('mouseReleased', sbPx[0], sbPx[1], 'left', 2);
+      await adv(64);
+      await right(false, 640, 380);
+      await adv(280);
+
+      const skyCheck = await evaluate(`(async () => {
+        const { skyRend, skyRendMod, SKY_REND_GLSL } = await import('/src/world/sky-rend.js');
+        const { edits } = await import('/src/world/edits.js');
+        const { program, fullscreen } = await import('/src/gl/gl.js');
+        const F = __fernweh, s = F.debug.spells, gl = F.debug.renderer.gl;
+        const r = skyRend.list[0];
+        if (!r) return { ok: false };
+        const mid = [(r.a[0] + r.b[0]) * 0.5, (r.a[1] + r.b[1]) * 0.5];
+        // Step +0.75 s so rift tears wide open cleanly!
+        F.step(90); s.advance(750);
+        const covOpen = skyRendMod(mid[0], mid[1], r.t0 + 0.75, r.wind0, 0.88);
+        const openUrl = F.capture(12);
+        // Wind drift check at +22 s (still full hold) and +60 s: wind shifts by [11*dt, 5.5*dt] -> rift moves by -dWind!
+        const dW = [22 * 11, 22 * 5.5]; // wait: shift perpendicular to rift by 2200 m to confirm old spot closes while drifted spot stays open!
+        const abx = r.b[0] - r.a[0], abz = r.b[1] - r.a[1], abL = Math.max(Math.hypot(abx, abz), 1);
+        const nx = -abz / abL, nz = abx / abL;
+        const shiftW = [nx * 2400, nz * 2400];
+        const windDrift = [r.wind0[0] + shiftW[0], r.wind0[1] + shiftW[1]];
+        const covDrifted = skyRendMod(mid[0] - shiftW[0], mid[1] - shiftW[1], r.t0 + 22, windDrift, 0.88);
+        const covOldSpot = skyRendMod(mid[0], mid[1], r.t0 + 22, windDrift, 0.88);
+        // Heal check at +190 s: cloud coverage restored!
+        const covHealed = skyRendMod(mid[0] - 190 * 11, mid[1] - 190 * 5.5, r.t0 + 190, [r.wind0[0] + 190 * 11, r.wind0[1] + 190 * 5.5], 0.88);
+
+        // JS == GLSL verification for skyRendMod (1x1 float render target using fullscreen triangle), plus shifted-wind control!
+        const fs = 'uniform vec2 uP, uWind; uniform float uBase; ' + SKY_REND_GLSL + 'out vec4 o; void main(){ o = vec4(skyRendMod(uP, uBase), 0.0, 0.0, 1.0); }';
+        const prog = program(gl, 'sky-test', null, fs);
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 1, 1, 0, gl.RGBA, gl.FLOAT, null);
+        const fb = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        gl.viewport(0, 0, 1, 1);
+        const sampleGpu = (pt, wind, tEval, base) => {
+          const prevT = skyRend.uniforms.uSkyTime;
+          skyRend.uniforms.uSkyTime = tEval;
+          prog.use(skyRend.uniforms, { uP: pt, uWind: wind, uBase: base });
+          fullscreen(gl);
+          const buf = new Float32Array(4);
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, buf);
+          skyRend.uniforms.uSkyTime = prevT;
+          return buf[0];
+        };
+        let maxDiff = 0, ctrlDiff = 0;
+        const pts = [mid, [mid[0] + nx * r.half * 0.85, mid[1] + nz * r.half * 0.85], [mid[0] + nx * r.half * 1.4, mid[1] + nz * r.half * 1.4], [r.a[0], r.a[1]]];
+        for (const pt of pts) {
+          const tEval = r.t0 + 1.2;
+          const js = skyRendMod(pt[0], pt[1], tEval, r.wind0, 0.78);
+          const gpu = sampleGpu(pt, r.wind0, tEval, 0.78);
+          maxDiff = Math.max(maxDiff, Math.abs(js - gpu));
+          const gpuShift = sampleGpu(pt, [r.wind0[0] + nx * 2600, r.wind0[1] + nz * 2600], tEval, 0.78);
+          ctrlDiff = Math.max(ctrlDiff, Math.abs(js - gpuShift));
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
+        gl.deleteFramebuffer(fb); gl.deleteTexture(tex);
+        return { ok: true, editsLen: edits.list.length, half: r.half, covOpen, covDrifted, covOldSpot, covHealed, maxDiff, ctrlDiff, openUrl };
+      })()`);
+      if (skyCheck.openUrl) savePng('p4-sky-open', skyCheck.openUrl);
+      const skyDiff = skyCheck.openUrl ? await evaluate(`(async () => {
+        const load = async (src) => { const im = new Image(); im.src = src; await im.decode(); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
+        const a = await load(${JSON.stringify(skyUncutUrl)}), b = await load(${JSON.stringify(skyCheck.openUrl)});
+        let diff = 0;
+        for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 18) diff++;
+        return diff;
+      })()`) : 0;
+
+      claim('sky stroke tears cloud rift (< 0.05 cov within 0.75 s), drifts with wind, heals by 190 s, and is temporary',
+        skyPlan?.ok && skyPlan.medium === 'sky' && skyCheck.ok && skyCheck.editsLen === 0
+        && skyCheck.covOpen < 0.05 && skyCheck.covDrifted < 0.05 && skyCheck.covOldSpot > 0.70 && skyCheck.covHealed > 0.80 && skyDiff > 6000,
+        `open=${skyCheck.covOpen?.toFixed(3)} drifted=${skyCheck.covDrifted?.toFixed(3)} oldSpot=${skyCheck.covOldSpot?.toFixed(3)} healed=${skyCheck.covHealed?.toFixed(3)} edits=${skyCheck.editsLen} pxDiff=${skyDiff}`);
+      claim('skyRendMod JS matches SKY_REND_GLSL (diff < 0.002)',
+        skyCheck.ok && skyCheck.maxDiff < 0.002,
+        `maxDiff=${skyCheck.maxDiff?.toFixed(6)}`);
+      control('shifted wind breaks skyRendMod JS==GLSL match (> 0.30)',
+        skyCheck.ok && skyCheck.ctrlDiff > 0.30,
+        `ctrlDiff=${skyCheck.ctrlDiff?.toFixed(3)}`);
+
+      // 2. Ground sunbeam under sunlit cloud rift (>= 12% brighter than adjacent shadowed ground) + sea mirror reflection!
+      const sunbeamRes = await evaluate(`(async () => {
+        const { skyRend } = await import('/src/world/sky-rend.js');
+        const F = __fernweh, land = F.debug.land, s = F.debug.spells, clock = F.debug.clock;
+        s.reset();
+        const w = F.debug.living.weather;
+        w.follow = true; w.phase = 'gathering'; w.t = 35; w.length = 35; w.target = 0.82; w.gloom = 0.82; w.rain = 0;
+        // Overlook an open meadow from above looking down at [3500, -2500]
+        const lookAt = [3500, -2500];
+        const gH = land.query([lookAt], 4, false)[0].h;
+        const pose = { x: 3500, y: Math.max(gH, 20) + 480, z: -1700, yaw: 0, pitch: -0.52, speed: 30 };
+        F.teleport(pose); F.debug.renderer.clouds.reset = true; F.step(4);
+        const beforeUrl = F.capture(12);
+        // Project sun ray from ground [3500, gH, -2500] up to cloudShadow height (1500 + 480 = 1980 m) so direct sun hits lookAt!
+        const st = clock.state();
+        const sd = st.sun;
+        const rise = Math.max(1500 + 480 - gH, 400);
+        const cx = lookAt[0] + sd[0] * rise / Math.max(sd[1], 0.14);
+        const cz = lookAt[1] + sd[2] * rise / Math.max(sd[1], 0.14);
+        const nowT = skyRend.uniforms.uSkyTime || 10;
+        skyRend.add([cx - 1400, cz], [cx + 1400, cz], nowT, 1.6, clock.wind);
+        skyRend.step(nowT + 1.0);
+        const afterUrl = F.capture(12);
+
+        // Sea mirror check: find genuine open sea (depth < -10 m for 1200 m ahead) and tear a rift right along its reflected ray!
+        skyRend.clear();
+        let seaEye = null;
+        for (let ox = 200; ox <= 5600 && !seaEye; ox += 450) {
+          for (let oz = -5800; oz <= -1600 && !seaEye; oz += 450) {
+            const pts = [[ox, oz], [ox, oz - 500], [ox, oz - 950], [ox - 300, oz - 600], [ox + 300, oz - 600]];
+            if (land.query(pts, 4, false).every((q) => q.h < -10)) {
+              seaEye = { x: ox, y: 180, z: oz, yaw: 0, pitch: -0.32, speed: 30 };
+            }
+          }
+        }
+        if (!seaEye) seaEye = { x: 2200, y: 180, z: -3600, yaw: 0, pitch: -0.32, speed: 30 };
+        F.teleport(seaEye); F.debug.renderer.clouds.reset = true; F.step(4);
+        const seaRefBefore = F.capture(10);
+        // Compute exact reflection intersection on y = CLOUD_BASE + 520 (2020 m) from camera forward ray hitting y = 0!
+        const eye = s.blade.eye;
+        const f = eye.forward;
+        const tWater = f[1] < -0.05 ? -eye.pos[1] / f[1] : 600;
+        const hitX = eye.pos[0] + f[0] * tWater, hitZ = eye.pos[2] + f[2] * tWater;
+        const rY = Math.max(-f[1], 0.12);
+        const refX = hitX + f[0] * (1500 + 520) / rY;
+        const refZ = hitZ + f[2] * (1500 + 520) / rY;
+        skyRend.add([refX - 2800, refZ], [refX + 2800, refZ], nowT, 1.6, clock.wind);
+        skyRend.step(nowT + 1.0);
+        const seaRefAfter = F.capture(10);
+
+        const load = async (src) => { const im = new Image(); im.src = src; await im.decode(); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
+        const a = await load(beforeUrl), b = await load(afterUrl);
+        const sa = await load(seaRefBefore), sb = await load(seaRefAfter);
+        const meanLuma = (buf, x0, x1, y0, y1) => {
+          let sum = 0, n = 0;
+          for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) {
+            const i = (y * 1280 + x) * 4;
+            sum += 0.2126 * buf[i] + 0.7152 * buf[i + 1] + 0.0722 * buf[i + 2];
+            n++;
+          }
+          return sum / Math.max(n, 1);
+        };
+        let seaRefDiff = 0;
+        for (let y = 320; y < 680; y += 2) for (let x = 200; x < 1080; x += 2) {
+          const i = (y * 1280 + x) * 4;
+          if (Math.abs(sa[i] - sb[i]) + Math.abs(sa[i + 1] - sb[i + 1]) + Math.abs(sa[i + 2] - sb[i + 2]) > 14) seaRefDiff++;
+        }
+        const beforeCenter = meanLuma(a, 460, 820, 320, 560);
+        const afterCenter = meanLuma(b, 460, 820, 320, 560);
+        const gain = (afterCenter - beforeCenter) / Math.max(beforeCenter, 1);
+        skyRend.clear();
+        return { beforeCenter, afterCenter, gain, seaRefDiff, beforeUrl, afterUrl, seaRefBefore, seaRefAfter };
+      })()`);
+      savePng('p4-ground-overcast', sunbeamRes.beforeUrl);
+      savePng('p4-ground-sunbeam', sunbeamRes.afterUrl);
+      savePng('p4-sea-mirror-before', sunbeamRes.seaRefBefore);
+      savePng('p4-sea-mirror-after', sunbeamRes.seaRefAfter);
+      claim('ground under sunlit cloud rift brightens cleanly (>= 12% brighter than overcast)',
+        sunbeamRes.gain >= 0.12,
+        `luma ${sunbeamRes.beforeCenter.toFixed(1)} -> ${sunbeamRes.afterCenter.toFixed(1)} (+${(sunbeamRes.gain * 100).toFixed(1)}%)`);
+      claim('sea reflects the torn cloud rift via shared coverageAt()',
+        sunbeamRes.seaRefDiff > 1500,
+        `changedSeaSamples=${sunbeamRes.seaRefDiff}`);
+
+      // 3. No temporal cloud smear: 6 rendered frames after break matches uReset=1 within <= 0.04; control (no rejection) fails!
+      const steadyRes = await evaluate(`(async () => {
+        const { skyRend } = await import('/src/world/sky-rend.js');
+        const { lookThrough } = await import('/src/spell/stroke.js');
+        const F = __fernweh, clouds = F.debug.renderer.clouds, clock = F.debug.clock, s = F.debug.spells;
+        s.reset();
+        const w = F.debug.living.weather;
+        w.follow = true; w.phase = 'gathering'; w.t = 35; w.length = 35; w.target = 0.85; w.gloom = 0.85; w.rain = 0;
+        F.teleport(${JSON.stringify(skyPose)}); F.step(4);
+        const load = async (src) => { const im = new Image(); im.src = src; await im.decode(); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
+        const diffSkyBand = (a, b) => {
+          let sum = 0, n = 0;
+          for (let y = 80; y < 340; y += 2) for (let x = 200; x < 1080; x += 2) {
+            const i = (y * 1280 + x) * 4;
+            sum += (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2])) / (3 * 255);
+            n++;
+          }
+          return sum / Math.max(n, 1);
+        };
+        const runArm = async (rejectOn) => {
+          skyRend.clear();
+          clouds.disableSkyReject = !rejectOn;
+          clouds.reset = true;
+          F.capture(16); // prime steady history with thick unbroken clouds
+          const eye = s.blade.eye, aspect = s.blade.aspect;
+          const nowT = skyRend.uniforms.uSkyTime || 10;
+          // Project upper-band rays (u=0.15..0.85, v=0.25) onto cloud deck (y = 2150 m) so the rift tears right across y=80..340!
+          const dA = lookThrough(eye, aspect, [0.15, 0.25]), dB = lookThrough(eye, aspect, [0.85, 0.25]);
+          const tA = (2150 - eye.pos[1]) / Math.max(dA[1], 0.08);
+          const tB = (2150 - eye.pos[1]) / Math.max(dB[1], 0.08);
+          const pA = [eye.pos[0] + dA[0] * tA, eye.pos[2] + dA[2] * tA];
+          const pB = [eye.pos[0] + dB[0] * tB, eye.pos[2] + dB[2] * tB];
+          skyRend.add(pA, pB, nowT, 1.6, clock.wind);
+          // Animate the rift tearing open across 6 frames (real-time opening edge) without resetting history!
+          let url6 = null;
+          for (let f = 1; f <= 6; f++) {
+            skyRend.step(nowT + 0.08 + f * 0.09);
+            url6 = F.capture(1);
+          }
+          clouds.reset = true;
+          const urlReset = F.capture(1); // ground truth fresh frame (uReset = 1)
+          const d = diffSkyBand(await load(url6), await load(urlReset));
+          return { d, url6, urlReset };
+        };
+        const withReject = await runArm(true);
+        const withoutReject = await runArm(false);
+        clouds.disableSkyReject = false;
+        skyRend.clear();
+        return { withReject: withReject.d, withoutReject: withoutReject.d, url6: withReject.url6, urlNoRej: withoutReject.url6 };
+      })()`);
+      savePng('p4-steady-6f', steadyRes.url6);
+      savePng('p4-steady-norej', steadyRes.urlNoRej);
+      claim('reactive cloud history rejection prevents smear (6 frames after break <= 0.04 vs uReset=1)',
+        steadyRes.withReject <= 0.04,
+        `meanDiff=${steadyRes.withReject.toFixed(4)} (<= 0.04)`);
+      control('without history rejection, cloud smear exceeds reactive pass (> 1.5x worse)',
+        steadyRes.withoutReject > steadyRes.withReject * 1.5,
+        `noRejectDiff=${steadyRes.withoutReject.toFixed(4)} vs rejectDiff=${steadyRes.withReject.toFixed(4)} (${(steadyRes.withoutReject / Math.max(steadyRes.withReject, 1e-5)).toFixed(2)}x)`);
+
+      // 4. Clear-sky atmospheric shear streak (> 800 pixels changed even with zero clouds!).
+      await evaluate(`__fernweh.debug.spells.reset(), ${setOvercast(0)}, __fernweh.teleport({ x: 4810, y: 1200, z: -930, yaw: 2.2, pitch: 0.62, speed: 30 }), __fernweh.debug.renderer.clouds.reset = true, __fernweh.step(4), true`);
+      const clearUncutUrl = await evaluate(`__fernweh.capture(12)`);
+      savePng('p4-clear-uncut', clearUncutUrl);
+      await right(true, 640, 380);
+      await adv(320);
+      await dragStroke(0.26, 0.34, 0.74, 0.28, 8, 18);
+      const cbPx = px(0.74, 0.28);
+      await mouse('mouseReleased', cbPx[0], cbPx[1], 'left', 2);
+      await adv(64);
+      await right(false, 640, 380);
+      await adv(550);
+      await evaluate(`__fernweh.step(60), true`);
+      const clearShearUrl = await evaluate(`__fernweh.capture(6)`);
+      savePng('p4-clear-shear', clearShearUrl);
+      const clearDiff = await evaluate(`(async () => {
+        const load = async (src) => { const im = new Image(); im.src = src; await im.decode(); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
+        const a = await load(${JSON.stringify(clearUncutUrl)}), b = await load(${JSON.stringify(clearShearUrl)});
+        let diff = 0;
+        for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 16) diff++;
+        return diff;
+      })()`);
+      claim('clear sky responds with visible atmospheric shear ribbon (> 800 changed pixels)',
+        clearDiff > 800,
+        `changed=${clearDiff} px`);
+
+      claim('no page errors (Phase 4)', errors(seen4).length === 0, errors(seen4)[0]);
+    }
+
+    if (phaseArg >= 5) {
+      console.log('\nPhase 5: Unified multi-media rend (sea -> coastal ridge -> sky in one stroke)');
+      const seen5 = logs.length;
+
+      // Find a coastal mountain pose where ONE continuous vertical drag crosses sea -> land -> sky in order!
+      const triPose = await evaluate(`(async () => {
+        const { strike } = await import('/src/spell/stroke.js');
+        const { buildRend } = await import('/src/spell/rend.js');
+        const { planCleave } = await import('/src/world/cleave.js');
+        const F = __fernweh, land = F.debug.land, s = F.debug.spells;
+        s.reset();
+        const w = F.debug.living.weather;
+        w.follow = true; w.phase = 'gathering'; w.t = 35; w.length = 35; w.target = 0.60; w.gloom = 0.60; w.rain = 0;
+        // Overlook peak-6 from over the NW bay looking SE at peak-6 with sea in foreground, mountain mid, sky top!
+        const cands = [
+          { x: 2600, y: 240, z: -3140, yaw: 3 * Math.PI / 4, pitch: 0.04, speed: 30 },
+          { x: 2100, y: 210, z: -3640, yaw: 3 * Math.PI / 4, pitch: 0.02, speed: 30 },
+          { x: 3100, y: 240, z: -2640, yaw: 3 * Math.PI / 4, pitch: 0.06, speed: 30 },
+          { x: 1650, y: 190, z: -4090, yaw: 3 * Math.PI / 4, pitch: 0.01, speed: 30 },
+        ];
+        for (const pose of cands) {
+          F.teleport(pose); F.step(4); F.capture(2);
+          const rend = buildRend(land, s.blade.eye, s.blade.aspect, [0.5, 0.88], [0.5, 0.14], { force: 1.4, allowBreach: true });
+          const meds = rend.runs.map((r) => r.medium);
+          const iSea = meds.indexOf('sea'), iLand = meds.indexOf('land'), iSky = meds.indexOf('sky');
+          if (iSea >= 0 && iLand > iSea && iSky > iLand && rend.landRun) {
+            const pl = planCleave(land, rend.landRun.from, rend.landRun.to, { dig: true, trim: true, split: true, force: 1.4, allowBreach: true });
+            if (pl.ok) return { pose, meds };
+          }
+        }
+        return null;
+      })()`);
+
+      if (!triPose) {
+        claim('coastal mountain pose crossing sea -> land -> sky found', false);
+      } else {
+        await evaluate(`__fernweh.debug.spells.reset(), __fernweh.teleport(${JSON.stringify(triPose.pose)}), __fernweh.debug.renderer.clouds.reset = true, __fernweh.step(4), true`);
+        savePng('p5-tri-uncut', await evaluate(`__fernweh.capture(12)`));
+
+        await right(true, 640, 380);
+        await adv(360);
+        await dragStroke(0.5, 0.88, 0.5, 0.14, 10, 18);
+        savePng('p5-tri-mark', await evaluate(`__fernweh.capture(4)`));
+        const tbPx = px(0.5, 0.14);
+        await mouse('mouseReleased', tbPx[0], tbPx[1], 'left', 2);
+        await adv(64);
+        await right(false, 640, 380);
+        // Advance 450 ms + 75 ticks so sea, land, and sky all fire in order!
+        await adv(450);
+        await evaluate(`__fernweh.step(75), true`);
+        savePng('p5-tri-06s', await evaluate(`__fernweh.capture(6)`));
+        await adv(1400);
+        await evaluate(`__fernweh.step(180), true`);
+        savePng('p5-tri-20s', await evaluate(`__fernweh.capture(6)`));
+
+        const triCheck = await evaluate(`(async () => {
+          const { edits } = await import('/src/world/edits.js');
+          const s = __fernweh.debug.spells;
+          const ord = s.lastBreakOrder;
+          const iSea = ord.findIndex((o) => o.medium === 'sea');
+          const iLand = ord.findIndex((o) => o.medium === 'land');
+          const iSky = ord.findIndex((o) => o.medium === 'sky');
+          return {
+            ord, iSea, iLand, iSky,
+            seaCount: s.seaRend.list.length,
+            landCount: edits.list.length,
+            skyCount: s.skyRend.list.length,
+          };
+        })()`);
+        claim('one stroke rends sea -> land -> sky in exact draw order',
+          triCheck.iSea >= 0 && triCheck.iLand > triCheck.iSea && triCheck.iSky > triCheck.iLand
+          && triCheck.seaCount >= 1 && triCheck.landCount >= 1 && triCheck.skyCount >= 1,
+          `order=${triCheck.ord.map((o) => o.medium).join('->')} counts(sea=${triCheck.seaCount}, land=${triCheck.landCount}, sky=${triCheck.skyCount})`);
+      }
+
+      claim('no page errors (Phase 5)', errors(seen5).length === 0, errors(seen5)[0]);
+    }
   });
 } finally {
   server.close?.();

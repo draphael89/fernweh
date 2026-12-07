@@ -361,7 +361,8 @@ vec4 seaRendAt(vec2 p, float t, float landH) {
     if (reached >= len - 2.0) continue;
     float fromMouth = B.y > 1.5 ? min(max(s, 0.0), max(len - s, 0.0)) : (B.y < 0.0 ? max(s, 0.0) : max(len - s, 0.0));
     if (fromMouth > reached + 10.0) { dry = 1.0; on = 1.0; continue; }
-    float nearFront = exp(-pow((fromMouth - reached) / 14.0, 2.0));
+    float fz = (fromMouth - reached) / 14.0;
+    float nearFront = exp(-fz * fz);
     float boreH = clamp(2.8 + B.w * 0.14, 2.8, 9.0) * nearFront;
     float sup = smoothstep(reached - 2.0, reached + 10.0, fromMouth);
     dry = max(dry, sup);
@@ -411,17 +412,21 @@ vec4 seaRendAt(vec2 p, float t, float landH) {
           float dr = max(0.0, r - wGap);
           float uu = dr / wallW;
           if (uu < 2.4) {
-            float crest = exp(-pow((dr - 9.0) / (13.0 + 0.22 * W0), 2.0));
+            float cr = (dr - 9.0) / (13.0 + 0.22 * W0);
+            float crest = exp(-cr * cr);
             float shoulder = exp(-uu * uu * 1.5) * 0.52;
             yi += wallH * (crest * 0.88 + shoulder * 0.35);
-            float lip = exp(-pow((dr - 5.0) / 8.5, 2.0));
+            float lp = (dr - 5.0) / 8.5;
+            float lip = exp(-lp * lp);
             fi = max(fi, clamp(lip * (0.55 + 0.35 * openFrac) * wallFade, 0.0, 0.9));
           }
         }
         if (age >= tCollide - 0.15 && age < tCollide + 5.5) {
           float dtC = age - tCollide;
-          float envT = exp(-pow((dtC - 0.45) / 1.05, 2.0));
-          float envR = exp(-pow(r / (20.0 + 0.25 * W0), 2.0));
+          float et = (dtC - 0.45) / 1.05;
+          float er = r / (20.0 + 0.25 * W0);
+          float envT = exp(-et * et);
+          float envR = exp(-er * er);
           yi += wallBase * 1.15 * envT * envR;
           fi = max(fi, clamp(envT * envR * 1.15, 0.0, 1.0));
         }
@@ -433,7 +438,8 @@ vec4 seaRendAt(vec2 p, float t, float landH) {
         if (abs(dw) < packW * 2.6) {
           float shoal = 1.0 + 0.35 * (1.0 - smoothstep(0.0, 5.0, bedDepth));
           float amp = clamp(3.6 + 0.14 * H, 3.0, 12.5) * (0.76 + 0.34 * force) * shoal / (1.0 + waveR / 440.0) * exp(-age / 22.0);
-          float env = exp(-pow(dw / packW, 2.0));
+          float ew = dw / packW;
+          float env = exp(-ew * ew);
           float osc = cos(dw * 0.085);
           if (di < 0.5) {
             yi += amp * osc * env;
@@ -457,8 +463,9 @@ vec4 seaRendAt(vec2 p, float t, float landH) {
       if (age <= 0.0 || age > 11.0) continue;
       float d = length(p - sp.xy);
       float R = age * 26.0;
-      float plume = sp.w * 7.5 * exp(-pow((age - 0.35) / 0.55, 2.0)) * exp(-pow(d / 14.0, 2.0));
-      float ring = sp.w * 2.4 * cos((d - R) * 0.22) * exp(-pow((d - R) / (16.0 + age * 4.0), 2.0)) * exp(-age * 0.32);
+      float pa = (age - 0.35) / 0.55, pd = d / 14.0, rr = (d - R) / (16.0 + age * 4.0);
+      float plume = sp.w * 7.5 * exp(-pa * pa) * exp(-pd * pd);
+      float ring = sp.w * 2.4 * cos((d - R) * 0.22) * exp(-rr * rr) * exp(-age * 0.32);
       if (dry < 0.5) {
         y += plume + ring;
         foam = max(foam, clamp(plume * 0.16 + max(0.0, ring) * 0.32, 0.0, 1.0));

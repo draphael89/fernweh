@@ -256,6 +256,7 @@ async function boot() {
     startle: (x, z, r) => living.life.quake(x, z, r),
     pushBird: (dx, dy, dz) => flight.push(dx, dy, dz),
     time: () => simTime,
+    wind: () => clock.wind,
   }) : null;
   renderer.veils.push(signs);
   renderer.overlays.unshift(signs.overlay());   // crisper moving leaves, birds and motes

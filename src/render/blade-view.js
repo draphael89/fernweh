@@ -40,6 +40,7 @@ uniform float uSag;              // parabolic floor drop under the crest, m
 uniform vec4 uPart;              // gap, fade, relief, force (for mountain splits)
 uniform float uCrack;            // travelling break front speed, m/s
 uniform float uMedium;           // 0 land, 1 sea, 2 sky
+uniform vec3 uSkyA, uSkyB;       // world-space ray directions for a sky slash
 uniform float uDug;              // 1: it is a furrow
 uniform vec2 uSpan;              // how far along the line its rock begins and ends
 uniform vec4 uHeapA, uHeapB;     // the heap its rock would make
@@ -163,6 +164,7 @@ void main() {
   vec2 dir = ab / len;
 
   if (uMode == 5) {
+    if (uMedium > 1.5) discard;
     if (uPass < 0.5) {
       // The fire of a cut that waits, as far along it as the slash has drawn it.
       vec4 at = wall(rd, dist, uLine.xy, dir, len, 0.0);
@@ -214,6 +216,90 @@ void main() {
     float cover = clamp(thick * 0.42, 0.0, 0.62) * (1.0 - smoothstep(${(SEEN.dust * 0.45).toFixed(2)}, ${SEEN.dust.toFixed(2)}, uAge));
     if (cover <= 0.004) discard;
     oColor = vec4(vec3(0.76, 0.68, 0.56) * 0.68 * uGain * cover, cover);
+    return;
+  }
+
+  // Sky rend (uMedium == 2): lives in the sky dome rather than on ground pixels. Draws preview arc,
+  // crackling waiting tear, sky-break flash, and a lingering parted sonic condensation shear veil!
+  if (uMedium > 1.5) {
+    if (!sky) discard;
+    vec3 na = normalize(uSkyA), nb = normalize(uSkyB);
+    vec3 arc = nb - na;
+    float arcLen2 = max(dot(arc, arc), 1e-6);
+    float tArc = clamp(dot(rd - na, arc) / arcLen2, 0.0, 1.0);
+    vec3 closest = normalize(mix(na, nb, tArc));
+    float ang = acos(clamp(dot(rd, closest), -1.0, 1.0));
+    vec3 sideDir = normalize(cross(na, nb) + vec3(0.0, 1e-5, 0.0));
+    float sideSign = dot(rd, sideDir) >= 0.0 ? 1.0 : -1.0;
+    float pxAng = max(uPixelAngle * 1.4, 0.0012);
+    float tip = sin(tArc * 3.14159265);
+    float ends = smoothstep(0.0, 0.14, tip);
+    if (uMode == 2) {
+      if (uPass < 0.5) discard;
+      if (uPass > 1.5) {
+        // Sky-break lightning flash racing along the arc.
+        float travel = uAge - tArc * 0.16;
+        if (travel < 0.0) discard;
+        float fl = exp(-travel / 0.085);
+        float w = pxAng * (3.0 + 14.0 * fl) * (0.8 + 0.3 * uPart.w) * (0.25 + 0.75 * tip);
+        float qa = ang / max(w, 0.0018);
+        float core = exp(-qa * qa) * fl * ends;
+        if (core <= 0.004) discard;
+        oColor = vec4(vec3(0.88, 0.96, 1.0) * core * 7.0 * uGain, clamp(core * 0.85, 0.0, 0.9));
+        return;
+      }
+      // Atmospheric shear veil: razor-tapered condensation line with wispy windswept cirrus tendrils.
+      float widen = (0.003 + 0.018 * (1.0 - exp(-uAge * 0.9))) * (0.72 + 0.35 * uPart.w);
+      float wTip = widen * pow(max(tip, 0.001), 0.85);
+      float drift = uAge * 0.014;
+      float f1 = billow(vec2(tArc * 22.0 - uAge * 0.45, ang * 85.0 - drift * 12.0));
+      float f2 = billow(vec2(tArc * 58.0 + uAge * 0.8, ang * 190.0 + sideSign * 7.3));
+      float wisps = smoothstep(0.18, 0.86, f1 * 0.62 + f2 * 0.38);
+      float qc = ang / max(wTip * 0.34, 0.0014);
+      float qp = ang / max(wTip * 1.35, 0.003);
+      float core = exp(-qc * qc) * ends * (0.35 + 0.65 * exp(-uAge * 0.45));
+      float plume = exp(-qp * qp) * wisps * ends;
+      float fade = (1.0 - smoothstep(2.2, ${SEEN.heat.toFixed(1)}, uAge)) * smoothstep(0.0, 0.12, uAge);
+      float veil = clamp((core * 0.52 + plume * 0.58) * fade, 0.0, 0.44);
+      if (veil <= 0.004) discard;
+      vec3 skyTint = mix(vec3(0.84, 0.93, 1.0), vec3(1.0, 0.96, 0.90), clamp(core * 0.9, 0.0, 1.0));
+      oColor = vec4(skyTint * veil * 1.3 * uGain, veil * 0.52);
+      return;
+    }
+    if (uHot > 0.5) {
+      float run = uAge / ${SEEN.slash.toFixed(2)};
+      float drawn = step(tArc, run);
+      float w = pxAng * 2.8;
+      float seam = (1.0 - smoothstep(w * 0.5, w * 1.8, ang)) * ends;
+      float halo = exp(-ang / (pxAng * 12.0)) * ends;
+      vec3 hue = mix(vec3(0.55, 0.85, 1.0), vec3(1.0, 0.99, 0.96), seam);
+      if (uPass > 1.5) {
+        float front = exp(-abs(tArc - run) * 14.0) * step(run, 1.4);
+        float lit = front * (seam * 9.0 + halo * 2.2);
+        if (lit <= 0.004) discard;
+        oColor = vec4(hue * lit * uGain, clamp(seam * front, 0.0, 0.8));
+        return;
+      }
+      float lit = (seam * (2.6 + 5.0 * exp(-uAge / 0.28)) + halo * 0.65) * drawn;
+      if (lit <= 0.004) discard;
+      oColor = vec4(hue * lit * uGain, clamp(seam * 0.65 * drawn, 0.0, 0.8));
+      return;
+    }
+    // Sky stroke preview mark: twin luminous silver-blue shear rails along the sky arc.
+    float bandW = pxAng * (14.0 + 10.0 * uPart.w);
+    float rail = (1.0 - smoothstep(pxAng * 0.7, pxAng * 2.1, abs(ang - bandW))) * ends;
+    float fill = (1.0 - smoothstep(bandW * 0.4, bandW * 1.15, ang)) * ends;
+    float breath = 0.92 + 0.08 * sin(uBeat * 4.0);
+    vec3 skyHue = mix(vec3(0.66, 0.88, 1.0), vec3(0.95, 0.98, 1.0), clamp((uPart.w - 0.7) * 0.8, 0.0, 1.0));
+    if (uMode == 0) {
+      float lit = fill * 0.85 * breath * uWill;
+      if (lit <= 0.004) discard;
+      oColor = vec4(skyHue * lit, 0.0);
+      return;
+    }
+    float lit = (rail * 2.2 + fill * 0.35) * breath * uWill;
+    if (lit <= 0.004) discard;
+    oColor = vec4(skyHue * lit * uGain, clamp(lit * 0.45, 0.0, 0.65));
     return;
   }
 
@@ -343,7 +429,7 @@ void main() {
 
 // A cut that lights nothing: every part of the shader run once, before any stroke is drawn.
 const FAR = [1e7, 1e7, 1e7 + 1, 1e7];
-const NOTHING = { uLine: FAR, uWill: 0, uHalf: 1, uCutA: [0, 0, 1, 0], uCutB: [1e7, 1e7, 1, 1], uSag: 0, uPart: [0, 0, 40, 1], uCrack: 2400, uMedium: 0, uDug: 0, uSpan: [0, 0], uHeapA: [0, 0, 1, 0], uHeapB: [1, 1, 0, 0], uOut: 1, uGround: new Float32Array(ALONG) };
+const NOTHING = { uLine: FAR, uWill: 0, uHalf: 1, uCutA: [0, 0, 1, 0], uCutB: [1e7, 1e7, 1, 1], uSag: 0, uPart: [0, 0, 40, 1], uCrack: 2400, uMedium: 0, uSkyA: [0, 1, 0], uSkyB: [0, 1, 0.01], uDug: 0, uSpan: [0, 0], uHeapA: [0, 0, 1, 0], uHeapB: [1, 1, 0, 0], uOut: 1, uGround: new Float32Array(ALONG) };
 const WARM = {
   clock: 0, held: 0.001, cursor: [0.5, 0.5], from: [0.5, 0.5], stroking: true, onLand: false,
   mark: NOTHING, scars: [{ cut: NOTHING, age: 0 }], broken: [{ cut: NOTHING, age: 0 }], ink: { lines: [FAR], halves: [1], flip: 0 },
@@ -377,6 +463,19 @@ export function seaCutOf(run, force = 1) {
     uLine: [...run.from, ...run.to],
     uWill: 1, uHalf: half, uMedium: 1, uCrack: 3200,
     uPart: [0, 0, 28, force],
+    uGround: new Float32Array(ALONG),
+  };
+}
+
+// Uniform bag for a sky rift / clear-sky shear mark, waiting scar, and condensation veil.
+export function skyCutOf(run, force = 1) {
+  return {
+    ...NOTHING,
+    uLine: [...run.from, ...run.to],
+    uWill: 1, uHalf: Math.min(1480, Math.max(740, 720 + 480 * force)),
+    uMedium: 2, uCrack: 6500,
+    uSkyA: [...run.rayA], uSkyB: [...run.rayB],
+    uPart: [0, 0, 120, force],
     uGround: new Float32Array(ALONG),
   };
 }

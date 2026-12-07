@@ -119,7 +119,8 @@ float shockAt(vec2 p, float t) {
     float radius = age * B.z;
     float dr = d - radius;
     float w = dr > 0.0 ? ${SHOCK.lead.toFixed(1)} : ${SHOCK.trail.toFixed(1)};
-    float env = exp(-pow(dr / w, 2.0));
+    float q = dr / w;
+    float env = exp(-q * q);
     float atten = 1.0 / (1.0 + radius / ${SHOCK.atten.toFixed(1)});
     float fade = max(0.0, 1.0 - age / ${SHOCK.life.toFixed(1)});
     most = max(most, env * atten * fade * (0.95 + 0.75 * B.y));

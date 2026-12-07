@@ -279,7 +279,8 @@ try {
     const skyward = await blade();
     await right(false);
     await sleep(400);
-    claim('a stroke across the sky is refused in words, and marks nothing', sky === 'Draw the cut across the land' && await toast() === sky && skyward.scars === 0 && await evaluate(LIST) === 'none', `"${sky}"`);
+    const rifts = await evaluate(`${S}.skyRend.list.length`);
+    claim('a stroke across the sky tears a cloud rift without adding a saved land edit', skyward.scars === 1 && rifts === 1 && await evaluate(LIST) === 'none', `scars=${skyward.scars} rifts=${rifts} list=${await evaluate(LIST)}`);
 
     await there();
     await right(true);
