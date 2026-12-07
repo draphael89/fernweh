@@ -246,12 +246,13 @@ async function boot() {
     }
   }
   if (params.has('hunt') && !coop.active) await loadHunt();
-  // ?sandbox: the Cleave under a key (src/spell/sandbox.js). Without the flag none of it is fetched.
-  // A companion's land is not this page's to cut: the list of edits is one page's own.
+  // ?sandbox: the blade that cuts the land (src/spell/sandbox.js). Without the flag none of it is
+  // fetched. A companion's land is not this page's to cut: the list of edits is one page's own.
   const spells = params.has('sandbox') && !coop.active ? (await import('./spell/sandbox.js')).createSandbox({
-    gl, land, renderer, bird: () => flight.state,
+    gl, canvas, land, renderer, calm,
     free: () => mode === 'fly' && !sheet && !traveller.caught && traveller.form === 'bird' && !coop.company,
     drop: () => input.takeLook(), say: (line) => say(line), toast: (text) => ui.toast(text),
+    feel: (name, data) => juice.event(name, data), sound: (name, data) => audio.event(name, data),
   }) : null;
   renderer.veils.push(signs);
   renderer.overlays.unshift(signs.overlay());   // crisper moving leaves, birds and motes
@@ -710,7 +711,7 @@ async function boot() {
       wake,
       immediate,
       fade: smoothstep(0, 1, fade),
-      flash: Math.max(flash, alive.flash),
+      flash: Math.max(flash, alive.flash, spells?.glare ?? 0),
       rush: mode === 'fly' && !walking ? Math.max(smoothstep(80, 172, me.speed), (me.sprint || 0) * 0.28) : 0,
       // On hooves the run bends the picture round the point it is heading for.
       warp: mode === 'fly' && walking ? {

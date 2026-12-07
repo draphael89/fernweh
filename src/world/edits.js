@@ -26,6 +26,10 @@ export function storageKey(seed) {
 // for each metre out, until they meet the ground as it was. Past either end the floor rises
 // at the same rate, so a cut that stops inside a hill is closed by a wall.
 //
+// A furrow: a cleft that keeps to the ground it is cut in, `deep` metres under it from end to
+// end, so it lies over a hill and down a valley as a line drawn on them does. Its floor is as
+// wide and its walls lean as a cleft's do.
+//
 // A heap: rock laid on the ground about a point, `long` metres each way along `dir` and `wide`
 // across it, `high` in the middle, falling away to nothing with no edge to it.
 //
@@ -45,7 +49,7 @@ float ridgeOf(float y) { return clamp(y, -1.0, 1.0) * (1.0 - freshOf(y)); }
 
 // What one cleft takes from a point of ground and what one heap lays on it, each from the two
 // rows of numbers the land keeps for it. The land sums these (EDITS_GLSL); the mark of a cut
-// not yet cast asks them the same question (src/render/seam-view.js).
+// not yet cast asks them the same question (src/render/blade-view.js).
 export const SHAPES_GLSL = `
 // The cross-section's area from the middle out to x: full depth over the floor, falling to
 // nothing up the wall.
@@ -65,6 +69,21 @@ float cleftTake(vec2 p, float texel, float h, vec4 A, vec4 B) {
   float d = dot(q, vec2(-along.y, along.x));
   float past = max(max(-s, s - len), 0.0);
   float depth = h - (mix(B.x, B.y, clamp(s / len, 0.0, 1.0)) + past * B.w);
+  if (depth <= 0.0) return 0.0;
+  float reach = 0.5 * texel;
+  if (abs(d) - reach >= B.z + depth / B.w) return 0.0;
+  return (cleftArea(d + reach, depth, B.z, B.w) - cleftArea(d - reach, depth, B.z, B.w)) / texel;
+}
+
+// A: a.xz, b.xz. B: how far under the ground its floor lies; nothing; half its width; the walls' rise.
+float furrowTake(vec2 p, float texel, vec4 A, vec4 B) {
+  vec2 ab = A.zw - A.xy;
+  float len = max(length(ab), 1e-3);
+  vec2 along = ab / len;
+  vec2 q = p - A.xy;
+  float s = dot(q, along);
+  float d = dot(q, vec2(-along.y, along.x));
+  float depth = B.x - max(max(-s, s - len), 0.0) * B.w;
   if (depth <= 0.0) return 0.0;
   float reach = 0.5 * texel;
   if (abs(d) - reach >= B.z + depth / B.w) return 0.0;
@@ -101,8 +120,9 @@ vec4 land(vec2 p, float texel) {
   float moved = 0.0;      // the most any one edit took from this ground or laid on it, m
   for (int i = 0; i < uEditCount; i++) {
     vec4 A = texelFetch(uEdits, ivec2(i, 0), 0), B = texelFetch(uEdits, ivec2(i, 1), 0);
-    float by;
-    if (texelFetch(uEdits, ivec2(i, 2), 0).x > 0.5) { by = heapGive(p, texel, A, B); t.x += by; }
+    float by, kind = texelFetch(uEdits, ivec2(i, 2), 0).x;
+    if (kind > 1.5) { by = furrowTake(p, texel, A, B); t.x -= by; }
+    else if (kind > 0.5) { by = heapGive(p, texel, A, B); t.x += by; }
     else { by = cleftTake(p, texel, t.x, A, B); t.x -= by; }
     moved = max(moved, by);
   }
@@ -189,7 +209,7 @@ export function boundsOf(e) {
     const x = Math.abs(ux) * e.long + Math.abs(uz) * e.wide, z = Math.abs(uz) * e.long + Math.abs(ux) * e.wide;
     return [e.at[0] - x, e.at[1] - z, e.at[0] + x, e.at[1] + z];
   }
-  const out = e.half + Math.max(e.top - Math.min(e.fa, e.fb), 0) / e.wall;
+  const out = e.half + (e.kind === 'furrow' ? e.deep : Math.max(e.top - Math.min(e.fa, e.fb), 0)) / e.wall;
   return [Math.min(e.a[0], e.b[0]) - out, Math.min(e.a[1], e.b[1]) - out, Math.max(e.a[0], e.b[0]) + out, Math.max(e.a[1], e.b[1]) + out];
 }
 export const union = (rects) => rects.reduce((u, r) => (u ? [Math.min(u[0], r[0]), Math.min(u[1], r[1]), Math.max(u[2], r[2]), Math.max(u[3], r[3])] : [...r]), null);
@@ -197,13 +217,19 @@ export const touches = (a, b) => !(a[2] < b[0] || a[0] > b[2] || a[3] < b[1] || 
 
 const tidy = (e) => (e.kind === 'heap'
   ? { kind: 'heap', at: [...e.at], dir: [...e.dir], long: e.long, wide: e.wide, high: e.high, top: e.top, over: e.over ?? e.top }
-  : { kind: 'cleft', a: [...e.a], b: [...e.b], fa: e.fa, fb: e.fb, half: e.half, wall: e.wall, top: e.top, over: e.over ?? e.top });
-const sound = (e) => [...(e.kind === 'heap' ? [...e.at, ...e.dir, e.long, e.wide, e.high] : [...e.a, ...e.b, e.fa, e.fb, e.half, e.wall]), e.top, e.over ?? e.top].every(Number.isFinite);
+  : e.kind === 'furrow'
+    ? { kind: 'furrow', a: [...e.a], b: [...e.b], deep: e.deep, half: e.half, wall: e.wall, top: e.top, over: e.over ?? e.top }
+    : { kind: 'cleft', a: [...e.a], b: [...e.b], fa: e.fa, fb: e.fb, half: e.half, wall: e.wall, top: e.top, over: e.over ?? e.top });
+const numbers = (e) => (e.kind === 'heap' ? [...e.at, ...e.dir, e.long, e.wide, e.high]
+  : e.kind === 'furrow' ? [...e.a, ...e.b, e.deep, e.half, e.wall] : [...e.a, ...e.b, e.fa, e.fb, e.half, e.wall]);
+const sound = (e) => [...numbers(e), e.top, e.over ?? e.top].every(Number.isFinite);
 
 // An edit's two rows of numbers, as SHAPES_GLSL reads them.
 export const rowsOf = (e) => (e.kind === 'heap'
   ? [[e.at[0], e.at[1], e.dir[0], e.dir[1]], [e.long, e.wide, e.high, 0]]
-  : [[e.a[0], e.a[1], e.b[0], e.b[1]], [e.fa, e.fb, e.half, e.wall]]);
+  : [[e.a[0], e.a[1], e.b[0], e.b[1]], e.kind === 'furrow' ? [e.deep, 0, e.half, e.wall] : [e.fa, e.fb, e.half, e.wall]]);
+// And its kind, as the land's third row keeps it.
+export const kindOf = (e) => (e.kind === 'heap' ? 1 : e.kind === 'furrow' ? 2 : 0);
 
 export const edits = {
   // What has been cast on this world, oldest first: [{ id, edits: [...], pending: [...] }].
@@ -240,7 +266,7 @@ export const edits = {
       const [A, B] = rowsOf(e);
       data.set(A, i * 4);
       data.set(B, (EDITS_MAX + i) * 4);
-      data[(2 * EDITS_MAX + i) * 4] = e.kind === 'heap' ? 1 : 0;
+      data[(2 * EDITS_MAX + i) * 4] = kindOf(e);
     });
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tex.tex);
