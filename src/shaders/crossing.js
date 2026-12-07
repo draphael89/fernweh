@@ -57,6 +57,7 @@ void crossView(vec3 p, bool sheet) {
 
 const VISIBILITY = `
 uniform sampler2D uSceneDist, uBehind;
+uniform vec2 uUvScale;
 uniform vec3 uCamPos, uSunDir, uMoonDir;
 uniform float uNight;
 in vec3 vWorld, vSight;
@@ -115,8 +116,9 @@ void main() {
   float thread=smoothstep(.63,.98,striation)*(.45+.55*vPaint.y);
   vec2 imageSize=vec2(textureSize(uBehind,0));
   vec2 screenNormal=vec2(dot(n,uCamRight)*imageSize.y/imageSize.x,dot(n,uCamUp));
-  vec2 offset=screenNormal*(.004+.009*vPaint.z+.004*thread)*vTransmission*clear;
-  vec3 through=texture(uBehind,clamp(uv+offset,.001,.999)).rgb;
+  vec2 offset=screenNormal*(.004+.009*vPaint.z+.004*thread)*vTransmission*clear*uUvScale;
+  vec2 maxUv=max(uUvScale-0.5/imageSize,vec2(.001));
+  vec3 through=texture(uBehind,clamp(uv+offset,vec2(.001),maxUv)).rgb;
   vec3 reflected=reflect(-eye,n);
   float sky=smoothstep(-.23,.23,reflected.y);
   vec3 lower=mix(vec3(.023,.121,.154),vec3(.006,.018,.034),uNight);

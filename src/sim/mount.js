@@ -3,7 +3,7 @@
 // and the faster it goes the faster it gathers. What takes the pace off is the land, the
 // rein, and whatever it runs into. Footfalls follow the one table in gaits.js, so what is
 // heard and seen is the same beat.
-import { clamp, damp, lerp, smoothstep } from '../core/math.js';
+import { clamp, damp, lerp, smoothstep, wrap } from '../core/math.js';
 import { GAITS, LEGS, gaitFor, strideFor } from './gaits.js';
 
 export const PACE = { back: -1.1, creep: 1.35, walk: 1.7, trot: 4.4, canter: 8.4, gallop: 18.5, swim: 3.0 };
@@ -24,7 +24,6 @@ const STRIDE = 0.45;              // the least distance a climb is judged over, 
 const SEES = 0.34;                // seconds ahead it minds a face or a trunk, and starts round it
 const EARLY = 0.15, LATE = 0.12;  // how soon before landing, or after the edge, a leap still takes
 const HELD = 0.74, CUT = 1.3;     // gravity on the way up with the leap held, or let go
-const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export function createMount(land) {
   const m = {

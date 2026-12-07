@@ -9,7 +9,7 @@
 //  72 [u16 count, count × 29 bytes]  animals, if flagged
 //   … [u16 length, UTF-8 JSON]       words, if flagged
 import { SPECIES_NAMES } from '../life/species.js';
-import { TAU } from '../core/math.js';
+import { TAU, wrap } from '../core/math.js';
 
 export const FORMS = ['bird', 'human', 'dolphin'];
 const ANIMS = ['idle', 'graze', 'move', 'stalk', 'attack', 'eat', 'rest', 'dead', 'alert', 'rear', 'threat', 'sing', 'jump', 'fall', 'swim', 'creep', 'stand', 'walk'];
@@ -23,7 +23,6 @@ const PACES = 256;                  // strides of an animal
 
 const PRESENT = 1, CROUCH = 2, SWIMMING = 4, ANIMALS = 8, ROSTER = 16, WORDS = 32;
 const HEAD = 8, SLOTS = 16, ANIMAL = 29;
-const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const mod = (v, n) => ((v % n) + n) % n;
 const text = new TextEncoder(), untext = new TextDecoder();
 

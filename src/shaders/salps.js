@@ -51,6 +51,7 @@ void main(){
 
 export const SALP_FS = `
 uniform sampler2D uDist,uWaterImage;
+uniform vec2 uUvScale;
 uniform vec3 uCamPos,uCamRight,uCamUp;
 uniform float uNight;
 uniform vec4 uWaterKey;
@@ -89,8 +90,9 @@ void main(){
   band*=smoothstep(-0.94,-0.50,p.y+0.14*sin(p.x*9.0))*(0.74+0.24*cos(p.z*3.0+p.x*8.0));
   float key=max(0.0,dot(n,uWaterKey.xyz));
   float light=(0.50+0.50*exp(min(0.0,uCamPos.y+vPlane.y)*0.008))*(1.0-0.48*uNight);
-  vec2 offset=vec2(dot(n,uCamRight),dot(n,uCamUp))*min(0.006,0.025/max(distance,1.0));
-  vec2 refracted=clamp(uv+offset,vec2(0.0),vec2(1.0));
+  vec2 offset=vec2(dot(n,uCamRight),dot(n,uCamUp))*min(0.006,0.025/max(distance,1.0))*uUvScale;
+  vec2 maxUv=max(uUvScale-0.5/vec2(textureSize(uDist,0)),vec2(0.001));
+  vec2 refracted=clamp(uv+offset,vec2(0.0),maxUv);
   if (abs(texture(uDist,refracted).r)<distance) refracted=uv;
   vec3 through=texture(uWaterImage,refracted).rgb;
   float nacre=0.5+0.5*sin(4.0*p.x+p.z*2.5+vPhase*0.46);

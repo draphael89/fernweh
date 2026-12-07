@@ -5,6 +5,7 @@
 // One field, many readers: seaRendEval() runs identically in script (flight clearance, swimming,
 // surfaceAt, judges) and in the marked ?sandbox composite shader (SEA_REND_GLSL). Temporary sea
 // rends are never saved and never count against EDITS_MAX.
+import { clamp, smoothstep } from '../core/math.js';
 import { EDITS_ON, edits } from './edits.js';
 
 export const SEA_REND = {
@@ -19,12 +20,6 @@ export const SEA_REND = {
   boreMult: 2.1,      // coastal breach bore speed multiplier over sqrt(g * depth)
   minLength: 40,      // minimum sea stroke length, m
   maxLength: 3200,    // maximum sea stroke length, m
-};
-
-const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
-const smoothstep = (a, b, x) => {
-  const t = clamp((x - a) / (b - a), 0, 1);
-  return t * t * (3 - 2 * t);
 };
 
 // Distance and along-coordinate to segment (ax, az) -> (bx, bz).
@@ -595,7 +590,7 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {`, 'water() header');
   vec4 srHere = seaRendAt(p.xz, uTime, srLand0.x);
   p.y = srHere.w > 0.5 && srHere.y < 0.5 ? srHere.x : 0.0;`, 'water() p.y');
 
-  src = swap(src, `  vec3 n = waveNormal(p.xz, footprint, rough0, roughness);`, `  vec3 n = waveNormal(p.xz, footprint, rough0, roughness);
+  src = swap(src, `  vec3 n = waveNormal(p.xz, footprint, rough0, roughness, crestFoam);`, `  vec3 n = waveNormal(p.xz, footprint, rough0, roughness, crestFoam);
   if (srHere.w > 0.5 && srHere.y < 0.5 && tw < 16000.0) {
     float eps = max(2.2, footprint * 1.4);
     float lhX = terrainAt(p.xz + vec2(eps, 0.0), finestLod(p.xz)).x;
@@ -620,8 +615,8 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {`, 'water() header');
     body += vec3(0.025, 0.24, 0.26) * sunLight(p.y) * wallGlow * 0.42 * shadow;
   }`, 'water() wall glow');
 
-  src = swap(src, `  foam = clamp(foam + wake * 1.35 + impact.z, 0.0, 1.0);`, `  float srLace = srHere.z > 0.01 ? smoothstep(-0.28, 0.48, gnoise(p.xz * 0.12 + vec2(uTime * 1.1, -uTime * 0.7)) * 0.65 + gnoise(p.xz * 0.38 - vec2(uTime * 1.8, uTime * 1.3)) * 0.45 + srHere.z * 0.55) : 0.0;
-  foam = clamp(foam + wake * 1.35 + impact.z + srHere.z * srLace * 0.85, 0.0, 1.0);`, 'water() foam');
+  src = swap(src, `  foam = clamp(foam + whitecap * 0.78 + wake * 1.35 + impact.z, 0.0, 1.0);`, `  float srLace = srHere.z > 0.01 ? smoothstep(-0.28, 0.48, gnoise(p.xz * 0.12 + vec2(uTime * 1.1, -uTime * 0.7)) * 0.65 + gnoise(p.xz * 0.38 - vec2(uTime * 1.8, uTime * 1.3)) * 0.45 + srHere.z * 0.55) : 0.0;
+  foam = clamp(foam + whitecap * 0.78 + wake * 1.35 + impact.z + srHere.z * srLace * 0.85, 0.0, 1.0);`, 'water() foam');
 
   // 3. Call seaRendRay() in main() right after crossingHit(), and give newly exposed wet seabed a subtle dark sheen.
   src = swap(src, `  tw = crossingHit(uCamPos,rd,tw);
@@ -631,8 +626,7 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {`, 'water() header');
     col = water(rd, tw, tScene, jitter);
     dist = tw;
   } else if (tScene < 150000.0) {
-    col = texture(uColor, vUv).rgb;
-    dist = tScene;`, `  tw = crossingHit(uCamPos,rd,tw);
+    col = texture(uColor, suv).rgb;`, `  tw = crossingHit(uCamPos,rd,tw);
   vec4 srHit;
   tw = seaRendRay(uCamPos, rd, tw, tScene, srHit);
   vec3 col;
@@ -641,13 +635,12 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {`, 'water() header');
     col = water(rd, tw, tScene, jitter);
     dist = tw;
   } else if (tScene < 150000.0) {
-    col = texture(uColor, vUv).rgb;
+    col = texture(uColor, suv).rgb;
     if (srHit.y > 0.5) {
       // Newly exposed seabed in a parted trench: darkened wet sand/rock sheen with faint glistening rim.
       vec3 wetP = uCamPos + rd * tScene;
       if (wetP.y < 0.2) col *= mix(vec3(0.68, 0.72, 0.75), vec3(1.0), smoothstep(-3.0, 0.2, wetP.y));
-    }
-    dist = tScene;`, 'main() seaRendRay');
+    }`, 'main() seaRendRay');
 
   return src;
 }

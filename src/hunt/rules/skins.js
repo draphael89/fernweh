@@ -1,7 +1,7 @@
 // R1. You can wear what you have eaten; whatever eats that comes for it; what takes it keeps it.
 import { SPECIES } from '../../life/species.js';
 import { createRng, hashInts } from '../../core/rng.js';
-import { clamp, V } from '../../core/math.js';
+import { V } from '../../core/math.js';
 import { swept, talons } from './senses.js';
 
 export const CLASS = { hare: 1, fish: 1, flamingo: 1, raven: 1, deer: 2, wolf: 2, eagle: 2, bear: 3, aurochs: 3, follower: 4 };
@@ -70,22 +70,27 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
       p.state = w.beast && w.beast.speed > 8 ? 'flee' : 'calm';
     }
   };
-  const rawEagle = life.eagle.bind(life);
-  life.eagle = (c, dt) => {
-    const p = life.player;
-    const prey = p && on && w.time > 60 && life.time > life.mercy && (p.sp === 'bird' || p.sp === 'flamingo');
-    if (c.state === 'stoop' && c.target === 0 && p && p.sp !== 'dolphin') { const sp = p.sp; p.sp = 'bird'; rawEagle(c, dt); if (life.player) p.sp = sp; return; }
+  const eagleHook = (sim, c, dt) => {
+    const p = sim.player;
+    const prey = p && on && w.time > 60 && sim.time > sim.mercy && (p.sp === 'bird' || p.sp === 'flamingo');
+    if (c.state === 'stoop' && c.target === 0 && p && p.sp !== 'dolphin') {
+      const sp = p.sp;
+      p.sp = 'bird';
+      sim.eagle(c, dt);
+      if (sim.player) p.sp = sp;
+      return;
+    }
     if (prey && c.state === 'calm' && c.cool <= 0 && c.hunger > 0.2 && (w.eagleAt ?? -99) < w.time - 85) {
       const d = Math.hypot(p.x - c.x, p.z - c.z);
       if (d < 320 && p.y < c.y + 80 && flight.state.speed < 62 && rng() < 0.05) {
         w.eagleAt = w.time;
-        life.setState(c, 'stoop');
+        sim.setState(c, 'stoop');
         c.target = 0;
-        c.huntEv = life.emit('stoop', [c, p], {});
+        c.huntEv = sim.emit('stoop', [c, p], {});
         return;
       }
     }
-    rawEagle(c, dt);
+    sim.eagle(c, dt);
   };
 
   // ---------------------------------------------------------------- being caught
@@ -280,11 +285,7 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
         const q = r.follow.at;
         const hit = q && V.dist(p1, q);
         if (q && ((flying && hit < 6 && s.speed >= SPEED.follower && p1[1] > q[1] - 1) || (!flying && hit < 3.5 && ['wolf', 'bear', 'aurochs'].includes(r.wearing)))) {
-          note('kill', { sp: 'follower', as: r.plain });
-          r.eaten.follower = (r.eaten.follower || 0) + 1;
-          r.skins.set('follower', 'set');
-          note('eat', { kind: 'follower' });
-          r.follow = null;
+          r.slayFollower(r.plain);
         }
       }
     }
@@ -330,6 +331,15 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
     return best;
   }
   r.nearestBody = nearestBody;
+  r.slayFollower = (as = r.wearing || r.plain) => {
+    if (!r.follow) return false;
+    note('kill', { sp: 'follower', as });
+    r.eaten.follower = (r.eaten.follower || 0) + 1;
+    r.skins.set('follower', 'set');
+    note('eat', { kind: 'follower' });
+    r.follow = null;
+    return true;
+  };
 
   // Whatever eats it comes for it: for the body where it fell, and for you while you wear it.
   // Those near enough to smell it hunt; those farther off are turned this way and lope.
@@ -361,36 +371,35 @@ export function skinRules(w, { person = true, on = true, shapes = true } = {}) {
       note('brought', { sp, d: Math.round(bd), you });
     }
   }
-  const rawWolf = life.wolf.bind(life);
-  life.wolf = (c, dt) => {
-    rawWolf(c, dt);
-    const g = c.group, p = life.player;
-    if (!on || !(g.called > life.time) || g.hunt || g.rest > life.time || !g.alive) return;
+  const wolfHook = (sim, c, dt) => {
+    sim.wolf(c, dt);
+    const g = c.group, p = sim.player;
+    if (!on || !(g.called > sim.time) || g.hunt || g.rest > sim.time || !g.alive) return;
     if (c.state === 'calm') c.want = Math.max(c.want, c.S.trot * 1.9);
-    if (p && r.wearing && (EATERS[r.wearing] || []).includes('wolf') && life.time > life.mercy && Math.hypot(p.x - c.x, p.z - c.z) < 230 && p.S.realm === 'land' && w.time > r.grace) {
-      g.hunt = { id: 0, front: c.id, running: false, ev: life.emit('hunt', [c, p], {}) };
-      g.called = life.time + 5;
-      g.rest = life.time + 12;
+    if (p && r.wearing && (EATERS[r.wearing] || []).includes('wolf') && sim.time > sim.mercy && Math.hypot(p.x - c.x, p.z - c.z) < 230 && p.S.realm === 'land' && w.time > r.grace) {
+      g.hunt = { id: 0, front: c.id, running: false, ev: sim.emit('hunt', [c, p], {}) };
+      g.called = sim.time + 5;
+      g.rest = sim.time + 12;
     }
   };
-  const rawBear = life.bear.bind(life);
-  life.bear = (c, dt) => {
-    const p = life.player;
-    if (on && p && r.wearing && (EATERS[r.wearing] || []).includes('bear') && life.time > life.mercy && p.S.realm === 'land') {
+  const bearHook = (sim, c, dt) => {
+    const p = sim.player;
+    if (on && p && r.wearing && (EATERS[r.wearing] || []).includes('bear') && sim.time > sim.mercy && p.S.realm === 'land') {
       const d = Math.hypot(p.x - c.x, p.z - c.z);
-      if (c.state === 'charge' || (c.group.called > life.time && d < 90)) {
-        if (c.state !== 'charge') { life.setState(c, 'charge'); life.mark(c, life.emit('charge', [c, p], {})); }
+      if (c.state === 'charge' || (c.group.called > sim.time && d < 90)) {
+        if (c.state !== 'charge') { sim.setState(c, 'charge'); sim.mark(c, sim.emit('charge', [c, p], {})); }
         c.target = 0;
         c.anim = c.stateT < 1.6 ? 'rear' : 'move';
-        life.go(c, p.x, p.z, c.stateT < 1.6 ? 0 : c.S.run * (0.5 + 0.5 * c.stamina));
-        if (d < 2.2) { life.emit('caught', [c, p], {}); life.setState(c, 'driven'); c.tx = p.x; c.tz = p.z; c.group.called = 0; }
-        else if (c.stamina < 0.08 || d > 140) { life.setState(c, 'rest'); c.group.called = 0; note('gaveup', { by: 'bear' }); }
+        sim.go(c, p.x, p.z, c.stateT < 1.6 ? 0 : c.S.run * (0.5 + 0.5 * c.stamina));
+        if (d < 2.2) { sim.emit('caught', [c, p], {}); sim.setState(c, 'driven'); c.tx = p.x; c.tz = p.z; c.group.called = 0; }
+        else if (c.stamina < 0.08 || d > 140) { sim.setState(c, 'rest'); c.group.called = 0; note('gaveup', { by: 'bear' }); }
         return;
       }
     }
-    rawBear(c, dt);
-    if (on && c.group.called > life.time && c.state === 'calm') c.want = Math.max(c.want, c.S.trot * 1.8);
+    sim.bear(c, dt);
+    if (on && c.group.called > sim.time && c.state === 'calm') c.want = Math.max(c.want, c.S.trot * 1.8);
   };
+  life.hooks = { ...life.hooks, eagle: eagleHook, wolf: wolfHook, bear: bearHook };
 
   // ---------------------------------------------------------------- the Follower
   function follower(dt, me, p1) {

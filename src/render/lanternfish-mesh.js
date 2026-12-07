@@ -1,5 +1,7 @@
 // Metres in the shoal's frame (+Z head, +Y dorsal). The contiguous final
 // index range contains the delicate membranes for premultiplied blending.
+import { createCachedLoader, readQuantizedMesh } from './mesh-io.js';
+
 export function decodeLanternfish(buffer) {
   const view = new DataView(buffer);
   const fail = () => { throw new Error('Malformed lanternfish mesh'); };
@@ -11,40 +13,19 @@ export function decodeLanternfish(buffer) {
     const vertices = view.getUint32(offset, true);
     const count = view.getUint32(offset + 4, true);
     const opaqueCount = view.getUint32(offset + 8, true);
-    offset += 12;
-    if (!vertices || vertices > 65535 || !count || count % 3 ||
-        !opaqueCount || opaqueCount >= count || opaqueCount % 3 ||
-        offset + vertices * 13 + count * 2 > view.byteLength) fail();
-    const position = new Float32Array(vertices * 3);
-    const normal = new Float32Array(vertices * 3);
-    const paint = new Float32Array(vertices * 4);
-    for (let i = 0; i < vertices; i++, offset += 13) {
-      for (let axis = 0; axis < 3; axis++) {
-        position[3 * i + axis] = view.getInt16(offset + axis * 2, true) / 32000;
-        normal[3 * i + axis] = view.getInt8(offset + 6 + axis) / 127;
-        paint[4 * i + axis] = view.getUint8(offset + 9 + axis) / 255;
-      }
-      paint[4 * i + 3] = view.getUint8(offset + 12) / 32;
-    }
-    const index = new Uint32Array(count);
-    for (let i = 0; i < count; i++, offset += 2) {
-      index[i] = view.getUint16(offset, true);
-      if (index[i] >= vertices) fail();
-    }
-    lods.push({ position, normal, paint, index, opaqueCount });
+    if (!opaqueCount || opaqueCount >= count || opaqueCount % 3) fail();
+    const part = readQuantizedMesh(view, offset + 12, {
+      vertices, count, posScale: 32000, matScale: 32, label: 'lanternfish',
+    });
+    offset = part.offset;
+    lods.push({ position: part.position, normal: part.normal, paint: part.paint, index: part.index, opaqueCount });
   }
   if (offset !== view.byteLength) fail();
   return lods;
 }
 
-let loading;
-export function loadLanternfish() {
-  loading ??= fetch(new URL('../../assets/lanternfish.bin', import.meta.url)).then(async response => {
-    if (!response.ok) throw new Error(`Cannot load the lanternfish (HTTP ${response.status})`);
-    return decodeLanternfish(await response.arrayBuffer());
-  }).catch(error => {
-    loading = undefined;
-    throw error;
-  });
-  return loading;
-}
+export const loadLanternfish = createCachedLoader(
+  new URL('../../assets/lanternfish.bin', import.meta.url),
+  decodeLanternfish,
+  'the lanternfish',
+);

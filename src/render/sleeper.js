@@ -1174,9 +1174,11 @@ export class SleeperView {
       shape[at + 3] = 1;      // full grain
     }
     this.puffCount = count;
-    this.birdMesh.update(1, birdPlace);
-    this.birdMesh.update(2, birdBeat);
-    this.puffData.forEach((d, i) => this.puffMesh.update(i, d));
+    if (this.birdCount) {
+      this.birdMesh.update(1, birdPlace.subarray(0, this.birdCount * 4));
+      this.birdMesh.update(2, birdBeat.subarray(0, this.birdCount * 2));
+    }
+    if (count) this.puffData.forEach((d, i) => this.puffMesh.update(i, d.subarray(0, count * 4)));
   }
 
   uniforms() {
@@ -1203,9 +1205,7 @@ export class SleeperView {
     }
     if (!this.skip.trees) {
       this.programs.tree.use(frame, u);
-      // Far off, where a tree is a speck, half are enough.
-      const far = this.away(view.camera.pos) > 1800;
-      for (const t of this.trees) t.mesh.draw(far ? Math.ceil(t.count * 0.5) : t.count);
+      for (const t of this.trees) t.mesh.draw(t.count);
     }
     if (!this.skip.fringe) {
       this.programs.fringe.use(frame, u);

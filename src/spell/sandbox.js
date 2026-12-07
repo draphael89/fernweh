@@ -6,6 +6,7 @@
 // out and comes down as a heap (src/world/edits.js). U takes back a stroke, then a waiting cut,
 // then the last cut made. A stroke is fitted to the land while it is drawn and never in the
 // frame it breaks, except where an earlier break has changed the ground under it.
+import { clamp } from '../core/math.js';
 import { edits } from '../world/edits.js';
 import { planCleave, planning, landsAt } from '../world/cleave.js';
 import { planRockfall, createRockfall, stepRockfall } from '../world/rockfall.js';
@@ -37,7 +38,6 @@ export const BLADE = {
 };
 const FULL = 'This world can hold no more cuts. U takes the last one back';
 const MANY = `No more than ${BLADE.scars} cuts can wait. Let time go`;
-const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 // free(): whether the blade may be out at this moment. drop(): lets go unread whatever the mouse
 // has moved. say(line) and toast(text) are the game's own two ways of speaking. feel(name, data)

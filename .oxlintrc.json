@@ -1,0 +1,52 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "env": {
+    "browser": true,
+    "es2024": true
+  },
+  "plugins": ["import"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "off",
+    "pedantic": "off",
+    "perf": "off",
+    "style": "off",
+    "restriction": "off",
+    "nursery": "off"
+  },
+  "rules": {
+    "import/no-cycle": "error",
+    "import/no-self-import": "error",
+    "import/no-duplicates": "error",
+    "eslint/no-undef": "error",
+    "eslint/no-duplicate-case": "error",
+    "eslint/no-unused-vars": ["warn", { "argsIgnorePattern": "^_", "caughtErrors": "none" }],
+    "eslint/no-unused-expressions": "off",
+    "eslint/complexity": ["warn", { "max": 45 }],
+    "eslint/max-depth": ["warn", { "max": 5 }]
+  },
+  "overrides": [
+    {
+      "files": [
+        "src/shaders/**/*.js",
+        "src/render/*-mesh.js",
+        "src/render/plant-meshes.js",
+        "src/render/reef-meshes.js",
+        "src/render/horse-pose.js",
+        "src/render/creature-pose.js",
+        "src/render/creature-wanderer.js",
+        "src/render/sleeper.js",
+        "src/world/sleeper.js",
+        "src/audio/score.js",
+        "src/audio/sfx.js",
+        "src/audio/ambience.js",
+        "src/audio/giant.js",
+        "src/audio/voices.js"
+      ],
+      "rules": {
+        "eslint/complexity": "off",
+        "eslint/max-depth": "off"
+      }
+    }
+  ]
+}

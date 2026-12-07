@@ -197,6 +197,7 @@ export const AMBIENT_FS = `
 ${COMMON}
 ${ATMOS_GLSL}
 ${ATMOS_LOOKUP_GLSL}
+uniform float uOvercast;
 out vec4 oColor;
 void main() {
   int k = int(gl_FragCoord.x);
@@ -216,6 +217,51 @@ void main() {
     sum += skyRadiance(normalize(d));
   }
   vec3 irr = sum / float(N) * PI;
-  if (k == 3) irr = irr * 0.12 + lightTransmittance(RG + 0.2, uSunDir.y) * max(uSunDir.y, 0.0) * 0.11;
+  // Overcast cloud decks desaturate and cool direct blue zenith into soft silver-grey diffuse light.
+  float lid = smoothstep(0.45, 0.92, uOvercast);
+  float avgLuma = dot(irr, vec3(0.2126, 0.7152, 0.0722));
+  irr = mix(irr, mix(irr, vec3(avgLuma) * vec3(0.92, 0.96, 1.04), 0.55) * mix(1.0, 0.72, lid), lid);
+  if (k == 3) irr = irr * 0.12 + lightTransmittance(RG + 0.2, uSunDir.y) * max(uSunDir.y, 0.0) * 0.11 * (1.0 - 0.55 * lid);
   oColor = vec4(irr, 1.0);
+}`;
+
+// Dynamic 64x64x6 environment cubemap for mipmapped PMREM specular IBL (sky + overcast cloud deck + ground bounce).
+export const ENV_CUBE_FS = `
+${COMMON}
+${ATMOS_GLSL}
+${ATMOS_LOOKUP_GLSL}
+uniform int uFace;
+uniform float uSunE;
+uniform float uOvercast;
+uniform vec3 uMoonLight;
+uniform vec3 uNightAmbient;
+in vec2 vUv;
+out vec4 oColor;
+vec3 faceDir(int f, vec2 uv) {
+  float u = uv.x * 2.0 - 1.0, v = uv.y * 2.0 - 1.0;
+  if (f == 0) return normalize(vec3(1.0, -v, -u));
+  if (f == 1) return normalize(vec3(-1.0, -v, u));
+  if (f == 2) return normalize(vec3(u, 1.0, v));
+  if (f == 3) return normalize(vec3(u, -1.0, -v));
+  if (f == 4) return normalize(vec3(u, -v, 1.0));
+  return normalize(vec3(-u, -v, -1.0));
+}
+void main() {
+  vec3 dir = faceDir(uFace, vUv);
+  vec3 skyDir = normalize(vec3(dir.x, max(dir.y, 0.015), dir.z));
+  vec3 sky = skyRadiance(skyDir) * uSunE + uNightAmbient * (0.45 + 0.35 * max(dir.y, 0.0));
+  // Soft overcast cloud veil in the upper hemisphere so wet specular reflections mirror the sky weather.
+  float lid = smoothstep(0.42, 0.90, uOvercast);
+  if (lid > 0.001 && dir.y > -0.02) {
+    float cLuma = dot(sky, vec3(0.2126, 0.7152, 0.0722));
+    vec3 cloudDeck = mix(vec3(cLuma) * vec3(0.95, 0.98, 1.04), sky, 0.35) * (0.72 + 0.35 * smoothstep(0.0, 0.6, max(dir.y, 0.0)));
+    sky = mix(sky, cloudDeck, lid * 0.78 * smoothstep(-0.02, 0.12, dir.y));
+  }
+  // Sunlit ground bounce in the lower hemisphere so undersides and vertical rocks reflect warm earth/sea tone.
+  vec3 sunAt = lightTransmittance(RG + 0.2, uSunDir.y) * uSunE * max(uSunDir.y, 0.0) * (1.0 - 0.65 * lid);
+  vec3 groundCol = (vec3(0.085, 0.11, 0.075) * (sunAt * 0.32 + sky * 0.55) + uNightAmbient * 0.08);
+  vec3 col = mix(groundCol, sky, smoothstep(-0.14, 0.04, dir.y));
+  // Cap extreme sun-disc energy in the IBL so rough specular never rings or sparkles.
+  col = min(col, vec3(18.0));
+  oColor = vec4(col, 1.0);
 }`;

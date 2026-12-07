@@ -82,6 +82,7 @@ ${BIOME_GLSL}
 ${WORLD_GLSL}
 uniform float uNight;
 uniform float uFlow;
+uniform float uFrame;
 in vec3 vRel;
 in vec3 vNormal;
 in vec3 vColor;
@@ -162,13 +163,13 @@ void main() {
   vec3 wp = uCamPos + vRel;
   vec3 key = uSunDir.y > -0.04 ? uSunDir : uMoonDir;
   vec4 land = terrainAt(wp.xz, finestLod(wp.xz));
-  // Looked up a little off the surface, toward the light, so close layers do not speckle themselves.
-  // Its own shadows are softened: white plumage throws a good deal of light back into them.
-  float near = mix(0.22, 1.0, birdShadow(wp + n * 0.030 + key * 0.055));
+  // Soft rotated CSM shadow + wet plumage response in rain.
+  float near = mix(0.22, 1.0, keyShadow(wp, n, 0.055, ign(gl_FragCoord.xy, uFrame) * TAU));
   float shadow = horizonLight(wp.y, max(land.x, 0.0), shadeAt(wp.xz).r) * cloudShadow(wp) * near;
+  albedo *= mix(1.0, 0.78, uWet);
   float day = step(-0.04, uSunDir.y);
   vec3 sun = sunLight(wp.y) * mix(1.0, shadow, day) * day;
-  vec3 col = litSurface(albedo * mix(1.0, ao, 0.30), n, wp.y, shadow, ao);
+  vec3 col = litPBR(albedo * mix(1.0, ao, 0.30), n, view, wp.y, shadow, ao, mix(0.76, 0.34, uWet), 0.0);
   // Pale undersides over open country pick up the whole sky round the horizon, not only the ground.
   col += albedo * skyLight(vec3(0.0, 1.0, 0.0)) * (0.30 * max(-n.y, 0.0) / PI) * ao;
   float ndl = dot(n, uSunDir);

@@ -79,8 +79,7 @@ export function makePlace(id, kind, x, z, info, rng) {
   };
 }
 
-// Lays a batch of squares at once (one readback). keys: [[i, j]]. Returns the places made.
-export function layCells(land, seed, spawn, keys) {
+function planCells(seed, keys) {
   const plans = [];
   const points = [];
   for (const [i, j] of keys) {
@@ -96,8 +95,10 @@ export function layCells(land, seed, spawn, keys) {
     }
     plans.push({ i, j, rng, roll, at, cands });
   }
-  if (!points.length) return [];
-  const info = land.query(points, 8);
+  return { plans, points };
+}
+
+function finishCells(plans, info, seed, spawn) {
   const out = [];
   for (const p of plans) {
     // Open water holds spouts and wandering lights; land holds all four.
@@ -121,6 +122,21 @@ export function layCells(land, seed, spawn, keys) {
     if (made) out.push(made);
   }
   return out;
+}
+
+// Lays a batch of squares at once (one readback). keys: [[i, j]]. Returns the places made.
+export function layCells(land, seed, spawn, keys) {
+  const { plans, points } = planCells(seed, keys);
+  if (!points.length) return [];
+  return finishCells(plans, land.query(points, 8), seed, spawn);
+}
+
+// Non-blocking variant for live exploration.
+export function layCellsAsync(land, seed, spawn, keys, onDone) {
+  const { plans, points } = planCells(seed, keys);
+  if (!points.length) { onDone([]); return; }
+  if (!land.queryAsync) { onDone(finishCells(plans, land.query(points, 8), seed, spawn)); return; }
+  land.queryAsync(points, 8, (info) => onDone(finishCells(plans, info, seed, spawn)));
 }
 
 // The first few minutes are arranged: a light just ahead that leads to the arch, a plume in

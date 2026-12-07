@@ -2,6 +2,7 @@
 // Everything runs at fixed 1/120 s ticks on a single CPU heightfield patch fetched once at
 // plan time — zero land.query() calls happen during live ticks. Running ahead at plan time
 // finds when the rock settles; live playback replays the exact same seeded bodies step by step.
+import { clamp } from '../core/math.js';
 import { createRng, hashInts } from '../core/rng.js';
 import { boundsOf, union } from './edits.js';
 import { cleftGround } from './cleave.js';
@@ -24,8 +25,6 @@ export const ROCKFALL = {
   crackSpeed: 4200,    // crack propagation speed along the cut line, m/s
   patchMax: 38,        // max grid samples per axis for the cached CPU height patch
 };
-
-const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 
 // Fetch one CPU height patch covering the cleft, parted flanks, and landing fans.
 export function buildPatch(land, plan) {

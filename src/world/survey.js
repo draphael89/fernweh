@@ -1,4 +1,5 @@
 // The journal samples the same cached heights the animals walk on. An unseen coast stays blank.
+import { readJson, writeJson } from '../core/storage.js';
 import { EDITS_ON, edits } from './edits.js';
 
 const STEP = 80, CAPACITY = 20000;
@@ -6,26 +7,28 @@ export function createSurvey(habitat, storageKey = null) {
   const read = () => {
     const map = new Map();
     if (storageKey) {
-      try {
-        for (const [cell, height] of JSON.parse(localStorage.getItem(storageKey) || '[]').slice(-CAPACITY)) {
+      const entries = readJson(storageKey, []);
+      if (Array.isArray(entries)) {
+        for (const entry of entries.slice(-CAPACITY)) {
+          if (!Array.isArray(entry)) continue;
+          const [cell, height] = entry;
           if (typeof cell === 'string' && Number.isFinite(height)) map.set(cell, height);
         }
-      } catch { /* Private storage or an interrupted save leaves an empty chart. */ }
+      }
     }
     return map;
   };
   const samples = read(), fresh = new Map(), gone = new Set();
   function save() {
     if (!storageKey || !(fresh.size || gone.size)) return;
-    try {
-      // Other flights of this seed may have added a different stretch of coast since we woke.
-      const latest = read();
-      for (const cell of gone) latest.delete(cell);
-      for (const [cell, height] of fresh) latest.set(cell, height);
-      localStorage.setItem(storageKey, JSON.stringify([...latest].slice(-CAPACITY)));
+    // Other flights of this seed may have added a different stretch of coast since we woke.
+    const latest = read();
+    for (const cell of gone) latest.delete(cell);
+    for (const [cell, height] of fresh) latest.set(cell, height);
+    if (writeJson(storageKey, [...latest].slice(-CAPACITY))) {
       fresh.clear();
       gone.clear();
-    } catch { /* The chart still works for this flight if storage is full. */ }
+    }
   }
   const key = (i, j) => i + ',' + j;
   // The land changed inside a rectangle [x0, z0, x1, z1]: what the chart knew of it is forgotten,

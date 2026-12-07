@@ -2,6 +2,7 @@ import { boxVisible, clamp, smoothstep, V } from '../core/math.js';
 import { bindTarget, fullscreen, mesh, stageProgram } from '../gl/gl.js';
 import { EYE_PIVOT, OCULUS_FS, OCULUS_LENS, OCULUS_VEIL, OCULUS_VS } from '../shaders/abyssal-eye.js';
 import { ChoirReef } from './choir-reef.js';
+import { createLazyAsset } from './lazy-asset.js';
 import { reefBreath } from '../world/choir-reef-pose.js';
 
 function upload(gl, form) {
@@ -64,32 +65,34 @@ export class AbyssalEye {
     this.visible = [];
     this.warp = 0;
     this.turnBend = 0;
-    this.loaded = false;
-    this.retryAt = 0;
+    this.asset = createLazyAsset({
+      label: 'the abyssal Oculus',
+      retryDelay: 12,
+      stage: () => {
+        this.programs = {
+          solid: stageProgram(gl, 'oculus-mantle', OCULUS_VS, OCULUS_FS),
+          web: stageProgram(gl, 'oculus-web', OCULUS_VS, OCULUS_VEIL),
+          lens: stageProgram(gl, 'oculus-lensing', null, OCULUS_LENS),
+        };
+      },
+      load: async () => {
+        const { loadOculus } = await import('./oculus-mesh.js');
+        return loadOculus();
+      },
+      onReady: (forms) => {
+        this.solid = this.programs.solid();
+        this.web = this.programs.web();
+        this.lens = this.programs.lens();
+        this.bodies = forms.map(form => upload(gl, form));
+      },
+    });
   }
 
+  get ready() { return this.asset.promise; }
+  get loaded() { return this.asset.loaded; }
+
   prepare(time) {
-    if (this.ready || time < this.retryAt) return;
-    const gl = this.gl;
-    this.programs ??= {
-      solid: stageProgram(gl, 'oculus-mantle', OCULUS_VS, OCULUS_FS),
-      web: stageProgram(gl, 'oculus-web', OCULUS_VS, OCULUS_VEIL),
-      lens: stageProgram(gl, 'oculus-lensing', null, OCULUS_LENS),
-    };
-    this.ready = import('./oculus-mesh.js').then(async ({ loadOculus }) => {
-      const forms = await loadOculus();
-      this.solid = this.programs.solid();
-      this.web = this.programs.web();
-      this.lens = this.programs.lens();
-      this.bodies = forms.map(form => upload(gl, form));
-      this.loaded = true;
-      return true;
-    }).catch(error => {
-      console.warn('Could not load the abyssal Oculus:', error.message);
-      this.retryAt = time + 12;
-      this.ready = null;
-      return false;
-    });
+    this.asset.ensure(time);
   }
 
   update(frame, view, planes) {

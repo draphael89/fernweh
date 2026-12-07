@@ -5,11 +5,9 @@ import { HorseView, OtherHorse } from './render/horse.js';
 import { Dolphin } from './render/dolphin.js';
 import { DolphinWake } from './render/dolphin-wake.js';
 import { prepareGiantKelp } from './render/giant-kelp.js';
-import { nearbyBlueHole } from './world/blue-holes.js';
 import { createGlassGarden } from './world/glass-garden.js';
 import { createGardenContact } from './world/glass-garden-contact.js';
 import { silverOar } from './world/oarfish.js';
-import { nearbySeaSites, seaObstacleAt } from './world/sea-sites.js';
 import { Effects } from './render/effects.js';
 import { Vegetation } from './render/vegetation.js';
 import { WonderView } from './render/wonders.js';
@@ -21,6 +19,7 @@ import { createLiving } from './life/living.js';
 import { createCoop } from './net/coop.js';
 import { createAbyssalEye } from './sim/abyssal-eye.js';
 import { createChoirReefContact } from './world/choir-reef-contact.js';
+import { seaObstacleAt } from './world/sea-sites.js';
 import { createEcholocation } from './sim/echolocation.js';
 import { createTraveller } from './sim/traveller.js';
 import { createMystery } from './mystery/mystery.js';
@@ -51,6 +50,11 @@ import { createFlow } from './sim/flow.js';
 import { createJuice } from './view/juice.js';
 import { clamp, smoothstep, V } from './core/math.js';
 import { createRng, hashInts } from './core/rng.js';
+import { readJson, writeJson, removeKey } from './core/storage.js';
+import { createCapture } from './app/capture.js';
+import { createSeaExploration } from './app/sea-exploration.js';
+import { createEventRouter } from './app/events.js';
+import { createHarness } from './app/harness.js';
 
 // What the journal calls the things that can take you.
 const TAKERS = { wolf: 'The wolves', bear: 'A bear', eagle: 'An eagle', serpent: 'The thing in the deep', eye: 'The eye', fire: 'The fire', aurochs: 'The thundering herd', deer: 'The running herd', wizard: 'The other wizard' };
@@ -67,13 +71,9 @@ const inHand = !!globalThis.matchMedia?.('(hover: none) and (pointer: coarse)').
 // picture, or by a phone clearing a hidden page out of its memory (docs/mobile.md). Read once.
 const LEFT = 'fernweh:left';
 function pickUp(seed) {
-  try {
-    const left = JSON.parse(sessionStorage.getItem(LEFT) || 'null');
-    sessionStorage.removeItem(LEFT);
-    return left && left.seed === seed && left.at?.every(Number.isFinite) ? left : null;
-  } catch {
-    return null;
-  }
+  const left = readJson(LEFT, null, { session: true });
+  removeKey(LEFT, { session: true });
+  return left && left.seed === seed && left.at?.every(Number.isFinite) ? left : null;
 }
 
 async function boot() {
@@ -133,10 +133,7 @@ async function boot() {
     canvas, input, root: document.getElementById('ui'),
     onFinger: (e) => probe.input(e.timeStamp),
     onOrbit(dx, dy, nearer) {
-      orbit.yaw += dx * 0.005;
-      orbit.pitch = clamp(orbit.pitch - dy * 0.004, -1.35, 1.35);
-      orbit.distance = clamp(orbit.distance * nearer, 2.5, 220);
-      repose();
+      photo.nudgeOrbit(dx, dy, nearer);
     },
   });
   const audio = createAudio({ seed, music: params.get('music') });
@@ -149,7 +146,7 @@ async function boot() {
   const effects = new Effects(gl, bird, land, seed);
   const groveGap = groveSightline(homeArch.pos);
   renderer.ground.groveGap = groveGap;
-  const plants = new Vegetation(gl, land, groveGap);
+  const plants = new Vegetation(gl, land, groveGap, renderer.noise.detail);
   const wonderView = new WonderView(gl, wonders, land, seed, coastalArch);
   const creatureView = new CreatureView(gl);
   renderer.solids.push(plants, wonderView, creatureView, bird, horse);
@@ -174,10 +171,10 @@ async function boot() {
   });
   const talesKey = `fernweh:${seed}:tales`;
   if (!stepped) {
-    try {
-      living.stories.push(...JSON.parse(localStorage.getItem(talesKey) || '[]'));
-      for (const k of JSON.parse(localStorage.getItem(`${talesKey}:burns`) || '[]')) living.fire.scars.add(k);
-    } catch { /* a fresh page */ }
+    const savedTales = readJson(talesKey, []);
+    if (Array.isArray(savedTales)) living.stories.push(...savedTales);
+    const savedBurns = readJson(`${talesKey}:burns`, []);
+    if (Array.isArray(savedBurns)) for (const k of savedBurns) living.fire.scars.add(k);
   }
   coop.attach({
     living, clock, wonders, traveller, flight, seed, spawn,
@@ -216,7 +213,7 @@ async function boot() {
   // Calm: no camera shake or kicks, by the address or the system's reduced-motion setting.
   const calm = params.get('calm') === '1' || matchMedia('(prefers-reduced-motion: reduce)').matches;
   camera.calm = calm;
-  const juice = createJuice({ calm });
+  const juice = createJuice({ calm, onCue: (name, data) => effects.cue(name, data) });
   const flow = createFlow();
   const soundings = createEcholocation(land, seed);
   const abyssalEye = createAbyssalEye(seed, land);
@@ -237,7 +234,10 @@ async function boot() {
     if (!hunt) {
       // The hunt's own notices name keys too. Where thumbs are the hands they are said for fingers.
       const notices = Object.create(ui, { toast: { value: (text) => ui.toast(input.touch ? forFingers(String(text), shape()) : text) } });
-      hunt = createHunt({ seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui: notices, calm, recordTale });
+      hunt = createHunt({
+        seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui: notices, calm, recordTale,
+        onFlowEvent: (name, data) => { happened.push([name, data]); juice.event(name, data); },
+      });
       input.enableHunt();
     }
     if (duel) {
@@ -305,18 +305,26 @@ async function boot() {
   const log = { flown: 0, walked: 0, swum: 0, deepest: 0, track: [], lands: [], trackTimer: 0 };
   const survey = createSurvey(living.habitat, stepped ? null : `fernweh:${seed}:coast`);
   const region = { biome: null, name: '', candidate: null, held: 0, timer: 0 };
-  let seaSites = [], soundingAt = -Infinity, seaZone = '', seaLayer = 0;
-  let nearestVent = null, lastSeaEcho = null;
   const gates = { count: 0, since: 99 };
+  const sea = createSeaExploration({
+    seed, land, camera, traveller, wonders, living, abyssalEye, glassGarden,
+    renderer, audio, ui, log, getSheet: () => sheet, getSimTime: () => simTime,
+  });
 
   function resize() {
     journalFrames = 0;
     const w = Math.max(innerWidth, 16), h = Math.max(innerHeight, 16);
     const budget = 2560 * 1440 * 0.9;
-    const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(budget / (w * h))) * quality;
-    canvas.width = Math.max(16, Math.round(w * ratio));
-    canvas.height = Math.max(16, Math.round(h * ratio));
-    renderer.resize(canvas.width, canvas.height);
+    const baseRatio = Math.min(devicePixelRatio || 1, Math.sqrt(budget / (w * h)));
+    const maxScale = Math.max(1, quality);
+    const maxW = Math.max(16, Math.round(w * baseRatio * maxScale));
+    const maxH = Math.max(16, Math.round(h * baseRatio * maxScale));
+    if (canvas.width !== maxW || canvas.height !== maxH || renderer.maxWidth !== maxW || renderer.maxHeight !== maxH) {
+      canvas.width = maxW;
+      canvas.height = maxH;
+      renderer.resize(maxW, maxH);
+    }
+    renderer.setScale(quality / maxScale);
   }
 
   function watchRegion(dt, climate) {
@@ -342,143 +350,10 @@ async function boot() {
     audio.event('region', { biome, name: region.name });
   }
 
-  function hearAbyss(action, creature) {
-    const me = traveller.body(), delta = V.sub(action === 'reefBreath' ? creature.choirReef.center : creature.center, me.pos);
-    const pan = V.dot(delta, camera.right) / Math.max(1, V.len(delta));
-    audio.event('abyssalEye', { action, pan, range: creature.range, choir: creature.choir, role: creature.choirRole, ridge: creature.wake !== undefined });
-    if (action === 'stir' || action === 'choirNote' || action === 'reefBreath' || action === 'ridgeLift' || action === 'gillTurn') return;
-    if (action === 'sighting') {
-      if (wonders.found[creature.id]) return;
-      wonders.discover({
-        id: creature.id, name: creature.name, kind: creature.kind,
-        line: creature.choir ? 'One eye opened. In its light I could see two more. Neither had needed to blink.' :
-          creature.wake !== undefined ? 'I took its folded crown for another glass sponge. It lifted off the ridge and the water curved around its eye.' :
-          'A folded mantle in the dark. The great eye opened, and the water seemed to remember my way here.',
-        pos: creature.center, depth: Math.round(-creature.center[1]), quiet: creature.choir,
-      });
-    } else if (!sheet) {
-      const messages = {
-        watch: 'It sees you · turn away or sound R',
-        fold: 'The water carries you back',
-        break: creature.choir ? 'One eye closes. The others keep watching.' : 'The eye closes',
-      };
-      ui.toast(messages[action]);
-    }
-  }
-
-  function hearSounding(name, data) {
-    audio.event(name === 'click' ? 'dolphinClick' : 'dolphinEcho', data);
-    if (name === 'click') {
-      living.life.answerPodCall(traveller.body());
-      abyssalEye.blink(hearAbyss);
-    }
-    if (name === 'echo') lastSeaEcho = data.target ? { ...data.target, heardAt: simTime } : null;
-    if (data.text && !sheet) ui.toast(data.text);
-  }
-
-  function exploreSea(me, climate) {
-    log.deepest = Math.max(log.deepest, me.depth);
-    if (simTime - soundingAt > 0.5) {
-      seaSites = nearbySeaSites(seed, me.x, me.z, land);
-      wonders.alignSeaChart(seaSites);
-      nearestVent = null;
-      let nearestDistance = Infinity;
-      for (const site of seaSites) {
-        if (site.kind !== 'ventField') continue;
-        const distance = Math.hypot(site.x - me.x, site.y - me.y, site.z - me.z);
-        if (distance < nearestDistance) {
-          nearestVent = site;
-          nearestDistance = distance;
-        }
-      }
-      const well = nearbyBlueHole(seed, me.x, me.z, land);
-      if (well) seaSites.push(well);
-      const ribbon = silverOar(simTime, land, me.x, me.z);
-      if (ribbon && Math.hypot(ribbon.x - me.x, ribbon.y - me.y, ribbon.z - me.z) < 74) seaSites.push(ribbon);
-      if (renderer.undersea?.garden.ribs && glassGarden.roots.length) {
-        const eye = camera.sample(1);
-        const sight = glassGarden.landmark(eye.pos, eye.forward, 35, .52, wonders.found);
-        if (sight && Math.hypot(sight.x-me.x, sight.y-me.y, sight.z-me.z) < 27) {
-          wonders.discover({ ...sight, pos: [sight.x,sight.y,sight.z], depth: Math.round(-sight.y) });
-        }
-      }
-      soundingAt = simTime;
-    }
-    for (const site of seaSites) {
-      if (wonders.found[site.id] || Math.hypot(me.x - site.x, me.y - site.y, me.z - site.z) > 18) continue;
-      if (site.kind === 'oarfish') {
-        const eye = camera.sample(1), target = [site.x, site.y, site.z];
-        if (V.dot(V.norm(V.sub(target, eye.pos)), eye.forward) < 0.45) continue;
-        // An echo can travel around a shoulder. A sighting in the journal needs an open view.
-        const hidden = [0.2, 0.4, 0.6, 0.8].some((t) => {
-          const [x, y, z] = V.lerp(eye.pos, target, t);
-          return land.heightAt(x, z) > y || !!seaObstacleAt(seed, x, y, z, land);
-        });
-        if (hidden) continue;
-      }
-      wonders.discover({ ...site, pos: [site.x, site.y, site.z], depth: Math.round(-site.y) });
-    }
-    // A little overlap at the boundaries keeps a level swim from renaming the water repeatedly.
-    const depth = me.depth;
-    seaLayer = depth > (seaLayer === 2 ? 184 : 190) ? 2 : depth > (seaLayer >= 1 ? 51 : 55) ? 1 : 0;
-    let zone = ['Sunlit Reef', 'Twilight Waters', 'Midnight Trench'][seaLayer];
-    const { temp, moist } = climate;
-    if (seaLayer === 0 && temp < (seaZone === 'Polar Shelf' ? 0.33 : 0.29)) zone = 'Polar Shelf';
-    if (seaLayer === 2) {
-      // Name the exposed mineral beds only where their material dominates the wall.
-      const ochre = seaZone === 'Ochre Canyon', silt = seaZone === 'Siltstone Channel';
-      if (temp > (ochre ? 0.65 : 0.665) && moist < (ochre ? 0.47 : 0.43)) zone = 'Ochre Canyon';
-      else if (temp > (silt ? 0.43 : 0.46) && temp < (silt ? 0.635 : 0.615)
-          && moist < (silt ? 0.47 : 0.43)) zone = 'Siltstone Channel';
-    }
-    if (zone !== seaZone) {
-      seaZone = zone;
-      if (!sheet) ui.region(zone);
-    }
-  }
-
-  // What the places and their signs did.
-  function called(name, data = {}) {
-    juice.event(name, data);
-    happened.push([name, data]);
-    if (mode === 'fly' && !sheet) ui.call?.(name, data);
-    audio.event(name, data);
-  }
-
-  function handle(name, data = {}) {
-    happened.push([name, data]);
-    // The Choir already has three spatial voices and a visible reveal. The
-    // sighting is in the dive chart without an achievement flash across it.
-    if (name === 'discover' && data.quiet) return;
-    juice.event(name, data);
-    if (name === 'whale') {
-      // The old singer is where it sounds: left, right, or muffled behind.
-      const cam = camera.sample(1), p = traveller.body().pos;
-      const dx = data.x - p[0], dz = data.z - p[2], d = Math.hypot(dx, dz) || 1;
-      data = { ...data, pan: (dx * cam.right[0] + dz * cam.right[2]) / d, behind: clamp(-(dx * cam.forward[0] + dz * cam.forward[2]) / d) };
-    }
-    if (name === 'gate') {
-      flight.surge();
-      gates.count = gates.since < 14 ? gates.count + 1 : 1;
-      gates.since = 0;
-      flash = Math.max(flash, 0.12);
-      ui.gate(gates.count);
-      audio.event('gate', { index: gates.count - 1 });
-      return;
-    }
-    if (name === 'discover') {
-      flash = Math.max(flash, 0.2);
-      ui.discover(data);
-    }
-    audio.event(name, data);
-  }
-
   function keepTales() {
     if (stepped) return;
-    try {
-      localStorage.setItem(talesKey, JSON.stringify(living.stories.slice(0, 40)));
-      localStorage.setItem(`${talesKey}:burns`, JSON.stringify([...living.fire.scars]));
-    } catch { /* private window */ }
+    writeJson(talesKey, living.stories.slice(0, 40));
+    writeJson(`${talesKey}:burns`, [...living.fire.scars]);
   }
 
   function recordTale(story) {
@@ -522,105 +397,30 @@ async function boot() {
     recordTale({ title: 'Taken', text: `${TAKERS[by] || 'Something'} had you, near ${where}. You woke on the wing, far from there.`, x: Math.round(from[0]), z: Math.round(from[2]), saw: true });
   }
 
-  // What the traveller did this tick, for the ears and the words.
-  function travel(name, data = {}) {
-    juice.event(name, data);
-    happened.push([name, data]);
-    if (name === 'refuse') return ui.toast(data.why);
-    if (name === 'relocate') return wakeElsewhere(data.by);
-    if (name === 'transform') {
-      lastSeaEcho = null;
+  const events = createEventRouter({
+    land, flight, camera, traveller, plants, mystery, effects, juice, audio, ui,
+    gates, chance,
+    getMode: () => mode,
+    getSheet: () => sheet,
+    pushHappened: (name, data) => happened.push([name, data]),
+    addFlash: (amount) => { flash = Math.max(flash, amount); },
+    onTransform: (data) => {
       changedAt = simTime;
       changes++;
       flash = Math.max(flash, 0.22);
-      if (data.to === 'dolphin') effects.clear();
-      else if (seaZone) {
+      if (data.to === 'dolphin') {
+        sea.clearEcho();
         effects.clear();
-        seaZone = '';
-        seaLayer = 0;
-        seaSites = [];
-        soundingAt = -Infinity;
+      } else if (sea.resetOnSurface()) {
+        effects.clear();
       }
-    }
-    if (name === 'splash') {
+    },
+    onSplash: (data) => {
       if (crossings.length === 4) crossings.shift();
       crossings.push({ ...data, time: simTime });
-      return audio.event('splash', data);
-    }
-    if (name === 'hoof') return hoof(data);
-    if (name === 'impact') return struck(data);
-    if (name === 'surge') {
-      // Each doubling rings a step higher; the fourth is the speed of sound.
-      audio.event('chime', { step: data.step });
-      if (data.step >= 2) audio.event('gate', { index: data.step });
-      if (data.step === 4) ui.toast('Faster than sound');
-      return;
-    }
-    if (name === 'read') return mystery.reading(traveller.body());
-    if (name === 'caught') mystery.dismiss();
-    audio.event(name, data);
-  }
-
-  // What the other thing did.
-  function mysterious(name, data) {
-    const seen = mode === 'fly' && !sheet;
-    if (name === 'taken') return traveller.seize('eye');
-    if (name === 'note') return seen ? ui.toast(data.text) : null;
-    if (name === 'wake') return ui.wake(data.text);
-    if (name === 'sign') return seen ? ui.witness(data, data.label) : null;
-    if (name === 'gaze') ui.warn('It is looking for you');
-    if (name === 'glyph') {
-      traveller.walker.hold('read', 2.4);
-      ui.witness(data, data.label);
-    }
-    if (name === 'figure') {
-      flash = Math.max(flash, 0.18);
-      ui.witness(data, data.label);
-    }
-    audio.event(name, data);
-  }
-
-  // What the giant did: told, felt in the ground and heard.
-  function giant(name, data = {}) {
-    const seen = mode === 'fly' && !sheet;
-    // Heard from where it is: how far, to which side, and whether the foot fell in water.
-    const here = traveller.body().pos, eye = camera.sample(1);
-    const dx = (data.x ?? here[0]) - here[0], dz = (data.z ?? here[2]) - here[2], flat = Math.hypot(dx, dz) || 1;
-    audio.event('giant', {
-      ...data, what: name, distance: Math.hypot(flat, (data.y ?? here[1]) - here[1]),
-      pan: (dx * eye.right[0] + dz * eye.right[2]) / flat,
-      wet: name === 'step' && land.heightAt(data.x, data.z) < 0,
-    });
-    if (name === 'clue' || name === 'wake') {
-      flash = Math.max(flash, 0.18);
-      if (seen) ui.witness(data, data.label);
-    }
-    if (name === 'stir' && seen) ui.toast('Something stirs');
-    if (name === 'step') {
-      // A footfall shakes you less the further off you are; past 1.8 km not at all.
-      const me = traveller.body(), near = 1 - smoothstep(250, 1800, Math.hypot(data.x - me.x, data.z - me.z));
-      if (near > 0.02) juice.event('thud', { strength: (data.strength ?? 1) * near * 0.7 });
-    }
-  }
-
-  // A hoof strikes: heard, and answered by the ground it struck.
-  function hoof({ leg, speed, surface, gait }) {
-    audio.event('hoof', { speed, surface, gait });
-    const w = traveller.walker.state;
-    const fore = leg.endsWith('F') ? 0.68 : -0.62, side = leg.startsWith('L') ? -0.24 : 0.24;
-    const fx = Math.sin(w.heading), fz = -Math.cos(w.heading);
-    const at = [w.x + fx * fore - fz * side, Math.max(w.y, surface === 'water' ? 0 : -9) + 0.05, w.z + fz * fore + fx * side];
-    const wet = surface === 'water';
-    if (!wet && speed < 5) return;
-    if (juice.enabled && effects.juicy && speed > 12) return;   // juice throws its own at a gallop
-    const dust = { sand: [0.62, 0.5, 0.33], snow: [0.9, 0.93, 0.97], rock: [0.36, 0.33, 0.3], forest: [0.14, 0.1, 0.05], grass: [0.2, 0.25, 0.07] }[surface] || [0.8, 0.86, 0.92];
-    const many = wet ? 5 + Math.min(14, speed * 0.9) : Math.min(7, speed * 0.4);
-    for (let i = 0; i < many; i++) {
-      const a = chance() * Math.PI * 2, out = 0.4 + chance() * (wet ? 2.2 : 1.4);
-      const v = [Math.cos(a) * out + fx * speed * 0.16, 1 + chance() * (wet ? 3.8 : 2.4), Math.sin(a) * out + fz * speed * 0.16];
-      effects.emit([...at], v, wet ? [0.86, 0.92, 0.98] : dust, wet ? 0.03 + chance() * 0.09 : 0.02 + chance() * 0.05, 0.35 + chance() * 0.6, wet ? 1.4 : 0);
-    }
-  }
+    },
+    wakeElsewhere,
+  });
 
   // What stands in the way of feet: as far out as a tick can carry them, and as far ahead
   // as a horse still minds its own way.
@@ -634,14 +434,6 @@ async function boot() {
       if (c.alive && c.S.realm === 'land' && c.S.length > 1) list.push({ x: c.x, z: c.z, r: c.S.length * 0.28 * c.size, what: 'beast', of: c });
     });
     return list;
-  }
-
-  // The horse ran into something. A tree that gave way is down; the rest is felt and heard.
-  function struck(data) {
-    if (data.through && data.what === 'tree') plants.fell(data.x, data.z);
-    audio.event('thud', { strength: 0.35 + 0.65 * data.strength });
-    if (data.what === 'tree') audio.event('land', { surface: 'forest', strength: 0.5 + 0.5 * data.strength });
-    flash = Math.max(flash, data.through ? 0 : 0.1 * data.strength);
   }
 
   // The line that says what there is to do. Where thumbs are the hands, a line that names a key
@@ -756,14 +548,14 @@ async function boot() {
     if (swimming && me.y <= -115) {
       const sightline = camera.sample(1);
       sightline.aspect = renderer.width / Math.max(1, renderer.height);
-      abyssalEye.step(dt, me, sightline, simTime, abyssReady && mode === 'fly' && !sheet, hearAbyss, !!reefArt?.loaded, reef, reefArt);
+      abyssalEye.step(dt, me, sightline, simTime, abyssReady && mode === 'fly' && !sheet, sea.hearAbyss, !!reefArt?.loaded, reef, reefArt);
     } else if (abyssalEye.view) abyssalEye.reset();
     const climate = land.infoAt(me.pos[0], me.pos[2]);
     clock.advance(dt, { hurry: cmd.hurry && !coop.company, climate });   // the sun is not one companion's to hurry
     const sky = clock.state();
     const moved = V.dist(previous, me.pos);
     if (swimming) {
-      exploreSea(me, climate);
+      sea.explore(me, climate);
       wonders.moveWhale(dt);
     } else {
       wonders.update(dt, me, previous);
@@ -778,7 +570,7 @@ async function boot() {
       if (log.track.length > 900) log.track.shift();
     }
     if (swimming || soundings.pulse || was.form === 'dolphin') {
-      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, seaSites, camera.right, hearSounding, wonders.found, simTime, sky.night, abyssalEye.view, renderer.undersea?.garden.ribs ? glassGarden : null, reef);
+      soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, sea.sites, camera.right, sea.hearSounding, wonders.found, simTime, sky.night, abyssalEye.view, renderer.undersea?.garden.ribs ? glassGarden : null, reef);
     }
     // In the world to be seen: by a companion always, by the creatures only while at the controls.
     const present = (mode === 'fly' || mode === 'photo') && !traveller.caught;
@@ -790,7 +582,7 @@ async function boot() {
     mystery.update(dt, { body: me, sky, active });
     if (active) mystery.sing(dt, me);
     sleeper.update(dt, me, { calling: !!me.singing, sunUp: sky.sun[1], active });
-    for (const [name, data] of sleeper.drain()) giant(name, data);
+    for (const [name, data] of sleeper.drain()) events.giant(name, data);
     if (!swimming) wonderView.updateFlocks(dt, me, simTime);
     if (!swimming) effects.update(dt, traveller.pose(1), human ? { pos: me.pos, yaw: me.heading, speed: me.speed, roll: 0, skim: 0, boost: 0, agl: me.agl, run: me.run, skid: me.skid, feet: me.y } : flight.state, climate, sky.night);
     gates.since += dt;
@@ -809,7 +601,7 @@ async function boot() {
       wake.set([p.x, p.z, p.age, p.strength * Math.max(0, 1 - p.age / 2.6)], i * 4);
     });
 
-    if (mode === 'photo') repose();
+    if (mode === 'photo') photo.repose();
     else traveller.aim(dt, {
       title: mode === 'title', sunYaw: Math.atan2(sky.sun[0], -sky.sun[2]),
       solids: swimming ? [] : wonders.obstacles(camera.pos), focus: human ? mystery.focus(me) : null,
@@ -820,11 +612,11 @@ async function boot() {
         ? homeArch?.pos : null,
     });
     flash = Math.max(0, flash - dt * 0.9);
-    for (const [name, data] of [...flight.drain(), ...wonders.drain()]) handle(name, data);
-    for (const [name, data] of traveller.drain()) travel(name, data);
-    for (const [name, data] of mystery.drain()) mysterious(name, data);
+    for (const [name, data] of [...flight.drain(), ...wonders.drain()]) events.handle(name, data);
+    for (const [name, data] of traveller.drain()) events.travel(name, data);
+    for (const [name, data] of mystery.drain()) events.mysterious(name, data);
     if (!swimming) calls.update(dt, traveller.body(), simTime);
-    for (const [name, data] of calls.drain()) called(name, data);
+    for (const [name, data] of calls.drain()) events.called(name, data);
     // Diegetic resonant World Calling (R) outside Hunt/Sea: sends a soft light-ripple across the
     // land and draws a subtle panned harmonic answer from the nearest unfound wonder or stone.
     if (mode === 'fly' && !hunt && !swimming && !sheet && !traveller.caught && cmd.sing && simTime - echoAt > 3.2) {
@@ -959,12 +751,7 @@ async function boot() {
     // Under a sheet the world holds still and so does its sound, but the music is still fed.
     if (sheet) return listen(dt);
     const weather = submerged ? { rain: 0, storm: 0, fire: 0 } : living.sounds(me);
-    let ventDistance = 1000, ventPan = 0;
-    if (submerged && nearestVent) {
-      const dx = nearestVent.x - me.x, dy = nearestVent.y - me.y, dz = nearestVent.z - me.z;
-      ventDistance = Math.hypot(dx, dy, dz);
-      ventPan = (dx * eye.right[0] + dy * eye.right[1] + dz * eye.right[2]) / Math.max(ventDistance, 1);
-    }
+    const { ventDistance, ventPan } = submerged ? sea.ventSound(me, eye.right) : { ventDistance: 1000, ventPan: 0 };
     heard = {
       speed: me.speed, dive: me.tuck, flapping: me.flapEffort, agl: me.agl, height: me.pos[1],
       overWater: land.heightAt(me.pos[0], me.pos[2]) < 0, skim: me.skim, cloud: clamp((renderer.insideCloud || 0) * 1.6),
@@ -979,11 +766,7 @@ async function boot() {
   }
 
   function marks(underwater = traveller.form === 'dolphin') {
-    if (underwater) {
-      const me = traveller.body();
-      return seaSites.map((s) => ({ ...s, found: !!wonders.found[s.id], distance: Math.hypot(s.x - me.x, s.z - me.z),
-        bearing: Math.atan2(s.x - me.x, me.z - s.z) }));
-    }
+    if (underwater) return sea.marks(traveller.body());
     const p = traveller.body().pos;
     return [...wonders.list, wonders.whale, ...mystery.places(p[0], p[2]).map((s) => ({ ...s, pos: [s.x, 0, s.z] }))]
       .map((w) => {
@@ -1168,7 +951,7 @@ async function boot() {
           })),
         ],
         seabed: body.form === 'dolphin' ? land.surveySeabed(body.x, body.z, body.yaw) : null,
-        diveMarks, lastEcho: lastSeaEcho && simTime - lastSeaEcho.heardAt < (lastSeaEcho.kind === 'lanternfish' ? 15 : 90) ? lastSeaEcho : null,
+        diveMarks, lastEcho: sea.recentEcho(simTime),
       });
     } else {
       ui.journal(null);
@@ -1182,43 +965,13 @@ async function boot() {
   }
 
   // Photographs: the world holds still and the eye moves freely around the bird.
-  const orbit = { yaw: 0, pitch: 0, distance: 14 };
-  function repose() {
-    camera.hold(traveller.pose(1), orbit);
-  }
-  function setPhoto(on) {
-    if (on) {
-      mode = 'photo';
-      openSheet(null, false);
-      const me = traveller.body();
-      orbit.yaw = me.yaw;
-      orbit.pitch = clamp(me.pitch - 0.12, -1.2, 1.2);
-      orbit.distance = me.form === 'human' ? 6 : 14;
-      document.exitPointerLock?.();
-      repose();
-    } else {
-      mode = 'fly';
-      camera.snap();
-      renderer.resetHistory();
-    }
-    ui.hideAll(on);
-    ui.photo(on);
-    audio.setPaused(on || document.hidden);
-    input.wake();
-  }
-  function shutter() {
-    draw(1, STEP);
-    canvas.toBlob((blob) => {
-      if (!blob) return;
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `fernweh-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    }, 'image/png');
-    audio.event('shutter');
-    ui.toast('Photograph saved');
-  }
+  const photo = createCapture({
+    canvas, camera, traveller, renderer, clock, coop, audio, ui, input,
+    isPhoto: () => mode === 'photo',
+    setMode: (next) => { mode = next; },
+    closeSheet: () => openSheet(null, false),
+    drawFrame: (alpha, dt) => draw(alpha, dt),
+  });
 
   input.onKey((code) => {
     if (mode === 'title') {
@@ -1227,14 +980,10 @@ async function boot() {
     }
     sound();
     if (mode === 'photo') {
-      if (code === 'KeyP' || code === 'Escape') setPhoto(false);
-      else if (code === 'Enter') shutter();
-      else if ((code === 'BracketLeft' || code === 'BracketRight') && !coop.company) {
-        clock.hours = (clock.hours + (code === 'BracketLeft' ? -0.25 : 0.25) + 24) % 24;
-      }
+      photo.onKey(code);
       return;
     }
-    if (code === 'KeyP') setPhoto(true);
+    if (code === 'KeyP') photo.setPhoto(true);
     else if (code === 'KeyJ' || code === 'Tab') openSheet(sheet === 'journal' ? null : 'journal');
     else if (code === 'KeyH') openSheet(sheet === 'help' ? null : 'help');
     else if (code === 'Escape') openSheet(null, false);
@@ -1278,28 +1027,13 @@ async function boot() {
     sound();
     if (!input.touch && document.pointerLockElement !== canvas) lockPointer();
   });
-  let dragging = null;
-  canvas.addEventListener('pointerdown', (e) => { if (mode === 'photo' && e.pointerType !== 'touch') dragging = [e.clientX, e.clientY]; });
-  addEventListener('pointerup', () => { dragging = null; });
+  photo.bindEvents();
   // Without a locked pointer, dragging still turns your head on foot.
   canvas.addEventListener('pointermove', (e) => {
     if (mode !== 'fly' || traveller.form !== 'human' || document.pointerLockElement === canvas || !(e.buttons & 1) || e.pointerType === 'touch') return;
     traveller.look.yaw += e.movementX * 0.004;
     traveller.look.pitch = clamp(traveller.look.pitch - e.movementY * 0.003, -1.2, 1.05);
   });
-  addEventListener('pointermove', (e) => {
-    if (mode !== 'photo' || !dragging) return;
-    orbit.yaw += (e.clientX - dragging[0]) * 0.005;
-    orbit.pitch = clamp(orbit.pitch - (e.clientY - dragging[1]) * 0.004, -1.35, 1.35);
-    dragging = [e.clientX, e.clientY];
-    repose();
-  });
-  canvas.addEventListener('wheel', (e) => {
-    if (mode !== 'photo') return;
-    e.preventDefault();
-    orbit.distance = clamp(orbit.distance * Math.exp(e.deltaY * 0.0012), 2.5, 220);
-    repose();
-  }, { passive: false });
   // A phone turned on its side, or one whose bars slide away, says so several times over. There the
   // picture is rebuilt once the turning has stopped, and stretched to fit until then.
   let turning = 0;
@@ -1317,12 +1051,10 @@ async function boot() {
   const keep = () => {
     if (stepped || leaving || mode === 'title') return;
     const me = traveller.body();
-    try {
-      sessionStorage.setItem(LEFT, JSON.stringify({ seed, hours: clock.hours, form: traveller.form, at: [me.pos[0], me.pos[1], me.pos[2], me.yaw] }));
-    } catch { /* private window */ }
+    writeJson(LEFT, { seed, hours: clock.hours, form: traveller.form, at: [me.pos[0], me.pos[1], me.pos[2], me.yaw] }, { session: true });
   };
   const forget = () => {
-    try { sessionStorage.removeItem(LEFT); } catch { /* private window */ }
+    removeKey(LEFT, { session: true });
   };
   addEventListener('pagehide', survey.save);
   addEventListener('pagehide', () => coop.leave());
@@ -1384,136 +1116,18 @@ async function boot() {
     renderer.resetHistory();
   }
 
-  window.__fernweh = {
-    ready: false,
-    get hunt() { return hunt?.debug; },
-    info() {
-      const me = traveller.body();
-      const b = me.form === 'dolphin' ? me : flight.state;
-      const here = land.infoAt(me.pos[0], me.pos[2]);
-      let near = 0;
-      living.life.near(me.x, me.z, 400, (c) => { if (c.alive) near++; });
-      return {
-        visit: mystery.phase, attention: Number(mystery.attention.toFixed(2)), read: mystery.read.length,
-        form: traveller.form, depth: Math.round(me.depth || 0), body: me.pos.map((v) => Math.round(v)), creatures: living.life.creatures.length, near,
-        counts: { ...living.life.counts }, weather: living.weather.phase, fires: living.fire.burning.length, tales: living.stories.length,
-        mode, seed, tick: loop.tick, hours: Number(clock.hours.toFixed(3)),
-        pos: b.pos.map((v) => Math.round(v)), yaw: Number(b.yaw.toFixed(2)), pitch: Number(b.pitch.toFixed(2)),
-        speed: Math.round(b.speed), agl: Math.round(b.agl), biome: dominantBiome(here.temp, here.moist),
-        found: Object.keys(wonders.found), nodes: renderer.stats.nodes, trees: plants.stats.trees, grass: plants.stats.grass,
-        cloud: Number((renderer.insideCloud || 0).toFixed(2)), size: [canvas.width, canvas.height], quality: Number(quality.toFixed(2)), resizes: pace.resizes,
-      };
-    },
-    step: (n = 1) => loop.step(n),
-    // Ticks without drawing, for judges that only watch the simulation.
-    tick(n = 1) {
-      loop.pause(true);
-      for (let i = 0; i < n; i++) update(STEP);
-    },
-    // One frame as live play draws it (two ticks, then a draw that waits for nothing), for timing.
-    frame() {
-      loop.pause(true);
-      update(STEP);
-      update(STEP);
-      draw(1, STEP * 2, false);
-    },
-    pause: (on = true) => loop.pause(on),
-    capture(settle = 24) {
-      loop.pause(true);
-      for (let i = 0; i < settle; i++) draw(1, STEP);
-      if (mode === 'fly') hud();
-      return canvas.toDataURL('image/png');
-    },
-    setTime(hours) {
-      clock.hours = hours;
-      land.update(traveller.body().x, traveller.body().z, clock.state().key, { all: true, immediate: true });
-      renderer.resetHistory();
-    },
-    teleport: goTo,
-    invite,
-    setMode(next) {
-      if (next === 'photo') return setPhoto(true);
-      mode = next;
-      ui.title(next === 'title');
-      ui.hud(next === 'fly');
-    },
-    // Bring on a visitation, up to the given phase.
-    visit: (phase = 'watching') => mystery.begin(traveller.body(), phase),
-    // Stand somewhere at once, for pictures and tests.
-    walk: stand,
-    begin,
-    openSheet,
-    input: input.script,
-    probe,
-    // Where the time of a frame goes: frames of `ticks` ticks and a draw, with the page yielding between
-    // them so the GPU's own timings come back. Returns the probe's report.
-    async profile(frames = 60, ticks = 2) {
-      loop.pause(true);
-      const was = probe.on;
-      probe.enable(true);
-      probe.reset();
-      for (let i = 0; i < frames; i++) {
-        const t0 = performance.now();
-        for (let k = 0; k < ticks; k++) update(STEP);
-        const t1 = performance.now();
-        draw(1, STEP * ticks, false);
-        probe.frame(t0, ticks, t1 - t0, performance.now() - t1);
-        await new Promise((r) => setTimeout(r, 0));
-      }
-      await probe.settle();
-      const out = probe.report();
-      probe.enable(was);
-      return out;
-    },
+  window.__fernweh = createHarness({
+    gl, canvas, seed, loop, probe, land, renderer, flight, clock, wonders, ui, plants,
+    living, traveller, mystery, input, pace,
     debug: { glassGarden, abyssalEye, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects, input, touch, coop, spells },
-    // Cost of one 60 Hz frame (two ticks and a draw), waiting for the GPU each time.
-    bench(frames = 90) {
-      loop.pause(true);
-      const px = new Uint8Array(4);
-      const times = [];
-      for (let i = 0; i < frames + 20; i++) {
-        const t0 = performance.now();
-        update(STEP);
-        update(STEP);
-        draw(1, STEP * 2, false);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-        if (i >= 20) times.push(performance.now() - t0);
-      }
-      times.sort((a, b) => a - b);
-      return { median: Number(times[times.length >> 1].toFixed(2)), p95: Number(times[Math.floor(times.length * 0.95)].toFixed(2)), size: [canvas.width, canvas.height] };
-    },
-    // Frames back to back with one wait for the GPU at the end: what a frame costs when nothing is
-    // waiting on the screen, in ms. Steadier than bench(), which waits on every frame.
-    burst(frames = 30) {
-      loop.pause(true);
-      const px = new Uint8Array(4);
-      const wait = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); };
-      this.frame();
-      wait();
-      const t0 = performance.now();
-      for (let i = 0; i < frames; i++) this.frame();
-      wait();
-      return (performance.now() - t0) / frames;
-    },
-    // Real frame intervals while the game runs live.
-    perf(seconds = 3) {
-      loop.pause(false);
-      return new Promise((resolve) => {
-        const gaps = [];
-        let last = null;
-        const t0 = performance.now();
-        const tick = (now) => {
-          if (last !== null) gaps.push(now - last);
-          last = now;
-          if (now - t0 < seconds * 1000) return requestAnimationFrame(tick);
-          gaps.sort((a, b) => a - b);
-          resolve({ frames: gaps.length, median: gaps[gaps.length >> 1], p95: gaps[Math.floor(gaps.length * 0.95)], size: [canvas.width, canvas.height], quality });
-        };
-        requestAnimationFrame(tick);
-      });
-    },
-  };
+    getMode: () => mode,
+    setModeRaw: (next) => { mode = next; },
+    getQuality: () => quality,
+    getHunt: () => hunt,
+    update, draw, hud, goTo, stand, invite,
+    setPhoto: photo.setPhoto,
+    begin, openSheet,
+  });
 
   if (left) {
     if (left.form === 'human') stand({ x: left.at[0], z: left.at[2], heading: left.at[3] });

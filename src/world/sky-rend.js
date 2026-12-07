@@ -6,6 +6,7 @@
 // ?sandbox, so the volumetric cloud march, cloud probe, ground cloudShadow(), tree/grass shadows,
 // and sea cloud reflections all read the exact same drifting rift. markedCloudSteady() adds
 // reactive history rejection in CLOUD_STEADY_FS so torn clouds never ghost or smear.
+import { clamp, smoothstep } from '../core/math.js';
 import { EDITS_ON } from './edits.js';
 
 export const SKY_REND = {
@@ -17,12 +18,6 @@ export const SKY_REND = {
   minHalf: 740,       // narrowest rift half-width at cloud altitude, m
   maxHalf: 1480,      // widest rift half-width for a hard swipe, m
   reactTime: 3.5,     // seconds of full reactive history rejection after a break
-};
-
-const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
-const smoothstep = (a, b, x) => {
-  const t = clamp((x - a) / (b - a), 0, 1);
-  return t * t * (3 - 2 * t);
 };
 
 // Script mirror of skyRendMod() in SKY_REND_GLSL: modifies cloud coverage (0..1) at world xz.
@@ -198,12 +193,12 @@ export function markedSkyRend(src) {
 // with zero temporal ghosting (marked ?sandbox only).
 export function markedCloudSteady(src) {
   const head = 'uniform float uReset;';
-  const tail = '  oColor = mix(past, cur, mix(0.09, 0.28, near * step(cur.a, 0.995)));';
+  const tail = '  oColor = mix(past, cur, mix(0.14, 0.34, near * step(cur.a, 0.995)));';
   if (src.split(head).length !== 2 || src.split(tail).length !== 2) {
     throw new Error('sky-rend: CLOUD_STEADY_FS is not where it was');
   }
   src = src.replace(head, `${head}\nuniform float uSkyReact, uSkyFlash;`);
-  src = src.replace(tail, `  float baseW = mix(0.09, 0.28, near * step(cur.a, 0.995));
+  src = src.replace(tail, `  float baseW = mix(0.14, 0.34, near * step(cur.a, 0.995));
   float delta = abs(past.a - cur.a) + length(past.rgb - cur.rgb) * 0.5;
   float reject = max(uSkyFlash, smoothstep(0.025, 0.11, delta) * uSkyReact);
   oColor = mix(past, cur, mix(baseW, 0.96, reject));`);

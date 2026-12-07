@@ -1,6 +1,8 @@
+// @ts-check
 // The pace of the picture: what to give up when frames run slow, and when to take it back.
 // One decision for each window of frames, as plain arithmetic: no canvas, no clock, no page.
 // main.js measures the window and applies what comes back; tools/pace-check.mjs judges the rule.
+import { clamp } from './math.js';
 
 const SLOW = 0.0215;        // a typical frame longer than this (seconds) costs resolution
 const QUICK = 0.0172;       // a typical frame shorter than this is quick enough to earn it back
@@ -16,14 +18,22 @@ const CUT = 0.18, GROW = 0.12, SPARSE = 0.65;
 const SEASON = 6;           // easy windows in a row for each step the grass grows back
 
 // Where a climb from here would take the resolution.
+/** @typedef {import('../types/core.d.ts').PaceState} PaceState */
+/** @typedef {import('../types/core.d.ts').PaceSample} PaceSample */
+/** @typedef {import('../types/core.d.ts').HandState} HandState */
+/** @typedef {import('../types/core.d.ts').HandPace} HandPace */
+
+/** @param {PaceState} s */
 const climbFrom = (s) => Math.min(s.ceiling, s.quality * CLIMB);
 
 // The resolution is as high as it can go for now: the next climb is too small to be made.
 // After one drop it comes back to 0.85 × 1.16 = 0.986 and stops there, 0.014 short of full, so
 // asking for full resolution before the grass may return would keep it cut for good.
+/** @param {PaceState} s */
 export const atTop = (s) => climbFrom(s) - s.quality <= SMALLEST;
 
 // A session's first state: full resolution, all the grass, nothing remembered.
+/** @returns {PaceState} */
 export const fresh = () => ({ quality: 1, grassTarget: 1, steady: 0, meadowSteady: 0, ceiling: 1, since: 0, climbed: false });
 
 // One window of frames.
@@ -32,6 +42,11 @@ export const fresh = () => ({ quality: 1, grassTarget: 1, steady: 0, meadowStead
 //   typical  the median frame of the window, in seconds; late, its 95th in a hundred
 //   grass    blades drawn
 // Returns the next state. A new quality means the picture is to be rebuilt at that scale.
+/**
+ * @param {PaceState} state
+ * @param {PaceSample} sample
+ * @returns {PaceState}
+ */
 export function decide(state, { typical, late, grass }) {
   const s = { ...state };
   // A busy meadow gives up distant grass before the whole sky and horse lose resolution.
@@ -89,23 +104,30 @@ const HELPED = 0.92;         // a way down that leaves frames taking more than t
 const WAIT = 20;             // windows before an accepted pace is tried again; doubled each time it holds
 const SPELL = 45;            // windows after a step down before the way up is open again
 
-const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-
 // floor: the smallest the picture may go, as a share of full.
+/** @returns {HandPace} */
 export function createHand({ floor = 0.5 } = {}) {
+  /** @type {number[]} */
   const times = [];
   let span = 0;
   // pace: what a frame is asked to take: the screen's sixtieth, or a slower pace found to be all there is.
   // down: the way down under way: where it began and what frames took there.
   // before: the size there was before the last step up, and up: how many windows ago that was.
+  /** @type {HandState} */
   const s = { steady: 0, ceiling: 1, since: 0, climbed: false, resizes: 0, pace: SCREEN, down: null, wait: WAIT, left: 0, spell: SPELL, before: 0, up: Infinity };
 
+  /**
+   * @param {number[]} sorted
+   * @param {number} quality
+   * @returns {number | null}
+   */
   function judge(sorted, quality) {
     // The mean, but for the two longest: a hitch is not a pace.
     const n = sorted.length - 2;
     let mean = 0;
     for (let i = 0; i < n; i++) mean += sorted[i];
     mean /= n;
+    /** @param {number} next */
     const change = (next) => {
       s.climbed = next > quality;
       s.resizes++;
@@ -172,6 +194,11 @@ export function createHand({ floor = 0.5 } = {}) {
     state: s,
     // One frame took dt seconds at this quality. Returns the quality to change to, or null to stay.
     // judged: false keeps the count but decides nothing (the page hidden, the size set by hand).
+    /**
+     * @param {number} dt
+     * @param {number} quality
+     * @param {boolean} [judged]
+     */
     frame(dt, quality, judged = true) {
       times.push(dt);
       span += dt;

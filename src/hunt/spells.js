@@ -10,7 +10,7 @@ const GOLD = [1.0, 0.84, 0.36];
 const CRIMSON = [1.0, 0.24, 0.12];
 const VIOLET = [0.76, 0.45, 1.0];
 
-export function createSpells({ seed, land, flight = null, effects, juice, audio }) {
+export function createSpells({ seed, land, effects, juice, audio, onRiposte = null }) {
   const rng = createRng(hashInts(seed, 0x5be11));
   const bolts = [];
   const state = {
@@ -84,13 +84,13 @@ export function createSpells({ seed, land, flight = null, effects, juice, audio 
       from: 1.4, to: 6.2, life: 0.36, band: 0.24, colour: AZURE, power: 1.05, heat: 2.6, sudden: true,
     });
     juice.event('parry', { deflected: false });
-    audio.event('parry', { deflected: false });
+    audio.event('parry', { perfect: false });
     return true;
   }
 
   function triggerRiposte(me) {
     state.riposte = 4.2;
-    if (flight?.state?.events) flight.state.events.push(['perfectDodge', {}]);
+    if (onRiposte) onRiposte();
     else juice.event('perfectDodge', {});
     audio.event('parry', { perfect: true });
     effects.ring('ward', me.pos, null, [0, 0, 0], {

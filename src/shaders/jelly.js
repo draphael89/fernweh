@@ -6,6 +6,7 @@ export const JELLY_FS = `
 ${ECHO_GLSL}
 uniform vec3 uCamPos,uCamRight,uCamUp;
 uniform sampler2D uDist,uWaterImage;
+uniform vec2 uUvScale;
 uniform float uTime;
 in vec3 vWorld;
 in vec4 vJelly,vPaint;
@@ -29,8 +30,9 @@ void main(){
   float light=0.77+0.23*sin(uTime*1.48+vJelly.w-radius*3.8);
   float vis=exp(-distance*0.019);
   float alpha=mix(0.35+0.25*vPaint.a,0.045+0.21*rim+0.14*canal+0.13*fringe,bell)*vis;
-  vec2 offset=vec2(dot(n,uCamRight),dot(n,uCamUp))*min(0.007,0.065/max(distance,1.0))*bell;
-  vec2 refractUV=clamp(uv+offset,vec2(0),vec2(1));
+  vec2 offset=vec2(dot(n,uCamRight),dot(n,uCamUp))*min(0.007,0.065/max(distance,1.0))*bell*uUvScale;
+  vec2 maxUv=max(uUvScale-0.5/size,vec2(0.001));
+  vec2 refractUV=clamp(uv+offset,vec2(0),maxUv);
   if(abs(texture(uDist,refractUV).r)<distance)refractUV=uv;
   vec3 scene=texture(uWaterImage,refractUV).rgb;
   vec3 color=mix(vPaint.rgb*vec3(0.82,0.94,1.0),mix(scene,tint,0.44+0.24*rim),bell);

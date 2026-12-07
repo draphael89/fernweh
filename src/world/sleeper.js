@@ -7,6 +7,7 @@
 // stays exactly where it is. Nothing is allocated per tick: only events make new objects.
 import { createRng, hashInts } from '../core/rng.js';
 import { clamp, lerp, smoothstep, TAU } from '../core/math.js';
+import { readJson, writeJson } from '../core/storage.js';
 import { Habitat } from './habitat.js';
 import { journeyDistance } from './places.js';
 import { liesBelow } from '../mystery/sites.js';
@@ -769,21 +770,19 @@ export function createSleeper({ land, seed, spawn, persist = false, avoid = [] }
   const key = `fernweh:${seed}:sleeper`;
   const state = { phase: 'asleep', t: 0, wake: 0, breath: 0, circle: 0, woken: false };
   if (persist) {
-    try {
-      const saved = JSON.parse(localStorage.getItem(key) || 'null');
-      if (saved) {
-        state.woken = !!saved.woken;
-        for (const c of clues) {
-          if (!saved.understood?.includes(c.id)) continue;
-          c.understood = true;
-          c.step = STEPS[c.type - FIGURE];
-        }
+    const saved = readJson(key, null);
+    if (saved) {
+      state.woken = !!saved.woken;
+      for (const c of clues) {
+        if (!saved.understood?.includes(c.id)) continue;
+        c.understood = true;
+        c.step = STEPS[c.type - FIGURE];
       }
-    } catch { /* nothing remembered */ }
+    }
   }
   const save = () => {
     if (!persist) return;
-    try { localStorage.setItem(key, JSON.stringify({ woken: state.woken, understood: clues.filter((c) => c.understood).map((c) => c.id) })); } catch { /* private window */ }
+    writeJson(key, { woken: state.woken, understood: clues.filter((c) => c.understood).map((c) => c.id) });
   };
 
   // ------------------------------------------------------------ the rule

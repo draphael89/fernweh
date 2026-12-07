@@ -32,7 +32,7 @@ layout(location = 2) out vec4 oC;
 layout(location = 3) out vec4 oD;
 
 float snowAt(float h, vec2 clim, Biome b) {
-  return max(smoothstep(0.0, 160.0, h - mix(-90.0, 1510.0, smoothstep(0.21, 0.62, clim.x)) + 90.0), b.frost * 0.8);
+  return max(smoothstep(0.0, 160.0, h - snowLine(clim.x) + 90.0), b.frost * 0.8);
 }
 
 void main() {
@@ -60,9 +60,7 @@ void main() {
     if (cutFrom < CUT_HALF + 2.5) return;
     // The grove's trees are placed by hand; its path and its view stay open.
     if (grove.x > 0.02 || grove.w > 0.2 || grove.y < 7.0) return;
-    float pineShare = clamp(smoothstep(0.64, 0.38, clim.x) + smoothstep(170.0, 620.0, t.x) * 0.65, 0.0, 1.0);
-    pineShare *= (1.0 - b.blossom * 0.92) * (1.0 - b.steppe * 0.7) * (1.0 - b.karst * 0.85);
-    pineShare = clamp(pineShare + gnoise(wp / 260.0 + 2.0) * 0.45, 0.0, 1.0);
+    float pineShare = coniferShare(wp, t.x, clim, b);
     int species = r2.z < b.lagoon * 0.8 ? 2 : r2.z < b.lagoon * 0.8 + b.desert ? 3 : (r2.w < pineShare ? 0 : 1);
     float density = treeStands(wp, t, steep, b);
     if (species == 3) density = max(density, b.desert * 0.06 * step(steep, 0.18) * step(4.0, t.x));
@@ -129,7 +127,7 @@ void main() {
       // Mature trees spread out over the bank while young ones grow upward.
       aspect *= mix(0.89, 1.30, smoothstep(0.55, 1.20, scale));
     }
-    oA = vec4(wp.x, t.x - sink - uLod * 0.45, wp.y, scale);
+    oA = vec4(wp.x, t.x - sink, wp.y, scale);
     oB = vec4(col, float(species) + 1.0 + shelter * 0.49);
     oC = vec4(turn, aspect, snow, r.x);
     return;
@@ -137,7 +135,7 @@ void main() {
 
   float n1 = gnoise(wp / 290.0), n2 = gnoise(wp / 53.0 + 3.0);
   float line = treeLine(clim.x);
-  float snowLine = mix(-90.0, 1510.0, smoothstep(0.21, 0.62, clim.x)) + n1 * 150.0;
+  float snowHeight = snowLine(clim.x) + n1 * 150.0;
   float shade = grove.x * (1.0 - grove.z);
 
   if (uKind == 2) {
@@ -146,7 +144,7 @@ void main() {
     float forest = treeStands(wp, t, steep, b);
     float beach = (1.0 - smoothstep(2.6, 6.2, t.x + n2 * 2.2)) * (1.0 - smoothstep(0.12, 0.3, steep));
     float grassy = (1.0 - smoothstep(0.3, 0.45, steep)) * (1.0 - smoothstep(line + 150.0, line + 450.0, t.x));
-    float snow = snowAt(t.x, clim, b) * smoothstep(snowLine - 60.0, snowLine + 60.0, t.x + 90.0);
+    float snow = snowAt(t.x, clim, b) * smoothstep(snowHeight - 60.0, snowHeight + 60.0, t.x + 90.0);
     float soft = (1.0 - beach) * grassy * (1.0 - snow * 0.8);
     float w0 = 0.035 + smoothstep(0.1, 0.4, steep) * 0.45 + beach * 0.16 + b.desert * 0.22 + b.frost * 0.2 + b.karst * 0.08;
     float w1 = (forest * 0.5 * (1.0 - b.desert) * (1.0 - b.frost * 0.8) * (1.0 - b.steppe * 0.5) + b.karst * 0.12 + b.lagoon * 0.05) * soft;
@@ -214,7 +212,7 @@ void main() {
 
   float density = (1.0 - smoothstep(0.27, 0.5, steep + n2 * 0.06)) * smoothstep(3.0, 5.5, t.x + n2 * 2.0)
                 * (1.0 - b.desert * 0.9) * (1.0 - b.frost * 0.75) * (1.0 - smoothstep(line, line + 330.0, t.x))
-                * (1.0 - smoothstep(snowLine - 60.0, snowLine + 40.0, t.x));
+                * (1.0 - smoothstep(snowHeight - 60.0, snowHeight + 40.0, t.x));
   // Under the grove the sward thins to moss; the path is bare, its edges worn.
   density *= (1.0 - 0.68 * shade) * smoothstep(1.05, 2.1, grove.y);
   // cutGrass(wp), with the stroke this pass already found.
@@ -280,24 +278,29 @@ float plantLee() { return clamp(fract(aB.w) * 2.04, 0.0, 1.0); }
 
 const TREE_PLACE = `
 uniform float uGroup;     // 0 trees, 1 things at your feet
-uniform float uBlend;     // width of the hand-over between rings
-struct Placed { vec3 world, p, n; vec2 scorch; float burnt, gust; };
+uniform float uBlend;     // inner hand-over width
+uniform float uBlendOut;  // outer hand-over width
+struct Placed { vec3 world, p, n; vec2 scorch; float burnt, gust, fade; };
 bool place(out Placed o) {
   vec2 wp = aA.xz;
   int mat = int(aExtra.y + 0.5);
   bool soft = softMat(mat);
   float jitter = fract(aC.w * 17.3);
   float fade = 1.0;
+  float distXZ = distance(wp, uCamPos.xz);
   if (uGroup > 0.5) {
     float d = distance(vec3(wp.x, aA.y, wp.y), uCamPos);
-    fade = 1.0 - smoothstep(uOuter * 0.65, uOuter, d + jitter * 4.0);
-    if (fade < 0.02) return false;
+    fade = 1.0 - smoothstep(uOuter * 0.72, uOuter, d + jitter * 4.0);
+    if (fade < 0.015) return false;
   } else {
-    // Neighbouring rings hand over tree by tree.
-    float d = distance(wp, uCamPos.xz);
-    float from = uInner > 1.0 ? uInner + jitter * uBlend : 0.0;
-    float to = uOuter > 1000.0 ? uOuter - jitter * 650.0 : uOuter + jitter * uBlend;
-    if (d < from || d >= to) return false;
+    // Smooth overlapping screen-door crossfade between adjacent tree rings (negative = complementary incoming side).
+    float bin = max(uBlend, 1.0);
+    float bout = max(uBlendOut > 0.5 ? uBlendOut : bin, 1.0);
+    float fadeIn = uInner > 1.0 ? smoothstep(uInner - bin * 0.5, uInner + bin * 0.5, distXZ + (jitter - 0.5) * bin * 0.25) : 1.0;
+    float fadeOut = 1.0 - smoothstep(uOuter - bout * 0.5, uOuter + bout * 0.5, distXZ + (jitter - 0.5) * bout * 0.25);
+    float f = fadeIn * fadeOut;
+    if (f < 0.015) return false;
+    fade = fadeIn < fadeOut ? -f : f;
   }
   o.scorch = scorchAt(wp);
   o.burnt = smoothstep(0.2, 0.7, o.scorch.x + (jitter - 0.5) * 0.25);
@@ -316,7 +319,18 @@ bool place(out Placed o) {
     p.xz += BREEZE * (0.0335 * h * h - 0.35 * min(across, 0.0));
     p.y *= 0.87;
   }
-  p *= aA.w * vec3(aC.y, 1.0, aC.y) * fade;
+  // Keep full physical scale while fading clutter via IGN screen-door dither (no balloon-shrinking).
+  p *= aA.w * vec3(aC.y, 1.0, aC.y);
+  // Align fallen logs and stones flush with the local ground slope.
+  if (uGroup > 0.5 && (species == 4 || species == 0)) {
+    float glod = finestLod(wp);
+    float h0 = terrainAt(wp, glod).x;
+    float hx = terrainAt(wp + vec2(1.2, 0.0), glod).x;
+    float hz = terrainAt(wp + vec2(0.0, 1.2), glod).x;
+    vec3 gn = normalize(vec3(h0 - hx, 1.2, h0 - hz));
+    p.y -= dot(p.xz, gn.xz) / max(gn.y, 0.35);
+    n = normalize(n + vec3(gn.x, 0.0, gn.z) * 0.45);
+  }
   float storm = 1.0 + uStorm * 2.4;
   float lee = plantLee();
   float gust = gustAt(wp, uTime) * (1.0 - lee);
@@ -328,15 +342,19 @@ bool place(out Placed o) {
     float k = species == 2 ? 0.0042 : species == 4 ? 0.0 : species == 3 ? 0.004 : 0.0019;
     // The steady lean of the breeze, and the shove of a passing front that the tree rocks back from.
     float push = gust * (2.5 + 1.1 * sin(uTime * 3.1 + aC.w * 23.0)) + uStorm * 1.2;
-    p.xz += BREEZE * (sway * 0.6 + 0.4 * calm + push) * p.y * abs(p.y) * k;
+    vec2 bend = BREEZE * (sway * 0.6 + 0.4 * calm + push) * p.y * abs(p.y) * k;
+    p.xz += bend;
+    // Arc-length preservation: horizontal bend arcs the crown slightly downward instead of stretching.
+    p.y -= dot(bend, bend) / max(2.0 * abs(p.y) + 1.0, 2.0);
     if (soft && species != 4) {
       float reach = min(length(aPos.xz) * 0.35, 1.0);
       p.y += gust * sin(uTime * 5.3 + aPos.x * 1.7 + aPos.z * 1.3 + aC.w * 9.0) * 0.09 * reach;
       p.xz += BREEZE * gust * 0.13 * reach;
     }
   } else if (soft) {
-    p.xz += BREEZE * (sway * 0.55 + 0.35 * calm + gust * (2.1 + 0.9 * sin(uTime * 4.7 + aC.w * 31.0))) * p.y * 0.085;
-    p.y *= 1.0 - gust * 0.12;
+    vec2 cBend = BREEZE * (sway * 0.55 + 0.35 * calm + gust * (2.1 + 0.9 * sin(uTime * 4.7 + aC.w * 31.0))) * p.y * 0.085;
+    p.xz += cBend;
+    p.y = max(p.y * (1.0 - gust * 0.08) - dot(cBend, cBend) / max(2.0 * abs(p.y) + 0.25, 0.35), 0.0);
   }
   // Leaves flutter, harder in a gust or a gale.
   if (card) {
@@ -345,6 +363,7 @@ bool place(out Placed o) {
     p += vec3(sin(quick + aPos.x * 3.1 + aC.w * 40.0), sin(quick * 1.2 + aPos.y * 2.7 + aC.w * 13.0), cos(quick * 0.87 + aPos.z * 3.3)) * amount;
   }
   vec3 world = aA.xyz + p;
+  if (uGroup < 0.5) world.y -= smoothstep(500.0, 2400.0, distXZ) * 0.65;
   // The traveller: a low pass shakes the crowns; someone walking just brushes them aside.
   float onFoot = 1.0 - smoothstep(4.0, 14.0, uBirdPos.y - aA.y);
   vec3 off = world - uBirdPos;
@@ -361,6 +380,7 @@ bool place(out Placed o) {
   o.p = p;
   o.n = n;
   o.gust = gust;
+  o.fade = fade;
   return true;
 }`;
 
@@ -371,6 +391,7 @@ ${TREE_PLACE}
 uniform float uPixelLit;  // 1 when the shadow maps are read per pixel instead
 uniform float uClear;     // 1: leaves against the eye, or hiding the traveller, give way
 flat out float vCulled;
+flat out float vFade;
 out vec3 vRel;
 out vec3 vNormal;
 out vec3 vColor;
@@ -439,6 +460,7 @@ void main() {
   // Leaves right against the eye, or between the eye and the traveller, stand aside a whole
   // spray at a time (each spray has its own number), so nothing is left half there.
   vCulled = 0.0;
+  vFade = o.fade;
   if (uClear > 0.5 && soft) {
     float d = length(vRel);
     float keep = smoothstep(0.9, 2.9, d);
@@ -465,7 +487,7 @@ out float vMat;
 out vec3 vFoliage;
 void main() {
   Placed o;
-  if (!place(o)) { skip(); return; }
+  if (!place(o) || abs(o.fade) < 0.45) { skip(); return; }
   vUv = aUv;
   vMat = aExtra.y;
   vFoliage = aPos * aA.w + aC.w * 37.0;
@@ -477,7 +499,9 @@ ${SHARED}
 ${PLACING}
 uniform float uFine;      // 1 for the dense ring at your feet
 uniform float uNight;
+uniform float uGrassDensity;
 flat out float vCulled;
+flat out float vFade;
 out vec3 vRel;
 out vec3 vNormal;
 out vec3 vColor;
@@ -501,7 +525,7 @@ void main() {
   float burnt = sc.x + (j - 0.5) * 0.3;
   // Only some clumps have gone to seed.
   bool seed = mat == 11 || (mat == 10 && !bloom);
-  if (fade < 0.04 || (bloom && aC.w < 0.5) || burnt > 0.5 || (seed && fract(aC.z * 5.31) > 0.3)) { skip(); return; }
+  if (fade < 0.04 || (bloom && aC.w < 0.5) || burnt > 0.5 || (seed && fract(aC.z * 5.31) > 0.3) || (uFine < 0.5 && fract(aC.z * 7.13) > uGrassDensity)) { skip(); return; }
   float tall = aA.w * fade;
   float turn = aC.z;
   mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
@@ -528,8 +552,10 @@ void main() {
   float reach = mix(0.55, 46.0, smoothstep(1.8, 8.0, above));
   float pass = exp(-dot(away, away) / reach) * (1.0 - smoothstep(3.0, 17.0, above));
   bend += normalize(away + vec2(0.001)) * pass * 1.3;
-  p.xz += bend * up * up * tall * 0.46;
-  p.y *= 1.0 - clamp(pass * 0.55 + gust * 0.36 + (0.04 * ripple * calm + 0.04) * storm, 0.0, 0.72) * min(up, 1.0);
+  vec2 gBend = bend * up * up * tall * 0.46;
+  p.xz += gBend;
+  float arcDrop = clamp(dot(gBend, gBend) / max(2.0 * tall + 0.15, 0.25), 0.0, tall * 0.55);
+  p.y = max(p.y * (1.0 - clamp(pass * 0.45 + gust * 0.24 + (0.03 * ripple * calm + 0.03) * storm, 0.0, 0.64) * min(up, 1.0)) - arcDrop, 0.01);
   p.y -= dot(p.xz, aC.xy) / sqrt(max(0.15, 1.0 - dot(aC.xy, aC.xy)));
   vec3 world = aA.xyz + p;
   float blade = aUv.x;
@@ -557,6 +583,7 @@ void main() {
   // On clear nights some blooms hold a little of the moon.
   vEmit = mat == 2 ? aD.rgb * max(uNight - 0.35, 0.0) * step(0.45, fract(aC.z * 7.13)) * (0.055 + 0.03 * sin(uTime * 0.9 + aC.z * 3.0)) : vec3(0.0);
   vCulled = 0.0;
+  vFade = 1.0;
   vRise = p.y;
   vRel = world - uCamPos;
   gl_Position = project(vRel);
@@ -607,7 +634,7 @@ void main() {
 }`;
 
 // Shapes cut from cards: leaf sprays, needle sprays, palm fronds, fern fronds, petals, seeds.
-const CUTS_GLSL = `
+export const CUTS_GLSL = `
 float hash11(float x) { return fract(sin(x * 91.345 + 3.1) * 43758.5453); }
 float leafSpray(vec2 uv, out float vein) {
   float id = floor(uv.x);
@@ -686,22 +713,34 @@ float seedCut(vec2 uv) {
 }
 `;
 
+const FOLIAGE_SAMPLE_GLSL = `
+uniform sampler2DArray uFoliageAtlas;
+float hash11(float x) { return fract(sin(x * 91.345 + 3.1) * 43758.5453); }
+vec4 sampleFoliage(vec2 uv, float layer) {
+  float vid = mod(floor(uv.x), 4.0);
+  if (vid < 0.0) vid += 4.0;
+  vec2 q0 = vec2(mod(vid, 2.0), floor(vid * 0.5)) * 0.5;
+  vec2 loc = clamp(vec2(fract(uv.x), uv.y), 0.0, 1.0);
+  vec2 atlasUv = q0 + (0.02 + loc * 0.96) * 0.5;
+  return textureGrad(uFoliageAtlas, vec3(atlasUv, layer), dFdx(uv) * 0.48, dFdy(uv) * 0.48);
+}
+`;
+
 export const PLANT_DEPTH_FS = `
 ${COMMON}
 uniform sampler3D uCloudDetail;
 in vec2 vUv;
 in float vMat;
 in vec3 vFoliage;
-${CUTS_GLSL}
+${FOLIAGE_SAMPLE_GLSL}
 void main() {
   int mat = int(vMat + 0.5);
-  float vein;
-  if (mat == 3) { if (leafSpray(vUv, vein) < 0.5) discard; }
-  else if (mat == 4) { if (needleSpray(vUv, vein) < 0.5) discard; }
-  else if (mat == 5) { if (frondCut(vUv, vein) < 0.5) discard; }
-  else if (mat == 8) { if (fernCut(vUv, vein) < 0.5) discard; }
-  else if (mat == 2) { if (petalCut(vUv) < 0.5) discard; }
-  else if (mat == 11) { if (seedCut(vUv) < 0.5) discard; }
+  if (mat == 3) { if (sampleFoliage(vUv, 0.0).r < 0.45) discard; }
+  else if (mat == 4) { if (sampleFoliage(vUv, 1.0).r < 0.45) discard; }
+  else if (mat == 5) { if (sampleFoliage(vUv, 2.0).r < 0.45) discard; }
+  else if (mat == 8) { if (sampleFoliage(vUv, 3.0).r < 0.45) discard; }
+  else if (mat == 2) { if (sampleFoliage(vUv, 4.0).r < 0.45) discard; }
+  else if (mat == 11) { if (sampleFoliage(vUv, 5.0).r < 0.45) discard; }
   else if (mat == 1) {
     // Gaps fixed in the crown let the sun through in coins of light.
     vec3 leaf = texture(uCloudDetail, vFoliage / 3.4 + 0.17).rgb;
@@ -709,12 +748,13 @@ void main() {
   }
 }`;
 
-// leafy: near plants, with cut-out cards and material detail. mapped: shadows read per pixel.
+// leafy: near plants, with baked cut-out cards and material detail. mapped: shadows read per pixel.
 export const plantFs = (leafy, mapped) => `
 ${SHARED}
 uniform float uSoft;      // how far light wraps around
 uniform float uFrame;
 flat in float vCulled;
+flat in float vFade;
 ${leafy ? 'uniform sampler3D uCloudDetail;' : ''}
 in vec3 vFoliage;
 in vec3 vRel;
@@ -728,7 +768,7 @@ in vec3 vEmit;
 in float vRise;
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out float oDist;
-${leafy ? CUTS_GLSL : ''}
+${leafy ? FOLIAGE_SAMPLE_GLSL : ''}
 ${leafy ? `
 // Tilts a normal by a height field known only per pixel (metres).
 vec3 relief(vec3 n, vec3 pos, float h) {
@@ -754,43 +794,60 @@ void main() {
   float dist = length(vRel);
   vec3 view = vRel / dist;
   vec3 n = normalize(vNormal);
+  // Flip normal on back-facing two-sided foliage cards and blades so lighting & SSS face the viewer cleanly.
+  if (vLeaf > 0.5 && !gl_FrontFacing) n = -n;
   vec3 albedo = vColor;
   int mat = int(vMat + 0.5);
   float gloss = 0.0, thin = 0.0, lift = 0.04, hold = 0.0;
   if (vCulled > 0.5) discard;
+  float af = abs(vFade);
+  if (af < 0.999) {
+    float r = ign(gl_FragCoord.xy, 0.0);
+    if ((vFade < 0.0 ? 1.0 - r : r) > af) discard;
+  }
   ${leafy ? `
-  float vein = 0.0;
   if (mat == 3) {
-    if (leafSpray(vUv, vein) < 0.5) discard;
+    vec4 fol = sampleFoliage(vUv, 0.0);
+    if (fol.r < 0.46) discard;
+    float vein = clamp((fol.g - 0.15) / 0.7, 0.0, 1.2);
     albedo *= (0.7 + 0.5 * vein) * (0.84 + 0.32 * hash11(floor(vUv.x) + 0.5));
+    vec2 tn = (fol.ba - 0.5) * 0.75;
+    n = normalize(n + vec3(tn.x, tn.y * 0.5, tn.y));
     thin = 1.0; lift = 0.2;
   } else if (mat == 4) {
-    if (needleSpray(vUv, vein) < 0.5) discard;
-    if (vein < 0.0) albedo = vec3(0.072, 0.047, 0.026);
-    else {
-      albedo *= 0.5 + 0.95 * vein;
-      albedo = mix(albedo, albedo * vec3(1.55, 1.42, 0.7), smoothstep(0.6, 1.0, vein));
-      n = normalize(n + (vec3(hash11(vein * 17.0), 0.5, hash11(vein * 31.0)) - 0.5) * 0.5);
-    }
+    vec4 fol = sampleFoliage(vUv, 1.0);
+    if (fol.r < 0.44) discard;
+    float twig = 1.0 - smoothstep(0.06, 0.14, fol.g);
+    float vein = clamp((fol.g - 0.15) / 0.7, 0.0, 1.2);
+    vec3 needleCol = albedo * (0.5 + 0.95 * vein);
+    needleCol = mix(needleCol, needleCol * vec3(1.55, 1.42, 0.7), smoothstep(0.6, 1.0, vein));
+    albedo = mix(needleCol, vec3(0.072, 0.047, 0.026), twig);
+    vec2 tn = (fol.ba - 0.5) * (1.0 - twig);
+    n = normalize(n + vec3(tn.x, 0.15 * vein, tn.y) * 0.85);
     thin = 0.55; lift = 0.2;
   } else if (mat == 5) {
-    if (frondCut(vUv, vein) < 0.5) discard;
+    vec4 fol = sampleFoliage(vUv, 2.0);
+    if (fol.r < 0.45) discard;
+    float vein = clamp((fol.g - 0.15) / 0.7, 0.0, 1.2);
     albedo *= 0.75 + 0.4 * vein;
+    vec2 tn = (fol.ba - 0.5) * 0.6;
+    n = normalize(n + vec3(tn.x, 0.0, tn.y));
     thin = 1.0; lift = 0.12;
   } else if (mat == 8) {
-    if (fernCut(vUv, vein) < 0.5) discard;
-    if (vein < 0.0) albedo = mix(albedo * 0.6, vec3(0.09, 0.07, 0.02), 0.5);
-    else {
-      albedo *= 0.55 + 0.75 * vein;
-      albedo = mix(albedo, albedo * vec3(1.45, 1.38, 0.62), smoothstep(0.55, 1.1, vein));
-    }
+    vec4 fol = sampleFoliage(vUv, 3.0);
+    if (fol.r < 0.45) discard;
+    float twig = 1.0 - smoothstep(0.06, 0.14, fol.g);
+    float vein = clamp((fol.g - 0.15) / 0.7, 0.0, 1.2);
+    vec3 frondCol = albedo * (0.55 + 0.75 * vein);
+    frondCol = mix(frondCol, frondCol * vec3(1.45, 1.38, 0.62), smoothstep(0.55, 1.1, vein));
+    albedo = mix(frondCol, mix(albedo * 0.6, vec3(0.09, 0.07, 0.02), 0.5), twig);
     thin = 1.0; lift = 0.07;
   } else if (mat == 2) {
-    if (petalCut(vUv) < 0.5) discard;
+    if (sampleFoliage(vUv, 4.0).r < 0.46) discard;
     albedo *= 0.7 + 0.35 * vUv.y;
     thin = 0.8; lift = 0.03;
   } else if (mat == 11) {
-    if (seedCut(vUv) < 0.5) discard;
+    if (sampleFoliage(vUv, 5.0).r < 0.45) discard;
     thin = 0.7;
   } else if (mat == 1 && vFoliage != vec3(0.0)) {
     vec3 leaf = texture(uCloudDetail, vFoliage / 3.9).rgb;
@@ -883,18 +940,54 @@ void main() {
   col += albedo * vec3(0.75, 1.0, 0.5) * skyLight(vec3(0.0, 1.0, 0.0)) * vLight.y * thin * 0.075;
   // A cold sheen where blades and leaves turn edge-on under the moon.
   col += (albedo + 0.012) * uMoonLight * pow(1.0 - abs(dot(n, view)), 3.0) * 0.22 * vLeaf * vLight.z;
-  // Light through leaves: strongest looking into the sun, and from the far side of each.
+  // Light through leaves: strongest looking into the sun, tinted by foliage hue (green chlorophyll vs blossoms/autumn).
   if (thin > 0.0) {
     float into = max(dot(view, uSunDir), 0.0);
     float through = pow(into, 4.0) * 0.27 + max(-dot(n, uSunDir), 0.0) * 0.085 + 0.012;
-    col += albedo * vec3(1.75, 1.55, 0.42) * sun * through * thin * (0.35 + 0.65 * vLight.z);
+    float greenness = clamp((albedo.g - max(albedo.r, albedo.b)) * 4.5 + 0.35, 0.0, 1.0);
+    vec3 sssTint = mix(vec3(1.45, 1.16, 1.04), vec3(1.75, 1.55, 0.42), greenness);
+    col += albedo * sssTint * sun * through * thin * (0.35 + 0.65 * vLight.z);
     // The waxed face of a leaf throws back a little of the sun.
-    col += sun * pow(max(dot(reflect(view, n), uSunDir), 0.0), 14.0) * 0.012 * thin;
+    col += sun * pow(max(dot(reflect(view, n), uSunDir), 0.0), 14.0) * 0.014 * thin;
   }
   // Light thrown up off the sunlit ground onto whatever hangs over it.
   col += albedo * vec3(0.62, 0.6, 0.3) * sunLight(wp.y) * max(0.55 - n.y * 0.55, 0.0) * max(uSunDir.y, 0.0) * 0.045 * vLight.y;
   if (gloss > 0.01) col += sun * pow(max(dot(reflect(view, n), uSunDir), 0.0), 28.0) * gloss * 0.2 * inner;
   col += vEmit;
+  oColor = vec4(col, 1.0);
+  oDist = dist;
+}`;
+
+// Stripped early-Z blade shader for Ring 5 coarse grass (no discard, no cutouts, no 3D noise).
+export const GRASS_COARSE_FS = `
+${SHARED}
+uniform float uSoft;
+in vec3 vRel;
+in vec3 vNormal;
+in vec3 vColor;
+in vec3 vLight;
+layout(location = 0) out vec4 oColor;
+layout(location = 1) out float oDist;
+void main() {
+  float dist = length(vRel);
+  vec3 view = vRel / dist;
+  vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing) n = -n;
+  vec3 albedo = vColor;
+  vec3 wp = uCamPos + vRel;
+  vec3 sun = sunLight(wp.y) * vLight.x;
+  float wrap = clamp((dot(n, uSunDir) + uSoft) / (1.0 + uSoft), 0.0, 1.0);
+  float inner = 0.3 + 0.7 * vLight.z;
+  float moon = clamp((dot(n, uMoonDir) + 0.4) / 1.4, 0.0, 1.0);
+  vec3 col = albedo * (sun * wrap * inner + uMoonLight * moon * inner + skyLight(n) * vLight.y * inner) / PI;
+  col += albedo * vec3(0.75, 1.0, 0.5) * skyLight(vec3(0.0, 1.0, 0.0)) * vLight.y * 0.0675;
+  col += (albedo + 0.012) * uMoonLight * pow(1.0 - abs(dot(n, view)), 3.0) * 0.22 * vLight.z;
+  float into = max(dot(view, uSunDir), 0.0);
+  float through = pow(into, 4.0) * 0.27 + max(-dot(n, uSunDir), 0.0) * 0.085 + 0.012;
+  col += albedo * vec3(1.75, 1.55, 0.42) * sun * through * 0.9 * (0.35 + 0.65 * vLight.z);
+  col += sun * pow(max(dot(reflect(view, n), uSunDir), 0.0), 14.0) * 0.0108;
+  col += albedo * vec3(0.62, 0.6, 0.3) * sunLight(wp.y) * max(0.55 - n.y * 0.55, 0.0) * max(uSunDir.y, 0.0) * 0.045 * vLight.y;
+  if (uWet > 0.025) col += sun * pow(max(dot(reflect(view, n), uSunDir), 0.0), 28.0) * uWet * 0.08 * inner;
   oColor = vec4(col, 1.0);
   oDist = dist;
 }`;

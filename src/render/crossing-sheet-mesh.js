@@ -1,5 +1,6 @@
 // Two authored Blender motions share topology. Coordinates are metres from the
 // water contact, +Y up, +Z in the traveller's horizontal direction of travel.
+import { createCachedLoader, readUint16Indices } from './mesh-io.js';
 export function decodeCrossingSheet(buffer) {
   const file = new DataView(buffer);
   if (file.byteLength < 20 || file.getUint32(0) !== 0x53505259 || file.getUint32(4, true) !== 1) {
@@ -23,11 +24,8 @@ export function decodeCrossingSheet(buffer) {
   for (let i = 0; i < paint.length; i++, offset++) {
     paint[i] = file.getUint8(offset) / (i % 4 === 3 ? 1 : 255);
   }
-  const index = new Uint32Array(indices);
-  for (let i = 0; i < indices; i++, offset += 2) {
-    index[i] = file.getUint16(offset, true);
-    if (index[i] >= vertices) throw new Error('Invalid crossing sheet index');
-  }
+  const { index, offset: afterIndex } = readUint16Indices(file, offset, indices, vertices, 'crossing sheet');
+  offset = afterIndex;
   function motion() {
     const poses = [];
     for (let k = 0; k < keys; k++) {
@@ -52,16 +50,8 @@ export function decodeCrossingSheet(buffer) {
   return { phases, paint, index, plunge: motion(), breach: motion() };
 }
 
-let request;
-export function loadCrossingSheet() {
-  if (!request) {
-    request = fetch(new URL('../../assets/crossing-sheet.bin', import.meta.url)).then(async response => {
-      if (!response.ok) throw new Error(`Cannot load the crossing sheet (HTTP ${response.status})`);
-      return decodeCrossingSheet(await response.arrayBuffer());
-    }).catch(error => {
-      request = undefined;
-      throw error;
-    });
-  }
-  return request;
-}
+export const loadCrossingSheet = createCachedLoader(
+  new URL('../../assets/crossing-sheet.bin', import.meta.url),
+  decodeCrossingSheet,
+  'the crossing sheet',
+);

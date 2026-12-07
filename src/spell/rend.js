@@ -2,6 +2,7 @@
 // holding every medium it crossed (sea, land, sky) in draw order, one force from the hand, and
 // the cutting sheet through the eye and the two ends. Land runs go to the planner
 // (src/world/cleave.js); sea and sky runs go to their own fields.
+import { clamp } from '../core/math.js';
 import { lookThrough, strike, fitLandRun, STROKE } from './stroke.js';
 import { CLOUD_BASE, CLOUD_TOP } from '../render/renderer.js';
 
@@ -24,7 +25,6 @@ export const REND = {
   seaMaxLen: 4200,      // longest sea parting length, m
 };
 
-const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
 const between = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];

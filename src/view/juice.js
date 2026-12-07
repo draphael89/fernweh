@@ -1,11 +1,16 @@
+// @ts-check
 // How things feel, in the view only (docs/calling.md): nothing here is read by the simulation.
 // A knock shakes the eye (trauma, squared, from smooth seeded noise, with a little roll); a
 // ring, a leap into the air or a landing opens or closes the lens for a moment; the tailwind
 // widens it slowly; and what happened is passed on to the particles. Calm mode keeps the
 // particles and the light and takes away every movement of the eye.
-import { cue } from '../render/effects.js';
 import { noise3 } from '../core/rng.js';
 import { V, clamp, damp, smoothstep } from '../core/math.js';
+
+/** @typedef {import('../types/events.d.ts').EffectCueHandler} EffectCueHandler */
+/** @typedef {import('../types/events.d.ts').EffectCueName} EffectCueName */
+/** @typedef {import('../types/events.d.ts').JuiceEventMap} JuiceEventMap */
+/** @typedef {import('../types/events.d.ts').JuiceEventName} JuiceEventName */
 
 const FADE = 1.35;            // how fast trauma wears off, per second
 const SPRING = 11;            // the lens kick's own frequency
@@ -13,22 +18,30 @@ const DAMPING = 0.8;
 const RING = 0.75;            // seconds a ring takes to cross the picture
 const TURN = { yaw: 0.03, pitch: 0.024, roll: 0.055, shift: 0.22 };   // at full trauma
 
-export function createJuice({ calm = false } = {}) {
+/**
+ * @param {{ calm?: boolean, onCue?: EffectCueHandler | null }} [opts]
+ */
+export function createJuice({ calm = false, onCue = null } = {}) {
   let time = 0, trauma = 0, kick = 0, kickSpeed = 0, wide = 0, flow = 0, shapedAt = -9;
   let warp = 0, ringAge = 9, ringPower = 0;
+  /** @type {any} */
   let body = null;
   // A ring sent out through the picture from the point a run is heading for.
+  /** @param {number} power */
   const ring = (power) => { ringAge = 0; ringPower = Math.min(1, power); };
 
   // One knock to the eye. Knocks add up, but never past what stays readable.
+  /** @param {number} amount */
   const knock = (amount) => { trauma = Math.min(0.85, trauma + amount); };
   // One kick of the lens, peaking near `amount` radians a tenth of a second from now.
+  /** @param {number} amount */
   const widen = (amount) => { kickSpeed = clamp(kickSpeed + amount * SPRING * 2.45, -2.6, 2.6); };
 
+  /** @param {EffectCueName} name @param {Record<string, any>} [data] */
   function tell(name, data = {}) {
     const b = body;
-    if (!b) return;
-    cue(name, {
+    if (!b || !onCue) return;
+    onCue(name, {
       x: b.x, y: b.y, z: b.z, yaw: b.form === 'human' ? b.heading : b.yaw, speed: b.speed, form: b.form,
       surface: data.surface, strength: data.strength, side: data.side, step: data.step, leg: data.leg, flow,
       what: data.what, through: data.through, at: data.what ? [data.x, data.y, data.z] : null, size: data.r,
@@ -37,6 +50,7 @@ export function createJuice({ calm = false } = {}) {
   }
 
   // Taking off and landing are each told twice (the change of shape, and perhaps the motion).
+  /** @param {'takeoff' | 'landing'} name */
   function shape(name) {
     if (time - shapedAt < 0.5) return;
     shapedAt = time;
@@ -70,6 +84,10 @@ export function createJuice({ calm = false } = {}) {
       ringAge = 9;
     },
 
+    /**
+     * @param {JuiceEventName | string} name
+     * @param {Record<string, any>} [data]
+     */
     event(name, data = {}) {
       if (!this.enabled) return;
       const s = data?.strength;
@@ -226,6 +244,7 @@ export function createJuice({ calm = false } = {}) {
     },
 
     // View time. `now` is the traveller's body after this tick, `tailwind` the flow value.
+    /** @param {number} dt @param {any} now @param {number} [tailwind] */
     update(dt, now, tailwind = 0) {
       body = now;
       if (!this.enabled) {
@@ -249,6 +268,7 @@ export function createJuice({ calm = false } = {}) {
 
     // The eye as drawn. Pure: asking again between ticks gives the same answer, and the
     // camera the simulation keeps is never touched.
+    /** @param {any} eye */
     apply(eye) {
       if (!this.enabled || this.calm) return eye;
       const s = trauma * trauma;

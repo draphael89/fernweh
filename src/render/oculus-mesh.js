@@ -1,5 +1,6 @@
 // Creature-local metres (+Z eye, +Y dorsal). The contiguous final
 // index range contains the delicate membranes for premultiplied blending.
+import { createCachedLoader, readUint16Indices } from './mesh-io.js';
 export function decodeOculus(buffer) {
   const view = new DataView(buffer);
   const fail = () => { throw new Error('Malformed oculus mesh'); };
@@ -32,11 +33,8 @@ export function decodeOculus(buffer) {
       motion[4 * i] = view.getUint8(offset + 13);
       for (let c = 1; c < 4; c++) motion[4 * i + c] = view.getUint8(offset + 13 + c) / 255;
     }
-    const index = new Uint32Array(count);
-    for (let i = 0; i < count; i++, offset += 2) {
-      index[i] = view.getUint16(offset, true);
-      if (index[i] >= vertices) fail();
-    }
+    const { index, offset: afterIndex } = readUint16Indices(view, offset, count, vertices, 'oculus');
+    offset = afterIndex;
     const sleepDelta = new Float32Array(position.length);
     const sleepNormal = new Float32Array(position.length);
     if (version === 2) {
@@ -63,14 +61,8 @@ export function decodeOculus(buffer) {
   return lods;
 }
 
-let loading;
-export function loadOculus() {
-  loading ??= fetch(new URL('../../assets/oculus.bin', import.meta.url)).then(async response => {
-    if (!response.ok) throw new Error(`Cannot load the oculus (HTTP ${response.status})`);
-    return decodeOculus(await response.arrayBuffer());
-  }).catch(error => {
-    loading = undefined;
-    throw error;
-  });
-  return loading;
-}
+export const loadOculus = createCachedLoader(
+  new URL('../../assets/oculus.bin', import.meta.url),
+  decodeOculus,
+  'the oculus',
+);
