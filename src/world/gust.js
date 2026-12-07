@@ -10,8 +10,11 @@ const SPEED = 15;        // metres a second the fronts travel
 export const UPWIND = [35, 90, 190];
 
 let calm = false;
+let extraGust = null;
 // For judging: a world with no wind at all.
 export function stillAir(on) { calm = on; }
+// Optional hook registered only when ?sandbox loads (src/world/shock.js).
+export function setGustExtra(fn) { extraGust = fn; }
 
 const unit = (v) => v / 4294967295;
 const smooth = (a, b, x) => {
@@ -36,7 +39,7 @@ export function gustAt(x, z, t) {
     const breadth = 0.75 + 0.25 * Math.sin(across / 133 + unit(c) * 6.2831853);
     most = Math.max(most, shape * (0.5 + 0.5 * unit(c)) * breadth);
   }
-  return most;
+  return extraGust ? Math.max(most, extraGust(x, z, t)) : most;
 }
 
 // 0..1: how well high ground upwind shelters a point at height y. height(x, z) is the land.

@@ -21,7 +21,7 @@ import { CLEAVE } from '../world/cleave.js';
 export const INK = 8;        // how many cuts the frame of ink can show at once
 // How long each part of a break is seen for, by the blade's own clock, seconds. The frame of
 // ink shows one face for half its time and the other for the rest.
-export const SEEN = { ink: 0.09, flash: 0.45, ring: 2.0, heat: 8.5, slash: 0.11, dust: 8.5 };
+export const SEEN = { ink: 0.09, flash: 0.45, ring: 3.4, heat: 8.5, slash: 0.11, dust: 8.5 };
 export const ALONG = 9;      // at how many places along its line a cut says how high the ground stands
 
 const FS = `
@@ -220,11 +220,11 @@ void main() {
 
   if (uMode == 2) {
     if (uPass < 0.5) {
-      // The ring going out over the ground from the whole length of the cut.
-      float reach = 20.0 + 760.0 * (1.0 - exp(-uAge * 1.5)), r = length(vec2(past, d)) - reach;
-      float ring = smoothstep(-(30.0 + 150.0 * uAge), 0.0, r) * (1.0 - smoothstep(0.0, 5.0 + 14.0 * uAge, r)) * exp(-uAge * 2.4);
+      // The shock ring going out over the ground from the whole length of the cut at SHOCK.speed (600 m/s).
+      float reach = uAge * 600.0, r = length(vec2(past, d)) - reach;
+      float ring = smoothstep(-(48.0 + 180.0 * uAge), 0.0, r) * (1.0 - smoothstep(0.0, 12.0 + 34.0 * uAge, r)) * exp(-uAge * 0.95);
       if (ring <= 0.004) discard;
-      oColor = vec4(vec3(1.0, 0.9, 0.74) * ring * 2.6, 0.0);
+      oColor = vec4(vec3(1.0, 0.92, 0.76) * ring * (2.2 + 0.7 * uPart.w), 0.0);
       return;
     }
     if (uPass > 1.5) {

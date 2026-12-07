@@ -8,6 +8,9 @@
 // frame it breaks, except where an earlier break has changed the ground under it.
 import { edits } from '../world/edits.js';
 import { planCleave, planning, landsAt } from '../world/cleave.js';
+import { planRockfall, createRockfall, stepRockfall } from '../world/rockfall.js';
+import { shock, shockAt, SHOCK } from '../world/shock.js';
+import { setGustExtra } from '../world/gust.js';
 import { SlabView } from '../render/slab-view.js';
 import { BladeView, cutOf, alongOf, SEEN, INK } from '../render/blade-view.js';
 import { fitStroke, strike, onPicture } from './stroke.js';
@@ -37,8 +40,9 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // free(): whether the blade may be out at this moment. drop(): lets go unread whatever the mouse
 // has moved. say(line) and toast(text) are the game's own two ways of speaking. feel(name, data)
 // and sound(name, data) are the game's eye and ear. calm: no frame of ink and no glare.
-export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toast, feel = () => {}, sound = () => {}, startle = () => {}, calm = false }) {
+export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toast, feel = () => {}, sound = () => {}, startle = () => {}, pushBird = () => {}, time = () => 0, calm = false }) {
   // Made now, so that no shader is built in the frame of the first stroke or the first break.
+  setGustExtra(shockAt);
   const slabs = new SlabView(gl);
   renderer.solids.push(slabs);
   const blade = new BladeView(gl, () => scene());
@@ -60,8 +64,11 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
   let stroke = null;         // the stroke being drawn: { a, pin, line, plan, cut, b, thought, version }
   const scars = [];          // cuts that wait: { line, plan, cut, at, version }
   let breaking = null;       // time let go: { queue, next, n, of }
-  const falling = [];        // breaks whose rock is still in the air: { id, plan, rock, at, lands }
+  const falling = [];        // breaks whose rock is still in the air: { id, plan, rock, sim, at, lands }
   const broken = [];         // breaks still seen as light: { cut, at }
+  const arrivals = [];       // travelling shock fronts yet to reach the eye
+  let lastArrival = null;
+  let impactCd = 0;          // ticks before the next rock-impact rumble plays
   let ink = null;            // the frame of ink: { lines, halves, at }
   let inkAt = -9;
   let glare = 0;
@@ -209,6 +216,7 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     const plan = scar.version === edits.version ? scar.plan : planCleave(land, scar.line.from, scar.line.to, { dig: true, trim: true, split: true, force });
     // What stands up out of it stands on the ground as it was before it opened.
     const cut = plan === scar.plan ? scar.cut : plan.ok ? shownAs(scar.line, plan) : null;
+    if (plan.ok && !plan.rockfall) planRockfall(land, plan);
     const nowEdits = plan.ok ? (plan.now || [plan.cleft]) : [];
     const laterEdits = plan.ok ? (plan.later || [plan.heap]) : [];
     const made = plan.ok ? edits.cast(nowEdits, laterEdits) : null;
@@ -220,7 +228,8 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
       shown = 0;
     }
     if (made) {
-      falling.push({ id: made.id, plan, rock: slabs.add(plan, tick), at: tick, lands: landsAt(plan) });
+      const sim = createRockfall(plan, tick);
+      falling.push({ id: made.id, plan, sim, rock: slabs.add(plan, tick, sim), at: tick, lands: landsAt(plan) });
       broken.push({ cut, at: clock });
       const fScale = clamp(0.88 + 0.10 * force, 0.88, 1.04);
       frozen = Math.max(frozen, clock + BLADE.freeze[first ? 0 : 1] * fScale);
@@ -238,10 +247,14 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
       const eye = blade.eye, mid = [(cut.uLine[0] + cut.uLine[2]) / 2, (cut.uLine[1] + cut.uLine[3]) / 2];
       const dx = eye ? mid[0] - eye.pos[0] : 0, dz = eye ? mid[1] - eye.pos[2] : 0, far = Math.hypot(dx, dz);
       const near = clamp(1 - far / 4500, 0, 1);
-      feel('cleave', { strength: (0.45 + 0.55 * near) * (0.75 + 0.35 * force), first });
+      // Emit one shared shock front (travels at SHOCK.speed = 600 m/s through grass, water, air, and camera).
+      shock.add(plan.cleft.a, plan.cleft.b, time(), force);
+      // Crisp immediate seismic snap at break; the main airborne shock wall hits when the front reaches the eye.
+      if (!calm) feel('cleave', { strength: 0.08 + 0.06 * near, first });
+      arrivals.push({ a: [...plan.cleft.a], b: [...plan.cleft.b], tick0: tick, force, near, first, speed: SHOCK.speed });
       // Ground rumble arrives first; the air crack and rolling thunder follow by true distance.
       sound('groundSlash', { heavy: true });
-      sound('thud', { strength: clamp(0.55 + 0.45 * near * force, 0.35, 1) });
+      sound('thud', { strength: clamp(0.45 + 0.4 * near * force, 0.3, 0.9) });
       sound('thunder', { distance: far, pan: eye && far > 1 ? clamp((dx * eye.right[0] + dz * eye.right[2]) / far, -1, 1) : 0, size: clamp(plan.volume / 1.2e6, 0.35, 1) });
       startle(mid[0], mid[1], 650 + 300 * force);
     } else if (first) {
@@ -290,6 +303,9 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     sheathe();
     for (const fall of falling.splice(0)) slabs.remove(fall.rock);
     broken.length = 0;
+    arrivals.length = 0;
+    lastArrival = null;
+    shock.clear();
     ink = null;
     edits.clear();
   }
@@ -404,6 +420,8 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     get scale() { return scale(); },
     // How far the whole picture is whitened by a break.
     get glare() { return glare; },
+    get shock() { return shock; },
+    get lastArrival() { return lastArrival; },
     slabs, blade,
     // Asked every frame by the loop: how much of real time to let through.
     rate() {
@@ -421,7 +439,61 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
     each() {
       tick++;
       slabs.tick = tick;
-      for (const fall of [...falling]) if (tick - fall.at >= fall.lands) landed(fall);
+      shock.prune(time());
+      if (impactCd > 0) impactCd--;
+      const eyePos = blade.eye?.pos;
+      // Step deterministic rigid-body rockfalls (zero land.query calls inside ticks).
+      for (const fall of [...falling]) {
+        if (fall.sim) {
+          const evs = stepRockfall(fall.sim);
+          if (evs.length && impactCd <= 0) {
+            let best = 0;
+            for (const ev of evs) best = Math.max(best, ev.impulse);
+            if (best > 28) {
+              sound('thud', { strength: clamp(best / 110, 0.2, 0.85) });
+              impactCd = 18;
+            }
+          }
+          // Near-miss flying boulders push the bird's air gently without damaging it.
+          if (eyePos && !calm) {
+            for (let i = 0; i < fall.sim.bodies.length; i++) {
+              const b = fall.sim.bodies[i];
+              if (!b.active || b.asleep) continue;
+              const dx = eyePos[0] - b.x, dy = eyePos[1] - b.y, dz = eyePos[2] - b.z;
+              const reach = b.radius + 34;
+              const d2 = dx * dx + dy * dy + dz * dz;
+              if (d2 > 1e-2 && d2 < reach * reach) {
+                const d = Math.sqrt(d2), push = (1 - d / reach) * 6.5;
+                pushBird(dx / d * push + b.vx * 0.04, Math.max(dy / d * push, 1.5), dz / d * push + b.vz * 0.04);
+              }
+            }
+          }
+        }
+        if (tick - fall.at >= fall.lands) landed(fall);
+      }
+      // Travelling shock front arrival at the eye (within <= 1 tick of dist / SHOCK.speed).
+      if (eyePos && arrivals.length) {
+        for (let i = arrivals.length - 1; i >= 0; i--) {
+          const s = arrivals[i];
+          const abx = s.b[0] - s.a[0], abz = s.b[1] - s.a[1], l2 = abx * abx + abz * abz;
+          const tSeg = l2 > 1e-6 ? clamp(((eyePos[0] - s.a[0]) * abx + (eyePos[2] - s.a[1]) * abz) / l2, 0, 1) : 0;
+          const cx = s.a[0] + abx * tSeg, cz = s.a[1] + abz * tSeg;
+          const dx = eyePos[0] - cx, dz = eyePos[2] - cz, dEye = Math.hypot(dx, dz);
+          const reach = ((tick - s.tick0) / 120) * s.speed;
+          if (reach >= dEye) {
+            arrivals.splice(i, 1);
+            const str = (0.58 + 0.42 * s.near) * (0.76 + 0.36 * s.force);
+            lastArrival = { tick, dEye, expectedTicks: Math.round((dEye / s.speed) * 120), actualTicks: tick - s.tick0, strength: str };
+            if (!calm) {
+              feel('cleave', { strength: str, first: s.first });
+              const inv = dEye > 1 ? 1 / dEye : 0;
+              const mag = (12 + 16 * s.force) * (0.35 + 0.65 * s.near);
+              pushBird(dx * inv * mag, mag * 0.42, dz * inv * mag);
+            }
+            sound('thud', { strength: clamp(0.45 + 0.45 * s.near, 0.25, 0.95) });
+          }
+        }
+      }
       if (!greeted && free()) {
         greeted = true;
         toast('Sandbox  ·  hold the right mouse button or B to stop time  ·  drag to cut  ·  let go and it breaks  ·  U takes it back');

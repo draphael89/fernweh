@@ -658,6 +658,7 @@ function thrownAt(plan, k, ticks) {
 }
 
 export function landsAt(plan) {
+  if (plan.rockfall) return plan.rockfall.landsTick;
   if (plan.thrown) return Math.max(...plan.thrown.air.map((a, k) => k * plan.thrown.gap + Math.ceil(a * 1.12))) + 12;
   const last = plan.slabs.length - 1, slab = plan.slabs[last];
   const middle = (slab.s0 + slab.s1) / 2, inside = plan.sign > 0 ? plan.length - middle : middle;

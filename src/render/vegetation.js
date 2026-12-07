@@ -6,6 +6,7 @@ import { PLANT_PASS_FS, TREE_VS, TREE_DEPTH_VS, GRASS_VS, PLANT_DEPTH_FS, plantF
 import { boxVisible } from '../core/math.js';
 import { SPECIES, CLUTTER, TRUNK_RADIUS, FLOATS, grassClump, layGrove } from './plant-meshes.js';
 import { EDITS_ON, edits, markedPlanting, firstDraw } from '../world/edits.js';
+import { shock, markedGust } from '../world/shock.js';
 import { BREEZE, UPWIND } from '../world/gust.js';
 
 const WIDTH = BATCH_WIDTH, ROWS = 16;     // one planting batch: this many cells
@@ -47,6 +48,9 @@ export class Vegetation {
     this.tree = program(gl, 'tree', TREE_VS, plantFs(false, false));
     this.nearTree = program(gl, 'near-tree', TREE_VS, plantFs(true, true));
     this.grass = program(gl, 'grass', GRASS_VS, plantFs(true, false));
+    this.treeShock = EDITS_ON ? program(gl, 'tree-shock', markedGust(TREE_VS), plantFs(false, false)) : null;
+    this.nearTreeShock = EDITS_ON ? program(gl, 'near-tree-shock', markedGust(TREE_VS), plantFs(true, true)) : null;
+    this.grassShock = EDITS_ON ? program(gl, 'grass-shock', markedGust(GRASS_VS), plantFs(true, false)) : null;
     this.depth = program(gl, 'plant-shadow', TREE_DEPTH_VS, PLANT_DEPTH_FS);
     this.motes = program(gl, 'fireflies', MOTE_VS, MOTE_FS);
     this.out = [0, 1, 2, 3].map(() => texture(gl, { w: WIDTH, h: ROWS, format: 'rgba32f', filter: 'nearest' }));
@@ -613,9 +617,14 @@ export class Vegetation {
     this.stats.trees = this.stats.grass = this.stats.clutter = 0;
     // A program keeps the frame's own values and textures for as long as no other is used: they are
     // set when the program changes, and after that only what differs from ring to ring.
+    const shockOn = EDITS_ON && shock.count > 0;
+    const pGrass = shockOn ? this.grassShock : this.grass;
+    const pTree = shockOn ? this.treeShock : this.tree;
+    const pNear = shockOn ? this.nearTreeShock : this.nearTree;
     let last = null;
     const use = (prog, a, b) => {
       if (prog === last) prog.use(a, b);
+      else if (shockOn) prog.use(frame, shock.uniforms, a, b);
       else prog.use(frame, a, b);
       last = prog;
     };
@@ -625,26 +634,26 @@ export class Vegetation {
         const v = views[s];
         if (!v.count) return;
         if (ring.grass) {
-          use(this.grass, { uOuter: ring.fine ? ring.outer : ring.outer * this.grassReach, uInner: ring.inner, uSoft: 0.7, uFine: ring.fine ? 1 : 0, uClear: 0 });
+          use(pGrass, { uOuter: ring.fine ? ring.outer : ring.outer * this.grassReach, uInner: ring.inner, uSoft: 0.7, uFine: ring.fine ? 1 : 0, uClear: 0 });
           this.stats.grass += v.count;
         } else if (ring.clutter) {
-          use(this.nearTree, CLEAR, { uOuter: ring.outer, uInner: 0, uSoft: 0.55, uGroup: 1, uBlend: 0, uPixelLit: 1 });
+          use(pNear, CLEAR, { uOuter: ring.outer, uInner: 0, uSoft: 0.55, uGroup: 1, uBlend: 0, uPixelLit: 1 });
           this.stats.clutter += v.count;
         } else {
           const near = ring.detail === 'near';
-          use(near ? this.nearTree : this.tree, CLEAR, { uOuter: ring.split || ring.outer, uInner: ring.inner, uSoft: 0.45, uGroup: 0, uBlend: 45, uPixelLit: near ? 1 : 0 });
+          use(near ? pNear : pTree, CLEAR, { uOuter: ring.split || ring.outer, uInner: ring.inner, uSoft: 0.45, uGroup: 0, uBlend: 45, uPixelLit: near ? 1 : 0 });
           this.stats.trees += v.count;
         }
         gl.bindVertexArray(v.vao);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, kind.shape.vertices, v.count);
         if (kind.alt) {
-          this.nearTree.use({ uOuter: ring.outer, uInner: ring.split });
+          pNear.use({ uOuter: ring.outer, uInner: ring.split });
           gl.bindVertexArray(v.altVao);
           gl.drawArraysInstanced(gl.TRIANGLES, 0, kind.alt.vertices, v.count);
         }
       });
     });
-    this.drawSet(this.nearTree, frame, cam, { uClear: 0, uSoft: 0.35, uPixelLit: 1 }, false);
+    this.drawSet(pNear, shockOn ? { ...frame, ...shock.uniforms } : frame, cam, { uClear: 0, uSoft: 0.35, uPixelLit: 1 }, false);
     gl.bindVertexArray(null);
   }
 }

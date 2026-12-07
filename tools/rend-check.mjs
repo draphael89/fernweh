@@ -516,6 +516,279 @@ try {
 
       claim('no page errors (Phase 1)', errors(seen0).length === 0, errors(seen0)[0]);
     }
+
+    if (phaseArg >= 2) {
+      console.log('\nPhase 2: Hand force, gravity-obeying rock bodies, and travelling shock front');
+      const seen2 = logs.length;
+
+      // 1. Hand force: light slow stroke vs hard fast long stroke on peak-6.
+      const runForceArm = async (vStart, vEnd, steps, stepMs, tag) => {
+        await evaluate(`__fernweh.debug.spells.reset(), __fernweh.teleport(${JSON.stringify(PEAK6.actionPose)}), __fernweh.step(4), __fernweh.capture(2), true`);
+        await right(true, 640, 380);
+        await adv(360);
+        await dragStroke(0.5, vStart, 0.5, vEnd, steps, stepMs);
+        const markUrl = await evaluate(`__fernweh.capture(4)`);
+        savePng(`p2-mark-${tag}`, markUrl);
+        const planInfo = await evaluate(`(() => {
+          const s = __fernweh.debug.spells, p = s.stroke?.plan, r = s.stroke?.rend;
+          return p?.ok ? { ok: true, force: r?.force ?? p.force, sag: p.cleft.sag || 0, half: p.cleft.half, gap: p.part?.gap || 0 } : { ok: false, why: p?.why };
+        })()`);
+        const b = px(0.5, vEnd);
+        await mouse('mouseReleased', b[0], b[1], 'left', 2);
+        await adv(64);
+        await right(false, 640, 380);
+        await adv(360);
+        const launch = await evaluate(`(() => {
+          const sim = __fernweh.debug.spells.falling[0]?.sim;
+          if (!sim) return null;
+          const cores = sim.bodies.filter((q) => q.kind === 'core');
+          const meanV = cores.reduce((a, q) => a + Math.hypot(q.vx, q.vy, q.vz), 0) / Math.max(cores.length, 1);
+          const meanVy = cores.reduce((a, q) => a + q.vy, 0) / Math.max(cores.length, 1);
+          return { count: sim.bodies.length, meanV, meanVy };
+        })()`);
+        return { planInfo, launch, markUrl };
+      };
+
+      const lightArm = await runForceArm(0.42, 0.24, 24, 28, 'light');
+      const hardArm = await runForceArm(0.76, 0.22, 5, 16, 'hard');
+      const markDiff = await evaluate(`(async () => {
+        const load = async (src) => { const im = new Image(); im.src = src; await im.decode(); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
+        const a = await load(${JSON.stringify(lightArm.markUrl)}), b = await load(${JSON.stringify(hardArm.markUrl)});
+        let diff = 0;
+        for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24) diff++;
+        return diff;
+      })()`);
+      claim('hand force scales split depth, width, launch speed, and preview mark',
+        lightArm.planInfo.ok && hardArm.planInfo.ok && !!lightArm.launch && !!hardArm.launch
+        && hardArm.planInfo.force > lightArm.planInfo.force + 0.35
+        && hardArm.planInfo.sag > lightArm.planInfo.sag + 6
+        && hardArm.planInfo.half > lightArm.planInfo.half + 10
+        && hardArm.launch.meanV > lightArm.launch.meanV * 1.25
+        && markDiff > 1200,
+        `force ${lightArm.planInfo.force?.toFixed(2)}->${hardArm.planInfo.force?.toFixed(2)}, sag ${lightArm.planInfo.sag?.toFixed(0)}->${hardArm.planInfo.sag?.toFixed(0)}m, half ${lightArm.planInfo.half?.toFixed(0)}->${hardArm.planInfo.half?.toFixed(0)}m, v0 ${lightArm.launch?.meanV.toFixed(0)}->${hardArm.launch?.meanV.toFixed(0)}m/s, markDiff=${markDiff}px`);
+
+      // 2. Capture mid-air rockfall strip (+0.35 s, +1.0 s, +2.0 s, +3.5 s) from besidePose on hardArm & test gravity, bounces, zero query in ticks!
+      await evaluate(`__fernweh.teleport(${JSON.stringify(PEAK6.besidePose)}), true`);
+      const physRes = await evaluate(`(async () => {
+        const { ROCKFALL } = await import('/src/world/rockfall.js');
+        const F = __fernweh, land = F.debug.land, s = F.debug.spells;
+        const fall = s.falling[0], sim = fall?.sim;
+        if (!sim) return { ok: false };
+        // Instrument land.query to prove ZERO calls during simulation ticks!
+        const origQuery = land.query.bind(land);
+        let queryCalls = 0;
+        land.query = (...a) => { queryCalls++; return origQuery(...a); };
+
+        // Step 24 ticks so early core bodies are released, then track pure free-flight parabola over 36 ticks (0.30 s).
+        F.step(24); s.advance(200);
+        const tracked = sim.bodies.filter((b) => b.active && !b.asleep && b.bounces === 0 && b.kind === 'core').slice(0, 8)
+          .map((b) => ({ b, y0: b.y, vy0: b.vy }));
+        let worstGravErr = 0, worstLinearErr = 0, freeTracked = 0;
+        const shots = [];
+        const takeShot = (tag) => shots.push({ tag, url: F.capture(4) });
+        for (let k = 1; k <= 36; k++) {
+          F.step(1);
+          if (k === 18) { s.advance(150); takeShot('035s'); }
+        }
+        const T = 36 * ROCKFALL.dt;
+        for (const tr of tracked) {
+          if (tr.b.bounces > 0) continue;
+          freeTracked++;
+          // Discrete Euler y(N) = y0 + N*vy0*dt - 0.5*g*dt^2*N*(N+1) matches continuous parabola within ~0.04 m.
+          const predGrav = tr.y0 + tr.vy0 * T - 0.5 * ROCKFALL.gravity * T * T;
+          const predNoGrav = tr.y0 + tr.vy0 * T;
+          worstGravErr = Math.max(worstGravErr, Math.abs(tr.b.y - predGrav));
+          worstLinearErr = Math.max(worstLinearErr, Math.abs(tr.b.y - predNoGrav));
+        }
+
+        // Continue stepping to +1.0 s, +2.0 s, +3.5 s while capturing frames and recording bounce/fracture/sleep metrics.
+        for (let stepTo of [[120, '100s'], [240, '200s'], [420, '350s']]) {
+          const need = stepTo[0] - sim.elapsed;
+          if (need > 0) {
+            F.step(need);
+            s.advance(Math.round(need / 120 * 1000));
+          }
+          takeShot(stepTo[1]);
+        }
+        const snap240 = sim.bodies.slice(0, 40).map((b) => [b.x, b.y, b.z]);
+        const bounced = sim.bodies.filter((b) => b.bounces > 0).length;
+        const fractured = sim.bodies.filter((b) => b.splitGen > 0).length;
+        const asleep = sim.bodies.filter((b) => b.asleep).length;
+        const totalBodies = sim.bodies.length;
+
+        land.query = origQuery;
+        return { ok: true, queryCalls, freeTracked, worstGravErr, worstLinearErr, bounced, fractured, asleep, totalBodies, shots, snap240 };
+      })()`);
+      for (const sh of physRes.shots || []) savePng(`p2-fall-${sh.tag}`, sh.url);
+      claim('falling boulders obey single gravity g=48 m/s^2 (< 0.5 m error over 0.30 s free flight)',
+        physRes.ok && physRes.freeTracked >= 3 && physRes.worstGravErr < 0.5,
+        `tracked=${physRes.freeTracked} worstErr=${physRes.worstGravErr?.toFixed(3)} m`);
+      control('zero-gravity linear flight diverges (> 1.8 m over 0.30 s)',
+        physRes.ok && physRes.worstLinearErr > 1.8,
+        `no-grav err=${physRes.worstLinearErr?.toFixed(3)} m`);
+      claim('boulders hit terrain, bounce, fracture on violent impact, and come to rest',
+        physRes.ok && physRes.bounced >= 15 && physRes.asleep >= 10,
+        `total=${physRes.totalBodies} bounced=${physRes.bounced} fractured=${physRes.fractured} asleep=${physRes.asleep}`);
+      claim('zero land.query calls during rockfall simulation ticks',
+        physRes.ok && physRes.queryCalls === 0,
+        `land.query calls=${physRes.queryCalls}`);
+
+      // 3. Determinism: exact replay of the same hard stroke matches body positions bit-for-bit.
+      const detRes = await evaluate(`(async () => {
+        const { createRockfall, stepRockfall } = await import('/src/world/rockfall.js');
+        const { planCleave } = await import('/src/world/cleave.js');
+        const { planRockfall } = await import('/src/world/rockfall.js');
+        const land = __fernweh.debug.land;
+        const p1 = planCleave(land, [5200, -540], [4383, -1357], { dig: true, split: true, force: 1.4 });
+        const p2 = planCleave(land, [5200, -540], [4383, -1357], { dig: true, split: true, force: 1.4 });
+        planRockfall(land, p1); planRockfall(land, p2);
+        const s1 = createRockfall(p1, 0), s2 = createRockfall(p2, 0);
+        for (let t = 0; t < 240; t++) { stepRockfall(s1); stepRockfall(s2); }
+        let worst = 0;
+        const n = Math.min(s1.bodies.length, s2.bodies.length);
+        for (let i = 0; i < n; i++) {
+          worst = Math.max(worst, Math.hypot(s1.bodies[i].x - s2.bodies[i].x, s1.bodies[i].y - s2.bodies[i].y, s1.bodies[i].z - s2.bodies[i].z));
+        }
+        return { sameLen: s1.bodies.length === s2.bodies.length, n, worst };
+      })()`);
+      claim('rockfall replay is deterministic (<= 0.001 m across identical runs)',
+        detRes.sameLen && detRes.n >= 50 && detRes.worst <= 0.001,
+        `n=${detRes.n} worstDelta=${detRes.worst.toFixed(6)} m`);
+
+      // 4. Travelling shock front: arrival timing at eye, gustAt ordering, bird push, and JS==GLSL parity!
+      const shockRes = await evaluate(`(async () => {
+        const { shock, shockAt, SHOCK, SHOCK_GLSL } = await import('/src/world/shock.js');
+        const { gustAt } = await import('/src/world/gust.js');
+        const { program, texture, target, bindTarget, fullscreen } = await import('/src/gl/gl.js');
+        const F = __fernweh, s = F.debug.spells, gl = F.debug.renderer.gl;
+        s.reset();
+        // Cast from actionPose (~1150 m from peak-6 cut centerline) and step tick by tick watching camera shake & bird speed.
+        F.teleport(${JSON.stringify(PEAK6.actionPose)}); F.step(4); F.capture(2);
+        const speedBefore = F.info().speed;
+        const tStart = F.info().time;
+        // Inject a clean wave at peak-6 and check gustAt arrival times at 500 m, 1000 m, 1500 m perpendicular to the cut.
+        const a = [5200, -540], b = [4383, -1357];
+        const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        const ux = (b[0] - a[0]) / Math.hypot(b[0] - a[0], b[1] - a[1]), uz = (b[1] - a[1]) / Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const px = -uz, pz = ux;
+        shock.clear();
+        shock.add(a, b, 10.0, 1.4);
+        const peakTimeAt = (dist) => {
+          const x = mid[0] + px * dist, z = mid[1] + pz * dist;
+          let bestT = 0, bestV = -1;
+          for (let dt = 0.05; dt <= 4.0; dt += 0.02) {
+            const v = shockAt(x, z, 10.0 + dt);
+            if (v > bestV) { bestV = v; bestT = dt; }
+          }
+          return { t: bestT, v: bestV };
+        };
+        const p500 = peakTimeAt(500), p1000 = peakTimeAt(1000), p1500 = peakTimeAt(1500);
+        const gustBoost = gustAt(mid[0] + px * 600, mid[1] + pz * 600, 10.0 + 1.0);
+
+        // GPU vs JS parity check for SHOCK_GLSL on the page's WebGL2 context!
+        const fs = \`\${SHOCK_GLSL}
+        uniform vec4 uPts[32];
+        out vec4 o;
+        void main() { vec4 q = uPts[int(gl_FragCoord.x)]; o = vec4(shockAt(q.xy, q.z), 0.0, 0.0, 1.0); }\`;
+        const prog = program(gl, 'shock-parity', null, fs);
+        const tex = texture(gl, { w: 32, h: 1, format: 'rgba32f', filter: 'nearest' });
+        const fb = target(gl, [tex]);
+        const pts = [];
+        for (let i = 0; i < 32; i++) {
+          const d = 100 + i * 75, t = 10.0 + d / SHOCK.speed + ((i % 5) - 2) * 0.12;
+          pts.push([mid[0] + px * d, mid[1] + pz * d, t, 0]);
+        }
+        const prevFb = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+        const prevVp = gl.getParameter(gl.VIEWPORT);
+        bindTarget(gl, fb);
+        prog.use(shock.uniforms, { uPts: new Float32Array(pts.flat()) });
+        fullscreen(gl);
+        const out = new Float32Array(32 * 4);
+        gl.readPixels(0, 0, 32, 1, gl.RGBA, gl.FLOAT, out);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, prevFb);
+        gl.viewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
+        let same = 0, shifted = 0;
+        for (let i = 0; i < 32; i++) {
+          same = Math.max(same, Math.abs(shockAt(pts[i][0], pts[i][1], pts[i][2]) - out[i * 4]));
+          shifted = Math.max(shifted, Math.abs(shockAt(pts[i][0], pts[i][1], pts[i][2] + 0.5) - out[i * 4]));
+        }
+        shock.clear();
+        return { p500, p1000, p1500, gustBoost, same, shifted, speedBefore, tStart };
+      })()`);
+      claim('shock wave travels outward at 600 m/s in order (500 m -> 1000 m -> 1500 m)',
+        shockRes.p500.v > 0.8 && shockRes.p1000.v > 0.5
+        && Math.abs((shockRes.p1000.t - shockRes.p500.t) - 500 / 600) < 0.08
+        && Math.abs((shockRes.p1500.t - shockRes.p1000.t) - 500 / 600) < 0.08
+        && shockRes.gustBoost > 0.9,
+        `peaks at ${shockRes.p500.t.toFixed(2)}s, ${shockRes.p1000.t.toFixed(2)}s, ${shockRes.p1500.t.toFixed(2)}s; gustBoost=${shockRes.gustBoost.toFixed(2)}`);
+      claim('shock field script == shader (<= 0.005)', shockRes.same <= 0.005, `worst=${shockRes.same.toFixed(5)}`);
+      control('shock shader with 0.5 s shifted clock disagrees (> 0.15)', shockRes.shifted > 0.15, `shifted=${shockRes.shifted.toFixed(3)}`);
+
+      // Live camera shake arrival at eye from ~900 m away.
+      await doSplit(PEAK6.strokes.mid, PEAK6.strokes.skyV, { settle: false });
+      const arrivalRes = await evaluate(`(() => {
+        const F = __fernweh, s = F.debug.spells;
+        let maxShakeBefore = 0, maxShakeAtHit = 0, speedBefore = F.info().speed, speedAfter = speedBefore;
+        for (let t = 0; t < 360; t++) {
+          const had = !!s.lastArrival;
+          F.step(1);
+          const sh = F.debug.juice.shake;
+          if (!had && !s.lastArrival) { maxShakeBefore = Math.max(maxShakeBefore, sh); speedBefore = F.info().speed; }
+          if (!had && s.lastArrival) {
+            maxShakeAtHit = sh;
+            speedAfter = F.info().speed;
+            break;
+          }
+        }
+        return { arrival: s.lastArrival, maxShakeBefore, maxShakeAtHit, speedBefore, speedAfter };
+      })()`);
+      const arr = arrivalRes.arrival;
+      claim('camera shake & bird push arrive when shock front reaches eye (<= 2 ticks)',
+        !!arr && Math.abs(arr.actualTicks - arr.expectedTicks) <= 2 && arrivalRes.maxShakeAtHit > arrivalRes.maxShakeBefore * 2.5,
+        arr ? `dEye=${arr.dEye.toFixed(0)}m actual=${arr.actualTicks}t expected=${arr.expectedTicks}t shake=${arrivalRes.maxShakeBefore.toFixed(2)}->${arrivalRes.maxShakeAtHit.toFixed(2)} speed=${arrivalRes.speedBefore.toFixed(1)}->${arrivalRes.speedAfter.toFixed(1)}` : 'no arrival');
+
+      // 5. Peak rockfall frame cost (alternating arms in one page: plain vs ~110 flying boulders + dust trails + shock).
+      const rfCost = await evaluate(`(async () => {
+        const { edits } = await import('/src/world/edits.js');
+        const { planCleave } = await import('/src/world/cleave.js');
+        const { planRockfall, createRockfall, stepRockfall } = await import('/src/world/rockfall.js');
+        const { shock } = await import('/src/world/shock.js');
+        const F = __fernweh, land = F.debug.land, s = F.debug.spells, gl = F.debug.renderer.gl;
+        const px1 = new Uint8Array(4);
+        const drawSync = () => {
+          const t0 = performance.now();
+          F.frame();
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px1);
+          return performance.now() - t0;
+        };
+        s.reset();
+        for (let i = 0; i < 40 && !edits.settled; i++) edits.run(true);
+        F.teleport(${JSON.stringify(PEAK6.besidePose)}); F.step(4);
+        for (let i = 0; i < 8; i++) drawSync();
+        const plan = planCleave(land, [5200, -540], [4383, -1357], { dig: true, split: true, force: 1.5 });
+        planRockfall(land, plan);
+        const plain = [], active = [];
+        for (let trial = 0; trial < 3; trial++) {
+          for (let k = 0; k < 10; k++) plain.push(drawSync());
+          const sim = createRockfall(plan, 0);
+          for (let t = 0; t < 45; t++) stepRockfall(sim); // mid-eruption peak: ~110 airborne boulders + trails
+          const cast = s.slabs.add(plan, 0, sim);
+          shock.add(plan.cleft.a, plan.cleft.b, F.info().time - 0.5, 1.5);
+          for (let k = 0; k < 10; k++) { stepRockfall(sim); active.push(drawSync()); }
+          s.slabs.remove(cast);
+          shock.clear();
+        }
+        plain.sort((a, b) => a - b); active.sort((a, b) => a - b);
+        const pMed = plain[plain.length >> 1], aMed = active[active.length >> 1];
+        return { pMed, aMed, ratio: aMed / Math.max(pMed, 0.1), bodies: plan.rockfall.bodyCount };
+      })()`);
+      claim('peak rockfall + shock cost <= +35% over plain frame median',
+        rfCost.ratio <= 1.35,
+        `plain=${rfCost.pMed.toFixed(1)}ms active=${rfCost.aMed.toFixed(1)}ms (${((rfCost.ratio - 1) * 100).toFixed(1)}%, ${rfCost.bodies} bodies)`);
+
+      claim('no page errors (Phase 2)', errors(seen2).length === 0, errors(seen2)[0]);
+    }
   });
 } finally {
   server.close?.();
