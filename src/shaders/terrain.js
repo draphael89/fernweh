@@ -326,9 +326,9 @@ void main() {
   }
 
   // Snow settles on whatever is high, cold and not too steep.
-  float snowLine = mix(-90.0, 1510.0, smoothstep(0.21, 0.62, clim.x)) + n1 * 150.0 + n2 * 46.0 + ridge * 130.0;
+  float snowBase = snowLine(clim.x) + n1 * 150.0 + n2 * 46.0 + ridge * 130.0;
   float drift = mid > 0.0 ? gnoise(vec2((p.x + p.y) / 29.0, h / 47.0)) * 0.1 + gnoise(p / 71.0 + 8.0) * 0.08 : 0.0;
-  float snow = smoothstep(snowLine, snowLine + 120.0, h) * (1.0 - smoothstep(0.37, 0.66, steep - max(-ridge, 0.0) * 0.2 + n2 * 0.05 + drift * mid + d8.x * 0.05 * near - (crag - 0.5) * 0.18 * rockKeep));
+  float snow = smoothstep(snowBase, snowBase + 120.0, h) * (1.0 - smoothstep(0.37, 0.66, steep - max(-ridge, 0.0) * 0.2 + n2 * 0.05 + drift * mid + d8.x * 0.05 * near - (crag - 0.5) * 0.18 * rockKeep));
   snow *= smoothstep(0.5, 3.0, h) * (1.0 - b.desert);
   albedo = mix(albedo, vec3(0.80, 0.845, 0.915), snow);
   albedo = mix(albedo, albedo * (0.75 + 0.2 * n2), b.desert * soil * 0.15);
@@ -349,9 +349,7 @@ void main() {
   // What lies at your feet, by biome.
   float gloss = 1.0 - soil;
   if (dist < 46.0 && h > -0.5 && buried < 0.999) {
-    float conifer = clamp(smoothstep(0.64, 0.38, clim.x) + smoothstep(170.0, 620.0, h) * 0.65, 0.0, 1.0);
-    conifer *= (1.0 - b.blossom * 0.92) * (1.0 - b.steppe * 0.7) * (1.0 - b.karst * 0.85);
-    conifer = clamp(conifer + gnoise(p / 260.0 + 2.0) * 0.45, 0.0, 1.0);
+    float conifer = coniferShare(p, h, clim, b);
     groundDetail(albedo, bump, gloss, p, dist, wdx.xz, wdy.xz, b, soil, forest * (1.0 - canopyAmount), beach, snow, steep, conifer);
   }
   // The grove's floor: humus and fallen leaves, moss where the shade is deepest, and the way

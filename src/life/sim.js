@@ -3,46 +3,40 @@
 // Every creature senses (sight in a cone, hearing by how much noise others make, scent
 // carried on the wind), weighs its needs and acts. Nothing here scripts an outcome. Each
 // event records the event that caused it, so the sifter can follow chains afterwards.
-import { SPECIES } from './species.js';
+import { SPECIES, HUMAN_SPEC } from './species.js';
+import {
+  rebuildSpatialHash,
+  queryNear,
+  findClosest,
+  detectActor,
+  findDanger,
+  findCarcass,
+} from './senses.js';
 import { createRng, hashInts } from '../core/rng.js';
+import { TAU, clamp, wrap, bearing } from '../core/math.js';
 
 export const SIM_DT = 1 / 15;
 const THINK = 3;               // steps between decisions, staggered by id
-const BUCKET = 48;
 
 export const GRAZERS = ['hare', 'deer', 'aurochs'];
 export const HUNTERS = ['wolf', 'bear', 'eagle', 'serpent'];
 
-const PREY = {
-  wolf: ['deer', 'hare', 'aurochs'],
-  bear: ['deer', 'hare', 'fish'],
-  eagle: ['hare', 'fish', 'flamingo'],
-  serpent: ['dolphin', 'flamingo', 'fish'],
-  dolphin: ['fish'],
-};
-const FEARS = {
-  hare: ['wolf', 'bear', 'eagle', 'human'],
-  deer: ['wolf', 'bear', 'human'],
-  aurochs: ['wolf', 'bear'],
-  flamingo: ['wolf', 'bear', 'eagle', 'serpent', 'human', 'bird'],
-  fish: ['dolphin', 'serpent', 'eagle', 'bear'],
-  dolphin: ['serpent'],
-  raven: [],
-  wolf: [], bear: [], eagle: [], serpent: [],
-};
-// Food in meals: one meal takes a hunter from starving to full.
-const MEALS = { hare: 0.8, deer: 3.6, aurochs: 10, wolf: 2, bear: 6, eagle: 0.6, raven: 0.2, flamingo: 0.7, fish: 0.2, dolphin: 5, serpent: 30 };
-// Hunger per second; 1 means starving.
-const APPETITE = { hare: 1 / 240, deer: 1 / 260, aurochs: 1 / 300, wolf: 1 / 235, bear: 1 / 520, eagle: 1 / 340, raven: 1 / 900, flamingo: 1 / 400, fish: 1 / 900, dolphin: 1 / 340, serpent: 1 / 1400 };
-const BREED = { hare: [80, 170], deer: [190, 330], aurochs: [270, 430], flamingo: [200, 320], fish: [40, 90], raven: [320, 520] };
-const ROOM = { hare: 2.0, deer: 1.9, aurochs: 1.7, wolf: 1.7, bear: 1.5, eagle: 1.6, raven: 1.5, flamingo: 1.6, fish: 1.35, dolphin: 1.5, serpent: 1 };
 const YOUTH = 160;             // seconds to grow up
-const HUMAN = { realm: 'land', length: 0.6, height: 1.75, walk: 3, trot: 5, run: 7.5, sight: 0, fov: 0, hearing: 0, smell: 0, mass: 70 };
 
-const TAU = Math.PI * 2;
-const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
-const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const bearing = (dx, dz) => Math.atan2(dx, -dz);
+/** @type {Record<import('../types/life.d.ts').SpeciesId, (life: Life, c: any, dt: number) => void>} */
+const SPECIES_BRAIN = {
+  hare: (life, c, dt) => life.grazer(c, dt),
+  deer: (life, c, dt) => life.grazer(c, dt),
+  aurochs: (life, c, dt) => life.grazer(c, dt),
+  wolf: (life, c, dt) => (life.hooks?.wolf ? life.hooks.wolf(life, c, dt) : life.wolf(c, dt)),
+  bear: (life, c, dt) => (life.hooks?.bear ? life.hooks.bear(life, c, dt) : life.bear(c, dt)),
+  eagle: (life, c, dt) => (life.hooks?.eagle ? life.hooks.eagle(life, c, dt) : life.eagle(c, dt)),
+  raven: (life, c, dt) => life.raven(c, dt),
+  flamingo: (life, c, dt) => life.flamingo(c, dt),
+  fish: (life, c, dt) => life.fish(c, dt),
+  dolphin: (life, c, dt) => life.dolphin(c, dt),
+  serpent: (life, c, dt) => life.serpent(c, dt),
+};
 
 export class Life {
   constructor({ seed = 1, land, seafloor, iceDraft, reefAt, interactions = true, arena = null, removed = [] }) {
@@ -75,6 +69,8 @@ export class Life {
     this.fire = null;          // { near(x, z, r) -> { x, z, d, ev } | null }
     this.omen = null;          // { x, z, stage, ev }
     this.listeners = [];
+    /** @type {import('../types/hunt.d.ts').LifeHooks | null} */
+    this.hooks = null;
     this.tally = { kills: 0, births: 0, deaths: {}, pairs: {}, starved: {} };
   }
 
@@ -117,7 +113,7 @@ export class Life {
       size, age: age ?? YOUTH + rng() * 600, tint: rng(),
       coat: coat ?? (biome === 'frost' ? 1 : biome === 'desert' ? 2 : biome === 'steppe' ? 3 : 0),
       female: rng() < 0.55, hunger: hunger ?? rng.range(0.1, 0.45), stamina: 1, health: 1, fear: 0,
-      alive: true, meat: 0, deadFor: 0, starving: 0, breed: rng.range(10, BREED[sp]?.[1] ?? 400),
+      alive: true, meat: 0, deadFor: 0, starving: 0, breed: rng.range(10, S.breed?.[1] ?? 400),
       cause: null, causeAt: -99, huntEv: null, target: 0, threat: 0, tx: 0, tz: 0, hidden: 0,
       alt: 0, rank: g.members.length, group: g, cool: 0, mother: 0, orphan: 0,
     };
@@ -177,7 +173,7 @@ export class Life {
     const cast = { hare: 44, deer: 40, aurochs: 28, wolf: 10, bear: 2, eagle: 4, raven: 14, flamingo: 30, fish: 150, dolphin: 8, serpent: 1 };
     for (const [sp, n] of Object.entries(cast)) {
       const placed = this.settle(sp, n, cx, cz, r * 0.82);
-      this.caps[sp] = Math.round(placed * ROOM[sp]);
+      this.caps[sp] = Math.round(placed * SPECIES[sp].room);
     }
     return this.census();
   }
@@ -210,7 +206,7 @@ export class Life {
     c.anim = 'dead';
     c.animT = 0;
     c.speed = 0;
-    c.meat = MEALS[c.sp] * c.size;
+    c.meat = c.S.meals * c.size;
     c.deadFor = 0;
     if (c.S.realm === 'water') c.meat = 0;
     if (c.S.realm === 'air') c.y = c.alt = Math.max(this.land.height(c.x, c.z), 0);
@@ -238,7 +234,7 @@ export class Life {
     const ev = this.emit('kill', [hunter, prey], { cause, x: prey.x, z: prey.z });
     this.die(prey, 'kill', { ev });
     prey.killer = hunter.id;
-    hunter.group.fed += MEALS[prey.sp] * prey.size;
+    hunter.group.fed += prey.S.meals * prey.size;
     return ev;
   }
 
@@ -261,107 +257,29 @@ export class Life {
   // ---------------------------------------------------------------- senses
 
   rebuild() {
-    this.hash.clear();
-    const add = (c) => {
-      const k = (Math.floor(c.x / BUCKET) << 16) ^ (Math.floor(c.z / BUCKET) & 0xffff);
-      let cell = this.hash.get(k);
-      if (!cell) this.hash.set(k, (cell = []));
-      cell.push(c);
-    };
-    for (const c of this.creatures) if (!c.gone) add(c);
-    if (this.player) add(this.player);
-    for (const g of this.guests) add(g);
+    rebuildSpatialHash(this.hash, this.creatures, this.player, this.guests);
   }
 
   near(x, z, r, fn, y = null) {
-    const x0 = Math.floor((x - r) / BUCKET), x1 = Math.floor((x + r) / BUCKET);
-    const z0 = Math.floor((z - r) / BUCKET), z1 = Math.floor((z + r) / BUCKET);
-    const r2 = r * r;
-    for (let i = x0; i <= x1; i++) {
-      for (let j = z0; j <= z1; j++) {
-        const cell = this.hash.get((i << 16) ^ (j & 0xffff));
-        if (!cell) continue;
-        for (const o of cell) {
-          // A diving dolphin can pass directly under a school or another pod.
-          const dy = y !== null && o.sp === 'dolphin' ? o.y - y : 0;
-          const d2 = (o.x - x) ** 2 + (o.z - z) ** 2 + dy * dy;
-          if (d2 <= r2) fn(o, d2);
-        }
-      }
-    }
+    queryNear(this.hash, x, z, r, fn, y);
   }
 
   // The nearest living thing that passes a test.
   closest(c, r, test) {
-    let best = null, bd = r * r;
-    this.near(c.x, c.z, r, (o, d2) => {
-      if (o !== c && d2 < bd && test(o)) {
-        best = o;
-        bd = d2;
-      }
-    }, c.y);
-    return best;
+    return findClosest(this.hash, c, r, test);
   }
 
   // How clearly a senses b: 1 seen, 0.7 heard, 0.5 smelled, 0 unaware.
   detect(a, b) {
-    const dx = b.x - a.x, dz = b.z - a.z;
-    const dy = (a.sp === 'dolphin' || b.sp === 'dolphin') && a.S.realm === 'water' && b.S.realm === 'water' ? a.y - b.y : 0;
-    const d = Math.hypot(dx, dy, dz);
-    const S = a.S;
-    const night = a.sp === 'wolf' || a.sp === 'serpent' ? 0.85 : 0.45;
-    const light = night + (1 - night) * this.light;
-    const cover = b.S.realm === 'land' ? 1 - 0.55 * this.land.forest(b.x, b.z) : 1;
-    const big = clamp(0.65 + b.S.length * 0.2, 0.65, 1.35);
-    const head = a.anim === 'graze' || a.anim === 'eat' ? 0.65 : 1;
-    // A low, slow approach is hard to see.
-    const creeping = b.anim === 'stalk' || b.crouch ? 0.38 : b.speed < 0.2 ? 0.75 : 1;
-    const sight = S.sight * light * cover * big * head * creeping * (1 - 0.5 * this.fog);
-    if (d < sight && Math.abs(wrap(bearing(dx, dz) - a.heading)) < S.fov / 2) return 1;
-    const noise = b.anim === 'stalk' || b.crouch ? 0.08 : 0.12 + 0.88 * clamp((b.speed || 0) / (b.S.run * 0.7), 0, 1);
-    if (d < S.hearing * noise * (1 - 0.6 * this.rain)) return 0.7;
-    // Scent travels with the wind: a smells b when b is upwind.
-    if (S.smell && d < S.smell * (1 - 0.8 * this.rain) && d > 1 && (-dx * this.wind[0] - dz * this.wind[1]) / d > 0.62) return 0.5;
-    return 0;
+    return detectActor(this, a, b);
   }
 
   danger(c) {
-    if (!this.interactions) return null;
-    const fears = FEARS[c.sp];
-    if (!fears.length) return null;
-    let best = null, level = 0;
-    const range = Math.max(c.S.sight, c.S.hearing) * 1.1;
-    this.near(c.x, c.z, range, (o, d2) => {
-      if (o === c || !o.alive || o.hidden > this.time || !fears.includes(o.sp)) return;
-      if (o.sp === 'bird' && (o.y - Math.max(this.land.height(o.x, o.z), 0) > 28 || d2 > 70 * 70)) return;
-      if (o.sp === 'eagle' && o.state !== 'stoop' && d2 > 40 * 40) return;
-      // A serpent far below troubles nobody.
-      if (o.sp === 'serpent' && o.state !== 'rise') return;
-      const sensed = this.detect(c, o);
-      if (!sensed) return;
-      const intent = o.target === c.id ? 1.7 : o.state === 'chase' || o.state === 'stoop' || o.state === 'hunt' ? 1.35 : o.state === 'feed' || o.state === 'rest' ? 0.35 : o.sp === 'human' ? 0.9 : 0.8;
-      const v = sensed * intent * clamp(1.25 - Math.sqrt(d2) / (range * 0.85), 0, 1);
-      if (v > level) {
-        level = v;
-        best = o;
-      }
-    }, c.y);
-    return best ? { o: best, level } : null;
+    return findDanger(this, c);
   }
 
   carcass(c, r, test = () => true) {
-    if (!this.interactions) return null;
-    let best = null, score = 0;
-    this.near(c.x, c.z, r, (o, d2) => {
-      if (o.alive || o.gone || !(o.meat > 0.05) || o.id === c.avoid || (o.sp === 'wolf' && c.sp === 'wolf') || !test(o)) return;
-      if (c.S.realm === 'land' && this.land.height(o.x, o.z) < -0.4) return;
-      const v = o.meat / (30 + Math.sqrt(d2));
-      if (v > score) {
-        score = v;
-        best = o;
-      }
-    });
-    return best;
+    return findCarcass(this, c, r, test);
   }
 
   // ---------------------------------------------------------------- the step
@@ -395,7 +313,7 @@ export class Life {
     c.age += dt;
     c.cool -= dt;
     if (c.size < 1 && c.age < YOUTH) c.size = 0.55 + 0.45 * (c.age / YOUTH);
-    c.hunger = clamp(c.hunger + APPETITE[c.sp] * dt * (c.speed > c.S.trot ? 1.5 : 1), 0, 1);
+    c.hunger = clamp(c.hunger + c.S.appetite * dt * (c.speed > c.S.trot ? 1.5 : 1), 0, 1);
     const effort = c.speed > c.S.trot * 1.15;
     c.stamina = clamp(c.stamina + (effort ? -dt / c.S.stamina : dt / (c.S.stamina * 2.6)), 0, 1);
     c.fear = Math.max(0, c.fear - dt * 0.13);
@@ -404,7 +322,7 @@ export class Life {
       c.starving += dt;
       if (c.starving > 80 && c.sp !== 'serpent' && c.sp !== 'fish') this.die(c, 'starve');
     } else c.starving = Math.max(0, c.starving - dt);
-    if (c.alive && BREED[c.sp]) this.breed(c, dt);
+    if (c.alive && c.S.breed) this.breed(c, dt);
     if (this.fire && c.S.realm === 'land') {
       const f = this.fire.near(c.x, c.z, 3.5);
       if (f) {
@@ -417,7 +335,7 @@ export class Life {
   breed(c, dt) {
     c.breed -= dt;
     if (c.breed > 0 || c.age < YOUTH) return;
-    const [a, b] = BREED[c.sp];
+    const [a, b] = c.S.breed;
     c.breed = this.rng.range(a, b);
     if (!c.female && c.sp !== 'fish') return;
     if (c.hunger > 0.55 || (c.sp !== 'fish' && c.state === 'flee')) return;
@@ -456,7 +374,7 @@ export class Life {
     // A pack that has eaten well raises young.
     for (const g of this.groups) {
       const room = (this.caps[g.sp] ?? 0) - (this.counts[g.sp] || 0);
-      const need = g.sp === 'wolf' ? 12 : g.sp === 'dolphin' ? 9 : g.sp === 'eagle' ? 2.5 : g.sp === 'bear' ? 14 : 0;
+      const need = SPECIES[g.sp].packNeed;
       if (need && g.fed >= need && room > 0 && g.alive > 0) {
         g.fed = 0;
         const parent = g.members.find((c) => c.alive && c.age >= YOUTH);
@@ -599,17 +517,7 @@ export class Life {
   think(c, dt) {
     if (c.S.realm !== 'water' && this.omen && this.omen.stage >= 1 && this.unearthly(c, dt)) return;
     if (c.S.realm === 'land' && this.fire && this.flame(c)) return;
-    switch (c.sp) {
-      case 'hare': case 'deer': case 'aurochs': this.grazer(c, dt); break;
-      case 'wolf': this.wolf(c, dt); break;
-      case 'bear': this.bear(c, dt); break;
-      case 'eagle': this.eagle(c, dt); break;
-      case 'raven': this.raven(c, dt); break;
-      case 'flamingo': this.flamingo(c, dt); break;
-      case 'fish': this.fish(c, dt); break;
-      case 'dolphin': this.dolphin(c, dt); break;
-      case 'serpent': this.serpent(c, dt); break;
-    }
+    SPECIES_BRAIN[c.sp]?.(this, c, dt);
   }
 
   go(c, x, z, speed) {
@@ -690,7 +598,7 @@ export class Life {
     return g;
   }
 
-  unearthly(c, dt) {
+  unearthly(c, _dt) {
     const o = this.omen, g = c.group;
     if (o.witness != null && o.witness !== g.id) return false;
     if (g.omenOf !== o.ev || g.omenStage !== o.stage) {
@@ -885,9 +793,9 @@ export class Life {
     c.gx = body.x;
     c.gz = body.z;
     c.anim = 'eat';
-    const bite = Math.min(body.meat, dt * (c.sp === 'bear' ? 0.17 : c.sp === 'raven' ? 0.015 : 0.085));
+    const bite = Math.min(body.meat, dt * c.S.biteRate);
     body.meat -= bite;
-    c.hunger = Math.max(0, c.hunger - bite * (c.sp === 'raven' ? 4 : 1));
+    c.hunger = Math.max(0, c.hunger - bite * c.S.biteGain);
     return true;
   }
 
@@ -973,7 +881,7 @@ export class Life {
     const g = c.group;
     let best = null, score = 0;
     this.near(c.x, c.z, 240, (o, d2) => {
-      if (!o.alive || o.hidden > this.time || !PREY.wolf.includes(o.sp) || (o.sp === 'hare' && d2 > 80 * 80)) return;
+      if (!o.alive || o.hidden > this.time || !c.S.prey.includes(o.sp) || (o.sp === 'hare' && d2 > 80 * 80)) return;
       if (!this.detect(c, o)) return;
       const weak = (o.size < 0.8 ? 2.2 : 1) * (1 + (1 - o.stamina) + (1 - o.health)) * (o.orphan ? 1.8 : 1) * (this.recent(o, 20) ? 1.5 : 1);
       // A small pack leaves the great horned beasts alone.
@@ -1177,7 +1085,7 @@ export class Life {
           this.setState(c, 'feed');
           c.target = prey.id;
           this.mark(c, ev);
-          if (prey.S.realm !== 'land') { c.target = 0; c.hunger = Math.max(0, c.hunger - MEALS[prey.sp] * 0.8); this.setState(c, 'calm'); }
+          if (prey.S.realm !== 'land') { c.target = 0; c.hunger = Math.max(0, c.hunger - prey.S.meals * 0.8); this.setState(c, 'calm'); }
         } else {
           this.setState(c, 'calm');
           c.cool = 9;
@@ -1193,7 +1101,7 @@ export class Life {
     if (c.hunger > 0.3 && c.cool <= 0 && this.interactions) {
       let best = null, score = 0;
       this.near(c.x, c.z, c.S.sight, (o, d2) => {
-        if (!o.alive || o.hidden > this.time || !PREY.eagle.includes(o.sp)) return;
+        if (!o.alive || o.hidden > this.time || !c.S.prey.includes(o.sp)) return;
         const open = o.S.realm === 'land' ? 1 - this.land.forest(o.x, o.z) : 1;
         const stirred = this.recent(o, 14) ? 2.6 : 1;
         const v = (open * stirred * (o.sp === 'fish' ? 0.35 : 1)) / (80 + Math.sqrt(d2));
@@ -1378,7 +1286,7 @@ export class Life {
     return true;
   }
 
-  dolphin(c, dt) {
+  dolphin(c, _dt) {
     const g = c.group;
     const threat = this.danger(c);
     if (threat && threat.level > 0.25) {
@@ -1407,7 +1315,7 @@ export class Life {
           c.cool = 2.5;
           if (this.rng() < 0.55) {
             this.kill(c, prey, g.hunt.ball ?? g.hunt.ev);
-            c.hunger = Math.max(0, c.hunger - MEALS.fish * 0.9);
+            c.hunger = Math.max(0, c.hunger - SPECIES.fish.meals * 0.9);
             if (++g.hunt.kills === 4) {
               g.frenzy = { ev: this.emit('frenzy', [c], { cause: g.hunt.ball ?? g.hunt.ev }), t: this.time, x: c.x, z: c.z };
               this.frenzy = g.frenzy;
@@ -1423,7 +1331,7 @@ export class Life {
     this.go(c, g.gx + Math.cos(a) * 9, g.gz + Math.sin(a) * 9, c.S.walk);
   }
 
-  serpent(c, dt) {
+  serpent(c, _dt) {
     const g = c.group;
     const f = this.frenzy;
     const p = this.player;
@@ -1480,7 +1388,7 @@ export class Life {
     const d = Math.hypot(dx, dz);
     let want = c.want;
     if (d < 1.2 && c.state !== 'flee' && c.state !== 'gaze' && c.state !== 'alert' && c.state !== 'defend') want = 0;
-    let agility = S.realm === 'water' ? (c.sp === 'serpent' ? 0.7 : 3) : S.realm === 'air' ? 1.9 : c.sp === 'aurochs' ? 1.8 : c.sp === 'bear' ? 2.4 : c.sp === 'hare' ? 7 : 3.6;
+    let agility = S.agility;
     // Closing on quarry, a hunter turns tight enough to reach it.
     if (d < 11 && c.target > 0 && c.sp !== 'serpent') agility *= 2.6;
     if (d > 0.3) {
@@ -1510,7 +1418,7 @@ export class Life {
       c.heading = wrap(c.heading + clamp(turn, -agility * dt, agility * dt));
       if (Math.abs(turn) > 1.6 && want > S.trot) want *= 0.7;
     }
-    const accel = c.sp === 'aurochs' ? 4 : c.sp === 'serpent' ? 5 : 9;
+    const accel = S.accel;
     c.speed += clamp(want - c.speed, -accel * 1.6 * dt, accel * dt);
     const nx = c.x + Math.sin(c.heading) * c.speed * dt, nz = c.z - Math.cos(c.heading) * c.speed * dt;
     const h = c.sp === 'dolphin' ? this.dolphinFloor(nx, nz) : this.land.height(nx, nz);
@@ -1623,9 +1531,10 @@ export class Life {
   setPlayer(p) {
     if (!p) { this.player = null; return; }
     const sp = p.form === 'dolphin' || p.form === 'human' ? p.form : 'bird';
-    if (!this.player) this.player = { id: 0, S: HUMAN, alive: true, hidden: 0, size: 1, stamina: 1, health: 1, cool: 0, cause: null, causeAt: -99, group: { hunt: null }, target: -1, state: 'calm', anim: 'idle' };
-    Object.assign(this.player, { sp, S: sp === 'dolphin' ? SPECIES.dolphin : HUMAN, x: p.x, y: p.y, z: p.z, heading: p.heading, speed: p.speed, crouch: !!p.crouch, swimming: !!p.swimming });
+    if (!this.player) this.player = { id: 0, S: HUMAN_SPEC, alive: true, hidden: 0, size: 1, stamina: 1, health: 1, cool: 0, cause: null, causeAt: -99, group: { hunt: null }, target: -1, state: 'calm', anim: 'idle' };
+    Object.assign(this.player, { sp, S: sp === 'dolphin' ? SPECIES.dolphin : HUMAN_SPEC, x: p.x, y: p.y, z: p.z, heading: p.heading, speed: p.speed, crouch: !!p.crouch, swimming: !!p.swimming });
     this.player.health = 1;
+    if (this.hooks?.onSetPlayer) this.hooks.onSetPlayer(this.player, p);
   }
 
   // Other travellers in a shared world (src/net/coop.js), each { key, form, x, y, z, heading, speed,
@@ -1637,11 +1546,11 @@ export class Life {
       const id = -1 - p.key;
       let g = this.byId.get(id);
       if (!g) {
-        g = { id, guest: true, S: HUMAN, alive: true, hidden: 0, size: 1, stamina: 1, health: 1, cool: 0, cause: null, causeAt: -99, group: { hunt: null, members: [] }, target: -1, state: 'calm', anim: 'idle', pitch: 0, phase: 0 };
+        g = { id, guest: true, S: HUMAN_SPEC, alive: true, hidden: 0, size: 1, stamina: 1, health: 1, cool: 0, cause: null, causeAt: -99, group: { hunt: null, members: [] }, target: -1, state: 'calm', anim: 'idle', pitch: 0, phase: 0 };
         this.byId.set(id, g);
       }
       const sp = p.form === 'dolphin' || p.form === 'human' ? p.form : 'bird';
-      Object.assign(g, { sp, S: sp === 'dolphin' ? SPECIES.dolphin : HUMAN, x: p.x, y: p.y, z: p.z, heading: p.heading, speed: p.speed, crouch: !!p.crouch, swimming: !!p.swimming, health: 1 });
+      Object.assign(g, { sp, S: sp === 'dolphin' ? SPECIES.dolphin : HUMAN_SPEC, x: p.x, y: p.y, z: p.z, heading: p.heading, speed: p.speed, crouch: !!p.crouch, swimming: !!p.swimming, health: 1 });
       kept.push(g);
     }
     for (const g of this.guests) if (!kept.includes(g)) this.byId.delete(g.id);

@@ -4,6 +4,9 @@
   "type": "module",
   "scripts": {
     "play": "node tools/serve.mjs",
+    "lint": "oxlint src && node tools/arch-check.mjs",
+    "typecheck": "tsc --noEmit",
+    "check:wind": "node tools/wind.mjs",
     "check": "node tools/check.mjs",
     "check:cinematic": "node tools/home-arch-check.mjs && node tools/arch-camera-check.mjs && node tools/horse-haunch-check.mjs && node tools/regional-stands-check.mjs && node tools/kelp-sea-check.mjs && node tools/portable-planting-check.mjs",
     "check:music": "node tools/music-check.mjs",
@@ -11,5 +14,9 @@
     "check:sandbox": "node tools/sandbox-cast.mjs",
     "capture": "node tools/capture.mjs",
     "bench": "node tools/bench.mjs"
+  },
+  "devDependencies": {
+    "oxlint": "^1.96.0",
+    "typescript": "^7.0.2"
   }
 }

@@ -1,4 +1,5 @@
 // Reading the land, and the light that falls on everything standing on it.
+import { SNOW_LINE, glslFloat as f } from '../world/biomes.js';
 
 export const WORLD_GLSL = `
 uniform sampler2D uScorch;        // r: burnt ground, g: burning now
@@ -74,6 +75,7 @@ vec3 terrainNormal(vec2 p, float lod) {
 }
 
 float treeLine(float temp) { return mix(160.0, 1080.0, smoothstep(0.17, 0.55, temp)); }
+float snowLine(float temp) { return mix(${f(SNOW_LINE.low)}, ${f(SNOW_LINE.high)}, smoothstep(${f(SNOW_LINE.tempLow)}, ${f(SNOW_LINE.tempHigh)}, temp)); }
 
 float woodland(vec2 p, float h, float steep, vec2 clim, Biome b, float ridge, bool stands) {
   float cover = 0.50;
@@ -107,6 +109,11 @@ float forestDensity(vec2 p, float h, float steep, vec2 clim) {
 }
 float treeStands(vec2 p, vec4 land, float steep, Biome b) {
   return woodland(p, land.x, steep, land.zw, b, land.y, true);
+}
+float coniferShare(vec2 p, float h, vec2 clim, Biome b) {
+  float share = clamp(smoothstep(0.64, 0.38, clim.x) + smoothstep(170.0, 620.0, h) * 0.65, 0.0, 1.0);
+  share *= (1.0 - b.blossom * 0.92) * (1.0 - b.steppe * 0.7) * (1.0 - b.karst * 0.85);
+  return clamp(share + gnoise(p / 260.0 + 2.0) * 0.45, 0.0, 1.0);
 }
 `;
 

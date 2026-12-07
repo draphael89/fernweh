@@ -1,4 +1,5 @@
 import { withHydroids } from './vault-hydroids.js';
+import { createLazyAsset } from './lazy-asset.js';
 import { mesh, program } from '../gl/gl.js';
 import { FOSSIL_VAULT_FS, FOSSIL_VAULT_VS } from '../shaders/fossil-vault.js';
 
@@ -24,23 +25,23 @@ export class FossilVault {
     this.land = land;
     this.batches = [];
     this.detailed = new Set();
-    this.retryAt = 0;
+    this.asset = createLazyAsset({
+      label: 'fossil vault',
+      retryDelay: 15,
+      load: async () => {
+        const { loadFossilVault } = await import('./fossil-vault-mesh.js');
+        return loadFossilVault();
+      },
+      onReady: (forms) => {
+        this.batches = forms.map((form, lod) => makeBatch(this.gl, lod === 0 ? withHydroids(form) : form));
+      },
+    });
   }
 
+  get ready() { return this.asset.promise; }
+
   load(now) {
-    if (this.ready || now < this.retryAt) return;
-    this.ready = import('./fossil-vault-mesh.js')
-      .then(({ loadFossilVault }) => loadFossilVault())
-      .then((forms) => {
-        this.batches = forms.map((form, lod) => makeBatch(this.gl, lod === 0 ? withHydroids(form) : form));
-        return true;
-      })
-      .catch((error) => {
-        console.warn('Could not load fossil vault:', error.message);
-        this.ready = null;
-        this.retryAt = now + 15;
-        return false;
-      });
+    this.asset.ensure(now);
   }
 
   update(frame, scenery) {

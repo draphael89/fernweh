@@ -17,6 +17,8 @@ const TREE_RINGS = [
   { n: 8, cell: 10.5, inner: 210, outer: 600, lod: 0.6, detail: 'mid' },
   { n: 16, cell: 10.5, inner: 600, outer: 2350, lod: 2, detail: 'far' },
 ];
+// Distant canopy fades out 50 m inside the outer tree ring so crowns never pop at the boundary.
+export const TREE_FADE = TREE_RINGS[TREE_RINGS.length - 1].outer - 50;
 const CLUTTER_RING = { n: 12, cell: 2.1, inner: 0, outer: 46, lod: 0, clutter: true, margin: 8, ceiling: 70 };
 const GRASS_RINGS = [
   { n: 16, cell: 0.46, inner: 0, outer: 18, lod: 0, grass: true, fine: true, margin: 6, ceiling: 40 },

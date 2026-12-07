@@ -1,6 +1,7 @@
 // The things worth flying toward: where they stand, what they are called, and finding them.
 import { createRng, hashInts } from '../core/rng.js';
 import { V, TAU, clamp } from '../core/math.js';
+import { readJson, writeJson } from '../core/storage.js';
 import { dominantBiome } from './biomes.js';
 
 export const CELL = 6200;
@@ -38,10 +39,7 @@ export class Wonders {
   constructor(land, seed, spawn, { persist = true } = {}) {
     Object.assign(this, { land, seed, spawn, persist });
     this.key = `fernweh:${seed}`;
-    this.found = {};
-    if (persist) {
-      try { this.found = JSON.parse(localStorage.getItem(this.key) || '{}'); } catch { this.found = {}; }
-    }
+    this.found = persist ? readJson(this.key, {}) : {};
     this.cells = new Map();
     this.list = [];
     this.gates = [];
@@ -54,7 +52,7 @@ export class Wonders {
 
   save() {
     if (!this.persist) return;
-    try { localStorage.setItem(this.key, JSON.stringify(this.found)); } catch { /* private window */ }
+    writeJson(this.key, this.found);
   }
 
   // Older charts recorded the centre of an offshore cell's original outcrop.

@@ -5,14 +5,12 @@ import { WizardGait, mixPose } from './wizard-gait.js';
 import { WizardWool } from './wizard-wool.js';
 import { WizardDrape, DRAPE_COLS } from './wizard-drape.js';
 import { program } from '../gl/gl.js';
-import { Q } from '../core/math.js';
+import { Q, TAU, clamp } from '../core/math.js';
 import { COMMON } from '../shaders/common.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
 import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL } from '../shaders/world.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
 
-const TAU = Math.PI * 2;
-const clamp = (x, a = 0, b = 1) => (x < a ? a : x > b ? b : x);
 const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 const fract = (x) => x - Math.floor(x);
 

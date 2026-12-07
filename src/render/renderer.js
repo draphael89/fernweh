@@ -13,6 +13,7 @@ import { Clouds } from './clouds.js';
 import { Shadows } from './shadows.js';
 import { WaterCrossing } from './water-crossing.js';
 import { Undersea, prepareReef, waterKey } from './undersea.js';
+import { TREE_FADE } from './vegetation.js';
 
 const BLANK = new Float32Array(16);
 const DRY_KEY = [0, 1, 0, 0];
@@ -112,7 +113,7 @@ export class Renderer {
       uWind: sky.wind,
       uTime: view.time,
       uFrame: this.frameCount % 1024,
-      uTreeFade: 2300,
+      uTreeFade: TREE_FADE,
       uBirdPos: view.playerPos || (view.pose && !view.hideBird ? view.pose.pos : [0, -1e5, 0]),
       // The soft mark is only for heights the maps do not reach.
       uBirdShade: view.hideBird || (view.bird?.agl ?? 999) < 30 ? 0 : 1,

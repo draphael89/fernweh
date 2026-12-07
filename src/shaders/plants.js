@@ -32,7 +32,7 @@ layout(location = 2) out vec4 oC;
 layout(location = 3) out vec4 oD;
 
 float snowAt(float h, vec2 clim, Biome b) {
-  return max(smoothstep(0.0, 160.0, h - mix(-90.0, 1510.0, smoothstep(0.21, 0.62, clim.x)) + 90.0), b.frost * 0.8);
+  return max(smoothstep(0.0, 160.0, h - snowLine(clim.x) + 90.0), b.frost * 0.8);
 }
 
 void main() {
@@ -60,9 +60,7 @@ void main() {
     if (cutFrom < CUT_HALF + 2.5) return;
     // The grove's trees are placed by hand; its path and its view stay open.
     if (grove.x > 0.02 || grove.w > 0.2 || grove.y < 7.0) return;
-    float pineShare = clamp(smoothstep(0.64, 0.38, clim.x) + smoothstep(170.0, 620.0, t.x) * 0.65, 0.0, 1.0);
-    pineShare *= (1.0 - b.blossom * 0.92) * (1.0 - b.steppe * 0.7) * (1.0 - b.karst * 0.85);
-    pineShare = clamp(pineShare + gnoise(wp / 260.0 + 2.0) * 0.45, 0.0, 1.0);
+    float pineShare = coniferShare(wp, t.x, clim, b);
     int species = r2.z < b.lagoon * 0.8 ? 2 : r2.z < b.lagoon * 0.8 + b.desert ? 3 : (r2.w < pineShare ? 0 : 1);
     float density = treeStands(wp, t, steep, b);
     if (species == 3) density = max(density, b.desert * 0.06 * step(steep, 0.18) * step(4.0, t.x));
@@ -137,7 +135,7 @@ void main() {
 
   float n1 = gnoise(wp / 290.0), n2 = gnoise(wp / 53.0 + 3.0);
   float line = treeLine(clim.x);
-  float snowLine = mix(-90.0, 1510.0, smoothstep(0.21, 0.62, clim.x)) + n1 * 150.0;
+  float snowLine = snowLine(clim.x) + n1 * 150.0;
   float shade = grove.x * (1.0 - grove.z);
 
   if (uKind == 2) {

@@ -7,10 +7,10 @@
 // this file only joins them to the real game, and gives them hands, eyes and a voice. It wraps the
 // traveller and the animals from outside, so the game's own code does not know.
 import { skinRules, CLASS, FOLLOWER_CENTER_HEIGHT } from './rules/skins.js';
-import { createLegs, GAIT } from './legs.js';
+import { createLegs } from './legs.js';
 import { createFeel } from './feel.js';
 import { createSpells } from './spells.js';
-import { clamp, V } from '../core/math.js';
+import { clamp, V, wrap } from '../core/math.js';
 
 const BY = { wolf: 'wolves', bear: 'a bear', eagle: 'an eagle', serpent: 'the thing below', eye: 'the eye', follower: 'what follows', aurochs: 'the herd', deer: 'the herd', fire: 'fire', wizard: 'the other wizard' };
 const A = (kind) => (kind === 'aurochs' ? 'the aurochs' : /^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
@@ -18,10 +18,10 @@ const SKIN_ORDER = ['hare', 'deer', 'wolf', 'bear', 'aurochs', 'flamingo', 'eagl
 // How close the eye comes to a worn body, and the height it looks at: a small thing must not be lost.
 const NEAR = { hare: [0.48, 0.25], wolf: [0.74, 0.6], deer: [0.9, 1.0], bear: [1, 1.0], aurochs: [1.12, 1.2] };
 
-export function createHunt({ seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, recordTale }) {
+export function createHunt({ seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui, calm, recordTale, onFlowEvent }) {
   const { life } = living;
   const feel = createFeel({ seed, effects, juice, audio, life, land, calm });
-  const spells = createSpells({ seed, land, flight, effects, juice, audio });
+  const spells = createSpells({ seed, land, effects, juice, audio, onRiposte: () => (onFlowEvent ? onFlowEvent('perfectDodge', {}) : juice.event('perfectDodge', {})) });
   const log = [];
   // Off, the hunt does nothing at all: tools/hunt-cost.mjs turns it off and on by turns.
   let on = true;
@@ -42,8 +42,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
   const say = (text) => tells && ui.toast(text);
   const once = (key, text) => { if (!state.said.has(key)) { state.said.add(key); say(text); } };
 
-  // ------------------------------------------------------------ the bodies
-  const raw = { body: traveller.body, update: traveller.update, pose: traveller.pose, figure: traveller.figure, aim: traveller.aim, seize: traveller.seize, wake: traveller.wake, dive: traveller.dive, reset: traveller.reset };
+  // ------------------------------------------------------------ the bodies (via traveller.setExtension)
   let shoreSkin = null;
   const here = () => traveller.body();
   // What the rules use to take you when nothing in today's game would: the Follower.
@@ -52,8 +51,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     const b = here();
     traveller.setSinging(false);
     w.beast = createLegs(land, kind, b);
-    traveller.form = 'human';
-    traveller.landing = traveller.swoop = null;
+    traveller.setGroundForm();
     traveller.look.yaw = b.heading ?? b.yaw;
     camera.blend(0.35);
     feel.change(here(), kind);
@@ -62,7 +60,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     const b = here();
     traveller.setSinging(false);
     traveller.walker.place({ x: b.x, z: b.z, heading: b.heading ?? b.yaw, speed: b.speed });
-    traveller.form = 'human';
+    traveller.setGroundForm();
     w.beast = null;
     camera.blend(0.35);
     feel.change(here(), 'horse');
@@ -70,7 +68,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
   w.wing = () => {
     const b = here();
     traveller.walker.place({ x: b.x, z: b.z, heading: b.heading ?? b.yaw, speed: b.speed });
-    traveller.form = 'human';
+    traveller.setGroundForm();
     w.beast = null;
     traveller.look.yaw = b.heading ?? b.yaw;
     traveller.takeWing();
@@ -78,89 +76,94 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     // horse, so its wings open at once, as they did before the push-off.
     traveller.launch = null;
   };
-  traveller.body = () => (w.beast ? w.beast.body(traveller.look) : raw.body());
-  traveller.dive = (at) => {
-    if (!raw.dive(at)) return false;
-    shoreSkin = w.beast?.kind ?? null;
-    w.beast = null;
-    return true;
-  };
-  traveller.update = (dt, cmd, opts = {}) => {
-    // The game's clock, for anything else that flies in the same air.
-    w.now = opts.simTime || 0;
-    // The rules make a horse or a worn skin big enough to count as an obstacle, and the game
-    // lists every big animal near you, yourself included. You are not in your own way.
-    if (opts.blockers?.length) {
-      const me = raw.body();
-      const at = w.beast || me;
-      opts = { ...opts, blockers: opts.blockers.filter((b) => Math.hypot(b.x - at.x, b.z - at.z) > 0.6) };
-    }
-    if (!w.beast) {
-      const wasSwimming = traveller.form === 'dolphin';
-      raw.update(dt, cmd, opts);
-      if (wasSwimming && traveller.form !== 'dolphin' && shoreSkin) {
-        if (traveller.form === 'human') w.become(shoreSkin);
-        else if (rules.wearing === shoreSkin) rules.wearing = null;
-        shoreSkin = null;
-      }
-      return;
-    }
-    const look = opts.look || [0, 0];
-    // The dark closes and lifts on the traveller's own clock.
-    if (traveller.caught) raw.update(dt, { x: 0, y: 0 }, { ...opts, look: [0, 0] });
-    if (!w.beast) return;
-    const L = traveller.look;
-    const strafe = opts.locked || cmd.lookX ? cmd.x : 0;
-    L.yaw += look[0] * 0.0024 + (cmd.lookX || 0) * dt * 2.6 + (opts.locked || cmd.lookX ? 0 : cmd.x * dt * 2.2);
-    L.pitch = clamp(L.pitch - look[1] * 0.002 - (cmd.lookY || 0) * dt * 1.8, -1.2, 1.05);
-    w.beast.update(dt, traveller.caught ? { x: 0, y: 0 } : { ...cmd, x: strafe, sing: cmd.sing && !state.cmd.eat }, L.yaw, opts.blockers || []);
-    const quick = clamp((w.beast.speed - 3) / 9);
-    if (Math.abs(look[0]) + Math.abs(look[1]) < 0.5 && !cmd.lookX && quick > 0) L.yaw += Math.atan2(Math.sin(w.beast.heading - L.yaw), Math.cos(w.beast.heading - L.yaw)) * Math.min(1, dt * 1.4 * quick);
-    for (const [name, data] of w.beast.man.drain()) if (name === 'step' || name === 'jump' || name === 'land' || name === 'splash') audio.event(name, data || {});
-    const s = w.beast.man.state;
-    traveller.setSinging(s.anim === 'sing');
-    if (!traveller.caught && s.swimming && traveller.dive({ x: s.x, z: s.z, yaw: s.heading, speed: Math.max(s.speed, 8) })) return;
-    Object.assign(traveller.walker.state, { x: s.x, y: s.y, z: s.z, heading: s.heading, speed: s.speed, vy: 0 });
-  };
-  traveller.pose = (alpha) => {
-    if (!w.beast) return raw.pose(alpha);
-    const p = w.beast.man.pose(alpha);
-    return { ...flight.pose(alpha), pos: [p.x, p.y + 1.4, p.z], yaw: p.heading };
-  };
-  traveller.figure = (alpha, breeze) => (w.beast ? null : raw.figure(alpha, breeze));
-  traveller.aim = (dt, opts = {}) => (w.beast ? camera.follow(dt, w.beast.man.pose(1), traveller.look, opts) : raw.aim(dt, opts));
-  traveller.wake = (spot) => { shoreSkin = null; w.beast = null; traveller.setSinging(false); raw.wake(spot); };
-  traveller.reset = () => { shoreSkin = null; w.beast = null; spells.clear(); duel?.leaveGround?.(); raw.reset(); };
 
   // ------------------------------------------------------------ the rules over the world
   // ?hunt-rule=off keeps the hands and takes the hunters' lever away: the judges' control.
   const rules = skinRules(w, { person: true, on: new URLSearchParams(location.search).get('hunt-rule') !== 'off' });
-  const setPlayer = life.setPlayer.bind(life);
-  life.setPlayer = (b) => {
-    setPlayer(b);
-    if (b && life.player && on) rules.row(life.player, b);
+  life.hooks = {
+    ...life.hooks,
+    onSetPlayer: (player, b) => { if (on) rules.row(player, b); },
   };
-  traveller.seize = (by) => {
-    if (traveller.caught) return false;
-    let e = null;
-    for (let i = life.events.length - 1; i >= 0 && life.time - life.events[i].t < 0.3; i--) {
-      const v = life.events[i];
-      if (v.type === 'caught' && v.who[1] === 0) { e = v; break; }
-    }
-    // Evade Dash i-frames protect against physical lunges on foot.
-    if (by !== 'wizard' && by !== 'eye' && by !== 'follower' && spells.state.dashTime > 0) return false;
-    // Nothing worn turns the other wizard's last blow.
-    if (by !== 'wizard' && rules.refuse(by, e)) return false;
-    const smelt = rules.wearing;
-    const ok = raw.seize(by);
-    if (ok) {
+
+  traveller.setExtension({
+    active: () => Boolean(w.beast),
+    body: (look) => w.beast.body(look),
+    pose: (alpha) => {
+      const p = w.beast.man.pose(alpha);
+      return { ...flight.pose(alpha), pos: [p.x, p.y + 1.4, p.z], yaw: p.heading };
+    },
+    figure: () => null,
+    aim: (dt, opts) => camera.follow(dt, w.beast.man.pose(1), traveller.look, opts),
+    beforeUpdate: (_dt, _cmd, opts) => {
+      // The game's clock, for anything else that flies in the same air.
+      w.now = opts.simTime || 0;
+      // The rules make a horse or a worn skin big enough to count as an obstacle, and the game
+      // lists every big animal near you, yourself included. You are not in your own way.
+      if (opts.blockers?.length) {
+        const at = w.beast || (traveller.form === 'human' ? traveller.walker.state : flight.state.pos);
+        const ax = Array.isArray(at) ? at[0] : at.x;
+        const az = Array.isArray(at) ? at[2] : at.z;
+        return { ...opts, blockers: opts.blockers.filter((b) => Math.hypot(b.x - ax, b.z - az) > 0.6) };
+      }
+      return opts;
+    },
+    updateGround: (dt, cmd, opts) => {
+      const look = opts.look || [0, 0];
+      const L = traveller.look;
+      const strafe = opts.locked || cmd.lookX ? cmd.x : 0;
+      L.yaw += look[0] * 0.0024 + (cmd.lookX || 0) * dt * 2.6 + (opts.locked || cmd.lookX ? 0 : cmd.x * dt * 2.2);
+      L.pitch = clamp(L.pitch - look[1] * 0.002 - (cmd.lookY || 0) * dt * 1.8, -1.2, 1.05);
+      w.beast.update(dt, traveller.caught ? { x: 0, y: 0 } : { ...cmd, x: strafe, sing: cmd.sing && !state.cmd.eat }, L.yaw, opts.blockers || []);
+      const quick = clamp((w.beast.speed - 3) / 9);
+      if (Math.abs(look[0]) + Math.abs(look[1]) < 0.5 && !cmd.lookX && quick > 0) L.yaw += wrap(w.beast.heading - L.yaw) * Math.min(1, dt * 1.4 * quick);
+      for (const [name, data] of w.beast.man.drain()) if (name === 'step' || name === 'jump' || name === 'land' || name === 'splash') audio.event(name, data || {});
+      const s = w.beast.man.state;
+      traveller.setSinging(s.anim === 'sing');
+      if (!traveller.caught && s.swimming && traveller.dive({ x: s.x, z: s.z, yaw: s.heading, speed: Math.max(s.speed, 8) })) return;
+      Object.assign(traveller.walker.state, { x: s.x, y: s.y, z: s.z, heading: s.heading, speed: s.speed, vy: 0 });
+    },
+    afterUpdate: (wasForm) => {
+      if (wasForm === 'dolphin' && traveller.form !== 'dolphin' && shoreSkin) {
+        if (traveller.form === 'human') w.become(shoreSkin);
+        else if (rules.wearing === shoreSkin) rules.wearing = null;
+        shoreSkin = null;
+      }
+    },
+    onDive: () => {
+      shoreSkin = w.beast?.kind ?? null;
+      w.beast = null;
+    },
+    onWake: () => {
+      shoreSkin = null;
+      w.beast = null;
+      traveller.setSinging(false);
+    },
+    onReset: () => {
+      shoreSkin = null;
+      w.beast = null;
+      spells.clear();
+      duel?.leaveGround?.();
+    },
+    canSeize: (by) => {
+      let e = null;
+      for (let i = life.events.length - 1; i >= 0 && life.time - life.events[i].t < 0.3; i--) {
+        const v = life.events[i];
+        if (v.type === 'caught' && v.who[1] === 0) { e = v; break; }
+      }
+      // Evade Dash i-frames protect against physical lunges on foot.
+      if (by !== 'wizard' && by !== 'eye' && by !== 'follower' && spells.state.dashTime > 0) return false;
+      // Nothing worn turns the other wizard's last blow.
+      if (by !== 'wizard' && rules.refuse(by, e)) return false;
+      return true;
+    },
+    onSeized: (by) => {
+      const smelt = rules.wearing;
       w.beast?.man.hold('hurt', 2.6);
       rules.caught();
       w.note('caught', { by });
       state.death = `${(BY[by] || 'Something').replace(/^./, (c) => c.toUpperCase())} had you.${smelt ? ` You smelled of ${smelt}.` : ''}`;
-    }
-    return ok;
-  };
+    },
+  });
 
   // ?duel=1 or Wizard Duel button: the other wizard (duel.js), which is only here when asked for.
   let duel = null;
@@ -175,7 +178,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     spells.state.power = 1 + bonus;
   }
 
-  function slayPrey(c, me) {
+  function slayPrey(c) {
     if (!c || !c.alive || c.id === 0) return;
     const p = life.player;
     if (!p) return;
@@ -188,12 +191,7 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
   }
 
   function slayFollower() {
-    if (!rules.follow) return;
-    w.note('kill', { sp: 'follower', as: rules.wearing || rules.plain });
-    rules.eaten.follower = (rules.eaten.follower || 0) + 1;
-    rules.skins.set('follower', 'set');
-    w.note('eat', { kind: 'follower' });
-    rules.follow = null;
+    if (!rules.slayFollower()) return;
     updatePower();
     juice.event('victory', {});
     audio.event('victory', {});
@@ -369,56 +367,60 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
     }
 
     // 4. Ground Spell / Challenge / Worn Beast Special (R on foot).
+    const BEAST_SPECIALS = {
+      wolf: () => {
+        if (spells.state.castCd > 0) return;
+        spells.state.castCd = 4.0;
+        audio.event('howl', { distance: 0, pan: 0 });
+        effects.halo(me.x, me.y + 0.8, me.z, 1.5, 45, 1.1, 1.2, [0.58, 0.94, 0.9], 0.8, 'flat');
+        life.near(me.x, me.z, 45, (c) => {
+          if (!c.alive || c.id === 0) return;
+          if (c.sp === 'hare' || c.sp === 'deer') { c.stamina = Math.min(c.stamina, 0.15); c.speed *= 0.3; }
+        });
+        say('Pack Howl — prey falters in fear.');
+      },
+      bear: () => {
+        if (!spells.triggerGroundNova(me, { colour: [1.0, 0.62, 0.24], radius: 12 })) return;
+        audio.event('roar', { distance: 0, pan: 0 });
+        juice.event('thud', { strength: 0.9 });
+        life.near(me.x, me.z, 40, (c) => {
+          if (!c.alive || c.id === 0) return;
+          const d = Math.hypot(c.x - me.x, c.z - me.z);
+          if (d < 7.5 && ['hare', 'deer', 'wolf'].includes(c.sp)) slayPrey(c);
+          else if (c.sp === 'wolf') { c.group.hunt = null; c.group.rest = life.time + 14; life.setState(c, 'flee'); }
+        });
+        if (duel?.groundActive && Math.hypot(duel.rivalPos[0] - me.x, duel.rivalPos[2] - me.z) < 12) {
+          duel.damageRival(28 * spells.state.power, duel.rivalPos, [fx, 0.2, fz], { heavy: true });
+        }
+        say('Earth-Shaking Roar!');
+      },
+      aurochs: () => {
+        if (spells.state.castCd > 0) return;
+        spells.state.castCd = 3.5;
+        audio.event('roar', { distance: 0, pan: 0 });
+        effects.halo(me.x, me.y + 0.8, me.z, 1.2, 22, 0.7, 0.9, [1.0, 0.78, 0.32], 0.95, 'flat');
+        stepBeast(fx * 5.2, fz * 5.2);
+        life.near(me.x, me.z, 9, (c) => {
+          if (c.alive && c.id !== 0 && ['hare', 'deer', 'wolf', 'bear'].includes(c.sp)) slayPrey(c);
+        });
+        if (duel?.groundActive && Math.hypot(duel.rivalPos[0] - me.x, duel.rivalPos[2] - me.z) < 9.5) {
+          duel.damageRival(30 * spells.state.power, duel.rivalPos, [fx, 0.3, fz], { heavy: true });
+        }
+        say('Horned Gore Charge!');
+      },
+      hare: () => {
+        if (spells.state.castCd > 0) return;
+        spells.state.castCd = 3.5;
+        spells.state.farSightPulse = 7.0;
+        effects.halo(me.x, me.y + 0.6, me.z, 1.5, 160, 1.8, 3.2, [0.55, 0.96, 0.82], 0.35, 'wave');
+        audio.event('worldEcho', { resonance: 0.7 });
+        say('Wind-Scent reveals every stalker nearby.');
+      },
+    };
     if (h.cast) {
-      const wear = rules.wearing;
-      if (wear === 'wolf') {
-        if (spells.state.castCd <= 0) {
-          spells.state.castCd = 4.0;
-          audio.event('howl', { distance: 0, pan: 0 });
-          effects.halo(me.x, me.y + 0.8, me.z, 1.5, 45, 1.1, 1.2, [0.58, 0.94, 0.9], 0.8, 'flat');
-          life.near(me.x, me.z, 45, (c) => {
-            if (!c.alive || c.id === 0) return;
-            if (c.sp === 'hare' || c.sp === 'deer') { c.stamina = Math.min(c.stamina, 0.15); c.speed *= 0.3; }
-          });
-          say('Pack Howl — prey falters in fear.');
-        }
-      } else if (wear === 'bear') {
-        if (spells.triggerGroundNova(me, { colour: [1.0, 0.62, 0.24], radius: 12 })) {
-          audio.event('roar', { distance: 0, pan: 0 });
-          juice.event('thud', { strength: 0.9 });
-          life.near(me.x, me.z, 40, (c) => {
-            if (!c.alive || c.id === 0) return;
-            const d = Math.hypot(c.x - me.x, c.z - me.z);
-            if (d < 7.5 && ['hare', 'deer', 'wolf'].includes(c.sp)) slayPrey(c, me);
-            else if (c.sp === 'wolf') { c.group.hunt = null; c.group.rest = life.time + 14; life.setState(c, 'flee'); }
-          });
-          if (duel?.groundActive && Math.hypot(duel.rivalPos[0] - me.x, duel.rivalPos[2] - me.z) < 12) {
-            duel.damageRival(28 * spells.state.power, duel.rivalPos, [fx, 0.2, fz], { heavy: true });
-          }
-          say('Earth-Shaking Roar!');
-        }
-      } else if (wear === 'aurochs') {
-        if (spells.state.castCd <= 0) {
-          spells.state.castCd = 3.5;
-          audio.event('roar', { distance: 0, pan: 0 });
-          effects.halo(me.x, me.y + 0.8, me.z, 1.2, 22, 0.7, 0.9, [1.0, 0.78, 0.32], 0.95, 'flat');
-          stepBeast(fx * 5.2, fz * 5.2);
-          life.near(me.x, me.z, 9, (c) => {
-            if (c.alive && c.id !== 0 && ['hare', 'deer', 'wolf', 'bear'].includes(c.sp)) slayPrey(c, me);
-          });
-          if (duel?.groundActive && Math.hypot(duel.rivalPos[0] - me.x, duel.rivalPos[2] - me.z) < 9.5) {
-            duel.damageRival(30 * spells.state.power, duel.rivalPos, [fx, 0.3, fz], { heavy: true });
-          }
-          say('Horned Gore Charge!');
-        }
-      } else if (wear === 'hare') {
-        if (spells.state.castCd <= 0) {
-          spells.state.castCd = 3.5;
-          spells.state.farSightPulse = 7.0;
-          effects.halo(me.x, me.y + 0.6, me.z, 1.5, 160, 1.8, 3.2, [0.55, 0.96, 0.82], 0.35, 'wave');
-          audio.event('worldEcho', { resonance: 0.7 });
-          say('Wind-Scent reveals every stalker nearby.');
-        }
+      const beastSpecial = rules.wearing ? BEAST_SPECIALS[rules.wearing] : null;
+      if (beastSpecial) {
+        beastSpecial();
       } else {
         // Plain Person / Horse: Starfire Nova! Also challenges the orbiting rival wizard down for a Ground Duel!
         if (duel && !duel.groundActive && duel.debug.on) {
@@ -506,8 +508,8 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
       onHitRival: (b) => duel?.damageRival(b.damage, b.pos, V.norm(b.vel), { heavy: b.deflected || b.damage >= 28, deflected: b.deflected }),
       onHitPlayer: (b) => duel?.damagePlayerBySpell(b),
       creatures: life,
-      onHitCreature: (c, b) => {
-        if (['hare', 'deer', 'wolf', 'eagle', 'raven', 'flamingo', 'fish'].includes(c.sp) || c.health < 0.65) slayPrey(c, me);
+      onHitCreature: (c) => {
+        if (['hare', 'deer', 'wolf', 'eagle', 'raven', 'flamingo', 'fish'].includes(c.sp) || c.health < 0.65) slayPrey(c);
         else { c.health = Math.max(0.3, c.health - 0.5); feel.glance(c); }
       },
       followerAt: rules.follow?.at || null,

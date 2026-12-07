@@ -7,7 +7,7 @@ import { joinRoom } from './room.js';
 import { inviteLink, meetingPlace, roomName, validRoom, worldOf } from './config.js';
 import { animName, gaitName, pack, PACE_SPAN, phaseStep, POSE, poseSlots, unpack } from './wire.js';
 import { SPECIES } from '../life/species.js';
-import { clamp, Q, TAU } from '../core/math.js';
+import { clamp, Q, TAU, wrap } from '../core/math.js';
 
 const SILENT = 3000;            // ms without a frame: that game has stopped (a hidden tab, a lost line)
 const BEHIND = 120;             // ms behind a companion's body, to blend between two tellings
@@ -18,7 +18,6 @@ const CLOSE = 250, FAR = 1600, SMALL_FAR = 350;
 const HEARD = 2000;             // metres from a companion within which an animal's cry is passed on
 const SMALL = new Set(['hare', 'fish']);
 const COAT = { body: [1.0, 0.86, 0.62], tip: [0.5, 0.36, 0.26] };
-const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const clock0 = () => performance.now();
 
 export function createCoop({ params, say = () => {} }) {

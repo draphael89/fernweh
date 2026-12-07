@@ -1,5 +1,5 @@
 import { program, stageProgram, texture, target, mesh, bindTarget, fullscreen } from '../gl/gl.js';
-import { V, boxVisible, frustumPlanes, smoothstep } from '../core/math.js';
+import { V, TAU, boxVisible, frustumPlanes, smoothstep } from '../core/math.js';
 import { createRng, hashInts } from '../core/rng.js';
 import { nearbySeaSites } from '../world/sea-sites.js';
 import { nearbyLanternSchools } from '../world/lantern-layer.js';
@@ -82,7 +82,6 @@ const seabedBounds = {
   dropstone: [3.4, 2],
   polarKelp: [4, 5],
 };
-const TAU = Math.PI * 2;
 const BATCHES = [
   ...Object.keys(KINDS).map(kind => [kind, kind]),
   ['rayFar', 'ray'],

@@ -5,8 +5,8 @@ import { warmReef } from './warm-reef.js';
 import { buildFish, pelagicKinds } from './shoals.js';
 import { dropstones, polarKelp } from './polar-reef.js';
 import { createRng } from '../core/rng.js';
+import { TAU } from '../core/math.js';
 import { seaStoneSpines } from '../world/sea-sites.js';
-const TAU = Math.PI * 2;
 const mix = (a, b, t) => a.map((n, i) => n + (b[i] - n) * t);
 const unit = (v) => {
   const n = Math.hypot(...v) || 1;

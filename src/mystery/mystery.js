@@ -8,7 +8,8 @@
 import { createSites, liesBelow } from './sites.js';
 import { FRAGMENTS, FIGURES, DEEDS } from './lore.js';
 import { createRng, hashInts } from '../core/rng.js';
-import { clamp, damp, smoothstep, TAU } from '../core/math.js';
+import { clamp, damp, smoothstep } from '../core/math.js';
+import { readJson, writeJson } from '../core/storage.js';
 
 const LENGTHS = { hush: 17, turning: 19, opening: 8, watching: 38, closing: 12, answered: 24 };
 const NEXT = { hush: 'turning', turning: 'opening', opening: 'watching', watching: 'closing', closing: 'quiet', answered: 'quiet' };
@@ -30,18 +31,16 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
     events: [],
   };
   if (persist) {
-    try {
-      const saved = JSON.parse(localStorage.getItem(key) || 'null');
-      if (saved) {
-        const deeds = saved.deeds || [];
-        Object.assign(m, { read: saved.read || [], understood: saved.understood || [], deeds });
-        m.sawWarning = saved.sawWarning ?? deeds.some(d => ['passed', 'answered', 'rained', 'walker'].includes(d));
-      }
-    } catch { /* nothing remembered */ }
+    const saved = readJson(key, null);
+    if (saved) {
+      const deeds = saved.deeds || [];
+      Object.assign(m, { read: saved.read || [], understood: saved.understood || [], deeds });
+      m.sawWarning = saved.sawWarning ?? deeds.some(d => ['passed', 'answered', 'rained', 'walker'].includes(d));
+    }
   }
   const save = () => {
     if (!persist) return;
-    try { localStorage.setItem(key, JSON.stringify({ read: m.read, understood: m.understood, deeds: m.deeds, sawWarning: m.sawWarning })); } catch { /* private window */ }
+    writeJson(key, { read: m.read, understood: m.understood, deeds: m.deeds, sawWarning: m.sawWarning });
   };
   const push = (name, data = {}) => m.events.push([name, data]);
 

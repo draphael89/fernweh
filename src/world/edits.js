@@ -4,6 +4,7 @@
 //
 // Behind `?edits` or `?sandbox` in the address. Without either nothing here is compiled, and
 // with an empty list the land's shader is the one it always was.
+import { readJson, writeJson } from '../core/storage.js';
 
 const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
 export const SANDBOX = !!params?.has('sandbox');
@@ -353,21 +354,17 @@ export const edits = {
     this.key = key;
     this.casts = [];
     if (!key) return this.pack();
-    try {
-      const kept = JSON.parse(localStorage.getItem(key) || 'null');
-      for (const c of kept?.casts || []) {
-        const all = [...(c.edits || []), ...(c.pending || [])];
-        if (!all.length || !all.every(sound) || !this.room(all.length)) continue;
-        this.casts.push({ id: this.nextId++, edits: all.map(tidy), pending: [] });
-      }
-    } catch { /* Private storage or a broken save leaves the land as it was made. */ }
+    const kept = readJson(key, null);
+    for (const c of kept?.casts || []) {
+      const all = [...(c.edits || []), ...(c.pending || [])];
+      if (!all.length || !all.every(sound) || !this.room(all.length)) continue;
+      this.casts.push({ id: this.nextId++, edits: all.map(tidy), pending: [] });
+    }
     this.pack();
   },
 
   save() {
     if (!this.key) return;
-    try {
-      localStorage.setItem(this.key, JSON.stringify({ v: 1, casts: this.casts.map((c) => ({ edits: c.edits, pending: c.pending })) }));
-    } catch { /* The cut still stands for this flight if storage is full. */ }
+    writeJson(this.key, { v: 1, casts: this.casts.map((c) => ({ edits: c.edits, pending: c.pending })) });
   },
 };

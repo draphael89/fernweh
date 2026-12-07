@@ -1,6 +1,7 @@
 import { boxVisible, smoothstep } from '../core/math.js';
 import { mesh, stageProgram } from '../gl/gl.js';
 import { GARDEN_FS, GARDEN_VS } from '../shaders/glass-garden.js';
+import { createLazyAsset } from './lazy-asset.js';
 
 const STRIDE = 11;
 
@@ -68,34 +69,33 @@ export class GlassGarden {
     this.gl = gl;
     this.forms = [];
     this.detailed = new Set();
-    this.retryAt = 0;
     this.call = new Float32Array([0, 0, 0, -1]);
     this.lights = { uGlassLightCount: 0, uGlassLamps: new Float32Array(24), uGlassFlux: new Float32Array(18) };
-  }
-
-  load(time) {
-    if (this.ready || time < this.retryAt) return;
-    const gl = this.gl;
-    this.link ??= stageProgram(gl, 'glass-garden', GARDEN_VS, GARDEN_FS);
-    this.ready = Promise.all([
-      import('./glass-garden-mesh.js').then(({ loadGlassGarden }) => loadGlassGarden()),
-      import('../world/glass-garden-ribs.js'),
-    ])
-      .then(([forms, { GLASS_GARDEN_RIBS }]) => {
+    this.asset = createLazyAsset({
+      label: 'glass garden',
+      retryDelay: 12,
+      stage: () => {
+        this.link = stageProgram(gl, 'glass-garden', GARDEN_VS, GARDEN_FS);
+      },
+      load: () => Promise.all([
+        import('./glass-garden-mesh.js').then(({ loadGlassGarden }) => loadGlassGarden()),
+        import('../world/glass-garden-ribs.js'),
+      ]),
+      onReady: ([forms, { GLASS_GARDEN_RIBS }]) => {
         this.paint = this.link();
         this.forms = forms.map(pair => ({
           ...anatomy(pair[0]),
           lods: pair.map(form => batch(gl, form)),
         }));
         this.ribs = GLASS_GARDEN_RIBS;
-        return true;
-      })
-      .catch(error => {
-        this.retryAt = time + 12;
-        this.ready = null;
-        console.warn('Could not load glass garden:', error.message);
-        return false;
-      });
+      },
+    });
+  }
+
+  get ready() { return this.asset.promise; }
+
+  load(time) {
+    this.asset.ensure(time);
   }
 
   update(frame, view, planes) {

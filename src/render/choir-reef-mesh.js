@@ -1,5 +1,6 @@
 // Metres about the choir territory. Position is rest, breathNormal the absolute
 // inhaled normal. motion.xy carries the moving eye station (−1 = fixed) and weight.
+import { createCachedLoader, fetchBinary } from './mesh-io.js';
 function decode(buffer, section) {
   const bytes = new DataView(buffer);
   const fail = () => { throw new Error('Malformed choir reef mesh'); };
@@ -71,26 +72,17 @@ export function decodeChoirGill(buffer) {
   return forms;
 }
 
-export async function loadChoirGill() {
-  const url = new URL('../../assets/choir-gill.bin',import.meta.url);
-  const response = await fetch(url);
-  if (!response.ok) throw new Error('Cannot load the choir gill (HTTP '+response.status+')');
-  return decodeChoirGill(await response.arrayBuffer());
+export function loadChoirGill() {
+  return fetchBinary(new URL('../../assets/choir-gill.bin', import.meta.url), decodeChoirGill, 'the choir gill');
 }
 
-export async function loadChoirRidge(index) {
+export function loadChoirRidge(index) {
   if (!Number.isInteger(index) || index < 0 || index > 2) throw new RangeError('Unknown choir ridge section');
-  const url = new URL('../../assets/choir-ridge-'+index+'.bin',import.meta.url);
-  const response = await fetch(url);
-  if (!response.ok) throw new Error('Cannot load the choir ridge (HTTP '+response.status+')');
-  return decodeChoirRidge(await response.arrayBuffer());
+  return fetchBinary(new URL('../../assets/choir-ridge-' + index + '.bin', import.meta.url), decodeChoirRidge, 'the choir ridge');
 }
 
-let request;
-export function loadChoirReef() {
-  request ??= fetch(new URL('../../assets/choir-reef.bin',import.meta.url)).then(async response => {
-    if (!response.ok) throw new Error(`Cannot load the choir reef (HTTP ${response.status})`);
-    return decodeChoirReef(await response.arrayBuffer());
-  }).catch(error => { request=undefined; throw error; });
-  return request;
-}
+export const loadChoirReef = createCachedLoader(
+  new URL('../../assets/choir-reef.bin', import.meta.url),
+  decodeChoirReef,
+  'the choir reef',
+);

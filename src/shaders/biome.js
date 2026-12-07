@@ -1,4 +1,6 @@
-// Climate and biome weights. world/biomes.js mirrors biomeAt for names and sound.
+// Climate and biome weights. Thresholds come from world/biomes.js so JS and GLSL stay locked.
+import { BIOME_THRESHOLDS as B, glslFloat as f } from '../world/biomes.js';
+
 export const BIOME_GLSL = `
 vec2 climateAt(vec2 p) {
   vec2 q = p / 17500.0;
@@ -14,18 +16,18 @@ struct Biome { float frost; float desert; float lagoon; float karst; float stepp
 
 Biome biomeAt(vec2 c) {
   float t = c.x, m = c.y;
-  float frost = 1.0 - smoothstep(0.25, 0.35, t);
-  float hot = smoothstep(0.62, 0.71, t);
-  float dry = 1.0 - smoothstep(0.36, 0.45, m);
-  float wet = smoothstep(0.64, 0.73, m);
+  float frost = 1.0 - smoothstep(${f(B.frost[0])}, ${f(B.frost[1])}, t);
+  float hot = smoothstep(${f(B.hot[0])}, ${f(B.hot[1])}, t);
+  float dry = 1.0 - smoothstep(${f(B.dry[0])}, ${f(B.dry[1])}, m);
+  float wet = smoothstep(${f(B.wet[0])}, ${f(B.wet[1])}, m);
   float mild = (1.0 - frost) * (1.0 - hot);
   Biome b;
   b.frost = frost;
-  b.desert = hot * (1.0 - smoothstep(0.45, 0.55, m));
-  b.lagoon = hot * smoothstep(0.45, 0.55, m);
+  b.desert = hot * (1.0 - smoothstep(${f(B.lagoon[0])}, ${f(B.lagoon[1])}, m));
+  b.lagoon = hot * smoothstep(${f(B.lagoon[0])}, ${f(B.lagoon[1])}, m);
   b.karst = wet * mild;
   b.steppe = dry * mild;
-  b.blossom = mild * (1.0 - dry) * (1.0 - wet) * smoothstep(0.55, 0.59, m) * (1.0 - smoothstep(0.43, 0.48, t));
+  b.blossom = mild * (1.0 - dry) * (1.0 - wet) * smoothstep(${f(B.blossomMoist[0])}, ${f(B.blossomMoist[1])}, m) * (1.0 - smoothstep(${f(B.blossomTemp[0])}, ${f(B.blossomTemp[1])}, t));
   return b;
 }
 `;

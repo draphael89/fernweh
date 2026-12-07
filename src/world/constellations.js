@@ -1,7 +1,7 @@
 // The three figures the found places gather into, seven stars each: shared by the sky and the
 // journal. Points are on a flat square, -1..1, up positive; stars are set in this order.
 // A figure made whole comes down for a while as a great creature of light (createBeasts).
-import { clamp, damp, lerp, smoothstep, TAU } from '../core/math.js';
+import { clamp, damp, lerp, smoothstep, TAU, wrap } from '../core/math.js';
 import { hashInts } from '../core/rng.js';
 
 export const SHAPES = [
@@ -76,7 +76,6 @@ const REACH = [46, 50, 40];
 // How much higher than the heron the others like to go, so that hooves and lashes clear the land
 // behind them.
 const LIFT = [0, 10, 6];
-const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // The creature's flight: pure simulation, stepped with the traveller. It comes down ahead and
 // to one side, crosses in front of you, keeps your pace if you go with it, comes round again

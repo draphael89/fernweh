@@ -3,6 +3,7 @@
 // found by their own rules; the new places are laid here from the seed and the land.
 import { clamp, smoothstep } from '../core/math.js';
 import { hashInts } from '../core/rng.js';
+import { readJson, writeJson } from '../core/storage.js';
 import { ridgeLiftAt, windAt } from './gust.js';
 import { CELL, layCells, layHome, liftOf, spoutLevel, leafColours, driftColours } from './places.js';
 import { createThread, tailOf, streamOf } from './thread.js';
@@ -28,19 +29,13 @@ const RIDGE_LIFT = 4.5;
 export function createCalls({ land, seed, wonders, sites, mystery, clues = [], persist = false }) {
   const spawn = wonders.spawn;
   const key = `fernweh:${seed}:calls`;
-  let stars = [];                 // places in the order they were first visited
-  let came = [];                  // the figures whose creature has been down
-  if (persist) {
-    try {
-      const saved = JSON.parse(localStorage.getItem(key) || '{}');
-      stars = saved.stars || [];
-      came = saved.came || [];
-    } catch { stars = []; came = []; }
-  }
+  const saved = persist ? readJson(key, {}) : {};
+  let stars = Array.isArray(saved?.stars) ? saved.stars : [];  // places in the order they were first visited
+  let came = Array.isArray(saved?.came) ? saved.came : [];     // the figures whose creature has been down
   const visited = new Set(stars.map((s) => s.id));
   const save = () => {
     if (!persist) return;
-    try { localStorage.setItem(key, JSON.stringify({ stars, came })); } catch { /* private window */ }
+    writeJson(key, { stars, came });
   };
   recall();
 

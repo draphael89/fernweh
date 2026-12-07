@@ -14,7 +14,7 @@
 //
 // A transform is [r00 r01 r02 r10 r11 r12 r20 r21 r22 tx ty tz].
 import { GAITS, LEGS, strideFor, standFor } from '../sim/gaits.js';
-import { TAU, clamp, lerp, smoothstep } from '../core/math.js';
+import { TAU, clamp, lerp, smoothstep, wrap } from '../core/math.js';
 
 // ------------------------------------------------------------------------------ transforms
 
@@ -74,7 +74,6 @@ function turn(out, a0, a1, a2, b0, b1, b2) {
 }
 const rot2 = (v, a) => { const c = Math.cos(a), s = Math.sin(a); return [v[0] * c - v[1] * s, v[0] * s + v[1] * c]; };
 const sub2 = (a, b) => [a[0] - b[0], a[1] - b[1]];
-const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const fract = (x) => x - Math.floor(x);
 const ease = (a, b, x) => smoothstep(a, b, x);
 const quint = (s) => s * s * s * (s * (6 * s - 15) + 10);

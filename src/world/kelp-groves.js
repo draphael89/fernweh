@@ -1,7 +1,7 @@
+import { TAU } from '../core/math.js';
 import { createRng, hashInts } from '../core/rng.js';
 
 const SECTOR = 108;
-const TAU = Math.PI * 2;
 
 function root(land, plants, x, z, rng, angle, home) {
   // The aligned 2 m probe agrees with the rendered floor from every approach.

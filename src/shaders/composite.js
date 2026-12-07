@@ -157,7 +157,7 @@ vec4 reflectedLand(vec3 p, vec3 r, float footprint, float jitter) {
       vec3 rock = mix(vec3(0.12, 0.11, 0.10), vec3(0.34, 0.13, 0.065), b.desert);
       vec3 green = mix(vec3(0.045, 0.085, 0.025), vec3(0.22, 0.13, 0.035), b.steppe);
       vec3 albedo = mix(rock, green, smoothstep(0.68, 0.86, n.y));
-      float snow = smoothstep(0.0, 120.0, hs.x - mix(-90.0, 1510.0, smoothstep(0.21, 0.62, hs.z)));
+      float snow = smoothstep(0.0, 120.0, hs.x - snowLine(hs.z));
       albedo = mix(albedo, vec3(0.75, 0.8, 0.88), snow * smoothstep(0.55, 0.8, n.y));
       vec2 sh = shadeAt(h.xz);
       vec3 col = litSurface(albedo, n, hs.x, horizonLight(h.y, hs.x, sh.r) * cloudShadow(h), sh.g);

@@ -1,3 +1,4 @@
+import { TAU } from '../core/math.js';
 import { HERD_GLYPH_GLSL } from '../shaders/marks.js';
 
 // The one carving you can walk in. The coil of "the turning herd" on the western bank of the
@@ -14,7 +15,6 @@ export const CUT = {
   depth: 0.55,
   notch: 1.26,                  // bearing from the coil to the gorge mouth across the water
 };
-const TAU = Math.PI * 2;
 const radiusAt = (a) => (1.5 + a / TAU) / 5.2;       // the turn, in units of R, at angle a
 const smooth = (e0, e1, x) => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));

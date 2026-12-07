@@ -481,13 +481,6 @@ void main() {
   oColor = vec4(sum, 0.0);
 }`;
 
-// What the view has just been told and not yet answered in the air. The juice layer writes
-// here, having no other way to reach the particles; Effects.update takes it.
-const CUES = [];
-export function cue(name, data) {
-  if (CUES.length < 48) CUES.push([name, data]);
-}
-
 const BITS = 2400, STRIDE = 23, INSTANCE = 16;
 const LAID = 40, REACH = 48;        // on hooves: points along a streak, and metres of it per unit of "age"
 const HALOS = 8, SEG = 128;
@@ -560,6 +553,7 @@ export class Effects {
 
     this.juicy = true;
     this.flow = 0;
+    this.cues = [];
     // The new things draw on their own luck, so that without them nothing else changes.
     this.fx = createRng(seed ^ 0x2f6e2b1);
     this.bits = new Float32Array(BITS * STRIDE);
@@ -592,9 +586,14 @@ export class Effects {
     this.hush();
   }
 
+  // Enqueue a visual answer cue from the view/juice layer for the next effects update.
+  cue(name, data) {
+    if (this.cues.length < 48) this.cues.push([name, data]);
+  }
+
   // Everything new, gone.
   hush() {
-    CUES.length = 0;
+    this.cues.length = 0;
     this.bits.fill(0);
     this.bitLive = 0;
     this.shower.left = 0;
@@ -963,8 +962,8 @@ export class Effects {
 
   // The new things, one tick on.
   stir(dt, pose, flight) {
-    for (let i = 0; i < CUES.length; i++) this.answer(CUES[i][0], CUES[i][1]);
-    CUES.length = 0;
+    for (let i = 0; i < this.cues.length; i++) this.answer(this.cues[i][0], this.cues[i][1]);
+    this.cues.length = 0;
     const r = this.fx;
     const fx = Math.sin(flight.yaw), fz = -Math.cos(flight.yaw);
     // With the tailwind well up, embers shake loose from the wingtips.
@@ -1192,7 +1191,7 @@ export class Effects {
     this.live = n;
 
     if (this.juicy) this.stir(dt, pose, flight);
-    else if (CUES.length || this.bitLive || this.shower.left > 0) this.hush();
+    else if (this.cues.length || this.bitLive || this.shower.left > 0) this.hush();
     this.ownLight(dt);
 
     // What drifts in the air here: pollen, petals, desert dust, snow or twilight fireflies.
