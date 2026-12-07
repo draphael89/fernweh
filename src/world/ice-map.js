@@ -43,11 +43,11 @@ export class IceMap {
       return pixels;
     }
     const pixels = new Uint8Array(SIDE * SIDE * 4);
-    const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
-    const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
-    const viewport = gl.getParameter(gl.VIEWPORT);
-    const blend = gl.isEnabled(gl.BLEND);
-    if (blend) gl.disable(gl.BLEND);
+    const st = gl._state;
+    const draw = st ? st.drawFb : gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+    const read = st ? st.readFb : gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    const vp = st ? [st.vpX, st.vpY, st.vpW, st.vpH] : gl.getParameter(gl.VIEWPORT);
+    gl.disable(gl.BLEND);
     bindTarget(gl, this.target);
     this.paint.use({
       uHeight: this.land.height,
@@ -59,8 +59,7 @@ export class IceMap {
     gl.readPixels(0, 0, SIDE, SIDE, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
-    gl.viewport(...viewport);
-    if (blend) gl.enable(gl.BLEND);
+    gl.viewport(vp[0], vp[1], vp[2], vp[3]);
     if (this.tiles.size >= 16) this.tiles.delete(this.tiles.keys().next().value);
     this.tiles.set(key, pixels);
     return pixels;

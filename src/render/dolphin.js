@@ -223,14 +223,17 @@ export class Dolphin {
 
   constructor(gl, asset) {
     this.shader = program(gl, 'dolphin', VS, FS);
+    this.depthShader = program(gl, 'dolphin-depth', VS, 'void main(){}');
     this.mesh = new HeroMesh(gl, asset);
     this.bones = asset.header.bones;
     this.matrices = new Float32Array(16 * this.bones.length);
+    this.posedFor = null;
   }
 
-  draw(frame, view, ventLight) {
-    if (!view.pose || (view.camera.mode === 'eyes' && !frame.uOrtho)) return;
-    const { pose, camera } = view;
+  pose(view) {
+    if (this.posedFor === view) return;
+    this.posedFor = view;
+    const { pose } = view;
     const phase = pose.swimPhase ?? view.time * 4.8;
     const speed = pose.speed ?? view.bird?.speed ?? 14;
     const rush = smoothstep(17, 71, speed);
@@ -290,7 +293,14 @@ export class Dolphin {
       m[k + 15] = 1;
     });
     this.mesh.setBones(this.matrices);
-    this.shader.use(frame, ventLight, { uOffset: V.sub(pose.pos, camera.pos), uBones: this.mesh.bones });
+  }
+
+  draw(frame, view, ventLight) {
+    if (!view.pose || (view.camera.mode === 'eyes' && !frame.uOrtho)) return;
+    this.pose(view);
+    const { pose, camera } = view;
+    const prog = frame.uOrtho ? this.depthShader : this.shader;
+    prog.use(frame, ventLight, { uOffset: V.sub(pose.pos, camera.pos), uBones: this.mesh.bones });
     this.mesh.draw();
   }
 }

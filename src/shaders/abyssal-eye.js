@@ -309,7 +309,7 @@ uniform vec4 uLife;
 uniform vec3 uAwaken;
 uniform float uShut;
 uniform vec3 uCamRight,uCamUp;
-uniform vec2 uTan;
+uniform vec2 uTan,uUvScale;
 uniform sampler2D uScene,uSceneDist;
 in vec3 vWorld,vNormal,vLocal;
 in vec4 vPaint,vMotion;
@@ -326,8 +326,9 @@ void main() {
   float rim=1.-clamp(dot(n,eye),0.,1.);
   float ripple=.5+.5*sin(vMotion.y*17.+vMotion.w+1.85*sin(vLocal.z*.31-uTime*.38));
   bool cornea=floor(vPaint.a+.0001)==6.;
-  vec2 bend=vec2(dot(n,uCamRight),dot(n,uCamUp))*(cornea?.044:.11*(.41+.59*ripple))/(max(2.,dist)*uTan);
-  vec2 displaced=clamp(uv+bend,vec2(0.),vec2(1.));
+  vec2 bend=vec2(dot(n,uCamRight),dot(n,uCamUp))*(cornea?.044:.11*(.41+.59*ripple))/(max(2.,dist)*uTan)*uUvScale;
+  vec2 maxUv=max(uUvScale-0.5/size,vec2(0.001));
+  vec2 displaced=clamp(uv+bend,vec2(0.),maxUv);
   if(abs(texture(uSceneDist,displaced).r)<dist-.15) displaced=uv;
   vec3 image=texture(uScene,displaced).rgb;
   if(cornea) {
@@ -372,7 +373,7 @@ void main() {
 
 export const OCULUS_LENS = `
 uniform vec3 uCamRight,uCamUp,uCamFwd;
-uniform vec2 uTan,uJitter;
+uniform vec2 uTan,uJitter,uUvScale;
 uniform vec4 uLens;          // ray-space origin of the globe, radius of affected water
 uniform vec4 uTurn;          // projected face tangent, turn progress, angular force
 uniform vec4 uGlobe;         // projected centre, distance, radius of ocular globe
@@ -381,7 +382,7 @@ uniform sampler2D uScene,uSceneDist;
 in vec2 vUv;
 out vec4 oColor;
 void main() {
-  vec4 original=texture(uScene,vUv);
+  vec4 original=texture(uScene,vUv*uUvScale);
   oColor=original;
   vec2 ndc=vUv*2.-1.-uJitter;
   vec3 ray=normalize(uCamFwd+uCamRight*ndc.x*uTan.x+uCamUp*ndc.y*uTan.y);
@@ -392,17 +393,17 @@ void main() {
   if(rings>=1.) return;
   float front=along-uLens.w*sqrt(max(0.,1.-rings));
   // Foreground terrain and the passing dolphin remain in front of the lens.
-  float surface=texture(uSceneDist,vUv).r;
+  float surface=texture(uSceneDist,vUv*uUvScale).r;
   if(surface<0. || surface<front) return;
   // If a nearer ledge lies across the eye, water outside the edge of that
   // ledge cannot borrow an image of a creature hidden behind it. Use a few
   // samples across the real globe so slender spicules need not snap it off.
   float gate=uGlobe.z-uGlobe.w*1.34;
   vec2 span=.16*uGlobe.w/(max(2.,uGlobe.z)*uTan);
-  float clear=smoothstep(gate-.5,gate+.20,texture(uSceneDist,uGlobe.xy).r);
-  clear+=smoothstep(gate-.5,gate+.20,texture(uSceneDist,uGlobe.xy+vec2(span.x,0.)).r);
-  clear+=smoothstep(gate-.5,gate+.20,texture(uSceneDist,uGlobe.xy-vec2(span.x,0.)).r);
-  clear+=smoothstep(gate-.5,gate+.20,texture(uSceneDist,uGlobe.xy+vec2(0.,span.y)).r);
+  float clear=smoothstep(gate-.5,gate+.20,texture(uSceneDist,uGlobe.xy*uUvScale).r);
+  clear+=smoothstep(gate-.5,gate+.20,texture(uSceneDist,(uGlobe.xy+vec2(span.x,0.))*uUvScale).r);
+  clear+=smoothstep(gate-.5,gate+.20,texture(uSceneDist,(uGlobe.xy-vec2(span.x,0.))*uUvScale).r);
+  clear+=smoothstep(gate-.5,gate+.20,texture(uSceneDist,(uGlobe.xy+vec2(0.,span.y))*uUvScale).r);
   clear*=.25;
   if(clear<.01) return;
   float r=sqrt(max(0.,rings));
@@ -444,9 +445,9 @@ void main() {
   vec2 bent=vUv+offset*smoothstep(.004,.077,border);
   float sourceBorder=min(min(bent.x,bent.y),min(1.-bent.x,1.-bent.y));
   if(sourceBorder<=.002) return;
-  float through=texture(uSceneDist,bent).r;
+  float through=texture(uSceneDist,bent*uUvScale).r;
   if(through<0. || through<front) return;
-  vec4 bentScene=texture(uScene,bent);
+  vec4 bentScene=texture(uScene,bent*uUvScale);
   // Light falling through the bent water loses intensity toward the fold.
   // The central globe and the undisturbed water outside the shell stay clear.
   bentScene.rgb*=vec3(1.)-envelope*(.65+.35*fold*fold)*vec3(.27,.21,.12);

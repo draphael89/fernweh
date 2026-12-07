@@ -4,6 +4,7 @@ import { reefSocketOffsets } from '../world/choir-reef-pose.js';
 import { RIDGE_BOUNDS } from '../world/choir-ridge.js';
 import { boundsOf, surface, distanceToBounds } from './choir-surface.js';
 import { ChoirGill } from './choir-gill.js';
+import { createLazyAsset } from './lazy-asset.js';
 import { CHOIR_REEF_FS, CHOIR_REEF_VS } from '../shaders/choir-reef.js';
 
 class RidgeSection {
@@ -11,27 +12,30 @@ class RidgeSection {
     this.reef = reef;
     this.index = index;
     this.bounds = RIDGE_BOUNDS[index];
-    this.retryAt = 0;
     this.shown = null;
+    this.asset = createLazyAsset({
+      label: 'choir ridge section ' + index,
+      retryDelay: 12,
+      stage: () => reef.stagePrograms(),
+      load: async () => {
+        const { loadChoirRidge } = await import('./choir-reef-mesh.js');
+        return loadChoirRidge(index);
+      },
+      onReady: (forms) => {
+        reef.linkPrograms();
+        this.bounds = boundsOf(forms[0]);
+        this.far = surface(reef.gl, forms[1]);
+        this.nearForm = forms[0];
+        reef.ridgeContacts[index] = forms.contactData;
+      },
+    });
   }
 
+  get ready() { return this.asset.promise; }
+  get settled() { return this.asset.settled; }
+
   prepare(time) {
-    if (this.ready || time < this.retryAt) return;
-    const reef = this.reef;
-    reef.stagePrograms();
-    this.ready = import('./choir-reef-mesh.js').then(({loadChoirRidge}) => loadChoirRidge(this.index)).then(forms => {
-      reef.linkPrograms();
-      this.bounds = boundsOf(forms[0]);
-      this.far = surface(reef.gl,forms[1]);
-      this.nearForm = forms[0];
-      reef.ridgeContacts[this.index] = forms.contactData;
-      return true;
-    }).catch(error => {
-      console.warn('Could not load choir ridge section '+this.index+':',error.message);
-      this.ready = null;
-      this.retryAt = time+12;
-      return false;
-    }).finally(() => { this.settled = true; });
+    this.asset.ensure(time);
   }
 
   update(frame, ridge, planes) {
@@ -40,10 +44,7 @@ class RidgeSection {
       this.resident = false;
       return;
     }
-    if (!this.resident && !this.ready) {
-      this.settled = false;
-      this.retryAt = 0;
-    }
+    if (!this.resident && !this.asset.busy) this.asset.resetBackoff();
     this.resident = true;
     const [x,y,z] = ridge.center.map((v,i) => v-frame.uCamPos[i]);
     this.distance = distanceToBounds(this.bounds,x,y,z);
@@ -80,13 +81,29 @@ class RidgeSection {
 export class ChoirReef {
   constructor(gl) {
     this.gl = gl;
-    this.loaded = false;
-    this.retryAt = 0;
     this.socketUniform = new Float32Array(9);
     this.ridgeContacts = [null,null,null];
     this.sections = this.ridgeContacts.map((_,i) => new RidgeSection(this,i));
     this.gill = new ChoirGill(gl,this.sections[2]);
+    this.asset = createLazyAsset({
+      label: 'the choir reef',
+      retryDelay: 12,
+      stage: () => this.stagePrograms(),
+      load: async () => {
+        const { loadChoirReef } = await import('./choir-reef-mesh.js');
+        return loadChoirReef();
+      },
+      onReady: (forms) => {
+        this.linkPrograms();
+        this.bounds = boundsOf(forms[0]);
+        this.models = forms.map(form => surface(this.gl, form));
+        this.contactData = forms.contactData;
+      },
+    });
   }
+
+  get ready() { return this.asset.promise; }
+  get loaded() { return this.asset.loaded; }
 
   get ridgeReady() {
     return this.ridgeContacts.every(Boolean);
@@ -107,21 +124,7 @@ export class ChoirReef {
   }
 
   prepare(time) {
-    if (this.ready || time < this.retryAt) return;
-    this.stagePrograms();
-    this.ready = import('./choir-reef-mesh.js').then(({ loadChoirReef }) => loadChoirReef()).then(forms => {
-      this.linkPrograms();
-      this.bounds = boundsOf(forms[0]);
-      this.models = forms.map(form => surface(this.gl, form));
-      this.contactData = forms.contactData;
-      this.loaded = true;
-      return true;
-    }).catch(error => {
-      console.warn('Could not load the choir reef:', error.message);
-      this.ready = null;
-      this.retryAt = time+12;
-      return false;
-    });
+    this.asset.ensure(time);
   }
 
   update(frame, reef, members, planes, ridge, calm = false) {

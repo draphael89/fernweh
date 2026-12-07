@@ -1,9 +1,8 @@
 // The traveller on foot: walking, running, leaping, swimming, and keeping out of the trees.
-import { clamp, damp, smoothstep } from '../core/math.js';
+import { clamp, damp, smoothstep, wrap } from '../core/math.js';
 
 const WALK = 3.1, RUN = 7.6, CREEP = 1.35, SWIM = 2.1;
 const GRAVITY = 19, LEAP = 6.6;
-const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // Metres per full left-to-left cycle in the two Blender actions.
 export const PERSON_STRIDES = { walk: 1.8, run: 3.15 };

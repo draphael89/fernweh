@@ -2,6 +2,7 @@ import { generateMips, mesh, program, stageProgram, texture } from '../gl/gl.js'
 import { LANTERNFISH_FINS, LANTERNFISH_FS } from '../shaders/lanternfish.js';
 import { SHOAL_VS } from '../shaders/shoals.js';
 import { FEEDING_VS } from '../shaders/vent-current.js';
+import { createLazyAsset } from './lazy-asset.js';
 
 async function scaleMap(gl) {
   const response = await fetch(new URL('../../assets/lanternfish-scales.png', import.meta.url));
@@ -49,39 +50,44 @@ export class Lanternfish {
     this.gl = gl;
     this.active = false;
     this.nearFeeding = [];
-    this.retryAt = 0;
+    this.asset = createLazyAsset({
+      label: 'the lanternfish',
+      retryDelay: 15,
+      stage: () => {
+        this.body = stageProgram(gl, 'firebrow-lanternfish', SHOAL_VS, LANTERNFISH_FS);
+        this.fins = stageProgram(gl, 'firebrow-fins', SHOAL_VS, LANTERNFISH_FINS);
+      },
+      // If an optional material or mesh is unavailable, the procedural animals
+      // continue swimming and the next request can replace them in place.
+      load: async (sea) => {
+        const { loadLanternfish } = await import('./lanternfish-mesh.js');
+        const forms = await loadLanternfish();
+        const map = await scaleMap(gl);
+        return { forms, map, sea };
+      },
+      onReady: ({ forms, map, sea }) => {
+        const { lanternfish: near, lanternfishFar: far } = sea.groups;
+        const paint = this.body();
+        const models = [replaceMesh(gl, near, forms[0]), replaceMesh(gl, far, forms[1])];
+        [near, far].forEach((group, i) => {
+          group.model.destroy();
+          group.model = models[i];
+          group.paint = paint;
+        });
+        near.opaqueCount = forms[0].opaqueCount;
+        sea.shoalUniforms.uScales = map;
+        this.active = true;
+      },
+    });
   }
+
+  get ready() { return this.asset.promise; }
 
   update(frame, sea) {
     this.nearFeeding.length = 0;
-    if (this.ready || frame.uTime < this.retryAt) return;
     const { lanternfish: near, lanternfishFar: far } = sea.groups;
     if (!near.n && !far.n && !sea.visibleCurrents.length) return;
-    const gl = this.gl;
-    this.body ??= stageProgram(gl, 'firebrow-lanternfish', SHOAL_VS, LANTERNFISH_FS);
-    this.fins ??= stageProgram(gl, 'firebrow-fins', SHOAL_VS, LANTERNFISH_FINS);
-    // If an optional material or mesh is unavailable, the procedural animals
-    // continue swimming and the next request can replace them in place.
-    this.ready = import('./lanternfish-mesh.js').then(async ({ loadLanternfish }) => {
-      const forms = await loadLanternfish();
-      const map = await scaleMap(gl);
-      const paint = this.body();
-      const models = [replaceMesh(gl, near, forms[0]), replaceMesh(gl, far, forms[1])];
-      [near, far].forEach((group, i) => {
-        group.model.destroy();
-        group.model = models[i];
-        group.paint = paint;
-      });
-      near.opaqueCount = forms[0].opaqueCount;
-      sea.shoalUniforms.uScales = map;
-      this.active = true;
-      return true;
-    }).catch(error => {
-      console.warn('Could not load the lanternfish:', error.message);
-      this.ready = null;
-      this.retryAt = frame.uTime + 15;
-      return false;
-    });
+    this.asset.ensure(frame.uTime, sea);
   }
 
   drawFeeding(frame, sea, current) {

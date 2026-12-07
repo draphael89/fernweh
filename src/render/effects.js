@@ -481,13 +481,6 @@ void main() {
   oColor = vec4(sum, 0.0);
 }`;
 
-// What the view has just been told and not yet answered in the air. The juice layer writes
-// here, having no other way to reach the particles; Effects.update takes it.
-const CUES = [];
-export function cue(name, data) {
-  if (CUES.length < 48) CUES.push([name, data]);
-}
-
 const BITS = 2400, STRIDE = 23, INSTANCE = 16;
 const LAID = 40, REACH = 48;        // on hooves: points along a streak, and metres of it per unit of "age"
 const HALOS = 8, SEG = 128;
@@ -560,6 +553,7 @@ export class Effects {
 
     this.juicy = true;
     this.flow = 0;
+    this.cues = [];
     // The new things draw on their own luck, so that without them nothing else changes.
     this.fx = createRng(seed ^ 0x2f6e2b1);
     this.bits = new Float32Array(BITS * STRIDE);
@@ -592,9 +586,14 @@ export class Effects {
     this.hush();
   }
 
+  // Enqueue a visual answer cue from the view/juice layer for the next effects update.
+  cue(name, data) {
+    if (this.cues.length < 48) this.cues.push([name, data]);
+  }
+
   // Everything new, gone.
   hush() {
-    CUES.length = 0;
+    this.cues.length = 0;
     this.bits.fill(0);
     this.bitLive = 0;
     this.shower.left = 0;
@@ -963,8 +962,8 @@ export class Effects {
 
   // The new things, one tick on.
   stir(dt, pose, flight) {
-    for (let i = 0; i < CUES.length; i++) this.answer(CUES[i][0], CUES[i][1]);
-    CUES.length = 0;
+    for (let i = 0; i < this.cues.length; i++) this.answer(this.cues[i][0], this.cues[i][1]);
+    this.cues.length = 0;
     const r = this.fx;
     const fx = Math.sin(flight.yaw), fz = -Math.cos(flight.yaw);
     // With the tailwind well up, embers shake loose from the wingtips.
@@ -1167,16 +1166,13 @@ export class Effects {
       }
     }
     let n = 0;
+    const place = this.place, tint = this.tint;
     for (let i = 0; i < SPRAY_MAX; i++) {
       const q = this.parts[i];
-      if (!q) {
-        this.tint[i * 4 + 3] = 0;
-        continue;
-      }
+      if (!q) continue;
       q.age += dt;
       if (q.age > q.life) {
         this.parts[i] = null;
-        this.tint[i * 4 + 3] = 0;
         continue;
       }
       const drag = Math.exp(-dt * 1.9);
@@ -1184,15 +1180,15 @@ export class Effects {
       q.v[2] *= drag;
       q.v[1] = q.v[1] * drag - (q.grow ? 9 : 3.4) * dt;
       for (let k = 0; k < 3; k++) q.p[k] += q.v[k] * dt;
-      const t = q.age / q.life;
-      this.place.set([q.p[0], q.p[1], q.p[2], q.size * (1 + q.grow * t)], i * 4);
-      this.tint.set([q.color[0], q.color[1], q.color[2], (1 - t * t) * (q.grow ? 0.55 : 0.95) * Math.min(1, q.age * 14)], i * 4);
+      const t = q.age / q.life, o = n * 4;
+      place[o] = q.p[0]; place[o + 1] = q.p[1]; place[o + 2] = q.p[2]; place[o + 3] = q.size * (1 + q.grow * t);
+      tint[o] = q.color[0]; tint[o + 1] = q.color[1]; tint[o + 2] = q.color[2]; tint[o + 3] = (1 - t * t) * (q.grow ? 0.55 : 0.95) * Math.min(1, q.age * 14);
       n++;
     }
     this.live = n;
 
     if (this.juicy) this.stir(dt, pose, flight);
-    else if (CUES.length || this.bitLive || this.shower.left > 0) this.hush();
+    else if (this.cues.length || this.bitLive || this.shower.left > 0) this.hush();
     this.ownLight(dt);
 
     // What drifts in the air here: pollen, petals, desert dust, snow or twilight fireflies.
@@ -1457,11 +1453,11 @@ export class Effects {
       }
     }
     if (this.live) {
-      this.sprayMesh.update(0, this.place);
-      this.sprayMesh.update(1, this.tint);
+      this.sprayMesh.update(0, this.place.subarray(0, this.live * 4));
+      this.sprayMesh.update(1, this.tint.subarray(0, this.live * 4));
       programs.spray.use(frame, common, { uClean: this.juicy ? 1 : 0, uClose: this.juicy && view.hideBird ? 1 : 0 });
       gl.bindVertexArray(this.sprayMesh.vao);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, SPRAY_MAX);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.live);
     }
     const m = this.mood;
     if (m.amount > 0.01) {

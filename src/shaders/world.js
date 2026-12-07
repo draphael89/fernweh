@@ -1,4 +1,5 @@
 // Reading the land, and the light that falls on everything standing on it.
+import { SNOW_LINE, glslFloat as f } from '../world/biomes.js';
 
 export const WORLD_GLSL = `
 uniform sampler2D uScorch;        // r: burnt ground, g: burning now
@@ -19,7 +20,8 @@ float clipEdge(vec2 uv) { vec2 e = abs(uv - 0.5); return max(e.x, e.y); }
 
 float finestLod(vec2 p) {
   for (int l = 0; l < 6; l++) {
-    if (clipEdge((p - uClip[l].xy) * uClip[l].z) < 0.46) return float(l);
+    float m = clipEdge((p - uClip[l].xy) * uClip[l].z);
+    if (m < 0.46) return float(l) + smoothstep(0.41, 0.46, m);
   }
   return 6.0;
 }
@@ -74,6 +76,7 @@ vec3 terrainNormal(vec2 p, float lod) {
 }
 
 float treeLine(float temp) { return mix(160.0, 1080.0, smoothstep(0.17, 0.55, temp)); }
+float snowLine(float temp) { return mix(${f(SNOW_LINE.low)}, ${f(SNOW_LINE.high)}, smoothstep(${f(SNOW_LINE.tempLow)}, ${f(SNOW_LINE.tempHigh)}, temp)); }
 
 float woodland(vec2 p, float h, float steep, vec2 clim, Biome b, float ridge, bool stands) {
   float cover = 0.50;
@@ -107,6 +110,11 @@ float forestDensity(vec2 p, float h, float steep, vec2 clim) {
 }
 float treeStands(vec2 p, vec4 land, float steep, Biome b) {
   return woodland(p, land.x, steep, land.zw, b, land.y, true);
+}
+float coniferShare(vec2 p, float h, vec2 clim, Biome b) {
+  float share = clamp(smoothstep(0.64, 0.38, clim.x) + smoothstep(170.0, 620.0, h) * 0.65, 0.0, 1.0);
+  share *= (1.0 - b.blossom * 0.92) * (1.0 - b.steppe * 0.7) * (1.0 - b.karst * 0.85);
+  return clamp(share + gnoise(p / 260.0 + 2.0) * 0.45, 0.0, 1.0);
 }
 `;
 
@@ -270,6 +278,56 @@ vec3 litSurface(vec3 albedo, vec3 n, float y, float shadow, float ao) {
   vec3 sun = sunLight(y) * max(dot(n, uSunDir), 0.0) * mix(1.0, shadow, day);
   vec3 moon = uMoonLight * max(dot(n, uMoonDir), 0.0) * mix(shadow, 1.0, day);
   return albedo * (sun + moon + skyLight(n) * ao) / PI;
+}
+
+uniform samplerCube uEnvPMREM;
+vec3 fresnelSchlickRough(float cosTheta, vec3 F0, float rough) {
+  return F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+float ggxD(float ndh, float a2) {
+  float d = ndh * ndh * (a2 - 1.0) + 1.0;
+  return a2 / (PI * d * d + 1e-5);
+}
+float smithV(float ndv, float ndl, float r) {
+  float k = (r + 1.0); k = (k * k) * 0.125;
+  float gv = ndv / (ndv * (1.0 - k) + k);
+  float gl = ndl / (ndl * (1.0 - k) + k);
+  return (gv * gl) / max(4.0 * ndv * ndl, 1e-4);
+}
+// Unified energy-conserving GGX PBR + mipmapped PMREM specular IBL + atmospheric diffuse.
+vec3 litPBR(vec3 albedo, vec3 n, vec3 view, float y, float shadow, float ao, float rough, float metallic) {
+  float r = clamp(rough, 0.07, 0.98);
+  float a = r * r, a2 = a * a;
+  vec3 V = -view;
+  float ndv = max(dot(n, V), 0.001);
+  vec3 F0 = mix(vec3(0.04), albedo, metallic);
+  float day = step(-0.04, uSunDir.y);
+  vec3 sunCol = sunLight(y) * mix(1.0, shadow, day);
+  float ndl = max(dot(n, uSunDir), 0.0);
+  vec3 direct = vec3(0.0);
+  if (ndl > 0.0) {
+    vec3 H = normalize(uSunDir + V);
+    float ndh = max(dot(n, H), 0.0);
+    float vdh = max(dot(V, H), 0.0);
+    vec3 F = F0 + (1.0 - F0) * pow(clamp(1.0 - vdh, 0.0, 1.0), 5.0);
+    vec3 spec = (ggxD(ndh, a2) * smithV(ndv, ndl, r)) * F;
+    vec3 kD = (1.0 - F) * (1.0 - metallic);
+    direct = (kD * albedo / PI + spec) * sunCol * ndl;
+  }
+  float mndl = max(dot(n, uMoonDir), 0.0);
+  if (mndl > 0.0) {
+    vec3 Hm = normalize(uMoonDir + V);
+    float mspec = ggxD(max(dot(n, Hm), 0.0), a2) * smithV(ndv, mndl, r) * 0.04;
+    direct += (albedo * (1.0 - metallic) / PI + vec3(mspec)) * uMoonLight * mndl * mix(shadow, 1.0, day);
+  }
+  vec3 kS = fresnelSchlickRough(ndv, F0, r);
+  vec3 kD = (1.0 - kS) * (1.0 - metallic);
+  vec3 diffIBL = kD * albedo * (skyLight(n) / PI) * ao;
+  vec3 R = reflect(view, n);
+  vec3 envSpec = textureLod(uEnvPMREM, R, r * 5.0).rgb;
+  float envScale = mix(0.85, 0.22, r) * (0.35 + 0.65 * ao);
+  vec3 specIBL = envSpec * kS * envScale;
+  return direct + diffIBL + specIBL;
 }
 `;
 

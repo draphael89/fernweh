@@ -10,11 +10,9 @@
 // Birds: 12 wing lift, 13 fold, 14 hand bend, 15 tail spread; legs use 16..19 as LF/RF.
 import { SPECIES } from '../life/species.js';
 import { QUADRUPEDS, BIRDS, hips } from './creature-mesh.js';
+import { TAU, clamp, lerp } from '../core/math.js';
 
 export const STRIDE = 32;
-const TAU = Math.PI * 2;
-const clamp = (x, a = 0, b = 1) => (x < a ? a : x > b ? b : x);
-const lerp = (a, b, t) => a + (b - a) * t;
 const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 const fract = (x) => x - Math.floor(x);
 export const hashId = (id) => fract(Math.sin((id + 1) * 12.9898 + 4.1414) * 43758.5453);

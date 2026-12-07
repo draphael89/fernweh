@@ -294,6 +294,12 @@ export function createAudio(options = {}) {
     }
   }
 
+  /**
+   * Dispatches a typed audio event to SFX, score ornaments, creatures, and mystery voices.
+   * @template {import('../types/events.d.ts').AudioEventName} K
+   * @param {K | string} name
+   * @param {import('../types/events.d.ts').AudioEventMap[K] | Record<string, any>} [data]
+   */
   function event(name, data) {
     const d = data && typeof data === 'object' ? data : {};
     if (name === 'flow' || name === 'chain' || name === 'nearmiss') flowTold = clamp01(num(d.value, flowTold));

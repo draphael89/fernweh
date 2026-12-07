@@ -2,6 +2,7 @@ import { nearbyGiantKelp } from '../world/kelp-groves.js';
 import { GIANT_KELP_FS, GIANT_KELP_VS } from '../shaders/giant-kelp.js';
 import { boxVisible } from '../core/math.js';
 import { mesh, stageProgram } from '../gl/gl.js';
+import { createLazyAsset } from './lazy-asset.js';
 
 const LIMIT = 250;
 
@@ -75,16 +76,25 @@ export class GiantKelp {
     this.passes = passes;
     this.plants = [];
     this.batches = [];
-    this.load();
+    this.asset = createLazyAsset({
+      label: 'giant kelp',
+      retryDelay: 15,
+      load: async () => {
+        const forms = await prepareGiantKelp();
+        if (!forms) throw new Error('unavailable');
+        return forms;
+      },
+      onReady: (forms) => {
+        this.forms = forms;
+      },
+    });
+    this.load(0);
   }
 
-  load() {
-    this.retryAfter = Infinity;
-    this.ready = prepareGiantKelp().then(forms => {
-      this.forms = forms;
-      if (!forms) this.retryAfter = performance.now() + 15000;
-      return Boolean(forms);
-    });
+  get ready() { return this.asset.promise; }
+
+  load(now = 0) {
+    this.asset.ensure(now);
   }
 
   growAt(cx, cy, cz) {
@@ -117,7 +127,7 @@ export class GiantKelp {
     if (cy < -160) return;
     if (!this.plants.length) return;
     if (!this.forms) {
-      if (performance.now() > this.retryAfter) this.load();
+      this.load(frame.uTime);
       return;
     }
     if (!this.batches.length) {

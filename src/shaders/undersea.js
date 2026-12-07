@@ -337,6 +337,7 @@ uniform float uTime,uNight;
 ${VENT_LIGHT}
 uniform sampler2D uColor,uDist,uSurfaceSky;
 uniform sampler2D uDryView,uDryDist;
+uniform vec2 uUvScale;
 uniform vec3 uSplit;
 uniform vec4 uWaterKey;
 uniform sampler2DArrayShadow uReefShadow;
@@ -528,9 +529,10 @@ float basinColumn(vec3 ray,float distanceToHit) {
 }
 void main(){
   vec2 ndc=vUv*2.0-1.0-uJitter;
+  vec2 suv=vUv*uUvScale;
   vec3 rd=normalize(uCamFwd+uCamRight*ndc.x*uTan.x+uCamUp*ndc.y*uTan.y);
   float depth=max(0.05,-uCamPos.y), deep=smoothstep(38.0,210.0,depth);
-  float signedDist=texture(uDist,vUv).r, dist=abs(signedDist);
+  float signedDist=texture(uDist,suv).r, dist=abs(signedDist);
   float ceiling=rd.y>0.003?depth/rd.y:1e7;
   ceiling=crossingHit(uCamPos,rd,ceiling);
   bool opaqueHit=dist<ceiling;
@@ -564,7 +566,7 @@ void main(){
   float daylight=smoothstep(-0.10,0.20,uSunDir.y)*(1.0-uNight)*uWaterKey.w;
   float downwelling=smoothstep(24.0,112.0,depth)*exp(-0.0047*depth)*daylight;
   water+=vec3(0.005,0.079,0.152)*downwelling*up*pow(toward,4.0);
-  vec4 opaque=texture(uColor,vUv);
+  vec4 opaque=texture(uColor,suv);
   vec3 lit=opaque.rgb;
   if (opaqueHit && uNight>0.) {
     vec3 hit=uCamPos+rd*dist;
@@ -741,10 +743,10 @@ void main(){
     float offset=uSplit.y*mix(.38,1.,smoothstep(.18,.60,abs(uSplit.y)));
     float line=offset+rd.y*.62-wave;
     float dry=smoothstep(-.057,.057,line);
-    float dryDist=texture(uDryDist,vUv).r;
+    float dryDist=texture(uDryDist,suv).r;
     float exposed=1.-smoothstep(.08,.60,-uSplit.y);
     if(dryDist<0. && !opaqueHit) dry=max(dry,exposed);
-    result=mix(result,texture(uDryView,vUv).rgb*uSplit.z,dry);
+    result=mix(result,texture(uDryView,suv).rgb*uSplit.z,dry);
     if(dry>.5) signedDist=dryDist;
   }
   oColor=vec4(result,1);oDist=signedDist;

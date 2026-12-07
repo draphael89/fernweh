@@ -2,6 +2,7 @@ import { stageProgram, texture } from '../gl/gl.js';
 import { WATER_COLUMN_FS } from '../shaders/undersea.js';
 import { clamp, smoothstep } from '../core/math.js';
 import { DROP_FS, DROP_VS, SHEET_FS, SHEET_VS, VEIL_FS, VEIL_VS } from '../shaders/crossing.js';
+import { createLazyAsset } from './lazy-asset.js';
 
 const LIMIT = 4, LIFE = 7;
 
@@ -36,23 +37,24 @@ export class WaterCrossing {
     this.impact = new Float32Array(4 * LIMIT);
     this.course = new Float32Array(4 * LIMIT);
     this.uniforms = { uImpact: this.impact, uCourse: this.course, uCrossingCount: 0 };
-    this.retryAt = 0;
-  }
-
-  prepare(now = 0) {
-    if (this.ready || now < this.retryAt) return this.ready;
-    if (!this.shaders) {
-      this.shaders = {
-        drops: stageProgram(this.gl, 'water-crossing-drops', DROP_VS, DROP_FS),
-        veil: stageProgram(this.gl, 'water-crossing-veil', VEIL_VS, VEIL_FS),
-        sheet: stageProgram(this.gl, 'water-crossing-sheet', SHEET_VS, SHEET_FS),
-      };
-      this.waterColumn ??= stageProgram(this.gl, 'water-column', null, WATER_COLUMN_FS);
-      this.gl.flush();
-    }
-    this.ready = import('./crossing-sheet-mesh.js').then(({ loadCrossingSheet }) => loadCrossingSheet())
-      .then(({ phases, plunge, breach, paint, index }) => {
-        const gl = this.gl, colors = buffer(gl, paint);
+    this.asset = createLazyAsset({
+      label: 'the water sheet',
+      retryDelay: 4,
+      stage: () => {
+        this.shaders = {
+          drops: stageProgram(gl, 'water-crossing-drops', DROP_VS, DROP_FS),
+          veil: stageProgram(gl, 'water-crossing-veil', VEIL_VS, VEIL_FS),
+          sheet: stageProgram(gl, 'water-crossing-sheet', SHEET_VS, SHEET_FS),
+        };
+        this.waterColumn ??= stageProgram(gl, 'water-column', null, WATER_COLUMN_FS);
+        gl.flush();
+      },
+      load: async () => {
+        const { loadCrossingSheet } = await import('./crossing-sheet-mesh.js');
+        return loadCrossingSheet();
+      },
+      onReady: ({ phases, plunge, breach, paint, index }) => {
+        const colors = buffer(gl, paint);
         gl.bindVertexArray(null);
         const elements = buffer(gl, index, gl.ELEMENT_ARRAY_BUFFER);
         this.model = {
@@ -61,14 +63,14 @@ export class WaterCrossing {
           plunge: poses(gl, plunge, colors, elements),
           breach: poses(gl, breach, colors, elements),
         };
-        return true;
-      }).catch((error) => {
-        console.warn('Could not load the water sheet:', error.message);
-        this.ready = null;
-        this.retryAt = now + 4;
-        return false;
-      });
-    return this.ready;
+      },
+    });
+  }
+
+  get ready() { return this.asset.promise; }
+
+  prepare(now = 0) {
+    return this.asset.ensure(now);
   }
 
   update(frame, crossings, calm) {
@@ -117,11 +119,12 @@ export class WaterCrossing {
         dist: texture(gl, { w, h, format: 'r32f', filter: 'nearest' }),
       };
     }
+    const vw = post.viewW || w, vh = post.viewH || h;
     const copy = (target, attachment, image) => {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fb);
       gl.readBuffer(attachment);
       gl.bindTexture(gl.TEXTURE_2D, image.tex);
-      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, vw, vh);
       gl.readBuffer(gl.COLOR_ATTACHMENT0);
     };
     // Split frames reset temporal history. Borrow its next colour target until

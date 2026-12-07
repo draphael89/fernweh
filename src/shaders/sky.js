@@ -1,9 +1,45 @@
 // Everything above the horizon: sky, sun, moon, stars, the milky way and the aurora.
+import { COMMON } from './common.js';
+
+export const AURORA_LUT_FS = `
+${COMMON}
+uniform float uAurora;
+uniform float uTime;
+in vec2 vUv;
+out vec4 oColor;
+void main() {
+  if (uAurora < 0.01) { oColor = vec4(0.0); return; }
+  float az = vUv.x * TAU;
+  float y = vUv.y * vUv.y;
+  float r = sqrt(max(1.0 - y * y, 0.0));
+  vec3 d = vec3(cos(az) * r, y, sin(az) * r);
+  if (d.y < 0.02) { oColor = vec4(0.0); return; }
+  vec3 sum = vec3(0.0);
+  float jitter = fract(sin(dot(d.xz, vec2(127.1, 311.7))) * 43758.5) * 0.03;
+  for (int i = 0; i < 28; i++) {
+    float k = float(i) / 27.0;
+    float h = 1.0 + k * 0.95 + jitter;
+    vec2 p = d.xz * h / (d.y * 0.9 + 0.17);
+    float t = uTime * 0.045;
+    float sway = gnoise(vec2(p.x * 0.34 + t * 0.6, 3.1)) * 1.7 + gnoise(vec2(p.x * 1.15 - t, 8.0)) * 0.42;
+    float sway2 = gnoise(vec2(p.y * 0.3 - t * 0.4, 11.7)) * 1.9 + gnoise(vec2(p.y * 0.95 + t * 0.8, 4.0)) * 0.5;
+    float a = p.y + 2.1 - sway, c = p.x - 1.4 - sway2;
+    float curtain = exp(-a * a * 24.0) + 0.75 * exp(-c * c * 28.0) * smoothstep(-0.3, 0.3, gnoise(p * 0.21 + 5.0));
+    curtain += 0.5 * exp(-pow(p.y - 3.9 - sway * 1.3, 2.0) * 16.0);
+    float rays = 0.55 + 0.45 * gnoise(vec2((p.x + sway) * 9.0, uTime * 0.16)) + 0.3 * gnoise(vec2((p.y + sway2) * 11.0, uTime * 0.13 + 4.0));
+    float pulse = 0.65 + 0.35 * gnoise(p * 0.38 + vec2(t * 1.6, 0.0));
+    vec3 col = mix(vec3(0.08, 1.0, 0.45), vec3(0.45, 0.14, 0.92), smoothstep(0.12, 0.8, k));
+    sum += col * curtain * max(rays, 0.0) * pulse * exp(-k * 2.3);
+  }
+  oColor = vec4(sum * uAurora * smoothstep(0.02, 0.16, d.y) * (1.0 - smoothstep(0.75, 0.98, d.y)) * 0.027, 1.0);
+}`;
+
 export const SKY_GLSL = `
 uniform float uNight;     // 0 in daylight, 1 deep night
 uniform float uAurora;
 uniform float uTime;
 uniform mat3 uStarRot;
+uniform sampler2D uAuroraLut;
 
 vec3 starField(vec3 d) {
   vec3 a = abs(d);
@@ -41,24 +77,9 @@ vec3 milkyWay(vec3 d) {
 
 vec3 auroraLight(vec3 d) {
   if (uAurora < 0.01 || d.y < 0.02) return vec3(0.0);
-  vec3 sum = vec3(0.0);
-  float jitter = fract(sin(dot(d.xz, vec2(127.1, 311.7))) * 43758.5) * 0.03;
-  for (int i = 0; i < 28; i++) {
-    float k = (float(i) / 27.0);
-    float h = 1.0 + k * 0.95 + jitter;
-    vec2 p = d.xz * h / (d.y * 0.9 + 0.17);
-    float t = uTime * 0.045;
-    float sway = gnoise(vec2(p.x * 0.34 + t * 0.6, 3.1)) * 1.7 + gnoise(vec2(p.x * 1.15 - t, 8.0)) * 0.42;
-    float sway2 = gnoise(vec2(p.y * 0.3 - t * 0.4, 11.7)) * 1.9 + gnoise(vec2(p.y * 0.95 + t * 0.8, 4.0)) * 0.5;
-    float a = p.y + 2.1 - sway, c = p.x - 1.4 - sway2;
-    float curtain = exp(-a * a * 24.0) + 0.75 * exp(-c * c * 28.0) * smoothstep(-0.3, 0.3, gnoise(p * 0.21 + 5.0));
-    curtain += 0.5 * exp(-pow(p.y - 3.9 - sway * 1.3, 2.0) * 16.0);
-    float rays = 0.55 + 0.45 * gnoise(vec2((p.x + sway) * 9.0, uTime * 0.16)) + 0.3 * gnoise(vec2((p.y + sway2) * 11.0, uTime * 0.13 + 4.0));
-    float pulse = 0.65 + 0.35 * gnoise(p * 0.38 + vec2(t * 1.6, 0.0));
-    vec3 col = mix(vec3(0.08, 1.0, 0.45), vec3(0.45, 0.14, 0.92), smoothstep(0.12, 0.8, k));
-    sum += col * curtain * max(rays, 0.0) * pulse * exp(-k * 2.3);
-  }
-  return sum * uAurora * smoothstep(0.02, 0.16, d.y) * (1.0 - smoothstep(0.75, 0.98, d.y)) * 0.027;
+  float u = fract(atan(d.z, d.x) / TAU);
+  float v = sqrt(clamp(d.y, 0.0, 1.0));
+  return textureLod(uAuroraLut, vec2(u, v), 0.0).rgb;
 }
 
 uniform float uMeteor;
@@ -239,16 +260,19 @@ vec3 skyColor(vec3 d, bool discs) {
   float up = max(d.y, 0.0);
   if (uNight > 0.001) {
     vec3 base = mix(vec3(0.0105, 0.0165, 0.032), vec3(0.0016, 0.0032, 0.0105), pow(up, 0.45));
-    vec3 s = uStarRot * d;
-    float clear = smoothstep(-0.01, 0.2, d.y);
-    float swallowed = 1.0 - uVoid * smoothstep(0.55, 0.93, dot(d, normalize(uOmenSky.xyz + vec3(1e-4))));
-    col += (base + (starField(s) * 0.075 + milkyWay(s) * 0.019) * clear * swallowed) * uNight;
-    if (discs) col += meteors(d) * 0.09 * uNight;
+    col += base * uNight;
+    if (discs) {
+      vec3 s = uStarRot * d;
+      float clear = smoothstep(-0.01, 0.2, d.y);
+      float swallowed = 1.0 - uVoid * smoothstep(0.55, 0.93, dot(d, normalize(uOmenSky.xyz + vec3(1e-4))));
+      col += (starField(s) * 0.075 + milkyWay(s) * 0.019) * clear * swallowed * uNight;
+      col += meteors(d) * 0.09 * uNight;
+    }
     col += auroraLight(d) * uNight;
     if (discs) col += moonDisc(d) * uNight;
   }
   if (discs) col = theEye(d, col);
-  col = theTall(d, col);
+  if (discs) col = theTall(d, col);
   if (discs) {
     float cosS = dot(d, uSunDir);
     const float R = 0.0105;

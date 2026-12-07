@@ -218,6 +218,7 @@ ${WORLD_GLSL}
 ${CUT_GLSL_HORSE}
 uniform float uNight;
 uniform float uWetCoat;
+uniform float uFrame;
 in vec3 vRel;
 in vec3 vNormal;
 in vec3 vFlow;
@@ -287,9 +288,10 @@ void main() {
   vec3 wp = uCamPos + vRel;
   vec3 key = uSunDir.y > -0.04 ? uSunDir : uMoonDir;
   vec4 land = terrainAt(wp.xz, finestLod(wp.xz));
-  float near = birdShadow(wp + n * 0.022 + key * 0.045);
+  float near = keyShadow(wp, n, 0.045, ign(gl_FragCoord.xy, uFrame) * TAU);
   if (vKind == 3) near = mix(0.35, 1.0, near);
   float shadow = horizonLight(wp.y, max(land.x, 0.0), shadeAt(wp.xz).r) * cloudShadow(wp) * near;
+  albedo *= mix(1.0, 0.72, max(uWet, uWetCoat * 0.6));
   float day = step(-0.04, uSunDir.y);
   vec3 sun = sunLight(wp.y) * mix(1.0, shadow, day) * day;
   float ndl = dot(n, uSunDir);

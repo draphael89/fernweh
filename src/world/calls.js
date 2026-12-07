@@ -3,8 +3,9 @@
 // found by their own rules; the new places are laid here from the seed and the land.
 import { clamp, smoothstep } from '../core/math.js';
 import { hashInts } from '../core/rng.js';
+import { readJson, writeJson } from '../core/storage.js';
 import { ridgeLiftAt, windAt } from './gust.js';
-import { CELL, layCells, layHome, liftOf, spoutLevel, leafColours, driftColours } from './places.js';
+import { CELL, layCells, layCellsAsync, layHome, liftOf, spoutLevel, leafColours, driftColours } from './places.js';
 import { createThread, tailOf, streamOf } from './thread.js';
 import { createRidge } from './ridge.js';
 import { SHAPES, WHOLE, gathered as gather, createBeasts } from './constellations.js';
@@ -31,16 +32,14 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
   let stars = [];                 // places in the order they were first visited
   let came = [];                  // the figures whose creature has been down
   if (persist) {
-    try {
-      const saved = JSON.parse(localStorage.getItem(key) || '{}');
-      stars = saved.stars || [];
-      came = saved.came || [];
-    } catch { stars = []; came = []; }
+    const saved = readJson(key, {});
+    stars = saved.stars || [];
+    came = saved.came || [];
   }
   const visited = new Set(stars.map((s) => s.id));
   const save = () => {
     if (!persist) return;
-    try { localStorage.setItem(key, JSON.stringify({ stars, came })); } catch { /* private window */ }
+    writeJson(key, { stars, came });
   };
   recall();
 
@@ -135,13 +134,13 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
 
   // The clues are figures in the hills like any other, but their keeper says when they are read.
   // One that was read before it was ever listed here counts, quietly, as an old find does.
-  function adoptClues() {
-    for (const c of clues) {
-      if (places.some((p) => p.clue === c.id)) continue;
-      // Should the same figure already be known from the land's own list, it becomes the clue.
+  const pendingClues = new Set();
+  function adoptClues(async = false) {
+    const finishClue = (c, ground) => {
+      pendingClues.delete(c.id);
+      if (places.some((p) => p.clue === c.id)) return;
       let p = byId.get(c.id) || places.find((q) => q.kind === 'figure' && Math.hypot(q.x - c.x, q.z - c.z) < 60);
       if (!p) {
-        const ground = Math.max(land.query([[c.x, c.z]], 4, true)[0].h, 0);
         p = {
           id: c.id, kind: 'figure', x: c.x, z: c.z, ground, y: ground + 1, r: c.r || 0, found: false,
           name: 'A figure in the hill', line: 'Cut so large that only the sky can read it.',
@@ -158,12 +157,24 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
           save();
         }
       }
+    };
+    for (const c of clues) {
+      if (places.some((p) => p.clue === c.id) || pendingClues.has(c.id)) continue;
+      // Should the same figure already be known from the land's own list, it becomes the clue.
+      const existing = byId.get(c.id) || places.find((q) => q.kind === 'figure' && Math.hypot(q.x - c.x, q.z - c.z) < 60);
+      if (existing) { finishClue(c, existing.ground); continue; }
+      if (async && land.queryAsync) {
+        pendingClues.add(c.id);
+        land.queryAsync([[c.x, c.z]], 4, (info) => finishClue(c, Math.max(info[0].h, 0)), true);
+      } else {
+        finishClue(c, Math.max(land.query([[c.x, c.z]], 4, true)[0].h, 0));
+      }
     }
   }
 
   // Takes in what the other systems have surveyed since the last look.
-  function adopt() {
-    adoptClues();
+  function adopt(async = false) {
+    adoptClues(async);
     for (; seenWonders < wonders.list.length; seenWonders++) {
       const w = wonders.list[seenWonders];
       add({
@@ -179,20 +190,24 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     ];
     seenStones = sites.stones.length;
     seenFigures = sites.figures.length;
-    const info = land.query(fresh.map(({ s }) => [s.x, s.z]), 4, true);
-    fresh.forEach(({ s, kind }, i) => {
-      const ground = Math.max(info[i].h, 0);
-      const p = {
-        id: s.id, kind, x: s.x, z: s.z, ground, y: ground + (kind === 'stone' ? 3 : 1), r: s.r || 0, found: false,
-        name: kind === 'stone' ? 'A standing stone' : 'A figure in the hill',
-        line: kind === 'stone' ? 'Something old is cut into it.' : 'Cut so large that only the sky can read it.',
-        seed: (hashInts(seed, Math.round(s.x), Math.round(s.z)) % 997) / 997,
-      };
-      p.found = reached(p, null);
-      // One of the clues, already listed, is not listed twice.
-      if (kind === 'figure' && places.some((q) => q.clue !== undefined && Math.hypot(q.x - p.x, q.z - p.z) < 60)) return;
-      add(p);
-    });
+    const finishFresh = (info) => {
+      fresh.forEach(({ s, kind }, i) => {
+        const ground = Math.max(info[i].h, 0);
+        const p = {
+          id: s.id, kind, x: s.x, z: s.z, ground, y: ground + (kind === 'stone' ? 3 : 1), r: s.r || 0, found: false,
+          name: kind === 'stone' ? 'A standing stone' : 'A figure in the hill',
+          line: kind === 'stone' ? 'Something old is cut into it.' : 'Cut so large that only the sky can read it.',
+          seed: (hashInts(seed, Math.round(s.x), Math.round(s.z)) % 997) / 997,
+        };
+        p.found = reached(p, null);
+        // One of the clues, already listed, is not listed twice.
+        if (kind === 'figure' && places.some((q) => q.clue !== undefined && Math.hypot(q.x - p.x, q.z - p.z) < 60)) return;
+        add(p);
+      });
+    };
+    const coords = fresh.map(({ s }) => [s.x, s.z]);
+    if (async && land.queryAsync) land.queryAsync(coords, 4, finishFresh, true);
+    else finishFresh(land.query(coords, 4, true));
   }
 
   // A stone or a figure is listed at the height of the ground it stands on. Where the land has
@@ -211,7 +226,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
   } }]);
 
   // Lays the squares of country round a point that have not been laid yet.
-  function survey(x, z, most) {
+  function survey(x, z, most, async = false) {
     const ci = Math.floor(x / CELL), cj = Math.floor(z / CELL), n = Math.ceil(SURVEY / CELL);
     const missing = [];
     for (let j = cj - n; j <= cj + n; j++) {
@@ -224,10 +239,14 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     missing.sort((a, b) => a[2] - b[2]);
     const batch = missing.slice(0, most);
     for (const [i, j] of batch) cells.add(`${i},${j}`);
-    for (const p of layCells(land, seed, spawn, batch)) {
-      p.found = visited.has(p.id);
-      add(p);
-    }
+    const take = (made) => {
+      for (const p of made) {
+        p.found = visited.has(p.id);
+        add(p);
+      }
+    };
+    if (async) layCellsAsync(land, seed, spawn, batch, take);
+    else take(layCells(land, seed, spawn, batch));
   }
 
   // Far behind, places are let go; their squares are laid again if you return.
@@ -391,8 +410,8 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     const jumped = Math.hypot(body.x - surveyedAt[0], body.z - surveyedAt[1]) > 1500;
     if (wait <= 0 || jumped) {
       wait = 0.5;
-      adopt();
-      survey(body.x, body.z, jumped ? 1e9 : 8);
+      adopt(!jumped);
+      survey(body.x, body.z, jumped ? 1e9 : 8, !jumped);
       surveyedAt = [body.x, body.z];
     }
     tidy -= dt;

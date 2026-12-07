@@ -1,7 +1,7 @@
 import { elkhorn, vertexCount } from '../../assets/elkhorn.js';
+import { TAU } from '../core/math.js';
 import { decodeMeshBytes } from './painted-mesh.js';
 
-const TAU = Math.PI * 2;
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 
 // Massive brain corals grow into lobed domes. The shader follows their surface

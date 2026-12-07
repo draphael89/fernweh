@@ -3,6 +3,7 @@ import { mesh, program } from '../gl/gl.js';
 import { HATCHETFISH_FINS, HATCHETFISH_FS, HATCHETFISH_VS } from '../shaders/hatchetfish.js';
 import { SilverChannels, silverFishPose } from '../world/silver-descent.js';
 import { loadHatchetfish } from './hatchetfish-mesh.js';
+import { createLazyAsset } from './lazy-asset.js';
 
 const CAPACITY = 1500;
 
@@ -36,7 +37,17 @@ export class SilverDescent {
     this.visible = [];
     this.pose = new Float32Array(8);
     this.batches = [];
+    this.asset = createLazyAsset({
+      label: 'the silver school',
+      retryDelay: 12,
+      load: () => loadHatchetfish(),
+      onReady: (forms) => {
+        this.batches = forms.map((sculpt, lod) => setup(this.gl, sculpt, lod));
+      },
+    });
   }
+
+  get ready() { return this.asset.promise; }
 
   explore(x, y, z, sites) {
     this.nearby = this.water.around(x, y, z, sites);
@@ -50,17 +61,7 @@ export class SilverDescent {
     );
     if (!this.visible.length) return;
     if (!this.batches.length) {
-      if (!this.ready && (!this.retryAt || frame.uTime >= this.retryAt)) {
-        this.ready = loadHatchetfish().then((forms) => {
-          this.batches = forms.map((sculpt, lod) => setup(this.gl, sculpt, lod));
-          return true;
-        }).catch((error) => {
-          console.warn('Could not load the silver school:', error.message);
-          this.ready = null;
-          this.retryAt = frame.uTime + 12;
-          return false;
-        });
-      }
+      this.asset.ensure(frame.uTime);
       return;
     }
     const cp = Math.cos(dolphin.pitch);

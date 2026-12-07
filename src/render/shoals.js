@@ -1,4 +1,4 @@
-import { boxVisible, clamp, smoothstep } from '../core/math.js';
+import { TAU, boxVisible, clamp, smoothstep } from '../core/math.js';
 import { buildOarfish } from './oarfish.js';
 import { rankPosition } from '../world/shoal-formation.js';
 import { lanternCenter, lanternRankPhase } from '../world/lantern-layer.js';
@@ -11,7 +11,6 @@ export const distantSchools = {
   trevally: 'trevallyFar',
   lanternfish: 'lanternfishFar',
 };
-const TAU = Math.PI * 2;
 
 function path(school, time, night) {
   if (school.migrates) return lanternCenter(school, time, night);

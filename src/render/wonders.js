@@ -82,6 +82,10 @@ vec4 stoneFaces(vec3 q, vec3 w, vec3 dx, vec3 dy, float size, out vec3 tilt) {
 }
 void main() {
   float dist = length(vRel);
+  if (uWhale < 0.5) {
+    float farFade = 1.0 - smoothstep(15000.0, 17000.0, dist);
+    if (farFade < 0.999 && ign(gl_FragCoord.xy, uFrame) > farFade) discard;
+  }
   vec3 view = vRel / dist;
   vec3 wp = uCamPos + vRel;
   vec3 n = normalize(vNormal);
@@ -142,9 +146,12 @@ void main() {
   vec4 land = terrainAt(wp.xz, finestLod(wp.xz));
   float shadow = horizonLight(wp.y, max(land.x, 0.0), shadeAt(wp.xz).r) * cloudShadow(wp)
     * (uSunReach.w > 0.001 ? keyShadow(wp, plain * sign(dot(plain, uSunDir) + 0.2), 0.45, ign(gl_FragCoord.xy, uFrame) * TAU) : birdMark(wp));
-  // Wet and dark where the sea washes it.
-  albedo *= mix(1.0, 0.55, (1.0 - smoothstep(0.4, 4.5, wp.y)) * step(float(m == 1), 0.5));
-  vec3 col = litSurface(albedo, n, wp.y, shadow, ao);
+  // Wet and dark where the sea or rain washes it.
+  float wash = max((1.0 - smoothstep(0.4, 4.5, wp.y)) * step(float(m == 1), 0.5), uWet * 0.65);
+  albedo *= mix(1.0, 0.55, wash);
+  float rough = m == 4 ? mix(0.26, 0.14, uWet) : m == 1 ? mix(0.82, 0.48, uWet) : mix(0.68, 0.22, wash);
+  float metal = m == 4 ? 0.88 : 0.0;
+  vec3 col = litPBR(albedo, n, view, wp.y, shadow, ao, rough, metal);
   col += albedo * vec3(0.7, 0.66, 0.45) * sunLight(wp.y) * max(uSunDir.y, 0.0) * (0.035 - 0.015 * n.y) * ao;
   vec3 sun = sunLight(wp.y) * shadow;
   col += leafy * albedo * vec3(1.65, 1.30, 0.48) * sun * pow(max(dot(view, uSunDir), 0.0), 3.0) * 0.34 * ao;
@@ -155,8 +162,7 @@ void main() {
     col += mix(vec3(0.18, 0.72, 0.92), vec3(0.95, 0.82, 0.44), 0.35 + 0.35 * sin(vLocal.z * 0.05)) * wave * band * (0.28 + 1.85 * uNight) * uGlow;
   }
   if (m == 4) {
-    vec3 r = reflect(view, n);
-    col += albedo * (sun * pow(max(dot(r, uSunDir), 0.0), 22.0) * 1.6 + skyRadiance(normalize(vec3(r.x, max(r.y, 0.02), r.z))) * uSunE * 0.35 + vec3(0.22, 0.14, 0.05) * (0.3 + uNight) * uGlow);
+    col += albedo * vec3(0.22, 0.14, 0.05) * (0.3 + uNight) * uGlow;
   }
   col += albedo * vec3(0.012, 0.022, 0.044) * uNight;
   oColor = vec4(col, 1.0);
@@ -328,8 +334,8 @@ void main() {
     vTint = vec4(mix(warm, pale, h.w), sin(t * PI) * 0.64 * (1.0 - smoothstep(320.0, 880.0, d)));
     vKind = 2.0;
   }
-  // Thins away against the eye, so that flying through it never blinds.
-  vTint.a *= smoothstep(4.0, 22.0, length(vRel));
+  // Thins away against the eye and dissolves smoothly at the 9 km horizon.
+  vTint.a *= smoothstep(4.0, 22.0, length(vRel)) * (1.0 - smoothstep(7500.0, 9000.0, d));
   gl_Position = project(vRel);
 }`;
 const RING_FS = `
@@ -414,6 +420,27 @@ export class WonderView {
       flock: program(gl, 'flock', FLOCK_VS, FLOCK_FS),
     };
     this.built = new Map();
+    this.pending = new Set();
+    this.worker = null;
+    try {
+      this.worker = new Worker(new URL('./landmark-worker.js', import.meta.url), { type: 'module' });
+      this.worker.onmessage = ({ data }) => {
+        const { id, shape } = data;
+        this.pending.delete(id);
+        const w = this.wonders.list.find((item) => item.id === id);
+        if (!w || this.built.has(id)) return;
+        this.wonders.setSolids(w, shape.solids);
+        this.built.set(id, { solid: this.upload(shape.geo), falls: shape.falls.length ? this.fallsMesh(shape.falls) : null, w });
+      };
+      this.worker.onerror = (event) => {
+        event.preventDefault();
+        this.worker?.terminate();
+        this.worker = null;
+        this.pending.clear();
+      };
+    } catch {
+      this.worker = null;
+    }
     this.whale = this.upload(buildWhale(seed));
     this.empty = gl.createVertexArray();
     this.rng = createRng(seed ^ 0x2545f491);
@@ -459,12 +486,20 @@ export class WonderView {
     return mesh(this.gl, [{ loc: 0, data: new Float32Array(pos), size: 3 }, { loc: 1, data: new Float32Array(info), size: 4 }]);
   }
 
-  // Builds shapes as wonders come within sight, one per frame, and frees the distant ones.
+  // Builds shapes as wonders come within sight (heavy isles/trees off-thread in live play), and frees distant ones.
   stream(cam, all = false) {
     for (const w of this.wonders.list) {
       const d = Math.hypot(cam[0] - w.pos[0], cam[2] - w.pos[2]);
       const have = this.built.get(w.id);
       if (!have && d < 17000) {
+        if (!all && this.worker && (w.kind === 'isles' || w.kind === 'tree') && w.id !== 'home-arch') {
+          if (!this.pending.has(w.id)) {
+            this.pending.add(w.id);
+            this.worker.postMessage({ id: w.id, kind: w.kind, seed: w.seed, biome: w.biome });
+          }
+          continue;
+        }
+        this.pending.delete(w.id);
         const shape = (w.id === 'home-arch' && this.coastalArch) || BUILDERS[w.kind](createRng(w.seed), w.biome);
         this.wonders.setSolids(w, shape.solids);
         this.built.set(w.id, { solid: this.upload(shape.geo), falls: shape.falls.length ? this.fallsMesh(shape.falls) : null, w });
@@ -473,6 +508,7 @@ export class WonderView {
         have.solid.destroy();
         have.falls?.destroy();
         this.built.delete(w.id);
+        this.pending.delete(w.id);
       }
     }
   }

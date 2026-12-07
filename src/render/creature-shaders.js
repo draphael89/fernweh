@@ -113,7 +113,7 @@ void main() {
       if (kind == 4) {
         // Ears swivel and flick about their base.
         vec3 e = vec3(uSk[5].x * side, joint.y + uSk[5].y, joint.z + uSk[5].z);
-        rotX(p, n, joint + vec3(uSk[5].x * side, 0.06, 0.03), -i6.z * 0.6);
+        rotX(p, n, e, -i6.z * 0.6);
       }
       if (kind == 3) rotX(p, n, joint + vec3(0.0, -0.02, 0.04), -i5.w);
       if (kind >= 2) rotX(p, n, joint, -i5.z);
@@ -172,7 +172,7 @@ void main() {
       float bendU = kind == 1 ? aBone.y : 1.0;
       // The flamingo's neck curls in two bends; others pitch as one.
       if (uSk[6].w > 0.5) {
-        rotX(p, n, base, -i5.x * smoothstep(0.0, 0.5, aBone.y) * (kind == 1 ? 1.0 : 1.0));
+        rotX(p, n, base, -i5.x * smoothstep(0.0, 0.5, bendU));
         rotX(p, n, base + vec3(0.0, 0.3, 0.1), i5.x * 0.35 * smoothstep(0.5, 1.0, bendU));
       } else rotX(p, n, base, -i5.x * bendU);
       rotY(p, n, base, i5.y * bendU);
@@ -239,9 +239,9 @@ void main() {
   float lod = finestLod(origin.xz);
   float hc = planted ? terrainAt(origin.xz, lod).x : origin.y;
   float dist = distance(vec3(origin.x, planted ? hc : origin.y, origin.z), uCamPos);
-  // Far away, never smaller than a few pixels, so herds still read from the air.
+  // Far away, keep herds readable without inflating deer into giants.
   float grow = max(1.0, uLodMin * uPixelAngle * dist / (L * scale));
-  float s = scale * min(grow, 6.0);
+  float s = scale * min(grow, 2.0);
   vec3 up = vec3(0.0, 1.0, 0.0);
   float sun = 1.0;
   if (planted) {
@@ -265,7 +265,7 @@ void main() {
 
   #ifndef SUBMERGED
   vec2 sh = shadeAt(origin.xz);
-  float ground = terrainAt(origin.xz, 4.0).x;
+  float ground = planted ? hc : terrainAt(origin.xz, 4.0).x;
   sun = horizonLight(world.y, max(ground, 0.0), sh.r) * cloudShadow(world);
   #endif
 
@@ -324,6 +324,8 @@ layout(location = 0) out vec4 oColor;
 layout(location = 1) out float oDist;
 void main() {
   float dist = length(vRel);
+  float farFade = 1.0 - smoothstep(1150.0, 1400.0, dist);
+  if (farFade < 0.999 && ign(gl_FragCoord.xy, uFrame) > farFade) discard;
   vec3 view = vRel / dist;
   vec3 n = normalize(vNormal);
   if (dot(n, view) > 0.0) n = -n;
@@ -336,8 +338,11 @@ void main() {
     albedo *= 1.0 + g * 0.22 * near * (0.4 + min(vFur, 1.0) * 0.6);
   }
   float shadow = vLight.x * (uSunReach.w > 0.001 ? keyShadow(wp, n, 0.09, ign(gl_FragCoord.xy, uFrame) * TAU) : birdMark(wp));
+  // Wet pelts darken and catch soft sky specular in rain.
+  albedo *= mix(1.0, 0.68, uWet);
+  float rough = vLight.y < 0.0 ? clamp(-vLight.y, 0.08, 0.45) : mix(0.78, 0.28, uWet);
   // The ground close under a belly is half the world: less sky reaches it.
-  vec3 col = litSurface(albedo, n, wp.y, shadow, 0.72 + 0.28 * smoothstep(-0.8, 0.5, n.y));
+  vec3 col = litPBR(albedo, n, view, wp.y, shadow, 0.72 + 0.28 * smoothstep(-0.8, 0.5, n.y), rough, 0.0);
   col += albedo * vec3(0.62, 0.58, 0.32) * sunLight(wp.y) * max(0.4 - n.y * 0.6, 0.0) * max(uSunDir.y, 0.0) * 0.07;
   vec3 sun = sunLight(wp.y) * shadow;
   // Soft light through fur and feathers at the rim, brighter against the sun so wildlife separates cleanly from terrain.
@@ -441,8 +446,9 @@ void main() {
   vec2 right = vec2(cos(heading), sin(heading));
   float len = s0.w, wid = s1.x, tall = s1.y;
   vec2 c = s0.xy;
-  float dist = distance(vec3(c.x, uCamPos.y, c.y), uCamPos);
-  float grow = clamp(uLodMin * uPixelAngle * distance(vec3(c.x, 0.0, c.y), vec3(uCamPos.x, 0.0, uCamPos.z)) / len, 1.0, 6.0);
+  float groundY = s1.w < 1e4 ? s1.w : terrainAt(c, finestLod(c)).x;
+  float dist = distance(vec3(c.x, groundY, c.y), uCamPos);
+  float grow = clamp(uLodMin * uPixelAngle * dist / len, 1.0, 2.0);
   len *= grow; wid *= grow; tall *= grow;
   // The cast shadow runs away from the light, longer when the light is low.
   float elev = max(key.y, 0.12);

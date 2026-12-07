@@ -92,6 +92,8 @@ vec3 relief(vec3 n, vec3 pos, float h) {
 
 void main() {
   float dist = length(vRel);
+  float farFade = 1.0 - smoothstep(750.0, 900.0, dist);
+  if (farFade < 0.999 && ign(gl_FragCoord.xy, uFrame) > farFade) discard;
   vec3 n = normalize(vNormal);
   vec3 plain = n;
   vec3 wp = uCamPos + vRel;
@@ -122,7 +124,8 @@ void main() {
   float shadow = horizonLight(wp.y, max(vGround, 0.0), shadeAt(wp.xz).r) * cloudShadow(wp)
     * keyShadow(wp, plain, 0.05, ign(gl_FragCoord.xy, uFrame) * TAU);
   float ao = mix(0.38, 1.0, smoothstep(0.1, 0.9, vLocal.y)) * (0.7 + 0.55 * min(weather.b, 0.6));
-  vec3 col = litSurface(albedo, n, wp.y, shadow, ao);
+  albedo *= mix(1.0, 0.62, uWet);
+  vec3 col = litPBR(albedo, n, normalize(vRel), wp.y, shadow, ao, mix(0.64, 0.20, uWet), 0.0);
   col += albedo * vec3(0.6, 0.62, 0.35) * sunLight(wp.y) * max(uSunDir.y, 0.0) * 0.028 * ao;
   float breath = 0.65 + 0.35 * sin(uTime * 1.25 + vInfo.z * 20.0 - vLocal.y * 3.2);
   float call = mix(1.0, 0.28, vInfo.x);

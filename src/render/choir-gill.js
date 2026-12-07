@@ -4,6 +4,7 @@ import {poseReefVertex} from '../world/choir-reef-pose.js';
 import {boundsOf,distanceToBounds,surface} from './choir-surface.js';
 import {GILL_VS,GILL_FS,LAMP_COUNT} from '../shaders/choir-gill.js';
 import {GillCurrent} from './gill-current.js';
+import {createLazyAsset} from './lazy-asset.js';
 
 // In basin-local metres. The exact bounds replace this survey box on upload.
 const MOUTH = {min:[-230,-400,129],max:[-94,-59,253]};
@@ -49,37 +50,37 @@ export class ChoirGill {
     this.gl=gl;
     this.host=host;
     this.bounds=MOUTH;
-    this.loaded=false;
-    this.retryAt=0;
     this.lamps=new Float32Array(2*LAMP_COUNT*3);
     this.point=[0,0,0];
+    this.asset=createLazyAsset({
+      label:'the choir gill',
+      retryDelay:12,
+      stage:()=>{
+        this.stage=stageProgram(gl,'choir-gill',GILL_VS,GILL_FS);
+        this.stageDepth=stageProgram(gl,'choir-gill-depth',GILL_VS,'void main(){}');
+      },
+      load:()=>Promise.all([import('./choir-reef-mesh.js').then(m=>m.loadChoirGill()),import('../world/choir-gill.js')]),
+      onReady:([forms,{GILL_PATH}])=>{
+        this.paint=this.stage();
+        this.depth=this.stageDepth();
+        this.bounds=boundsOf(forms[0]);
+        this.models=forms.map(f=>surface(gl,f));
+        this.lampForm=forms[1];
+        const roof=ribbonVertices(this.lampForm,GILL_PATH,false);
+        const hem=ribbonVertices(this.lampForm,GILL_PATH,true);
+        this.indices=[...roof,...hem];
+        this.current=new GillCurrent(gl,GILL_PATH);
+        this.contactData=forms.contactData;
+      },
+    });
   }
 
+  get ready() { return this.asset.promise; }
+  get loaded() { return this.asset.loaded; }
+
   prepare(time) {
-    if(this.ready || time<this.retryAt || !this.host.far)return;
-    const gl=this.gl;
-    this.stage??=stageProgram(gl,'choir-gill',GILL_VS,GILL_FS);
-    this.stageDepth??=stageProgram(gl,'choir-gill-depth',GILL_VS,'void main(){}');
-    this.ready=Promise.all([import('./choir-reef-mesh.js').then(m=>m.loadChoirGill()),
-      import('../world/choir-gill.js')]).then(([forms,{GILL_PATH}])=>{
-      this.paint=this.stage();
-      this.depth=this.stageDepth();
-      this.bounds=boundsOf(forms[0]);
-      this.models=forms.map(f=>surface(gl,f));
-      this.lampForm=forms[1];
-      const roof=ribbonVertices(this.lampForm,GILL_PATH,false);
-      const hem=ribbonVertices(this.lampForm,GILL_PATH,true);
-      this.indices=[...roof,...hem];
-      this.current=new GillCurrent(gl,GILL_PATH);
-      this.contactData=forms.contactData;
-      this.loaded=true;
-      return true;
-    }).catch(error=>{
-      console.warn('Could not load the choir gill:',error.message);
-      this.retryAt=time+12;
-      this.ready=null;
-      return false;
-    });
+    if(!this.host.far)return;
+    this.asset.ensure(time);
   }
 
   update(frame,ridge,planes,calm) {

@@ -2,9 +2,10 @@
 // generated buffers (noise, reverb impulse, insects), smoothed parameter
 // control and a voice tracker that keeps the node graph bounded.
 
-export const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+import { clamp, lerp } from '../core/math.js';
+
+export { clamp, lerp };
 export const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
-export const lerp = (a, b, t) => a + (b - a) * t;
 export const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 
 export function smoothstep(e0, e1, x) {

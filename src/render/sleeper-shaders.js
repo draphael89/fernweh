@@ -369,6 +369,11 @@ layout(location = 0) out vec4 oColor;
 layout(location = 1) out float oDist;
 void main() {
   float dist = length(vRel);
+  // Smoothly thin half the distant back-trees over 1650..1850 m instead of a hard 50% pop.
+  if (fract(vMat.y * 19.7) > 0.5) {
+    float farFade = 1.0 - smoothstep(1650.0, 1850.0, dist);
+    if (farFade < 0.999 && ign(gl_FragCoord.xy, uFrame) > farFade) discard;
+  }
   vec3 view = vRel / dist;
   vec3 wp = uCamPos + vRel;
   vec3 n = normalize(vNormal);

@@ -20,11 +20,25 @@ export class Clouds {
     this.slots = [];
     this.flip = 0;
     this.reset = true;
+    this.maxW = 0;
+    this.maxH = 0;
+    this.viewW = 0;
+    this.viewH = 0;
+    this.uvScale = [1, 1];
+    this.prevUvScale = [1, 1];
+    this.prevWind = null;
+    this.phase = 0;
   }
 
   resize(w, h) {
     const { gl } = this;
     const hw = Math.max(1, Math.ceil(w / 2)), hh = Math.max(1, Math.ceil(h / 2));
+    if (hw === this.maxW && hh === this.maxH) {
+      this.setViewport(w, h);
+      return;
+    }
+    this.maxW = hw;
+    this.maxH = hh;
     for (const s of this.slots) {
       destroyTarget(gl, s.target);
       destroyTexture(gl, s.color);
@@ -37,6 +51,18 @@ export class Clouds {
     };
     this.slots = [make(), make(), make()];
     this.reset = true;
+    this.setViewport(w, h);
+    this.prevUvScale = [...this.uvScale];
+  }
+
+  setViewport(w, h) {
+    this.viewW = Math.max(1, Math.min(this.maxW, Math.ceil(w / 2)));
+    this.viewH = Math.max(1, Math.min(this.maxH, Math.ceil(h / 2)));
+    this.uvScale = [this.viewW / this.maxW, this.viewH / this.maxH];
+    for (const s of this.slots) {
+      s.target.vw = this.viewW;
+      s.target.vh = this.viewH;
+    }
   }
 
   // Cloud density at a point, read back a few frames late (or at once when stepping).
@@ -77,20 +103,48 @@ export class Clouds {
     return this.inside;
   }
 
-  render(frame, view, post) {
+  render(frame, view, post, froxels) {
     const { gl, slots } = this;
     const raw = slots[2];
     const next = slots[this.flip], past = slots[1 - this.flip];
+    // Use 4-frame quarter-res checkerboard in live flight, full half-res on immediate/reset frames for determinism.
+    const useChecker = !view.immediate && !this.reset;
+    const BAYER = [[0, 0], [1, 1], [1, 0], [0, 1]];
+    const checkerOff = useChecker ? BAYER[this.phase & 3] : [-1, -1];
+    const rawW = useChecker ? Math.max(1, Math.ceil(this.viewW / 2)) : this.viewW;
+    const rawH = useChecker ? Math.max(1, Math.ceil(this.viewH / 2)) : this.viewH;
+    raw.target.vw = rawW;
+    raw.target.vh = rawH;
     bindTarget(gl, raw.target);
-    this.march.use(frame, { uSceneDist: post.world.dist });
+    this.march.use(frame, {
+      uSceneDist: post.world.dist, uUvScale: post.uvScale,
+      uFullCloudSize: [this.viewW, this.viewH], uCheckerOff: checkerOff,
+    });
     fullscreen(gl);
+
+    const wind = frame.uWind || [0, 0];
+    const windDelta = this.prevWind && !this.reset ? [wind[0] - this.prevWind[0], wind[1] - this.prevWind[1]] : [0, 0];
+    this.prevWind = [wind[0], wind[1]];
     bindTarget(gl, next.target);
-    this.steady.use(frame, { uRaw: raw.color, uRawDist: raw.dist, uPast: past.color, uReset: this.reset ? 1 : 0 });
+    this.steady.use(frame, {
+      uRaw: raw.color, uRawDist: raw.dist, uPast: past.color, uPastDist: past.dist,
+      uSceneDist: post.world.dist, uUvScale: post.uvScale,
+      uReset: this.reset ? 1 : 0,
+      uCloudSize: [this.viewW, this.viewH], uRawSize: [rawW, rawH],
+      uCheckerOff: checkerOff, uWindDelta: windDelta,
+      uPrevCloudScale: this.prevUvScale,
+    });
     fullscreen(gl);
     bindTarget(gl, post.scene.target);
-    this.join.use({ uColor: post.world.tex, uDist: post.world.dist, uCloudColor: next.color, uCloudDist: next.dist });
+    this.join.use({
+      uColor: post.world.tex, uDist: post.world.dist, uUvScale: post.uvScale,
+      uCloudColor: next.color, uCloudDist: next.dist, uCloudSize: [this.viewW, this.viewH],
+      ...(froxels ? froxels.uniforms : {}),
+    });
     fullscreen(gl);
+    this.prevUvScale = [...this.uvScale];
     this.flip = 1 - this.flip;
+    this.phase = (this.phase + 1) & 3;
     this.reset = false;
   }
 }

@@ -1,9 +1,9 @@
 // Metre-space arch from tools/blender/home_arch.py, with the seeded canopy's
 // pigment and collision spheres fitted to the final sculpted stone.
-export async function loadHomeArch() {
-  const response = await fetch(new URL('../../assets/home-arch.bin', import.meta.url));
-  if (!response.ok) throw new Error(`Home arch returned HTTP ${response.status}`);
-  const data = new DataView(await response.arrayBuffer());
+import { fetchBinary, readUint16Indices } from './mesh-io.js';
+
+function decodeHomeArch(buffer) {
+  const data = new DataView(buffer);
   if (data.byteLength < 16 || data.getUint32(0) !== 0x41524348) throw new Error('Invalid home arch mesh');
   const vertices = data.getUint32(4, true), count = data.getUint32(8, true), spheres = data.getUint32(12, true);
   if (!vertices || vertices > 65535 || !count || count % 3 || !spheres ||
@@ -20,15 +20,16 @@ export async function loadHomeArch() {
       colour[j] = data.getUint8(offset + 9 + axis) / 255;
     }
   }
-  const index = new Uint32Array(count);
-  for (let i = 0; i < count; i++, offset += 2) {
-    index[i] = data.getUint16(offset, true);
-    if (index[i] >= vertices) throw new Error('Invalid home arch index');
-  }
+  const { index, offset: next } = readUint16Indices(data, offset, count, vertices, 'home arch');
+  offset = next;
   const solids = [];
   for (let i = 0; i < spheres; i++, offset += 16) {
     const c = [0, 4, 8].map(k => data.getFloat32(offset + k, true));
     solids.push({ c, r: data.getFloat32(offset + 12, true) });
   }
   return { geo: { position, normal, colour, info, index }, solids, falls: [] };
+}
+
+export function loadHomeArch() {
+  return fetchBinary(new URL('../../assets/home-arch.bin', import.meta.url), decodeHomeArch, 'home arch');
 }
