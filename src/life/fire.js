@@ -3,6 +3,10 @@
 export const FIRE_SIZE = 192;
 export const FIRE_CELL = 8;
 
+const DI = [1, -1, 0, 0, 1, 1, -1, -1];
+const DJ = [0, 0, 1, -1, 1, -1, 1, -1];
+const DINV = [1, 1, 1, 1, Math.SQRT1_2, Math.SQRT1_2, Math.SQRT1_2, Math.SQRT1_2];
+
 export class Fire {
   constructor(rng, land) {
     Object.assign(this, { rng, land });
@@ -15,6 +19,17 @@ export class Fire {
     this.clock = 0;
     this.version = 0;
     this.scars = new Set();     // every burnt cell of the world, "i,j", kept for good
+    this.scarCoords = new Map();
+  }
+
+  scarIJ(key) {
+    let pair = this.scarCoords.get(key);
+    if (!pair) {
+      const comma = key.indexOf(',');
+      pair = [Number(key.slice(0, comma)), Number(key.slice(comma + 1))];
+      this.scarCoords.set(key, pair);
+    }
+    return pair;
   }
 
   get map() {
@@ -28,7 +43,7 @@ export class Fire {
     this.burning.length = 0;
     // Old burns that fall inside the new window come back black.
     for (const key of this.scars) {
-      const [i, j] = key.split(',').map(Number);
+      const [i, j] = this.scarIJ(key);
       const k = this.index((i + 0.5) * FIRE_CELL, (j + 0.5) * FIRE_CELL);
       if (k >= 0) {
         this.state[k] = 2;
@@ -43,15 +58,22 @@ export class Fire {
     if (this.burning.length || !this.scars.size) return;
     if (this.origin && Math.hypot(x - this.origin[0] - 768, z - this.origin[1] - 768) < 380) return;
     for (const key of this.scars) {
-      const [i, j] = key.split(',').map(Number);
+      const [i, j] = this.scarIJ(key);
       if (Math.abs(i * FIRE_CELL - x) < 700 && Math.abs(j * FIRE_CELL - z) < 700) return this.recentre(x, z);
     }
   }
 
   remember(k) {
     const [x, z] = this.cellCentre(k);
-    this.scars.add(`${Math.floor(x / FIRE_CELL)},${Math.floor(z / FIRE_CELL)}`);
-    if (this.scars.size > 6000) this.scars.delete(this.scars.values().next().value);
+    const i = Math.floor(x / FIRE_CELL), j = Math.floor(z / FIRE_CELL);
+    const key = `${i},${j}`;
+    this.scars.add(key);
+    this.scarCoords.set(key, [i, j]);
+    if (this.scars.size > 6000) {
+      const oldest = this.scars.values().next().value;
+      this.scars.delete(oldest);
+      this.scarCoords.delete(oldest);
+    }
   }
 
   index(x, z) {
@@ -122,11 +144,11 @@ export class Fire {
       this.bytes[k * 4] = Math.max(this.bytes[k * 4], 150);
       if (rain > 0.55) continue;
       for (let n = 0; n < 8; n++) {
-        const di = [1, -1, 0, 0, 1, 1, -1, -1][n], dj = [0, 0, 1, -1, 1, -1, 1, -1][n];
+        const di = DI[n], dj = DJ[n];
         const m = k + dj * FIRE_SIZE + di;
         const i = m % FIRE_SIZE, j = (m - i) / FIRE_SIZE;
         if (i < 1 || j < 1 || i >= FIRE_SIZE - 1 || j >= FIRE_SIZE - 1 || this.state[m]) continue;
-        const along = (di * wind[0] + dj * wind[1]) / Math.hypot(di, dj);
+        const along = (di * wind[0] + dj * wind[1]) * DINV[n];
         const push = 0.35 + Math.max(0, along) * (1.4 + gust * 1.6);
         const [x, z] = this.cellCentre(m);
         const f = this.fuel(x, z);
@@ -140,13 +162,36 @@ export class Fire {
 
   // The nearest burning cell within r of a point.
   near(x, z, r) {
-    if (!this.burning.length) return null;
+    if (!this.burning.length || !this.origin) return null;
+    const ox = this.origin[0], oz = this.origin[1];
+    const span = FIRE_SIZE * FIRE_CELL;
+    if (x + r < ox || x - r > ox + span || z + r < oz || z - r > oz + span) return null;
+    const rad = Math.ceil(r / FIRE_CELL);
     let best = null, bd = r * r;
-    for (const k of this.burning) {
-      const cx = this.origin[0] + ((k % FIRE_SIZE) + 0.5) * FIRE_CELL;
-      const cz = this.origin[1] + (Math.floor(k / FIRE_SIZE) + 0.5) * FIRE_CELL;
-      const d = (cx - x) ** 2 + (cz - z) ** 2;
-      if (d < bd) { bd = d; best = { x: cx, z: cz, d: 0, ev: this.cause[k] }; }
+    if ((2 * rad + 1) * (2 * rad + 1) < this.burning.length) {
+      const ci = Math.floor((x - ox) / FIRE_CELL), cj = Math.floor((z - oz) / FIRE_CELL);
+      const i0 = Math.max(1, ci - rad), i1 = Math.min(FIRE_SIZE - 2, ci + rad);
+      const j0 = Math.max(1, cj - rad), j1 = Math.min(FIRE_SIZE - 2, cj + rad);
+      for (let j = j0; j <= j1; j++) {
+        const cz = oz + (j + 0.5) * FIRE_CELL;
+        const dz2 = (cz - z) * (cz - z);
+        if (dz2 >= bd) continue;
+        const row = j * FIRE_SIZE;
+        for (let i = i0; i <= i1; i++) {
+          const k = row + i;
+          if (this.state[k] !== 1) continue;
+          const cx = ox + (i + 0.5) * FIRE_CELL;
+          const d = (cx - x) * (cx - x) + dz2;
+          if (d < bd) { bd = d; best = { x: cx, z: cz, d: 0, ev: this.cause[k] }; }
+        }
+      }
+    } else {
+      for (const k of this.burning) {
+        const cx = ox + ((k % FIRE_SIZE) + 0.5) * FIRE_CELL;
+        const cz = oz + (Math.floor(k / FIRE_SIZE) + 0.5) * FIRE_CELL;
+        const d = (cx - x) ** 2 + (cz - z) ** 2;
+        if (d < bd) { bd = d; best = { x: cx, z: cz, d: 0, ev: this.cause[k] }; }
+      }
     }
     if (best) best.d = Math.sqrt(bd);
     return best;

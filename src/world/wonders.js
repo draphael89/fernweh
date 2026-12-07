@@ -81,10 +81,7 @@ export class Wonders {
     return { ...spot, fits: fits(spot) };
   }
 
-  bestSpot(kind, x, z, rng, spread) {
-    const points = [[x, z]];
-    for (let i = 0; i < 40; i++) points.push([x + rng.range(-spread, spread), z + rng.range(-spread, spread)]);
-    const info = this.land.query(points, 16);
+  scoreSpot(kind, points, info) {
     let best = 0, score = -1e9;
     info.forEach((s, i) => {
       let v;
@@ -95,6 +92,27 @@ export class Wonders {
       if (v > score) { score = v; best = i; }
     });
     return { x: points[best][0], z: points[best][1], ...info[best] };
+  }
+
+  bestSpot(kind, x, z, rng, spread) {
+    const points = [[x, z]];
+    for (let i = 0; i < 40; i++) points.push([x + rng.range(-spread, spread), z + rng.range(-spread, spread)]);
+    return this.scoreSpot(kind, points, this.land.query(points, 16));
+  }
+
+  settleAsync(kind, x, z, rng, spread, onDone) {
+    const fits = (s) => (kind === 'tree' ? s.h > 6 && s.h < 520 : kind === 'spire' ? s.h > 12 : kind === 'arch' ? s.h > -45 && s.h < 120 : true);
+    const attempt = (tries) => {
+      const s = spread * (1 + tries * 0.8);
+      const points = [[x, z]];
+      for (let i = 0; i < 40; i++) points.push([x + rng.range(-s, s), z + rng.range(-s, s)]);
+      this.land.queryAsync(points, 16, (info) => {
+        const spot = this.scoreSpot(kind, points, info);
+        if (fits(spot) || tries >= 3) onDone({ ...spot, fits: fits(spot) });
+        else attempt(tries + 1);
+      });
+    };
+    attempt(0);
   }
 
   add(kind, spot, id, rng, extra = {}) {
@@ -155,7 +173,7 @@ export class Wonders {
     return best;
   }
 
-  layRings(id, from, to, count) {
+  layRings(id, from, to, count, async = false) {
     const side = V.norm(V.cross(V.sub(to, from), [0, 1, 0]));
     const point = (u) => {
       const p = V.lerp(from, to, u * 0.9);
@@ -163,13 +181,17 @@ export class Wonders {
     };
     const pts = [];
     for (let i = 0; i < count; i++) pts.push(point(i / (count - 1)));
+    const finish = (info) => {
+      pts.forEach((p, i) => { p[1] = Math.max(p[1], info[i].h + 55); });
+      pts.forEach((p, i) => {
+        const ahead = pts[Math.min(i + 1, count - 1)], behind = pts[Math.max(i - 1, 0)];
+        this.gates.push({ id: `${id}-${i}`, chain: id, index: i, pos: p, normal: V.norm(V.sub(ahead, behind)), flare: 0 });
+      });
+    };
     // Keep each ring clear of the land beneath it.
-    const info = this.land.query(pts.map((p) => [p[0], p[2]]), 8);
-    pts.forEach((p, i) => { p[1] = Math.max(p[1], info[i].h + 55); });
-    pts.forEach((p, i) => {
-      const ahead = pts[Math.min(i + 1, count - 1)], behind = pts[Math.max(i - 1, 0)];
-      this.gates.push({ id: `${id}-${i}`, chain: id, index: i, pos: p, normal: V.norm(V.sub(ahead, behind)), flare: 0 });
-    });
+    const coords = pts.map((p) => [p[0], p[2]]);
+    if (async && this.land.queryAsync) this.land.queryAsync(coords, 8, finish);
+    else finish(this.land.query(coords, 8));
   }
 
   explore(px, pz) {
@@ -193,6 +215,34 @@ export class Wonders {
             const a = rng() * TAU;
             this.layRings(w.id, [spot.x + Math.cos(a) * 1900, 120, spot.z + Math.sin(a) * 1900], V.add(w.pos, [0, useKind === 'isles' ? 130 : 260, 0]), 7);
           }
+        }
+      }
+    }
+  }
+
+  // Non-blocking exploration for live flight: never stalls the GPU pipeline.
+  exploreAsync(px, pz) {
+    if (!this.land.queryAsync) { this.explore(px, pz); return; }
+    const ci = Math.floor(px / CELL), cj = Math.floor(pz / CELL);
+    for (let r = 0; r <= 2; r++) {
+      for (let j = -r; j <= r; j++) {
+        for (let i = -r; i <= r; i++) {
+          const key = `${ci + i},${cj + j}`;
+          if (this.cells.has(key)) continue;
+          this.cells.set(key, true);
+          const rng = createRng(hashInts(this.seed, ci + i, cj + j, 5));
+          const x = (ci + i + rng.range(0.2, 0.8)) * CELL, z = (cj + j + rng.range(0.2, 0.8)) * CELL;
+          if (Math.hypot(x - this.spawn.x, z - this.spawn.z) < 8200 || rng() > 0.62) return;
+          const kind = rng.pick(['arch', 'tree', 'isles', 'spire', 'tree', 'isles']);
+          this.settleAsync(kind, x, z, rng, 1500, (spot) => {
+            const useKind = kind === 'tree' && spot.h < 5 ? 'arch' : kind;
+            const w = this.add(useKind, spot, `c${key}`, rng);
+            if (rng() < 0.35) {
+              const a = rng() * TAU;
+              this.layRings(w.id, [spot.x + Math.cos(a) * 1900, 120, spot.z + Math.sin(a) * 1900], V.add(w.pos, [0, useKind === 'isles' ? 130 : 260, 0]), 7, true);
+            }
+          });
+          return;
         }
       }
     }
@@ -236,7 +286,7 @@ export class Wonders {
     this.timer -= dt;
     if (this.timer <= 0) {
       this.timer = 0.4;
-      this.explore(p[0], p[2]);
+      this.exploreAsync(p[0], p[2]);
     }
     for (const w of this.list) {
       const d = Math.hypot(p[0] - w.pos[0], p[2] - w.pos[2]);

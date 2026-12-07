@@ -10,6 +10,9 @@ import { Post } from './post.js';
 import { bakeNoise } from './noise-textures.js';
 import { COMPOSITE_FS } from '../shaders/composite.js';
 import { Clouds } from './clouds.js';
+import { Gtao } from './gtao.js';
+import { Froxels } from './froxels.js';
+import { bakeWaterWaves } from './water-waves.js';
 import { Shadows } from './shadows.js';
 import { WaterCrossing } from './water-crossing.js';
 import { Undersea, prepareReef, waterKey } from './undersea.js';
@@ -52,32 +55,54 @@ export class Renderer {
     this.veils = [];      // drawn over the finished scene, then filtered with it
     this.overlays = [];   // drawn after filtering: small fast things
     this.clouds = new Clouds(gl);
+    this.gtao = new Gtao(gl);
+    this.froxels = new Froxels(gl);
+    this.waveNorm = bakeWaterWaves(gl, this.seed);
     this.shadows = new Shadows(gl, shadows);
     this.frameCount = 0;
     this.prevViewProj = null;
     this.prevCam = null;
+    this.maxWidth = 0;
+    this.maxHeight = 0;
     this.width = 0;
     this.height = 0;
+    this.scale = 1;
     this.stats = { nodes: 0 };
     this.skip = {};       // passes left out, for measuring
     this.probe = null;    // src/core/probe.js, told where each pass begins
   }
 
   resize(w, h) {
+    this.maxWidth = w;
+    this.maxHeight = h;
     this.width = w;
     this.height = h;
     this.post.resize(w, h);
     this.clouds.resize(w, h);
+    this.gtao.resize(w, h);
+    if (this.scale < 1) this.setScale(this.scale);
+  }
+
+  // Zero-allocation dynamic resolution: adjusts active viewports without destroying FBOs or TAA history.
+  setScale(scale) {
+    this.scale = clamp(scale, 0.25, 1);
+    if (!this.maxWidth || !this.maxHeight) return;
+    this.width = Math.max(16, Math.round(this.maxWidth * this.scale));
+    this.height = Math.max(16, Math.round(this.maxHeight * this.scale));
+    this.post.setViewport(this.width, this.height);
+    this.clouds.setViewport(this.width, this.height);
+    this.gtao.setViewport(this.width, this.height);
   }
 
   resetHistory() {
     this.post.reset = true;
+    this.post.adaptReset = true;
     this.clouds.reset = true;
   }
 
   uniforms(view) {
     const { camera: cam, sky } = view;
-    const aspect = this.width / this.height;
+    const aspect = (this.maxWidth || this.width) / (this.maxHeight || this.height);
     const tan = Math.tan(cam.fov / 2);
     const k = (this.frameCount % 8) + 1;
     const jitter = [((halton(k, 2) - 0.5) * 2) / this.width, ((halton(k, 3) - 0.5) * 2) / this.height];
@@ -99,6 +124,8 @@ export class Renderer {
       uJitter: jitter,
       uPixelAngle: (2 * tan) / this.height,
       uViewProj: M.mul(jittered, rot),
+      uSteadyViewProj: steady,
+      uWaveNorm: this.waveNorm,
       uLogDepth: view.submerged ? 0 : 2 / Math.log2(FAR + 1),
       uSunDir: sky.sun, uMoonDir: sky.moon, uSunE: sky.sunE,
       uWaterKey: view.submerged || view.form === 'dolphin' ? waterKey(sky) : DRY_KEY,
@@ -109,10 +136,12 @@ export class Renderer {
       uWeather: this.noise.weather,
       uCloudBody: this.noise.body, uCloudDetail: this.noise.detail,
       uDetail: this.ground.detail,
+      uDetailNrm: this.ground.detailNrm,
       uCloud: [sky.coverage, CLOUD_BASE, CLOUD_TOP, 1],
       uWind: sky.wind,
       uTime: view.time,
       uFrame: this.frameCount % 1024,
+      uUvScale: this.post.uvScale,
       uTreeFade: TREE_FADE,
       uBirdPos: view.playerPos || (view.pose && !view.hideBird ? view.pose.pos : [0, -1e5, 0]),
       // The soft mark is only for heights the maps do not reach.
@@ -146,18 +175,18 @@ export class Renderer {
     gl.clearBufferfv(gl.DEPTH, 0, [1]);
   }
 
-  surface(frame, view, planes) {
+  surface(frame, view, planes, { splitAir = false } = {}) {
     const { gl, post } = this;
     const cam = view.camera;
     const probe = this.probe?.on ? this.probe : null;
     Object.assign(frame, this.shadows.uniforms(cam.pos, 0));
     probe?.mark('sky');
-    this.sky.update(frame);
+    this.sky.update(frame, view.immediate);
     // Whatever has to be planted or posed is made ready once, before anything is drawn.
     probe?.mark('ready');
     for (const s of this.solids) s.makeReady?.(frame, view, planes);
     probe?.mark('shadows');
-    Object.assign(frame, this.shadows.render(frame, view, this.solids, { enabled: !this.skip.shadows, immediate: view.immediate }));
+    Object.assign(frame, this.shadows.render(frame, view, this.solids, { enabled: !this.skip.shadows && !splitAir, immediate: view.immediate }));
     this.insideCloud = this.clouds.measure(frame, view.pose.pos, view.immediate);
 
     probe?.mark('ground');
@@ -174,17 +203,29 @@ export class Renderer {
     for (const s of this.solids) s.drawGlow?.(frame, view);
     gl.disable(gl.DEPTH_TEST);
 
+    probe?.mark('gtao');
+    const agl = cam.pos[1] - (view.floor ?? 0);
+    const runAo = !this.skip.gtao && !splitAir && agl < 340;
+    if (runAo) this.gtao.render(frame, post);
+
+    probe?.mark('froxels');
+    this.froxels.render(frame);
+
     probe?.mark('composite');
     bindTarget(gl, post.world.target);
-    this.composite.use(frame, { uColor: post.opaque.tex, uDist: post.opaque.dist, uWake: view.wake, uWindwardBank: view.windwardBank || [0, 0, 0, 0] });
+    this.composite.use(frame, this.froxels.uniforms, {
+      uColor: post.opaque.tex, uDist: post.opaque.dist,
+      uAoTex: this.gtao.tex, uAoScale: this.gtao.uvScale, uUseAo: runAo ? 1 : 0,
+      uWake: view.wake, uWindwardBank: view.windwardBank || [0, 0, 0, 0],
+    });
     if (!this.skip.composite) fullscreen(gl);
 
     probe?.mark('clouds');
-    if (!this.skip.clouds) this.clouds.render(frame, view, post);
+    if (!this.skip.clouds) this.clouds.render(frame, view, post, this.froxels);
 
     probe?.mark('veils');
     bindTarget(gl, post.scene.target);
-    for (const v of this.veils) v.draw(frame, view, post.world.dist, planes);
+    if (!splitAir) for (const v of this.veils) v.draw(frame, view, post.world.dist, planes);
     gl.disable(gl.BLEND);
   }
 
@@ -256,7 +297,8 @@ export class Renderer {
         air ? Math.max(.016, eyeY) : Math.min(-.016, eyeY), cam.pos[2]] });
       const airView = { ...view, camera: cameraIn(true), submerged: false };
       const airFrame = { ...frame, ...this.uniforms(airView) };
-      this.surface(airFrame, airView, planes);
+      const airPlanes = frustumPlanes(this.steadyViewProj);
+      this.surface(airFrame, airView, airPlanes, { splitAir: true });
       const air = this.crossing.captureAir(post);
       const wetView = { ...view, camera: cameraIn(false), submerged: true };
       const wetFrame = { ...frame, ...this.uniforms(wetView),
@@ -326,6 +368,7 @@ export class Renderer {
       exposure: view.submerged || split ? 1 : view.sky.exposure * (view.exposureBias ?? 1),
       rush: view.rush ?? 0, fade: view.fade ?? 1, flash: view.flash ?? 0,
       night: view.sky.night, frame: this.frameCount % 1024, time: view.time,
+      immediate: !!view.immediate,
       dread: view.omen?.dread || 0, caught: view.caught || 0,
     });
 

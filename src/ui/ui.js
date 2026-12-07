@@ -132,6 +132,10 @@ export function createUi() {
   root.insertAdjacentHTML('beforeend', MARKUP);
   const $ = (s) => root.querySelector(s);
   const title = $('#title'), hud = $('#hud'), compass = $('#compass'), chart = $('#chart');
+  const heightEl = $('#height'), paceEl = $('#pace'), breathEl = $('#breath'), promptEl = $('#prompt');
+  const compassCtx = compass.getContext('2d');
+  compass.style.filter = 'drop-shadow(0 1px 3px rgba(0,0,0,0.65))';
+  let lastCompassKey = '';
   let loadingStage = 0;
   const timers = {};
   const flash = (el, ms, key = el.id) => {
@@ -247,7 +251,14 @@ export function createUi() {
   }
 
   function drawCompass(yaw, marks) {
-    const g = compass.getContext('2d');
+    let key = String(Math.round(yaw * 500));
+    for (let i = 0; i < marks.length; i++) {
+      const m = marks[i];
+      key += `|${m.kind}:${m.found ? 1 : 0}:${Math.round(m.bearing * 200)}:${Math.round(m.distance / 50)}`;
+    }
+    if (key === lastCompassKey) return;
+    lastCompassKey = key;
+    const g = compassCtx;
     const w = compass.width, h = compass.height;
     g.clearRect(0, 0, w, h);
     const span = Math.PI * 0.9;
@@ -257,8 +268,6 @@ export function createUi() {
     };
     const fade = (px) => 1 - Math.pow(Math.abs(px / w - 0.5) * 2, 3);
     g.textAlign = 'center';
-    g.shadowColor = 'rgba(0,0,0,0.55)';
-    g.shadowBlur = 5;
     for (let deg = 0; deg < 360; deg += 15) {
       const px = x((deg * Math.PI) / 180);
       if (px === null) continue;
@@ -411,8 +420,8 @@ export function createUi() {
       drawCompass(yaw, marks);
       const h = depth === null ? `${Math.round(height)} m` : `${Math.round(depth)} m deep`;
       const p = walking ? `${pace || 'on foot'}  ${Math.round(speed * 3.6)} km/h` : `${Math.round(speed * 3.6)} km/h`;
-      if (h !== shownHeight) $('#height').textContent = shownHeight = h;
-      if (p !== shownPace) $('#pace').textContent = shownPace = p;
+      if (h !== shownHeight) heightEl.textContent = shownHeight = h;
+      if (p !== shownPace) paceEl.textContent = shownPace = p;
       hud.classList.toggle('quiet', quiet);
       root.classList.toggle('underwater', depth !== null);
     },
@@ -436,10 +445,9 @@ export function createUi() {
     },
     // The wind left in the horse's chest, shown only while some is spent.
     breath(v, blown = false) {
-      const el = $('#breath');
-      el.classList.toggle('show', v !== null);
-      el.classList.toggle('blown', blown);
-      if (v !== null) el.firstElementChild.style.width = `${Math.round(v * 100)}%`;
+      breathEl.classList.toggle('show', v !== null);
+      breathEl.classList.toggle('blown', blown);
+      if (v !== null) breathEl.firstElementChild.style.width = `${Math.round(v * 100)}%`;
     },
     // What is left of two wizards, yours first, each 0..1, while they fight. Null takes it away.
     duel(pair, labels = null) {
@@ -477,11 +485,10 @@ export function createUi() {
     },
     // A line that stays as long as there is something to do. Null takes it away.
     prompt(text) {
-      const el = $('#prompt');
-      if ((text || '') === el.dataset.text) return;
-      el.dataset.text = text || '';
-      if (text) el.textContent = text;
-      el.classList.toggle('show', !!text);
+      if ((text || '') === promptEl.dataset.text) return;
+      promptEl.dataset.text = text || '';
+      if (text) promptEl.textContent = text;
+      promptEl.classList.toggle('show', !!text);
     },
     witness({ title, text }, label = 'You witnessed') {
       $('#witness small').textContent = label;

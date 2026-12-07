@@ -11,33 +11,24 @@ import { WORLD_GLSL } from '../shaders/world.js';
 
 export const LEVELS = 7;
 const SIZE = 1024;
+const SHADE_SIZE = 512;
+const SHADE_RATIO = SIZE / SHADE_SIZE;
 const TEXEL0 = 2;
 const SNAP = 64;
 const QUERY_MAX = 1024;
 
-const SHADE_FS = `
+// Static horizon sky visibility (baked only when height moves, never on sun rotation).
+const AO_FS = `
 ${COMMON}
 ${BIOME_GLSL}
 ${WORLD_GLSL}
 uniform int uLevel;
-uniform vec3 uKeyDir;
-out vec2 oShade;
+out float oAo;
 void main() {
   float texel = uClip[uLevel].w;
-  vec2 p = uClip[uLevel].xy + gl_FragCoord.xy * texel;
-  float h0 = texelFetch(uHeight, ivec3(ivec2(gl_FragCoord.xy), uLevel), 0).x;
-  float len = max(length(uKeyDir.xz), 1e-4);
-  vec2 dir = uKeyDir.xz / len;
-  float rise = max(uKeyDir.y, 0.0) / len;
-  float best = -4000.0;
-  float t = texel * 1.5;
-  for (int i = 0; i < 48; i++) {
-    float lod = max(float(uLevel), log2(max(t * 0.045, 2.0) / 2.0));
-    float h = max(terrainAt(p + dir * t, lod).x, 0.0);
-    best = max(best, h - t * rise - max(h0, 0.0));
-    t += max(texel * 1.25, t * 0.115);
-    if (t > 24000.0 || max(h0, 0.0) + t * rise > 3000.0) break;
-  }
+  float step_ = texel * ${SHADE_RATIO}.0;
+  vec2 p = uClip[uLevel].xy + gl_FragCoord.xy * step_;
+  float h0 = textureLod(uHeight, vec3(gl_FragCoord.xy / ${SHADE_SIZE}.0, float(uLevel)), 0.0).x;
   float occ = 0.0;
   for (int i = 0; i < 8; i++) {
     float a = float(i) * 0.7853982 + 0.39;
@@ -50,7 +41,38 @@ void main() {
     }
     occ += m / sqrt(1.0 + m * m);
   }
-  oShade = vec2(best, clamp(1.0 - occ / 8.0 * 1.15, 0.12, 1.0));
+  oAo = clamp(1.0 - occ / 8.0 * 1.15, 0.12, 1.0);
+}`;
+
+// Dynamic mountain horizon shadow (36 log steps reaching >24 km on every level, including level 0).
+const SHADE_FS = `
+${COMMON}
+${BIOME_GLSL}
+${WORLD_GLSL}
+uniform sampler2DArray uSkyAo;
+uniform int uLevel;
+uniform vec3 uKeyDir;
+out vec2 oShade;
+void main() {
+  float texel = uClip[uLevel].w;
+  float step_ = texel * ${SHADE_RATIO}.0;
+  vec2 p = uClip[uLevel].xy + gl_FragCoord.xy * step_;
+  float h0 = textureLod(uHeight, vec3(gl_FragCoord.xy / ${SHADE_SIZE}.0, float(uLevel)), 0.0).x;
+  float ao = texelFetch(uSkyAo, ivec3(ivec2(gl_FragCoord.xy), uLevel), 0).r;
+  float len = max(length(uKeyDir.xz), 1e-4);
+  vec2 dir = uKeyDir.xz / len;
+  float rise = max(uKeyDir.y, 0.0) / len;
+  float best = -4000.0;
+  float baseH = max(h0, 0.0);
+  float t = step_ * 1.25;
+  for (int i = 0; i < 36; i++) {
+    float lod = max(float(uLevel), log2(max(t * 0.045, 2.0) / 2.0));
+    float h = max(terrainAt(p + dir * t, lod).x, 0.0);
+    best = max(best, h - t * rise - baseH);
+    t += max(step_ * 1.25, t * 0.25);
+    if (t > 24000.0 || baseH + t * rise > 3000.0) break;
+  }
+  oShade = vec2(best, ao);
 }`;
 
 class Probe {
@@ -142,6 +164,19 @@ class Probe {
     }
     return out;
   }
+
+  // Zero-allocation scalar height sample, or null outside the window.
+  sampleHeight(x, z) {
+    if (!this.origin) return null;
+    const { size, texel, data } = this;
+    const fx = (x - this.origin[0]) / texel - 0.5;
+    const fz = (z - this.origin[1]) / texel - 0.5;
+    if (fx < 0 || fz < 0 || fx >= size - 1 || fz >= size - 1) return null;
+    const i = Math.floor(fx), j = Math.floor(fz);
+    const u = fx - i, v = fz - j;
+    const a = (j * size + i) * 4, b = a + 4, c = a + size * 4, d = c + 4;
+    return (data[a] * (1 - u) + data[b] * u) * (1 - v) + (data[c] * (1 - u) + data[d] * u) * v;
+  }
 }
 
 export class TerrainMap {
@@ -162,6 +197,7 @@ export class TerrainMap {
       edits.load(storageKey(this.seed));
       edits.watch((change) => this.refreshSteps(change.rect, change.over));
     }
+    this.aoBake = program(gl, 'terrain-ao', null, AO_FS);
     this.bake = program(gl, 'terrain-shade', null, SHADE_FS);
     // Safari can filter half-float graphics clipmaps. The exact nearest-filtered
     // gameplay probes remain float32; the sliding copy needs the same format as its layer.
@@ -169,11 +205,18 @@ export class TerrainMap {
     this.height = texture(gl, { w: SIZE, h: SIZE, d: LEVELS, array: true, format: heightFormat });
     this.nextHeight = texture(gl, { w: SIZE, h: SIZE, format: heightFormat, filter: 'nearest' });
     this.nextHeightTarget = target(gl, [this.nextHeight]);
-    this.shade = texture(gl, { w: SIZE, h: SIZE, d: LEVELS, array: true, format: gl.floatLinear ? 'rg32f' : 'rg16f' });
+    this.skyAo = texture(gl, { w: SHADE_SIZE, h: SHADE_SIZE, d: LEVELS, array: true, format: 'r8', filter: 'nearest' });
+    this.nextAo = texture(gl, { w: SHADE_SIZE, h: SHADE_SIZE, format: 'r8', filter: 'nearest' });
+    this.nextAoTarget = target(gl, [this.nextAo]);
+    this.shade = texture(gl, { w: SHADE_SIZE, h: SHADE_SIZE, d: LEVELS, array: true, format: 'rg16f' });
+    this.nextShade = texture(gl, { w: SHADE_SIZE, h: SHADE_SIZE, format: 'rg16f', filter: 'nearest' });
+    this.nextShadeTarget = target(gl, [this.nextShade]);
     this.heightTargets = [];
+    this.aoTargets = [];
     this.shadeTargets = [];
     for (let l = 0; l < LEVELS; l++) {
       this.heightTargets.push(target(gl, [[this.height, l]]));
+      this.aoTargets.push(target(gl, [[this.skyAo, l]]));
       this.shadeTargets.push(target(gl, [[this.shade, l]]));
     }
     this.clip = new Float32Array(LEVELS * 4);
@@ -182,6 +225,14 @@ export class TerrainMap {
     this.points = texture(gl, { w: QUERY_MAX, h: 1, format: 'rg32f', filter: 'nearest' });
     this.queryTex = texture(gl, { w: QUERY_MAX, h: 1, format: 'rgba32f', filter: 'nearest' });
     this.queryTarget = target(gl, [this.queryTex]);
+    this.queryQueue = [];
+    this.querySlots = [0, 1].map(() => {
+      const pbo = gl.createBuffer();
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, QUERY_MAX * 16, gl.STREAM_READ);
+      return { pbo, job: null, buf: new Float32Array(QUERY_MAX * 4) };
+    });
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     this.fine = new Probe(gl, this, 128, 2);
     this.wide = new Probe(gl, this, 192, 48);
     // The edited generator's first draws, into each kind of store it fills: the sheet a level is
@@ -206,12 +257,12 @@ export class TerrainMap {
 
   // The texels of one level whose samples lie within `pad` metres of a rectangle of the
   // world, [x0, z0, x1, z1]: [i, j, wide, high], or null where the level does not reach.
-  texelsOf(level, rect, pad) {
+  texelsOf(level, rect, pad, res = SIZE) {
     if (!this.centers[level]) return null;
-    const texel = TEXEL0 * 2 ** level;
+    const texel = TEXEL0 * 2 ** level * (SIZE / res);
     const ox = this.clip[level * 4], oz = this.clip[level * 4 + 1];
     const i0 = Math.max(Math.floor((rect[0] - pad - ox) / texel - 0.5), 0), j0 = Math.max(Math.floor((rect[1] - pad - oz) / texel - 0.5), 0);
-    const i1 = Math.min(Math.ceil((rect[2] + pad - ox) / texel - 0.5) + 1, SIZE), j1 = Math.min(Math.ceil((rect[3] + pad - oz) / texel - 0.5) + 1, SIZE);
+    const i1 = Math.min(Math.ceil((rect[2] + pad - ox) / texel - 0.5) + 1, res), j1 = Math.min(Math.ceil((rect[3] + pad - oz) / texel - 0.5) + 1, res);
     return i1 > i0 && j1 > j0 ? [i0, j0, i1 - i0, j1 - j0] : null;
   }
 
@@ -257,9 +308,13 @@ export class TerrainMap {
         const cast = [Math.min(rect[0], rect[0] + sx), Math.min(rect[1], rect[1] + sz), Math.max(rect[2], rect[2] + sx), Math.max(rect[3], rect[3] + sz)];
         const coarse = TEXEL0 * 2 ** Math.min(l + 2, LEVELS - 1);
         const pad = Math.max(Math.max(texel * 18, 430) + 1.5 * coarse, 0.14 * far + 3 * texel) + texel;
+        const aoBox = this.texelsOf(l, rect, Math.max(texel * 18, 430) + 1.5 * coarse, SHADE_SIZE);
+        bindTarget(gl, this.aoTargets[l]);
+        this.aoBake.use({ uSeed: this.seed, uHeight: this.height, uClip: this.clip, uLevel: l });
+        within(aoBox, () => fullscreen(gl));
         bindTarget(gl, this.shadeTargets[l]);
-        this.bake.use({ uSeed: this.seed, uHeight: this.height, uClip: this.clip, uLevel: l, uKeyDir: keyDir });
-        return within(this.texelsOf(l, cast, pad), () => fullscreen(gl));
+        this.bake.use({ uSeed: this.seed, uHeight: this.height, uSkyAo: this.skyAo, uClip: this.clip, uLevel: l, uKeyDir: keyDir });
+        return within(this.texelsOf(l, cast, pad, SHADE_SIZE), () => fullscreen(gl));
       } });
     }
     steps.push({ order: 20, name: 'probes', run: (immediate) => {
@@ -291,6 +346,7 @@ export class TerrainMap {
     }
     const x = Math.max(-dx, 0), z = Math.max(-dz, 0);
     bindTarget(gl, dest);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.nextHeight.tex);
     gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x, z, Math.max(dx, 0), Math.max(dz, 0), w, h);
     bindTarget(gl, this.nextHeightTarget);
@@ -305,8 +361,99 @@ export class TerrainMap {
       fullscreen(gl);
     }
     gl.disable(gl.SCISSOR_TEST);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.height.tex);
     gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, level, 0, 0, SIZE, SIZE);
+  }
+
+  // Slide a 512x512 clipmap layer (skyAo or shade) by (sdx, sdz) texels and bake only the exposed L-strip.
+  slideLayer(arrayTex, targets, stageTex, stageTarget, level, sdx, sdz, drawFn) {
+    const { gl } = this;
+    const w = SHADE_SIZE - Math.abs(sdx), h = SHADE_SIZE - Math.abs(sdz);
+    if (w * h < SHADE_SIZE * SHADE_SIZE / 2 || w <= 0 || h <= 0) {
+      bindTarget(gl, targets[level]);
+      drawFn();
+      return;
+    }
+    const x = Math.max(-sdx, 0), z = Math.max(-sdz, 0);
+    bindTarget(gl, targets[level]);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, stageTex.tex);
+    gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x, z, Math.max(sdx, 0), Math.max(sdz, 0), w, h);
+    bindTarget(gl, stageTarget);
+    gl.enable(gl.SCISSOR_TEST);
+    if (sdx) {
+      gl.scissor(sdx > 0 ? w : 0, 0, Math.abs(sdx), SHADE_SIZE);
+      drawFn();
+    }
+    if (sdz) {
+      gl.scissor(x, sdz > 0 ? h : 0, w, Math.abs(sdz));
+      drawFn();
+    }
+    gl.disable(gl.SCISSOR_TEST);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, arrayTex.tex);
+    gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, level, 0, 0, SHADE_SIZE, SHADE_SIZE);
+  }
+
+  // Non-blocking height query via PBO + fence; resolves asynchronously in update().
+  queryAsync(list, texel, onDone, now = false) {
+    if (!list.length) { onDone([]); return; }
+    this.queryQueue.push({ list: list.slice(), texel, now, onDone, at: 0, out: [] });
+  }
+
+  pollQueries(immediate = false) {
+    const { gl } = this;
+    for (const slot of this.querySlots) {
+      const job = slot.job;
+      if (!job) continue;
+      if (!immediate) {
+        const s = gl.clientWaitSync(job.sync, 0, 0);
+        if (s !== gl.ALREADY_SIGNALED && s !== gl.CONDITION_SATISFIED) continue;
+      }
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, slot.buf, 0, job.count * 4);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      gl.deleteSync(job.sync);
+      slot.job = null;
+      const { req, count } = job;
+      for (let i = 0; i < count; i++) {
+        req.out.push({ h: slot.buf[i * 4], ridge: slot.buf[i * 4 + 1], temp: slot.buf[i * 4 + 2], moist: slot.buf[i * 4 + 3] });
+      }
+      if (req.out.length >= req.list.length) req.onDone(req.out);
+    }
+    if (immediate) {
+      while (this.queryQueue.length) {
+        const req = this.queryQueue.shift();
+        const rest = req.at ? req.list.slice(req.at) : req.list;
+        const rows = this.query(rest, req.texel, req.now);
+        for (const r of rows) req.out.push(r);
+        if (req.out.length >= req.list.length) req.onDone(req.out);
+      }
+      return;
+    }
+    while (this.queryQueue.length) {
+      const slot = this.querySlots.find((s) => !s.job);
+      if (!slot) break;
+      const req = this.queryQueue[0];
+      const part = req.list.slice(req.at, req.at + QUERY_MAX);
+      req.at += part.length;
+      if (req.at >= req.list.length) this.queryQueue.shift();
+      const input = new Float32Array(part.length * 2);
+      part.forEach((p, i) => input.set(p, i * 2));
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.points.tex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, part.length, 1, gl.RG, gl.FLOAT, input);
+      bindTarget(gl, this.queryTarget, part.length, 1);
+      (req.now ? this.maker() : this.gen).use({ uSeed: this.seed, uMode: 1, uOrigin: [0, 0], uTexel: req.texel, uPoints: this.points }, edits.uniforms);
+      fullscreen(gl);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, QUERY_MAX * 16, gl.STREAM_READ);
+      gl.readPixels(0, 0, part.length, 1, gl.RGBA, gl.FLOAT, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      slot.job = { req, count: part.length, sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) };
+      gl.flush();
+    }
   }
 
   // Synchronous height queries, for placing things. Returns [{h, ridge, temp, moist}].
@@ -352,19 +499,40 @@ export class TerrainMap {
     const first = this.centers.some((c) => !c);
     const doing = all || first ? stale : stale.slice(-1); // finest first when rationed
     this.regens = (this.regens || 0) + doing.length;
+    const moved = [];
     for (const l of doing) {
       const texel = TEXEL0 * 2 ** l;
       const snap = texel * SNAP;
       const cx = Math.round(x / snap) * snap;
       const cz = Math.round(z / snap) * snap;
+      const prev = this.centers[l];
+      const dx = prev ? Math.round((cx - prev[0]) / texel) : SIZE;
+      const dz = prev ? Math.round((cz - prev[1]) / texel) : SIZE;
       const origin = [cx - (SIZE / 2 + 0.5) * texel, cz - (SIZE / 2 + 0.5) * texel];
       this.moveHeight(l, cx, cz, origin, texel);
       this.clip.set([origin[0], origin[1], 1 / (SIZE * texel), texel], l * 4);
       this.centers[l] = [cx, cz];
-      this.shadeDir[l] = null;
+      moved.push([l, Math.round(dx / SHADE_RATIO), Math.round(dz / SHADE_RATIO)]);
     }
 
-    // Shadows: rebuilt where the land changed, and refreshed one level at a time as the light moves.
+    // Static sky-AO slides incrementally on moved levels (never rebaked for sun motion).
+    for (const [l, sdx, sdz] of moved) {
+      this.slideLayer(this.skyAo, this.aoTargets, this.nextAo, this.nextAoTarget, l, sdx, sdz, () => {
+        this.aoBake.use({ uSeed: this.seed, uHeight: this.height, uClip: this.clip, uLevel: l });
+        fullscreen(gl);
+      });
+      const d = this.shadeDir[l];
+      if (d && d[0] * keyDir[0] + d[1] * keyDir[1] + d[2] * keyDir[2] >= 0.99998) {
+        this.slideLayer(this.shade, this.shadeTargets, this.nextShade, this.nextShadeTarget, l, sdx, sdz, () => {
+          this.bake.use({ uSeed: this.seed, uHeight: this.height, uSkyAo: this.skyAo, uClip: this.clip, uLevel: l, uKeyDir: keyDir });
+          fullscreen(gl);
+        });
+      } else {
+        this.shadeDir[l] = null;
+      }
+    }
+
+    // Dynamic horizon shadows: full 512x512 bake only where uninitialized, teleported, or sun rotated.
     const dirty = [];
     for (let l = LEVELS - 1; l >= 0; l--) if (!this.shadeDir[l]) dirty.push(l);
     if (!dirty.length) {
@@ -374,11 +542,12 @@ export class TerrainMap {
     }
     for (const l of dirty) {
       bindTarget(gl, this.shadeTargets[l]);
-      this.bake.use({ uSeed: this.seed, uHeight: this.height, uClip: this.clip, uLevel: l, uKeyDir: keyDir });
+      this.bake.use({ uSeed: this.seed, uHeight: this.height, uSkyAo: this.skyAo, uClip: this.clip, uLevel: l, uKeyDir: keyDir });
       fullscreen(gl);
       this.shadeDir[l] = [...keyDir];
     }
 
+    this.pollQueries(immediate);
     this.fine.update(x, z, immediate);
     this.wide.update(x, z, immediate);
     return doing.length;
@@ -386,8 +555,10 @@ export class TerrainMap {
 
   // Land height under a point (may be below sea level).
   heightAt(x, z) {
-    const s = this.fine.sample(x, z) || this.wide.sample(x, z);
-    return s ? s[0] - this.cutAt(x, z) : -50;
+    const h = this.fine.sampleHeight(x, z);
+    if (h !== null) return h - this.cutAt(x, z);
+    const w = this.wide.sampleHeight(x, z);
+    return w !== null ? w - this.cutAt(x, z) : -50;
   }
 
   // Follow one outgoing click through the collision terrain. The sonar's 240 m

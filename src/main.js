@@ -146,7 +146,7 @@ async function boot() {
   const effects = new Effects(gl, bird, land, seed);
   const groveGap = groveSightline(homeArch.pos);
   renderer.ground.groveGap = groveGap;
-  const plants = new Vegetation(gl, land, groveGap);
+  const plants = new Vegetation(gl, land, groveGap, renderer.noise.detail);
   const wonderView = new WonderView(gl, wonders, land, seed, coastalArch);
   const creatureView = new CreatureView(gl);
   renderer.solids.push(plants, wonderView, creatureView, bird, horse);
@@ -310,10 +310,16 @@ async function boot() {
     journalFrames = 0;
     const w = Math.max(innerWidth, 16), h = Math.max(innerHeight, 16);
     const budget = 2560 * 1440 * 0.9;
-    const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(budget / (w * h))) * quality;
-    canvas.width = Math.max(16, Math.round(w * ratio));
-    canvas.height = Math.max(16, Math.round(h * ratio));
-    renderer.resize(canvas.width, canvas.height);
+    const baseRatio = Math.min(devicePixelRatio || 1, Math.sqrt(budget / (w * h)));
+    const maxScale = Math.max(1, quality);
+    const maxW = Math.max(16, Math.round(w * baseRatio * maxScale));
+    const maxH = Math.max(16, Math.round(h * baseRatio * maxScale));
+    if (canvas.width !== maxW || canvas.height !== maxH || renderer.maxWidth !== maxW || renderer.maxHeight !== maxH) {
+      canvas.width = maxW;
+      canvas.height = maxH;
+      renderer.resize(maxW, maxH);
+    }
+    renderer.setScale(quality / maxScale);
   }
 
   function watchRegion(dt, climate) {

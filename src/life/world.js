@@ -4,8 +4,8 @@
 import { createRng, hashInts } from '../core/rng.js';
 
 const CELL = 640;
-const WAKE = 1150;
-const SLEEP = 1750;
+const WAKE = 1450;
+const SLEEP = 2150;
 
 export function createPopulation(life, land, seed) {
   const cells = new Map();
@@ -113,8 +113,8 @@ export function createPopulation(life, land, seed) {
       let woke = 0, changed = false;
       const ci = Math.floor(x / CELL), cj = Math.floor(z / CELL);
       const want = [];
-      for (let dj = -2; dj <= 2; dj++) {
-        for (let di = -2; di <= 2; di++) {
+      for (let dj = -3; dj <= 3; dj++) {
+        for (let di = -3; di <= 3; di++) {
           const i = ci + di, j = cj + dj;
           const d = Math.hypot((i + 0.5) * CELL - x, (j + 0.5) * CELL - z);
           if (d < WAKE) want.push({ i, j, d });

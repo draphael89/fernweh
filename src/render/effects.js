@@ -1166,16 +1166,13 @@ export class Effects {
       }
     }
     let n = 0;
+    const place = this.place, tint = this.tint;
     for (let i = 0; i < SPRAY_MAX; i++) {
       const q = this.parts[i];
-      if (!q) {
-        this.tint[i * 4 + 3] = 0;
-        continue;
-      }
+      if (!q) continue;
       q.age += dt;
       if (q.age > q.life) {
         this.parts[i] = null;
-        this.tint[i * 4 + 3] = 0;
         continue;
       }
       const drag = Math.exp(-dt * 1.9);
@@ -1183,9 +1180,9 @@ export class Effects {
       q.v[2] *= drag;
       q.v[1] = q.v[1] * drag - (q.grow ? 9 : 3.4) * dt;
       for (let k = 0; k < 3; k++) q.p[k] += q.v[k] * dt;
-      const t = q.age / q.life;
-      this.place.set([q.p[0], q.p[1], q.p[2], q.size * (1 + q.grow * t)], i * 4);
-      this.tint.set([q.color[0], q.color[1], q.color[2], (1 - t * t) * (q.grow ? 0.55 : 0.95) * Math.min(1, q.age * 14)], i * 4);
+      const t = q.age / q.life, o = n * 4;
+      place[o] = q.p[0]; place[o + 1] = q.p[1]; place[o + 2] = q.p[2]; place[o + 3] = q.size * (1 + q.grow * t);
+      tint[o] = q.color[0]; tint[o + 1] = q.color[1]; tint[o + 2] = q.color[2]; tint[o + 3] = (1 - t * t) * (q.grow ? 0.55 : 0.95) * Math.min(1, q.age * 14);
       n++;
     }
     this.live = n;
@@ -1456,11 +1453,11 @@ export class Effects {
       }
     }
     if (this.live) {
-      this.sprayMesh.update(0, this.place);
-      this.sprayMesh.update(1, this.tint);
+      this.sprayMesh.update(0, this.place.subarray(0, this.live * 4));
+      this.sprayMesh.update(1, this.tint.subarray(0, this.live * 4));
       programs.spray.use(frame, common, { uClean: this.juicy ? 1 : 0, uClose: this.juicy && view.hideBird ? 1 : 0 });
       gl.bindVertexArray(this.sprayMesh.vao);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, SPRAY_MAX);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.live);
     }
     const m = this.mood;
     if (m.amount > 0.01) {

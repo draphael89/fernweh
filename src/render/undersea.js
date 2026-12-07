@@ -1,5 +1,5 @@
 import { program, stageProgram, texture, target, mesh, bindTarget, fullscreen } from '../gl/gl.js';
-import { V, TAU, boxVisible, frustumPlanes, smoothstep } from '../core/math.js';
+import { TAU, V, boxVisible, frustumPlanes, smoothstep } from '../core/math.js';
 import { createRng, hashInts } from '../core/rng.js';
 import { nearbySeaSites } from '../world/sea-sites.js';
 import { nearbyLanternSchools } from '../world/lantern-layer.js';
@@ -90,7 +90,7 @@ const BATCHES = [
 
 function stageReefPasses(gl) {
   const depth = 'void main(){}';
-  const copy = 'uniform sampler2D uSource;in vec2 vUv;out vec4 oColor;void main(){oColor=texture(uSource,vUv);}';
+  const copy = 'uniform sampler2D uSource;uniform vec2 uUvScale;in vec2 vUv;out vec4 oColor;void main(){oColor=texture(uSource,vUv*uUvScale);}';
   return {
     floorPaint: stageProgram(gl, 'ocean-floor', OCEAN_FLOOR_VS, OCEAN_FLOOR_FS),
     jellyPaint: stageProgram(gl, 'moon-jellies', REEF_VS, JELLY_FS),
@@ -178,6 +178,9 @@ export class Undersea {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.shadowMatrix = new Float32Array(16);
     this.shadowMatrix[15] = 1;
+    this.shadowFrame = 0;
+    this.shadowClear = false;
+    this.skyTile = 0;
     this.ventClouds = new VentClouds(gl);
     this.ventUniforms = { uVent: new Float32Array([0, 0, 0, 0]), uVentYaw: 0 };
     this.echoUniforms = { uEcho: new Float32Array([0, 0, 0, -1]), uEchoStrength: 1 };
@@ -524,7 +527,20 @@ export class Undersea {
     skyTables.update(air);
     bindTarget(gl, this.skyTarget);
     this.skyPaint.use(air);
-    fullscreen(gl);
+    if (!previous || this.view?.immediate) {
+      fullscreen(gl);
+      this.skyTile = 0;
+    } else {
+      // Time-slice 256x256 cloud hemisphere rebake across 4 quadrants to eliminate 2 Hz spikes.
+      const qx = (this.skyTile & 1) * 128, qy = ((this.skyTile >> 1) & 1) * 128;
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(qx, qy, 128, 128);
+      fullscreen(gl);
+      gl.disable(gl.SCISSOR_TEST);
+      this.skyTile = (this.skyTile + 1) & 3;
+      if (this.skyTile !== 0) this.lastSky = previous;
+    }
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.surfaceSky.tex);
     gl.generateMipmap(gl.TEXTURE_2D);
   }
@@ -642,23 +658,33 @@ export class Undersea {
   }
   composite(frame, post, castHero) {
     const { gl } = this;
-    bindTarget(gl, this.shadowTarget);
-    gl.enable(gl.DEPTH_TEST);
-    gl.depthMask(true);
-    gl.depthFunc(gl.LESS);
-    gl.clearBufferfv(gl.DEPTH, 0, [1]);
-    const lightFrame = { ...frame, uOrtho: 1, uViewProj: this.shadowMatrix };
-    this.depthFloor.use(lightFrame);
-    this.floor.draw();
-    this.oculus.reef.drawShadow(lightFrame);
-    for (const [kind, g] of Object.entries(this.groups))
-      if (g.scenery?.count) {
-        if (kind === 'fossilReef' && this.vault.draw(lightFrame, this.ventUniforms, true)) continue;
-        this.depthLife.use(lightFrame, { uKind: KINDS[kind] });
-        g.model.draw(g.scenery.count);
-      }
-    this.kelp.draw(lightFrame, this.ventUniforms, true);
-    castHero?.(lightFrame);
+    const depth = -frame.uCamPos[1];
+    const needShadow = depth < 145 && (this.view?.immediate || this.shadowFrame === 0 || (this.shadowFrame & 1) === 0);
+    this.shadowFrame++;
+    if (needShadow) {
+      this.shadowClear = false;
+      bindTarget(gl, this.shadowTarget);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(true);
+      gl.depthFunc(gl.LESS);
+      gl.clearBufferfv(gl.DEPTH, 0, [1]);
+      const lightFrame = { ...frame, uOrtho: 1, uViewProj: this.shadowMatrix };
+      this.depthFloor.use(lightFrame);
+      this.floor.draw();
+      this.oculus.reef.drawShadow(lightFrame);
+      for (const [kind, g] of Object.entries(this.groups))
+        if (g.scenery?.count) {
+          if (kind === 'fossilReef' && this.vault.draw(lightFrame, this.ventUniforms, true)) continue;
+          this.depthLife.use(lightFrame, { uKind: KINDS[kind] });
+          g.model.draw(g.scenery.count);
+        }
+      this.kelp.draw(lightFrame, this.ventUniforms, true);
+      castHero?.(lightFrame);
+    } else if (depth >= 145 && !this.shadowClear) {
+      this.shadowClear = true;
+      bindTarget(gl, this.shadowTarget);
+      gl.clearBufferfv(gl.DEPTH, 0, [1]);
+    }
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
     bindTarget(gl, post.world.target);
@@ -672,7 +698,7 @@ export class Undersea {
       ...this.ventUniforms,
     });
     fullscreen(gl);
-    if (!this.oculus.refract(frame, post)) post.pass(post.scene, this.copy, { uSource: post.world.tex });
+    if (!this.oculus.refract(frame, post)) post.pass(post.scene, this.copy, { uSource: post.world.tex, uUvScale: post.uvScale });
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.oculus.drawWebs(frame, this.ventUniforms, post.world);

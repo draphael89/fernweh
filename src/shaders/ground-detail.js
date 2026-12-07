@@ -1,11 +1,28 @@
 // The ground at your feet: earth between the tufts, pebbles, moss, leaf litter, sand ripples
 // and wind-crusted snow, faded out by about 45 m. Needs COMMON and BIOME_GLSL.
 export const GROUND_DETAIL_GLSL = `
-uniform sampler2DArray uDetail;   // 0 rock, 1 earth and leaves, 2 sward: slope, height, tint
+uniform sampler2DArray uDetail;    // 0 rock, 1 earth and leaves, 2 sward: slope, height, tint
+uniform sampler2DArray uDetailNrm; // paired: microAO, roughness, cleanLeafMask, microGrain
 // xy: slope of the height field, z: height, w: tint. dx, dy: how uv changes across the screen.
 vec4 detailAt(vec2 uv, float layer, vec2 dx, vec2 dy) {
   vec4 s = textureGrad(uDetail, vec3(uv, layer), dx, dy);
   return vec4((s.rg - 0.5) * 2.0, s.b, s.a);
+}
+vec4 detailExtraAt(vec2 uv, float layer, vec2 dx, vec2 dy) {
+  return textureGrad(uDetailNrm, vec3(uv, layer), dx, dy);
+}
+// Two-tap stochastic rotated-scale lookup with preserved screen derivatives (eliminates macro tiling).
+vec4 detailHex(vec2 uv, float layer, vec2 dx, vec2 dy) {
+  const mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+  const mat2 rotT = mat2(0.8, -0.6, 0.6, 0.8);
+  const float sc = 1.29;
+  float w = smoothstep(-0.38, 0.38, gnoise(uv * 0.73 + 5.1));
+  vec4 s1 = textureGrad(uDetail, vec3(uv, layer), dx, dy);
+  vec2 uv2 = rot * uv * sc + vec2(0.37, 0.71);
+  vec4 s2 = textureGrad(uDetail, vec3(uv2, layer), rot * dx * sc, rot * dy * sc);
+  vec2 sl1 = (s1.rg - 0.5) * 2.0;
+  vec2 sl2 = rotT * ((s2.rg - 0.5) * 2.0);
+  return vec4(mix(sl1, sl2, w), mix(s1.b, s2.b, w), mix(s1.a, s2.a, w));
 }
 // The feature point of this cell only, kept clear of the cell's edges so nothing it draws
 // crosses into a neighbour: distance, cell hash, offset to the feature. One hash per call.
@@ -55,7 +72,7 @@ void groundDetail(inout vec3 albedo, inout vec2 bump, inout float gloss, vec2 p,
   // Leaves lying where they fell under the trees, or a mat of needles.
   float litter = forest * (1.0 - snow) * (1.0 - moss * 0.75) * k;
   if (litter > 0.02) {
-    float leaf = smoothstep(0.39, 0.45, e.w);
+    float leaf = detailExtraAt(p / 2.15, 1.0, dx / 2.15, dy / 2.15).b;
     vec3 lc = mix(vec3(0.095, 0.055, 0.020), vec3(0.235, 0.148, 0.045), fract(e.w * 3.7));
     lc = mix(lc, vec3(0.07, 0.095, 0.022), step(0.6, fract(e.w * 9.1)));
     lc = mix(lc, vec3(0.55, 0.16, 0.03), b.steppe * step(0.4, fract(e.w * 7.0)));

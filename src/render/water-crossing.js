@@ -119,11 +119,12 @@ export class WaterCrossing {
         dist: texture(gl, { w, h, format: 'r32f', filter: 'nearest' }),
       };
     }
+    const vw = post.viewW || w, vh = post.viewH || h;
     const copy = (target, attachment, image) => {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fb);
       gl.readBuffer(attachment);
       gl.bindTexture(gl.TEXTURE_2D, image.tex);
-      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, vw, vh);
       gl.readBuffer(gl.COLOR_ATTACHMENT0);
     };
     // Split frames reset temporal history. Borrow its next colour target until

@@ -1,4 +1,5 @@
-// From scene light to the screen: steadying, bloom, shafts of light and the final grade.
+// From scene light to the screen: depth-aware TAA, Karis soft-knee bloom, temporal eye adaptation,
+// shafts of light, FidelityFX CAS and the final AgX grade.
 import { COMMON } from './common.js';
 
 export const TAA_FS = `
@@ -6,103 +7,191 @@ ${COMMON}
 uniform sampler2D uCurrent;
 uniform sampler2D uDist;
 uniform sampler2D uHistory;
+uniform sampler2D uPrevDist;
 uniform vec3 uCamRight, uCamUp, uCamFwd;
 uniform vec2 uTan, uJitter;
 uniform vec3 uCamDelta;        // camera motion since the last frame
 uniform mat4 uPrevViewProj;
 uniform float uReset;
+uniform vec2 uRenderSize;
+uniform vec2 uPrevUvScale;
 in vec2 vUv;
-out vec4 oColor;
+layout(location = 0) out vec4 oColor;
+layout(location = 1) out float oDist;
 
 vec3 toYCoCg(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 fromYCoCg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
 vec3 squash(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
 vec3 unsquash(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-4); }
 
-// Sharp history lookup (Catmull-Rom with five taps).
-vec3 history(vec2 uv) {
+// Sharp history lookup (Catmull-Rom 5-tap) with tone-squashing inside each tap to eliminate HDR ringing.
+vec3 historySquashed(vec2 uv) {
   vec2 size = vec2(textureSize(uHistory, 0));
-  vec2 p = uv * size, c = floor(p - 0.5) + 0.5, f = p - c;
+  vec2 maxUv = uPrevUvScale - 0.5 / size;
+  vec2 p = uv * uPrevUvScale * size, c = floor(p - 0.5) + 0.5, f = p - c;
   vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
   vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
-  vec2 w12 = w1 + w2, t0 = (c - 1.0) / size, t3 = (c + 2.0) / size, t12 = (c + w2 / w12) / size;
-  vec3 s = texture(uHistory, vec2(t12.x, t0.y)).rgb * (w12.x * w0.y)
-         + texture(uHistory, vec2(t0.x, t12.y)).rgb * (w0.x * w12.y)
-         + texture(uHistory, vec2(t12.x, t12.y)).rgb * (w12.x * w12.y)
-         + texture(uHistory, vec2(t3.x, t12.y)).rgb * (w3.x * w12.y)
-         + texture(uHistory, vec2(t12.x, t3.y)).rgb * (w12.x * w3.y);
+  vec2 w12 = w1 + w2;
+  vec2 t0 = clamp((c - 1.0) / size, 0.5 / size, maxUv);
+  vec2 t3 = clamp((c + 2.0) / size, 0.5 / size, maxUv);
+  vec2 t12 = clamp((c + w2 / w12) / size, 0.5 / size, maxUv);
+  vec3 s = squash(texture(uHistory, vec2(t12.x, t0.y)).rgb) * (w12.x * w0.y)
+         + squash(texture(uHistory, vec2(t0.x, t12.y)).rgb) * (w0.x * w12.y)
+         + squash(texture(uHistory, vec2(t12.x, t12.y)).rgb) * (w12.x * w12.y)
+         + squash(texture(uHistory, vec2(t3.x, t12.y)).rgb) * (w3.x * w12.y)
+         + squash(texture(uHistory, vec2(t12.x, t3.y)).rgb) * (w12.x * w3.y);
   float w = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
-  return max(s / w, 0.0);
+  return clamp(s / w, vec3(0.0), vec3(0.9995));
 }
 
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
-  vec2 texel = 1.0 / vec2(textureSize(uCurrent, 0));
+  ivec2 lim = ivec2(uRenderSize) - 1;
+  vec2 texel = 1.0 / uRenderSize;
+  float centerSigned = texelFetch(uDist, px, 0).r;
+  oDist = centerSigned;
+  bool isHero = centerSigned < 0.0;
+
   vec3 cur = toYCoCg(squash(texelFetch(uCurrent, px, 0).rgb));
   vec3 m1 = vec3(0.0), m2 = vec3(0.0);
-  float nearest = 1e9, signedNearest = 1e9;
+  float nearestWorld = 1e9;
   for (int j = -1; j <= 1; j++) {
     for (int i = -1; i <= 1; i++) {
-      ivec2 q = clamp(px + ivec2(i, j), ivec2(0), textureSize(uCurrent, 0) - 1);
+      ivec2 q = clamp(px + ivec2(i, j), ivec2(0), lim);
       vec3 s = toYCoCg(squash(texelFetch(uCurrent, q, 0).rgb));
       m1 += s; m2 += s * s;
       float d = texelFetch(uDist, q, 0).r;
-      if (abs(d) < nearest) { nearest = abs(d); signedNearest = d; }
+      // Never dilate negative hero depth onto background world pixels (fixes 1-px silhouette halo).
+      if (d >= 0.0 && d < nearestWorld) nearestWorld = d;
     }
   }
+  float reprojectDist = isHero ? abs(centerSigned) : (nearestWorld < 1e8 ? nearestWorld : abs(centerSigned));
   vec2 ndc = vUv * 2.0 - 1.0 - uJitter;
   vec3 rd = normalize(uCamFwd + uCamRight * ndc.x * uTan.x + uCamUp * ndc.y * uTan.y);
-  // A negative distance marks the traveller, who moves with the camera.
-  vec3 rel = rd * nearest + (signedNearest < 0.0 ? vec3(0.0) : uCamDelta);
+  vec3 rel = rd * reprojectDist + (isHero ? vec3(0.0) : uCamDelta);
   vec4 clip = uPrevViewProj * vec4(rel, 1.0);
   vec2 prevUv = vUv + (clip.xy / clip.w * 0.5 + 0.5) - (vUv - uJitter * 0.5);
   if (uReset > 0.5 || clip.w <= 0.0 || any(lessThan(prevUv, texel)) || any(greaterThan(prevUv, 1.0 - texel))) {
     oColor = vec4(unsquash(fromYCoCg(cur)), 1.0);
     return;
   }
+  // Depth disocclusion rejection: compare previous-frame distance against expected reprojected distance.
+  vec2 dTex = 0.5 / vec2(textureSize(uPrevDist, 0));
+  float prevD = abs(textureLod(uPrevDist, clamp(prevUv * uPrevUvScale, dTex, uPrevUvScale - dTex), 0.0).r);
+  float expD = length(rel);
+  float relDiff = abs(prevD - expD) / max(min(prevD, expD), 1.0);
+  float disocc = isHero ? 0.0 : smoothstep(0.12, 0.36, relDiff);
+
   vec3 mean = m1 / 9.0, dev = sqrt(max(m2 / 9.0 - mean * mean, 0.0));
   float motion = length((prevUv - vUv) / texel);
-  float width = mix(1.5, 0.9, clamp(motion / 20.0, 0.0, 1.0));
-  vec3 hist = toYCoCg(squash(history(prevUv)));
+  float width = mix(mix(1.5, 0.9, clamp(motion / 20.0, 0.0, 1.0)), 0.55, disocc);
+  vec3 hist = toYCoCg(historySquashed(prevUv));
   vec3 d = hist - mean;
   vec3 extent = dev * width + 0.002;
   vec3 over = abs(d) / extent;
   float k = max(over.x, max(over.y, over.z));
   if (k > 1.0) hist = mean + d / k;
   float blend = mix(0.075, 0.22, clamp(motion / 40.0, 0.0, 1.0));
-  if (signedNearest < 0.0) blend = 0.3;
+  blend = mix(blend, 0.72, disocc);
+  if (isHero) blend = 0.56;
   oColor = vec4(unsquash(fromYCoCg(mix(hist, cur, blend))), 1.0);
 }`;
 
+// 13-tap Karis-weighted soft-knee HDR bloom downsample; alpha carries unthresholded log-luminance for eye adaptation.
 export const BLOOM_DOWN_FS = `
 uniform sampler2D uSource;
 uniform float uFirst;
+uniform vec2 uSrcScale;
 in vec2 vUv;
 out vec4 oColor;
-vec3 tap(vec2 uv) {
-  vec3 c = texture(uSource, uv).rgb;
-  if (uFirst > 0.5) c = min(c, vec3(260.0)) / (1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722)) * 0.06);
-  return c;
+
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+
+vec4 tapFirst(vec2 uv, vec2 lim, float w, inout float karisW, inout float logLum) {
+  vec3 c = max(texture(uSource, clamp(uv, vec2(0.0), lim)).rgb, 0.0);
+  float l = dot(c, LUMA);
+  logLum += log(l + 0.002) * w;
+  // Smooth Karis soft-knee HDR extraction (thresh = 0.85, knee = 0.65) kills daytime midtone washout & fireflies.
+  const float thresh = 0.85;
+  const float knee = 0.65;
+  float rq = clamp(l - (thresh - knee), 0.0, 2.0 * knee);
+  rq = (rq * rq) / (4.0 * knee + 1e-5);
+  float factor = max(rq, l - thresh) / max(l, 1e-5);
+  vec3 b = min(c, vec3(180.0)) * factor;
+  float kw = w / (1.0 + l);
+  karisW += kw;
+  return vec4(b * kw, 0.0);
 }
+
+vec4 tapPlain(vec2 uv, vec2 lim) {
+  return texture(uSource, clamp(uv, vec2(0.0), lim));
+}
+
 void main() {
   vec2 t = 1.0 / vec2(textureSize(uSource, 0));
-  vec3 s = tap(vUv) * 0.125;
-  s += (tap(vUv + t * vec2(-1.0, -1.0)) + tap(vUv + t * vec2(1.0, -1.0)) + tap(vUv + t * vec2(-1.0, 1.0)) + tap(vUv + t * vec2(1.0, 1.0))) * 0.125;
-  s += (tap(vUv + t * vec2(-2.0, 0.0)) + tap(vUv + t * vec2(2.0, 0.0)) + tap(vUv + t * vec2(0.0, -2.0)) + tap(vUv + t * vec2(0.0, 2.0))) * 0.0625;
-  s += (tap(vUv + t * vec2(-2.0, -2.0)) + tap(vUv + t * vec2(2.0, -2.0)) + tap(vUv + t * vec2(-2.0, 2.0)) + tap(vUv + t * vec2(2.0, 2.0))) * 0.03125;
-  oColor = vec4(s, 1.0);
+  vec2 lim = uSrcScale - t * 0.5;
+  vec2 uv = vUv * uSrcScale;
+  if (uFirst > 0.5) {
+    float kw = 0.0, ll = 0.0;
+    vec3 s = vec3(0.0);
+    s += tapFirst(uv, lim, 0.125, kw, ll).rgb;
+    s += tapFirst(uv + t * vec2(-1.0, -1.0), lim, 0.125, kw, ll).rgb;
+    s += tapFirst(uv + t * vec2( 1.0, -1.0), lim, 0.125, kw, ll).rgb;
+    s += tapFirst(uv + t * vec2(-1.0,  1.0), lim, 0.125, kw, ll).rgb;
+    s += tapFirst(uv + t * vec2( 1.0,  1.0), lim, 0.125, kw, ll).rgb;
+    s += tapFirst(uv + t * vec2(-2.0,  0.0), lim, 0.0625, kw, ll).rgb;
+    s += tapFirst(uv + t * vec2( 2.0,  0.0), lim, 0.0625, kw, ll).rgb;
+    s += tapFirst(uv + t * vec2( 0.0, -2.0), lim, 0.0625, kw, ll).rgb;
+    s += tapFirst(uv + t * vec2( 0.0,  2.0), lim, 0.0625, kw, ll).rgb;
+    s += tapFirst(uv + t * vec2(-2.0, -2.0), lim, 0.03125, kw, ll).rgb;
+    s += tapFirst(uv + t * vec2( 2.0, -2.0), lim, 0.03125, kw, ll).rgb;
+    s += tapFirst(uv + t * vec2(-2.0,  2.0), lim, 0.03125, kw, ll).rgb;
+    s += tapFirst(uv + t * vec2( 2.0,  2.0), lim, 0.03125, kw, ll).rgb;
+    oColor = vec4(s / max(kw, 1e-5), ll);
+    return;
+  }
+  vec4 s = tapPlain(uv, lim) * 0.125;
+  s += (tapPlain(uv + t * vec2(-1.0, -1.0), lim) + tapPlain(uv + t * vec2(1.0, -1.0), lim) + tapPlain(uv + t * vec2(-1.0, 1.0), lim) + tapPlain(uv + t * vec2(1.0, 1.0), lim)) * 0.125;
+  s += (tapPlain(uv + t * vec2(-2.0, 0.0), lim) + tapPlain(uv + t * vec2(2.0, 0.0), lim) + tapPlain(uv + t * vec2(0.0, -2.0), lim) + tapPlain(uv + t * vec2(0.0, 2.0), lim)) * 0.0625;
+  s += (tapPlain(uv + t * vec2(-2.0, -2.0), lim) + tapPlain(uv + t * vec2(2.0, -2.0), lim) + tapPlain(uv + t * vec2(-2.0, 2.0), lim) + tapPlain(uv + t * vec2(2.0, 2.0), lim)) * 0.03125;
+  oColor = s;
 }`;
 
 export const BLOOM_UP_FS = `
 uniform sampler2D uSource;
+uniform vec2 uSrcScale;
 in vec2 vUv;
 out vec4 oColor;
 void main() {
   vec2 t = 1.0 / vec2(textureSize(uSource, 0));
-  vec3 s = texture(uSource, vUv).rgb * 4.0;
-  s += (texture(uSource, vUv + vec2(t.x, 0.0)).rgb + texture(uSource, vUv - vec2(t.x, 0.0)).rgb + texture(uSource, vUv + vec2(0.0, t.y)).rgb + texture(uSource, vUv - vec2(0.0, t.y)).rgb) * 2.0;
-  s += texture(uSource, vUv + t).rgb + texture(uSource, vUv - t).rgb + texture(uSource, vUv + vec2(t.x, -t.y)).rgb + texture(uSource, vUv + vec2(-t.x, t.y)).rgb;
+  vec2 lim = uSrcScale - t * 0.5;
+  vec2 uv = vUv * uSrcScale;
+  vec3 s = texture(uSource, clamp(uv, vec2(0.0), lim)).rgb * 4.0;
+  s += (texture(uSource, clamp(uv + vec2(t.x, 0.0), vec2(0.0), lim)).rgb + texture(uSource, clamp(uv - vec2(t.x, 0.0), vec2(0.0), lim)).rgb
+      + texture(uSource, clamp(uv + vec2(0.0, t.y), vec2(0.0), lim)).rgb + texture(uSource, clamp(uv - vec2(0.0, t.y), vec2(0.0), lim)).rgb) * 2.0;
+  s += texture(uSource, clamp(uv + t, vec2(0.0), lim)).rgb + texture(uSource, clamp(uv - t, vec2(0.0), lim)).rgb
+     + texture(uSource, clamp(uv + vec2(t.x, -t.y), vec2(0.0), lim)).rgb + texture(uSource, clamp(uv + vec2(-t.x, t.y), vec2(0.0), lim)).rgb;
   oColor = vec4(s / 16.0, 1.0);
+}`;
+
+// 1x1 temporal eye adaptation pass reading unthresholded scene log-luminance from bloom[5].a.
+export const ADAPT_FS = `
+uniform sampler2D uGlance;
+uniform sampler2D uPrevAdapt;
+uniform vec2 uGlanceScale;
+uniform float uExposure, uNight, uDt, uImmediate;
+out vec4 oColor;
+void main() {
+  float seen = 0.0;
+  for (int j = 0; j < 3; j++) for (int i = 0; i < 5; i++) {
+    seen += textureLod(uGlance, (vec2(float(i), float(j)) + 0.5) / vec2(5.0, 3.0) * uGlanceScale, 0.0).a;
+  }
+  float target = clamp(pow(0.2 / max(exp(seen / 15.0) * uExposure, 0.001), 0.42), 0.78, mix(1.9, 1.15, uNight));
+  float prev = texelFetch(uPrevAdapt, ivec2(0), 0).r;
+  float adapt = (uImmediate > 0.5 || prev < 0.01)
+    ? target
+    : mix(prev, target, 1.0 - exp(-clamp(uDt, 0.0, 0.25) * (target > prev ? 1.2 : 2.4)));
+  oColor = vec4(adapt, 0.0, 0.0, 1.0);
 }`;
 
 export const SHAFT_MASK_FS = `
@@ -110,13 +199,15 @@ uniform sampler2D uColor;
 uniform sampler2D uDist;
 uniform vec2 uSunUv;
 uniform float uAspect;
+uniform vec2 uUvScale;
 in vec2 vUv;
 out vec4 oColor;
 void main() {
-  float sky = step(60000.0, abs(texture(uDist, vUv).r));
+  vec2 suv = vUv * uUvScale;
+  float sky = step(60000.0, abs(texture(uDist, suv).r));
   vec2 d = (vUv - uSunUv) * vec2(uAspect, 1.0);
   float near = exp(-dot(d, d) * 5.2);
-  vec3 c = min(texture(uColor, vUv).rgb, vec3(34.0));
+  vec3 c = min(texture(uColor, suv).rgb, vec3(34.0));
   oColor = vec4(c * sky * near, 1.0);
 }`;
 
@@ -124,15 +215,18 @@ export const SHAFT_BLUR_FS = `
 uniform sampler2D uSource;
 uniform vec2 uSunUv;
 uniform float uSpread;
+uniform vec2 uSrcScale;
 in vec2 vUv;
 out vec4 oColor;
 void main() {
+  vec2 t = 1.0 / vec2(textureSize(uSource, 0));
+  vec2 lim = uSrcScale - t * 0.5;
   vec2 step_ = (uSunUv - vUv) * uSpread / 18.0;
   vec3 s = vec3(0.0);
   vec2 uv = vUv;
   float w = 1.0, total = 0.0;
   for (int i = 0; i < 18; i++) {
-    s += texture(uSource, uv).rgb * w;
+    s += texture(uSource, clamp(uv * uSrcScale, vec2(0.0), lim)).rgb * w;
     total += w;
     w *= 0.93;
     uv += step_;
@@ -140,32 +234,23 @@ void main() {
   oColor = vec4(s / total, 1.0);
 }`;
 
-// Exposure depends only on the coarsest bloom texture and the frame lighting.
-// Evaluate it at the three screen-triangle vertices and share it with every pixel.
+// Kept exported for compatibility; FINAL_FS reads the 1x1 uAdapt texture directly so FULLSCREEN_VS works too.
 export const FINAL_VS = `
-uniform sampler2D uGlance;
-uniform float uExposure, uNight;
 out vec2 vUv;
-flat out float vAdapt;
 void main() {
   vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
   vUv = p;
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-  float seen = 0.0;
-  for (int j = 0; j < 3; j++) for (int i = 0; i < 5; i++) {
-    vec3 s = textureLod(uGlance, (vec2(float(i), float(j)) + 0.5) / vec2(5.0, 3.0), 0.0).rgb;
-    seen += log(dot(s, vec3(0.2126, 0.7152, 0.0722)) + 0.002);
-  }
-  vAdapt = clamp(pow(0.2 / max(exp(seen / 15.0) * uExposure, 0.001), 0.42), 0.78, mix(1.9, 1.15, uNight));
 }`;
 
 export const FINAL_FS = `
 ${COMMON}
 uniform sampler2D uColor;
 uniform sampler2D uBloom;
+uniform sampler2D uAdapt;
 uniform sampler2D uShafts;
+uniform vec2 uUvScale, uBloomScale, uShaftScale;
 uniform float uExposure;
-flat in float vAdapt;
 uniform float uShaftAmount;
 uniform float uRush;        // 0..1 sense of speed
 uniform float uFade;        // 0 black, 1 clear
@@ -194,21 +279,33 @@ vec3 display(vec3 c) {
   c = inset * max(c, 0.0);
   c = clamp((log2(max(c, 1e-10)) + 12.47393) / (4.026069 + 12.47393), 0.0, 1.0);
   c = contrast(c);
-  float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = pow(max(c, 0.0), vec3(1.22));
   float l2 = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = l2 + (c - l2) * 1.30;
   return clamp(outset * c, 0.0, 1.0);
+}
+// Perceptual Reinhard-space AMD FidelityFX Contrast-Adaptive Sharpening (zero HDR ringing, active in flight).
+vec3 casCompress(vec3 c) { return max(c, 0.0) / (1.0 + max(c, 0.0)); }
+vec3 casExpand(vec3 c) { return c / max(1.0 - c, vec3(1e-4)); }
+vec3 sampleCAS(vec2 suv, vec2 cTex, vec2 cLim, float sharpness) {
+  vec3 c = casCompress(texture(uColor, suv).rgb);
+  vec3 n = casCompress(texture(uColor, clamp(suv + vec2(0.0,  cTex.y), vec2(0.0), cLim)).rgb);
+  vec3 s = casCompress(texture(uColor, clamp(suv + vec2(0.0, -cTex.y), vec2(0.0), cLim)).rgb);
+  vec3 e = casCompress(texture(uColor, clamp(suv + vec2( cTex.x, 0.0), vec2(0.0), cLim)).rgb);
+  vec3 w = casCompress(texture(uColor, clamp(suv + vec2(-cTex.x, 0.0), vec2(0.0), cLim)).rgb);
+  vec3 mn = min(c, min(min(n, s), min(e, w)));
+  vec3 mx = max(c, max(max(n, s), max(e, w)));
+  vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));
+  float peak = -1.0 / mix(8.0, 5.0, clamp(sharpness, 0.0, 1.0));
+  vec3 wt = amp * peak;
+  vec3 sharp = clamp((c + (n + s + e + w) * wt) / max(1.0 + 4.0 * wt, vec3(1e-4)), 0.0, 0.9998);
+  return casExpand(sharp);
 }
 
 void main() {
   vec2 uv = vUv;
   vec2 center = vUv - 0.5;
   float edge = dot(center, center);
-  // A run with no top speed bends the picture round the point it is heading for: the middle
-  // is drawn nearer and the rim gathers in more of the world, so that straight things bow
-  // and everything streams out from that point. Each doubling of the pace, and each blow,
-  // sends a ring out through it. Nothing is ever read from outside the frame.
   vec2 at = vec2(0.5);
   float lines = 0.0, rim = 0.0;
   bool bent = uWarp > 0.002 || uRipple.z > 0.002;
@@ -223,40 +320,44 @@ void main() {
     float d = (r - uRipple.x) / uRipple.y;
     rim = uRipple.z * exp(-d * d);
     uv = at + c * bow * (1.0 - 0.09 * rim) / shape;
-    // And the land itself rounds away to either side, as a world does when it is being run
-    // round: the faster, the smaller it looks.
     uv.y += uWarp * uWarp * 0.27 * c.x * c.x * 4.0 * uv.y * (1.0 - uv.y);
-    // Thin lines of the speed itself, out toward the rim: the same along each ray.
     float n = gnoise(c / max(r, 1e-4) * 21.0 + vec2(uTime * 2.3, -uTime * 1.7));
     lines = smoothstep(0.42, 0.9, n) * smoothstep(0.3, 1.0, r) * uWarp;
   }
   vec2 from = uv - at;
+  vec2 cTex = 1.0 / vec2(textureSize(uColor, 0));
+  vec2 cLim = uUvScale - cTex * 0.5;
+  vec2 suv = clamp(uv * uUvScale, vec2(0.0), cLim);
   vec3 col;
   if (uRush > 0.01 || bent) {
     float amount = uRush * smoothstep(0.03, 0.42, edge) * 0.085 + uWarp * (0.14 + 0.1 * uWarp) * smoothstep(0.015, 0.34, dot(from, from));
-    vec3 s = vec3(0.0);
-    float j = ign(gl_FragCoord.xy, uFrame);
-    for (int i = 0; i < 8; i++) {
-      float k = (float(i) + j) / 8.0;
-      vec2 q = at + from * (1.0 - amount * k);
-      s.r += texture(uColor, at + from * (1.0 - amount * k * 1.12)).r;
-      s.g += texture(uColor, q).g;
-      s.b += texture(uColor, at + from * (1.0 - amount * k * 0.88)).b;
+    if (amount < 0.0015) {
+      // Keep FidelityFX CAS crisp in the center of view even during high-speed flight.
+      col = sampleCAS(suv, cTex, cLim, 0.42);
+    } else {
+      vec3 s = vec3(0.0);
+      float j = ign(gl_FragCoord.xy, uFrame);
+      for (int i = 0; i < 8; i++) {
+        float k = (float(i) + j) / 8.0;
+        vec2 q = clamp((at + from * (1.0 - amount * k)) * uUvScale, vec2(0.0), cLim);
+        s.r += texture(uColor, clamp((at + from * (1.0 - amount * k * 1.12)) * uUvScale, vec2(0.0), cLim)).r;
+        s.g += texture(uColor, q).g;
+        s.b += texture(uColor, clamp((at + from * (1.0 - amount * k * 0.88)) * uUvScale, vec2(0.0), cLim)).b;
+      }
+      col = s / 8.0;
     }
-    col = s / 8.0;
   } else {
-    // A gentle sharpen to win back what the steadying filter softens.
-    vec2 t = 1.0 / vec2(textureSize(uColor, 0));
-    vec3 c = texture(uColor, uv).rgb;
-    vec3 around = (texture(uColor, uv + vec2(t.x, 0.0)).rgb + texture(uColor, uv - vec2(t.x, 0.0)).rgb
-                 + texture(uColor, uv + vec2(0.0, t.y)).rgb + texture(uColor, uv - vec2(0.0, t.y)).rgb) * 0.25;
-    col = max(c + clamp(c - around, -c * 0.22, c * 0.22) * 0.65, 0.0);
+    col = sampleCAS(suv, cTex, cLim, 0.46);
   }
-  vec3 bloom = texture(uBloom, uv).rgb;
-  col = mix(col, bloom, 0.054);
-  col += texture(uShafts, uv).rgb * uShaftAmount;
+  vec2 bTex = 1.0 / vec2(textureSize(uBloom, 0));
+  vec3 bloom = texture(uBloom, clamp(uv * uBloomScale, vec2(0.0), uBloomScale - bTex * 0.5)).rgb;
+  // Additive Karis soft-knee HDR emissive bloom preserves shadow/midtone contrast.
+  col += bloom * 0.055;
+  vec2 sTex = 1.0 / vec2(textureSize(uShafts, 0));
+  col += texture(uShafts, clamp(uv * uShaftScale, vec2(0.0), uShaftScale - sTex * 0.5)).rgb * uShaftAmount;
 
-  col *= uExposure * vAdapt;
+  float adapt = max(texelFetch(uAdapt, ivec2(0), 0).r, 0.5);
+  col *= uExposure * adapt;
   col *= 1.0 - edge * mix(0.34, 0.75, max(uRush, uWarp * 0.8));
   vec3 out_ = display(col);
   // A little more life in the quieter colours, and a touch more bite between light and shade.
@@ -266,10 +367,11 @@ void main() {
   // The deepest shade opens a little, so that an understory is not one black mass.
   float murk = 1.0 - smoothstep(0.03, 0.3, dot(out_, vec3(0.2126, 0.7152, 0.0722)));
   out_ = pow(out_, vec3(1.0 - 0.11 * murk * (1.0 - uNight)));
-  // Shadows lean cool, highlights warm.
+  // Shadows lean cool, highlights warm, without lifting pure black or tinting pure white.
   float l = dot(out_, vec3(0.2126, 0.7152, 0.0722));
-  out_ += vec3(-0.012, 0.002, 0.022) * (1.0 - smoothstep(0.0, 0.5, l)) * (1.0 - uNight * 0.5);
-  out_ += vec3(0.020, 0.008, -0.014) * smoothstep(0.45, 0.95, l);
+  float loW = smoothstep(0.01, 0.12, l) * (1.0 - smoothstep(0.12, 0.52, l)) * (1.0 - uNight * 0.5);
+  float hiW = smoothstep(0.45, 0.88, l) * (1.0 - smoothstep(0.92, 0.995, l));
+  out_ = clamp(out_ + vec3(-0.012, 0.002, 0.022) * loW + vec3(0.020, 0.008, -0.014) * hiW, 0.0, 1.0);
   if (bent) out_ += mix(vec3(1.0, 0.8, 0.5), vec3(0.7, 0.86, 1.0), uHeat) * (lines * (0.1 + 0.45 * uWarp * uWarp) + rim * 0.2) * (1.0 - 0.5 * uNight);
   if (uDread > 0.001) {
     float grey = dot(out_, vec3(0.2126, 0.7152, 0.0722));

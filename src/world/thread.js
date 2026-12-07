@@ -21,6 +21,17 @@ function at(path, s) {
 export function createThread(land) {
   let light = null;
 
+  // Recomputes smooth clearance heights along `pts` from sampled floor heights.
+  function applyFloor(a, pts, along, floor) {
+    const n = pts.length - 1;
+    let y = pts.map((p, i) => Math.max(p[1], ...floor.slice(Math.max(0, i - 3), i + 4)));
+    for (let k = 0; k < 4; k++) y = y.map((v, i) => (y[Math.max(0, i - 1)] + v * 2 + y[Math.min(n, i + 1)]) / 4);
+    pts.forEach((p, i) => { p[1] = i === 0 ? a[1] : Math.max(y[i], floor[i]); });
+    along[0] = 0;
+    for (let i = 1; i <= n; i++) along[i] = along[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]);
+    return along[n];
+  }
+
   // A bent line from a to b that clears the land, sampled every 55 m or so.
   function pathBetween(a, b, seed) {
     const dx = b[0] - a[0], dz = b[2] - a[2];
@@ -33,14 +44,19 @@ export function createThread(land) {
       const u = i / n, s = Math.sin(Math.PI * u) * bend;
       pts.push([a[0] + dx * u - (dz / flat) * s, lerp(a[1], b[1], u), a[2] + dz * u + (dx / flat) * s]);
     }
-    const floor = land.query(pts.map((p) => [p[0], p[2]]), 8, true).map((s) => Math.max(s.h, 0) + CLEAR);
-    // Rise early for a ridge ahead, and settle gently behind it.
-    let y = pts.map((p, i) => Math.max(p[1], ...floor.slice(Math.max(0, i - 3), i + 4)));
-    for (let k = 0; k < 4; k++) y = y.map((v, i) => (y[Math.max(0, i - 1)] + v * 2 + y[Math.min(n, i + 1)]) / 4);
-    pts.forEach((p, i) => { p[1] = i === 0 ? a[1] : Math.max(y[i], floor[i]); });
-    const along = [0];
-    for (let i = 1; i <= n; i++) along.push(along[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]));
-    return { pts, along, len: along[n] };
+    const along = new Array(n + 1).fill(0);
+    const coords = pts.map((p) => [p[0], p[2]]);
+    if (land.queryAsync) {
+      // Zero-stall initial path from CPU heightfield cache, refined asynchronously via PBO query.
+      const initFloor = coords.map(([x, z]) => Math.max(land.surfaceAt ? land.surfaceAt(x, z) : 0, 0) + CLEAR);
+      const path = { pts, along, len: applyFloor(a, pts, along, initFloor) };
+      land.queryAsync(coords, 8, (rows) => {
+        path.len = applyFloor(a, pts, along, rows.map((s) => Math.max(s.h, 0) + CLEAR));
+      }, true);
+      return path;
+    }
+    const floor = land.query(coords, 8, true).map((s) => Math.max(s.h, 0) + CLEAR);
+    return { pts, along, len: applyFloor(a, pts, along, floor) };
   }
 
   // The light leaves `start` for the place `target`, ending at height `endY`.
