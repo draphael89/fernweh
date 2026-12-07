@@ -215,6 +215,11 @@ export function createJuice({ calm = false } = {}) {
         case 'caught':
           knock(0.7);
           break;
+        // The land itself broken, somewhere off: the eye is knocked and nothing leaves the body.
+        case 'cleave':
+          knock(0.5 * (s ?? 1));
+          if (!data.landing) widen(0.05 * (s ?? 1));
+          break;
         default:
           break;
       }

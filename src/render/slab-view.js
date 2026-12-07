@@ -29,16 +29,23 @@ layout(location = 2) in float aKind;    // 0: the old ground on top. 1: rock whe
 uniform vec3 uFoot;        // where the slab's foot stood
 uniform vec3 uMove;        // how far it has gone since
 uniform float uWhole;      // 1 while it stands; toward 0 as it comes down
+uniform vec3 uAxis;        // the way the cut runs: a thrown piece rolls about this, through its foot
+uniform float uTurn;       // how far over it has rolled, radians
 out vec3 vRel;
 out vec3 vNormal;
 out vec3 vHome;            // where this piece of rock stood before the cast
 out float vKind;
 out float vGround;
 out vec2 vClim;
+vec3 rolled(vec3 v) {
+  float c = cos(uTurn), n = sin(uTurn);
+  return v * c + cross(uAxis, v) * n + uAxis * dot(uAxis, v) * (1.0 - c);
+}
 void main() {
-  vec3 world = uFoot + uMove + vec3(aPos.x, aPos.y * uWhole, aPos.z);
+  vec3 at = rolled(aPos);
+  vec3 world = uFoot + uMove + vec3(at.x, at.y * uWhole, at.z);
   vRel = world - uCamPos;
-  vNormal = aNormal;
+  vNormal = rolled(aNormal);
   vHome = uFoot + aPos;
   vKind = aKind;
   vGround = terrainAt(world.xz, finestLod(world.xz)).x;
@@ -151,7 +158,7 @@ function build(gl, plan, k) {
   const ss = Array.from({ length: rows + 1 }, (_, i) => s0 + (s1 - s0) * i / rows);
   const ds = [...Array.from({ length: G.nd }, (_, j) => G.d0 + j * G.cell), -cleft.half, cleft.half].sort((a, b) => a - b);
   const middle = (s0 + s1) / 2, [fx, fz] = world(middle, 0);
-  const foot = [fx, cleft.fa + (cleft.fb - cleft.fa) * middle / length, fz];
+  const foot = [fx, cleft.kind === 'furrow' ? stood(middle, 0) - cleft.deep : cleft.fa + (cleft.fb - cleft.fa) * middle / length, fz];
   // Which way the old ground faced, from the grid: the top is one smooth hillside, not facets.
   const facing = (s, d) => {
     const c = G.cell, hs = (stood(s + c, d) - stood(s - c, d)) / (2 * c), hd = (stood(s, d + c) - stood(s, d - c)) / (2 * c);
@@ -239,11 +246,12 @@ export class SlabView {
 
   draw(frame) {
     for (const cast of this.casts) {
-      const [ox, oz] = cast.plan.out;
+      const [ox, oz] = cast.plan.out, { a, b } = cast.plan.cleft, length = cast.plan.length;
+      const axis = [(b[0] - a[0]) / length, 0, (b[1] - a[1]) / length];
       cast.slabs.forEach((slab, k) => {
         const at = slabAt(cast.plan, k, this.tick - cast.tick);
         if (at.gone) return;
-        this.program.use(frame, { uFoot: slab.foot, uMove: [ox * at.moved, at.drop, oz * at.moved], uWhole: at.whole });
+        this.program.use(frame, { uFoot: slab.foot, uMove: [ox * at.moved, at.drop, oz * at.moved], uWhole: at.whole, uAxis: axis, uTurn: at.turn || 0 });
         slab.mesh.draw();
       });
     }
