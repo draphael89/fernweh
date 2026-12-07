@@ -1,97 +1,255 @@
-// The sandbox's hand on the Cleave (?sandbox). Hold B on the wing and the cut is marked
-// straight ahead (src/spell/aim.js) while the world all but stops; let go and it is cast: the
-// cleft at once, its rock out of the far mouth as slabs, and the heap written into the land
-// when the last of them has come down (src/world/cleave.js, src/world/edits.js). U takes the
-// last cut back, or leaves a mark that has not been cast. The cut is planned once, as the
-// aiming starts, and never in the frame of the cast: the first plan in fresh country is slow.
+// The sandbox's blade (?sandbox). Hold the right mouse button, or B, on the wing: time slows
+// almost to a stop and the point of the blade comes up on the picture. Drag across the land
+// with the left button and a cut is marked where the stroke lay (src/spell/stroke.js,
+// src/world/cleave.js); it waits there, burning. Mark as many as wanted. Let time go, and after
+// a breath they break in the order they were drawn: the land opens at once, its rock is thrown
+// out and comes down as a heap (src/world/edits.js). U takes back a stroke, then a waiting cut,
+// then the last cut made. A stroke is fitted to the land while it is drawn and never in the
+// frame it breaks, except where an earlier break has changed the ground under it.
 import { edits } from '../world/edits.js';
-import { planCleave, landsAt } from '../world/cleave.js';
+import { planCleave, planning, landsAt } from '../world/cleave.js';
 import { SlabView } from '../render/slab-view.js';
-import { SeamView } from '../render/seam-view.js';
-import { fitLine } from './aim.js';
+import { BladeView, cutOf, alongOf, SEEN, INK } from '../render/blade-view.js';
+import { fitStroke, strike, onPicture } from './stroke.js';
 
-export const KEYS = { mark: 'KeyB', back: 'KeyU' };
-// How much of real time the loop lets through while a cut is being marked.
+export const KEYS = { hold: 'KeyB', back: 'KeyU' };
+// How much of real time the loop lets through while time is held.
 export const NEAR_STOP = 1 / 20;
+// The blade's own times are by the clock on the wall, in seconds: the world is all but stopped.
+export const BLADE = {
+  slow: 0.16,              // how long time takes to slow, and to be seen held
+  click: 0.022,            // a stroke shorter than this much of the picture's height is a click
+  scars: 8,                // how many cuts can wait at once
+  think: 0.045,            // how often a stroke being drawn is fitted to the land again
+  breath: 0.14,            // from letting time go to the first cut breaking
+  between: [0.15, 0.07],   // from one break to the next: with two waiting, with all eight
+  freeze: [0.12, 0.045],   // how long the world stands still at the first break, and at each after
+  glare: [0.3, 0.08],      // how far the whole picture whitens at each
+  inkGap: 0.5,             // two frames of ink are never closer than this
+  fade: 0.2,               // how long the blade takes to leave the picture when it is put away
+};
 const FULL = 'This world can hold no more cuts. U takes the last one back';
+const MANY = `No more than ${BLADE.scars} cuts can wait. Let time go`;
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-// bird(): the bird as it is now, { pos: [x, y, z], yaw }. free(): whether a cut may be marked
-// or cast at this moment. drop(): lets go unread whatever the mouse has moved. say(line) and
-// toast(text) are the game's own two ways of speaking.
-export function createSandbox({ gl, land, renderer, bird, free, drop, say, toast }) {
-  // Made now, so that its shader is not built in the frame of the first cast.
+// free(): whether the blade may be out at this moment. drop(): lets go unread whatever the mouse
+// has moved. say(line) and toast(text) are the game's own two ways of speaking. feel(name, data)
+// and sound(name, data) are the game's eye and ear. calm: no frame of ink and no glare.
+export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toast, feel = () => {}, sound = () => {}, calm = false }) {
+  // Made now, so that no shader is built in the frame of the first stroke or the first break.
   const slabs = new SlabView(gl);
   renderer.solids.push(slabs);
-  const seam = new SeamView(gl);
-  renderer.veils.push(seam);
-  let tick = 0;            // the game's ticks, counted only while the world itself moves
-  let aim = null;          // the cut being marked: { line, plan, version }
-  let held = 0;            // how long it has been held, by the clock on the wall, s
-  let asked = 0;           // when the loop last asked for the rate
+  const blade = new BladeView(gl, () => scene());
+  renderer.veils.push(blade);
+  renderer.overlays.push(blade.overlay());
+
+  let tick = 0;              // the game's ticks, counted only while the world itself moves
+  let clock = 0;             // the blade's clock
+  let asked = 0;             // when the loop last asked for the rate
+  const holders = new Set(); // what holds time: 'mouse', 'key'
+  let was = false;           // whether the blade was out a frame ago
+  let slow = 0;              // how far time is slowed, 0 to 1
+  let shown = 0;             // how far the blade is seen, 0 to 1
+  let frozen = 0;            // the world stands still until the clock reads this
+  let cursor = [0.5, 0.5];   // the point of the blade on the picture, [u, v] with v downward
+  let hover = false;         // whether it lies on land
+  let looked = -1;           // when that was last asked
+  let stroke = null;         // the stroke being drawn: { a, pin, line, plan, cut, b, thought, version }
+  const scars = [];          // cuts that wait: { line, plan, cut, at, version }
+  let breaking = null;       // time let go: { queue, next, n, of }
+  const falling = [];        // breaks whose rock is still in the air: { id, plan, rock, at, lands }
+  const broken = [];         // breaks still seen as light: { cut, at }
+  let ink = null;            // the frame of ink: { lines, halves, at }
+  let inkAt = -9;
+  let glare = 0;
+  let after = 0;             // the glare that follows the frame of ink
   let greeted = false;
-  const falling = [];      // casts whose rock is still on its way: { id, plan, rock, at, lands }
 
-  function planned() {
-    const b = bird(), line = fitLine(land, b.pos, b.yaw);
-    const plan = !edits.room(2) ? { ok: false, why: FULL }
-      : line.fit ? planCleave(land, line.from, line.to) : { ok: false, why: line.why };
-    return { line, plan, version: edits.version };
+  const locked = () => document.pointerLockElement === canvas;
+  const out = () => holders.size > 0 && !breaking && free();
+  const waiting = () => (breaking ? breaking.queue : scars);
+
+  // Where a stroke began, on the picture as it is now: it began on a place in the world, and
+  // the eye has drifted a little since.
+  const startOf = () => (stroke.pin && blade.eye && onPicture(blade.eye, blade.aspect, stroke.pin)) || stroke.a;
+
+  function scene() {
+    if (shown <= 0 && !scars.length && !breaking && !broken.length && !ink) return null;
+    return {
+      clock, held: shown,
+      cursor: shown > 0 ? cursor : null,
+      from: stroke ? startOf() : null,
+      stroking: !!stroke,
+      onLand: stroke?.plan ? stroke.plan.ok : hover,
+      mark: stroke?.cut || null,
+      scars: waiting().map((s) => ({ cut: s.cut, age: clock - s.at })),
+      broken: broken.map((b) => ({ cut: b.cut, age: clock - b.at })),
+      ink: ink && { lines: ink.lines, halves: ink.halves, flip: clock - ink.at < SEEN.ink / 2 ? 0 : 1 },
+    };
   }
-  const words = () => (aim.plan.ok ? 'Let go of B to cut  ·  U to leave it' : aim.plan.why);
 
-  function mark() {
-    if (aim || !free()) return false;
-    aim = planned();
-    held = 0;
-    seam.beat = 0;
-    seam.show(aim.line, aim.plan);
-    say(words());
+  // A cut as the picture is told of it, with the ground along it as it stands now.
+  const shownAs = (line, plan) => {
+    const [from, to] = plan.ok ? [plan.cleft.a, plan.cleft.b] : [line.from, line.to];
+    return cutOf(line, plan, land.query(alongOf(from, to), 4, true).map((g) => g.h));
+  };
+
+  // The stroke as it now lies is fitted to the land, and the cut it would make is planned: the
+  // fit in one frame and the plan in those that follow, a try to a frame, so that a stroke that
+  // must be cut short of something costs no frame more than one try. The mark shown is the last
+  // plan finished. `now` finishes it at once.
+  function think(now = false) {
+    if (!stroke || !blade.eye) return;
+    const a = startOf(), b = cursor;
+    const stale = !stroke.b || stroke.b[0] !== b[0] || stroke.b[1] !== b[1] || stroke.version !== edits.version;
+    if (stale && (now || (!stroke.making && clock - stroke.thought >= BLADE.think))) {
+      Object.assign(stroke, { thought: clock, b: [...b], version: edits.version, making: null });
+      const settle = (line, plan) => Object.assign(stroke, { line, plan, cut: line && shownAs(line, plan) });
+      if (Math.hypot((b[0] - a[0]) * blade.aspect, b[1] - a[1]) < BLADE.click) settle(null, null);
+      else {
+        const fit = fitStroke(land, blade.eye, blade.aspect, a, b), line = fit.fit ? { from: fit.from, to: fit.to } : null;
+        if (!fit.fit) settle(null, { ok: false, why: fit.why });
+        else if (scars.length >= BLADE.scars) settle(line, { ok: false, why: MANY });
+        else if (!edits.room(2 * (scars.length + 1))) settle(line, { ok: false, why: FULL });
+        else stroke.making = { line, plan: planning(land, line.from, line.to, { dig: true, trim: true }), settle };
+      }
+      if (!now) return;
+    }
+    const making = stroke.making;
+    if (!making) return;
+    while (!making.plan.step() && now);
+    if (!making.plan.result) return;
+    stroke.making = null;
+    making.settle(making.line, making.plan.result);
+  }
+
+  // What the point of the blade lies on.
+  function look() {
+    if (!blade.eye || clock - looked < BLADE.think) return;
+    looked = clock;
+    hover = strike(land, blade.eye, blade.aspect, [cursor])[0].kind === 'land';
+  }
+
+  function hold(who) {
+    if (!free()) return false;
+    holders.add(who);
     return true;
   }
 
-  function leave() {
-    if (!aim) return false;
-    aim = null;
-    seam.hide();
-    drop();
+  function release(who) {
+    if (!holders.delete(who) || holders.size) return;
+    letGo();
+  }
+
+  // The left button goes down: a stroke begins, on the place in the world under the point.
+  function press() {
+    if (!out() || stroke) return false;
+    const under = blade.eye ? strike(land, blade.eye, blade.aspect, [cursor])[0] : { kind: 'sky' };
+    stroke = { a: [...cursor], pin: under.at ? [under.at[0], under.y, under.at[1]] : null, thought: -1 };
     return true;
   }
 
-  function cast() {
-    if (!aim) return null;
-    let { line, plan, version } = aim;
-    aim = null;
-    seam.hide();
-    drop();
-    if (!free()) return null;
-    // The land has changed since the mark was made (an earlier heap came down): the same line,
-    // the one the mark showed, is asked about again.
-    if (plan.ok && version !== edits.version) plan = planCleave(land, line.from, line.to);
-    // A tap of B shows its reason for no longer than the tap: say it again where it will stay.
+  // And comes up: the stroke is a cut that waits, if it can be one.
+  function lift() {
+    if (!stroke) return false;
+    think(true);
+    const { line, plan, cut } = stroke;
+    stroke = null;
+    if (!plan) return false;          // a click
     if (!plan.ok) {
       toast(plan.why);
-      return null;
+      return false;
     }
-    const made = edits.cast([plan.cleft], [plan.heap]);
-    if (!made) {
-      toast(FULL);
-      return null;
-    }
-    const fall = { id: made.id, plan, rock: slabs.add(plan, tick), at: tick, lands: landsAt(plan) };
-    falling.push(fall);
-    return fall;
+    scars.push({ line, plan, cut, at: clock, version: edits.version });
+    sound('groundSlash', { heavy: false });
+    return true;
   }
 
-  function land_(fall) {
+  // Time is let go: every cut that waits will break, in the order they were drawn.
+  function letGo() {
+    lift();
+    drop();
+    if (!scars.length || !free()) {
+      scars.length = 0;
+      return;
+    }
+    const queue = scars.splice(0);
+    breaking = { queue, next: clock + BLADE.breath, n: 0, of: queue.length };
+  }
+
+  // The blade put away with nothing cut.
+  function sheathe() {
+    const had = holders.size > 0 || !!stroke || scars.length > 0 || !!breaking;
+    holders.clear();
+    stroke = null;
+    scars.length = 0;
+    breaking = null;
+    if (had) drop();
+    return had;
+  }
+
+  function breakNext() {
+    const scar = breaking.queue.shift(), first = breaking.n++ === 0;
+    // An earlier break has changed the land: the same line, the one the scar showed, is asked
+    // about again.
+    const plan = scar.version === edits.version ? scar.plan : planCleave(land, scar.line.from, scar.line.to, { dig: true, trim: true });
+    // What stands up out of it stands on the ground as it was before it opened.
+    const cut = plan === scar.plan ? scar.cut : plan.ok ? shownAs(scar.line, plan) : null;
+    const made = plan.ok ? edits.cast([plan.cleft], [plan.heap]) : null;
+    const gap = BLADE.between[0] + (BLADE.between[1] - BLADE.between[0]) * clamp((breaking.of - 2) / (BLADE.scars - 2), 0, 1);
+    breaking.next = clock + gap;
+    if (first) {
+      // Time comes back with the first break, behind the frame of ink.
+      slow = 0;
+      shown = 0;
+    }
+    if (made) {
+      falling.push({ id: made.id, plan, rock: slabs.add(plan, tick), at: tick, lands: landsAt(plan) });
+      broken.push({ cut, at: clock });
+      frozen = Math.max(frozen, clock + BLADE.freeze[first ? 0 : 1]);
+      if (!calm) {
+        if (first && clock - inkAt >= BLADE.inkGap) {
+          const all = [cut, ...breaking.queue.map((s) => s.cut)].slice(0, INK);
+          ink = { at: clock, lines: all.map((c) => c.uLine), halves: all.map((c) => c.uHalf) };
+          inkAt = clock;
+        }
+        // The frame of ink is two tones and no third: the glare waits for it to pass.
+        if (ink) after = Math.max(after, BLADE.glare[first ? 0 : 1]);
+        else glare = Math.max(glare, BLADE.glare[first ? 0 : 1]);
+      }
+      // How near the eye it broke, and to which side.
+      const eye = blade.eye, mid = [(cut.uLine[0] + cut.uLine[2]) / 2, (cut.uLine[1] + cut.uLine[3]) / 2];
+      const dx = eye ? mid[0] - eye.pos[0] : 0, dz = eye ? mid[1] - eye.pos[2] : 0, far = Math.hypot(dx, dz);
+      const near = clamp(1 - far / 4000, 0, 1);
+      feel('cleave', { strength: 0.45 + 0.55 * near, first });
+      sound('groundSlash', { heavy: true });
+      sound('thunder', { distance: far * 0.5, pan: eye && far > 1 ? clamp((dx * eye.right[0] + dz * eye.right[2]) / far, -1, 1) : 0, size: clamp(plan.volume / 1.2e6, 0.25, 1) });
+    } else if (first) {
+      toast(plan.ok ? FULL : plan.why);
+    }
+    if (!breaking.queue.length) breaking = null;
+  }
+
+  function landed(fall) {
     edits.settle(fall.id);
     slabs.remove(fall.rock);
     falling.splice(falling.indexOf(fall), 1);
+    sound('thud', { strength: 0.9 });
+    feel('cleave', { strength: 0.2, landing: true });
   }
 
-  // The last cut taken back, with whatever of its rock was still in the air.
+  // A stroke left, or the last waiting cut, or the last cut made with whatever of its rock was
+  // still in the air: whichever there is, in that order.
   function back() {
-    if (aim) return leave();
-    if (!free()) return false;
+    if (stroke) {
+      stroke = null;
+      return true;
+    }
+    if (scars.length) {
+      scars.pop();
+      return true;
+    }
+    if (breaking || !free()) return false;
     const undone = edits.undo();
     if (!undone) {
       toast('There is no cut to take back');
@@ -102,60 +260,153 @@ export function createSandbox({ gl, land, renderer, bird, free, drop, say, toast
       slabs.remove(fall.rock);
       falling.splice(falling.indexOf(fall), 1);
     }
+    broken.length = 0;
     toast('The last cut is taken back');
     return true;
   }
 
   // Every cut taken back at once: the land as it was made.
   function reset() {
-    leave();
+    sheathe();
     for (const fall of falling.splice(0)) slabs.remove(fall.rock);
+    broken.length = 0;
+    ink = null;
     edits.clear();
   }
 
+  // One frame of the blade's own time, `ms` long by the clock on the wall.
+  function frame(ms) {
+    const dt = clamp(ms, 0, 100) / 1000;
+    clock += dt;
+    // The blade does not outlive the moment it could be used in (a sheet opened, a body changed).
+    if (!free()) sheathe();
+    const isOut = out();
+    if (isOut !== was) {
+      was = isOut;
+      // With the mouse held by the page there is no pointer to begin from: the point comes up
+      // in the middle of the picture.
+      if (isOut && locked()) cursor = [0.5, 0.5];
+      canvas.style.cursor = isOut ? 'none' : '';
+      looked = -1;
+    }
+    // Time stays held through the breath before the first break.
+    const held = isOut || (breaking && breaking.n === 0);
+    const ease = (v, to, over) => (over <= 0 ? to : v + (to - v) * (1 - Math.exp(-dt / over)));
+    slow = held ? ease(slow, 1, BLADE.slow / 3) : ease(slow, 0, BLADE.fade / 3);
+    shown = held ? ease(shown, 1, BLADE.slow / 3) : ease(shown, 0, BLADE.fade / 3);
+    if (!held && slow < 0.004) slow = 0;
+    if (!held && shown < 0.004) shown = 0;
+    if (isOut) {
+      // While the blade is out the mouse is not the bird's.
+      drop();
+      if (stroke) think();
+      else look();
+    }
+    while (breaking && clock >= breaking.next) breakNext();
+    glare = Math.max(0, glare - dt * 1.6);
+    if (ink && clock - ink.at >= SEEN.ink) {
+      ink = null;
+      glare = Math.max(glare, after);
+      after = 0;
+    }
+    while (broken.length && clock - broken[0].at > Math.max(SEEN.heat, SEEN.dust)) broken.shift();
+  }
+
+  // How much of real time the world is let have now.
+  const scale = () => (clock < frozen ? 0 : 1 + (NEAR_STOP - 1) * slow);
+
+  const words = () => {
+    if (stroke?.plan) return stroke.plan.ok ? 'Let go of the button to mark the cut' : stroke.plan.why;
+    if (stroke) return 'Drag across the land';
+    const n = scars.length;
+    return n ? `${n} cut${n > 1 ? 's' : ''} marked  ·  let time go and ${n > 1 ? 'they break' : 'it breaks'}  ·  U takes one back`
+      : 'Drag across the land with the left button to cut it';
+  };
+
+  // The point of the blade follows the mouse: by how far it moved when the page holds the
+  // pointer, and to where it is when it does not.
+  const place = (e) => {
+    const r = canvas.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) cursor = [clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1)];
+  };
+  addEventListener('mousemove', (e) => {
+    if (!locked()) return place(e);
+    if (!out()) return;
+    const r = canvas.getBoundingClientRect();
+    cursor = [clamp(cursor[0] + e.movementX / Math.max(r.width, 1), 0.004, 0.996), clamp(cursor[1] + e.movementY / Math.max(r.height, 1), 0.004, 0.996)];
+  }, true);
+  // Heard before the game hears them: with the blade in hand the right button is not a dive
+  // and the left is not a wingbeat.
+  addEventListener('mousedown', (e) => {
+    if (e.target !== canvas) return;
+    if (e.button === 2) {
+      if (!hold('mouse')) return;
+    } else if (e.button === 0 && out()) {
+      if (!locked()) place(e);
+      press();
+    } else return;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
+  addEventListener('mouseup', (e) => {
+    if (e.button === 2) release('mouse');
+    else if (e.button === 0) lift();
+  }, true);
   addEventListener('keydown', (e) => {
-    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.code === KEYS.mark) mark();
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.target?.closest?.('input, textarea')) return;
+    if (e.code === KEYS.hold) hold('key');
     else if (e.code === KEYS.back) back();
-    else if (e.code === 'Escape') leave();
+    else if (e.code === 'Escape') sheathe();
   });
-  addEventListener('keyup', (e) => { if (e.code === KEYS.mark) cast(); });
-  // A window that loses the keys never hears B let go.
-  addEventListener('blur', leave);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) leave(); });
+  addEventListener('keyup', (e) => { if (e.code === KEYS.hold) release('key'); });
+  // A window that loses the keys never hears a button let go.
+  addEventListener('blur', sheathe);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) sheathe(); });
 
   return {
-    mark, cast, back, leave, reset,
-    get aiming() { return !!aim; },
-    get aim() { return aim; },
+    hold, release, press, lift, back, sheathe, reset,
+    // The point of the blade put somewhere by hand, for judging.
+    moveTo(u, v) { cursor = [u, v]; },
+    get out() { return out(); },
+    get held() { return holders.size > 0; },
+    get stroke() { return stroke; },
+    get scars() { return scars; },
+    get breaking() { return breaking; },
     get falling() { return falling; },
+    get broken() { return broken; },
+    get ink() { return ink; },
+    get cursor() { return cursor; },
+    get hover() { return hover; },
     get tick() { return tick; },
-    slabs, seam,
-    // Asked every frame by the loop: how much of real time to let through. A mark does not
-    // outlive the moment it could be cast in (a sheet opened over it, a body changed).
+    get clock() { return clock; },
+    get slow() { return slow; },
+    get shown() { return shown; },
+    get scale() { return scale(); },
+    // How far the whole picture is whitened by a break.
+    get glare() { return glare; },
+    slabs, blade,
+    // Asked every frame by the loop: how much of real time to let through.
     rate() {
-      if (aim && !free()) leave();
-      // The mark moves by the clock on the wall, the world being all but stopped under it. A
-      // page that is stepped by hand never asks, so there it holds still.
       const now = performance.now();
-      if (aim) {
-        seam.beat = held += Math.min(now - asked, 100) / 1000;
-        // While a cut is being marked the mouse is not the bird's.
-        drop();
-      }
+      frame(asked ? now - asked : 0);
       asked = now;
-      return aim ? NEAR_STOP : 1;
+      return scale();
+    },
+    // The same frame taken by hand, on a page that is stepped: the loop never asks there.
+    advance(ms = 1000 / 60) {
+      frame(ms);
+      return scale();
     },
     // Once for each tick the world itself takes. Returns the line to say, if there is one.
     each() {
       tick++;
       slabs.tick = tick;
-      for (const fall of [...falling]) if (tick - fall.at >= fall.lands) land_(fall);
+      for (const fall of [...falling]) if (tick - fall.at >= fall.lands) landed(fall);
       if (!greeted && free()) {
         greeted = true;
-        toast('Sandbox  ·  hold B to cut the land ahead  ·  U takes it back');
+        toast('Sandbox  ·  hold the right mouse button or B to stop time  ·  drag to cut  ·  let go and it breaks  ·  U takes it back');
       }
-      return aim ? words() : null;
+      return out() ? words() : null;
     },
   };
 }

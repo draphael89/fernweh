@@ -1,6 +1,9 @@
 // The Cleave, from the line drawn to what it does to the land: a cleft through whatever stands
-// between the line's two ends, and the heap its rock makes below the lower mouth. Everything
-// about the cut is decided here, before anything moves, so it can be shown before it is cast.
+// between the line's two ends, and the heap its rock makes below the lower mouth. Where nothing
+// stands between them, a cut that is asked to dig makes a furrow in the ground the line crosses
+// and throws its rock out along one side. A line that may not be cut whole, for the sea or for
+// what is guarded, can be cut along the stretch of it that may be. Everything about the cut is
+// decided here, before anything moves, so it can be shown before it is cast.
 import { boundsOf, union, touches, ABOUT, edits } from './edits.js';
 
 export const CLEAVE = {
@@ -15,6 +18,19 @@ export const CLEAVE = {
   gap: 66,           // ticks between one slab setting off and the next
   push: 14,          // m/s2 as a slab gathers way
   speed: 90,         // m/s at most
+  // A furrow, dug where nothing stands above the line. Longer lines dig deeper and wider.
+  dig: {
+    deep: 0.07, shallowest: 14, deepest: 60,     // metres down for each metre of line, and its bounds
+    half: 0.022, narrowest: 8, widest: 18,       // half the floor's width likewise
+    dry: 1.5,          // the floor keeps this far above the sea, m
+    least: 5,          // and a furrow shallower than this is not worth the cut, m
+    piece: 48,         // its rock is split along the line into pieces about this long, m
+    zip: 108,          // ticks from the first piece leaving the ground to the last
+    air: 250,          // ticks a piece is in the air, more or less
+    apex: 26,          // how far above its straight way a piece rises, m, and half its depth more
+    turn: 1.9,         // how far over it rolls on the way, radians
+    rest: 0.42,        // how much of its height is left where it lies, until the heap is laid
+  },
 };
 export const TICKS = 120;
 
@@ -29,7 +45,7 @@ export function cleftTake(e, x, z, h, cell) {
   const ux = abx / len, uz = abz / len, qx = x - e.a[0], qz = z - e.a[1];
   const s = qx * ux + qz * uz, d = -qx * uz + qz * ux;
   const past = Math.max(-s, s - len, 0), t = Math.min(Math.max(s / len, 0), 1);
-  const depth = h - (e.fa + (e.fb - e.fa) * t + past * e.wall);
+  const depth = e.kind === 'furrow' ? e.deep - past * e.wall : h - (e.fa + (e.fb - e.fa) * t + past * e.wall);
   if (depth <= 0) return 0;
   const reach = cell / 2;
   if (Math.abs(d) - reach >= e.half + depth / e.wall) return 0;
@@ -43,7 +59,8 @@ export function cleftGround(e, x, z, h) {
   const ux = abx / len, uz = abz / len, qx = x - e.a[0], qz = z - e.a[1];
   const s = qx * ux + qz * uz, d = -qx * uz + qz * ux;
   const past = Math.max(-s, s - len, 0), t = Math.min(Math.max(s / len, 0), 1);
-  return Math.min(h, e.fa + (e.fb - e.fa) * t + (past + Math.max(Math.abs(d) - e.half, 0)) * e.wall);
+  const floor = e.kind === 'furrow' ? h - e.deep : e.fa + (e.fb - e.fa) * t;
+  return Math.min(h, floor + (past + Math.max(Math.abs(d) - e.half, 0)) * e.wall);
 }
 
 // What a heap holds: its profile each way is (1 - t*t) squared, which sums to 16/15 of its half-length.
@@ -73,7 +90,7 @@ function between(a, b, c, d) {
 // floor and walls stand below it, and within NEAR of them, where ground finer than its columns
 // may stand above. Each column found so stands for the ground within PAD of it. A heap changes
 // the ground inside its rectangle, and raises it there, which is how it reaches one in the air.
-const PAD = 10, NEAR = 3, GRID = 4;
+const PAD = 10, NEAR = 3, GRID = 4, WET = 2.5;   // WET: a mouth opens on ground no lower than this, m
 function harmed(land, guards, changed, heap) {
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   for (const [x, z] of changed) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
@@ -122,10 +139,127 @@ function harmed(land, guards, changed, heap) {
 
 const refuse = (why, guard) => ({ ok: false, why, ...(guard ? { guard: { kind: guard.kind, id: guard.id } } : {}) });
 
+// What a cut and its heap have left to learn before they are cast: how high the land stands
+// about each of them, which says how far their shadows can change, and whether a guard is harmed.
+// Returns the guard, or null.
+function stands(land, cleft, heap, changed, guarded) {
+  const about = (rect) => {
+    const pts = [];
+    for (let z = rect[1] - ABOUT; z <= rect[3] + ABOUT; z += 32) for (let x = rect[0] - ABOUT; x <= rect[2] + ABOUT; x += 32) pts.push([x, z]);
+    return land.query(pts, 8, true).reduce((top, p) => Math.max(top, p.h), -Infinity) + 30;
+  };
+  cleft.over = about(boundsOf(cleft));
+  heap.over = Math.max(about(boundsOf(heap)), heap.top);
+  const guards = nearby(cleft, heap, guarded);
+  return guards.length ? harmed(land, guards, changed, heap) : null;
+}
+const nearby = (cleft, heap, guarded) => (typeof guarded === 'function' ? guarded(union([boundsOf(cleft), boundsOf(heap)])) : guarded);
+
+// A number from 0 to 1 that is always the same for the same piece of the same cut.
+const chance = (k, n) => { const v = Math.sin(k * 12.9898 + n * 78.233) * 43758.5453; return v - Math.floor(v); };
+const within = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+
+// A furrow from `from` to `to`: the ground along the line dug out to a depth, and its rock
+// thrown out to the lower side (or the other, if what lies there may not be buried), where it
+// lies as a bank as long as the cut. A refusal may carry `keep`: the stretch of the line, in
+// metres from `from`, that might be dug where the whole may not. The cast it returns reads as
+// planCleave's does, with these differences:
+//   dug             true
+//   cleft           a furrow (src/world/edits.js)
+//   out             the side the rock is thrown to, a unit vector across the line
+//   slabs           the pieces along the line, in the order they leave: from `from` to `to`
+//   thrown          how each piece flies: { gap, air, far, rise, apex, turn }, the last five a number to each piece
+function planFurrow(land, from, to, { wall, guarded }) {
+  const D = CLEAVE.dig, len = Math.hypot(to[0] - from[0], to[1] - from[1]);
+  const ux = (to[0] - from[0]) / len, uz = (to[1] - from[1]) / len;
+  const at = (s, d = 0) => [from[0] + ux * s - uz * d, from[1] + uz * s + ux * d];
+  const half = within(len * D.half, D.narrowest, D.widest), wanted = within(len * D.deep, D.shallowest, D.deepest);
+
+  // The ground as it stands, on a grid in the cut's own frame, out past its walls and its closed ends.
+  const cell = 8, reach = Math.ceil((half + wanted / wall) / cell) * cell + cell, ends = Math.ceil(wanted / wall / cell) + 1;
+  const ns = Math.ceil(len / cell) + 1 + 2 * ends, nd = 2 * reach / cell + 1, columns = [];
+  for (let i = 0; i < ns; i++) for (let j = 0; j < nd; j++) columns.push(at((i - ends) * cell, -reach + j * cell));
+  const stood = Float32Array.from(land.query(columns, cell, true), (p) => p.h);
+  const before = { cell, s0: -ends * cell, d0: -reach, ns, nd, h: stood };
+
+  // The floor keeps above the sea, so the cut is no deeper than the lowest ground it crosses allows.
+  // And the rock goes to whichever side the ground beside the cut lies lower on.
+  let low = Infinity, top = -Infinity;
+  const beside = [0, 0], counted = [0, 0], lows = new Float32Array(ns).fill(Infinity);
+  for (let k = 0; k < stood.length; k++) {
+    const i = Math.floor(k / nd), s = (i - ends) * cell, d = -reach + (k % nd) * cell;
+    top = Math.max(top, stood[k]);
+    if (Math.abs(d) <= half + cell) lows[i] = Math.min(lows[i], stood[k]);
+    if (Math.abs(d) <= half + cell && s >= -cell && s <= len + cell) low = Math.min(low, stood[k]);
+    if (Math.abs(d) > half) { beside[d > 0 ? 1 : 0] += stood[k]; counted[d > 0 ? 1 : 0]++; }
+  }
+  const deep = Math.min(wanted, low - D.dry);
+  if (!(deep >= D.least)) {
+    // Too near the sea somewhere along it. The stretch of it that could be dug, if there is
+    // one: the run of high enough ground that would give up the most rock, shallow or deep.
+    let keep = null, most = 0;
+    for (let step = 0; step <= 5; step++) {
+      const d = wanted + (D.least - wanted) * step / 5;
+      for (let i = ends, run = -1; i <= ns - ends; i++) {
+        const high = i < ns - ends && lows[i] >= d + D.dry;
+        if (high && run < 0) run = i;
+        if (high || run < 0) continue;
+        const sa = (run - ends + 1) * cell, sb = (i - 1 - ends - 1) * cell, rock = (sb - sa) * Math.min(d, within((sb - sa) * D.deep, D.shallowest, D.deepest));
+        if (sb - sa >= CLEAVE.shortest && rock > most) { most = rock; keep = [sa, sb]; }
+        run = -1;
+      }
+    }
+    return { ...refuse('The sea would come in. Not yet'), keep };
+  }
+  const first = beside[1] / counted[1] <= beside[0] / counted[0] ? 1 : -1;
+  const cleft = { kind: 'furrow', a: [...from], b: [...to], deep, half, wall, top: top + 20 };
+
+  let volume = 0;
+  const changed = [], near = { ...cleft, deep: deep + NEAR };
+  for (let k = 0; k < stood.length; k++) {
+    const [x, z] = columns[k];
+    volume += cleftTake(cleft, x, z, stood[k], cell) * cell * cell;
+    if (cleftTake(near, x, z, stood[k], cell) > 0) changed.push(columns[k]);
+  }
+
+  // The bank: as long as the cut, as steep as a heap, its near edge clear of the furrow's lip.
+  // It lies on the lower side, or on the other if something there may not be buried.
+  const long = len / 2 + deep / wall, wide = Math.sqrt(volume / ((16 / 15) ** 2 * CLEAVE.repose * long)), high = wide * CLEAVE.repose;
+  const lip = half + deep / wall;
+  let side = first, heap, hit;
+  for (const it of [first, -first]) {
+    const lain = { kind: 'heap', at: at(len / 2, it * (lip + wide + 6)), dir: [ux, uz], long, wide, high, top: 0 };
+    const under = boundsOf(lain), bed = [];
+    for (let z = under[1]; z <= under[3]; z += 24) for (let x = under[0]; x <= under[2]; x += 24) bed.push([x, z]);
+    lain.top = Math.max(...land.query(bed, 4, true).map((p) => p.h)) + high + 20;
+    const met = stands(land, cleft, lain, changed, guarded);
+    if (met && hit) break;
+    [side, heap, hit] = [it, lain, met];
+    if (!met) break;
+  }
+  if (hit) return { ...refuse(hit.say || 'Something stands in the way', hit), keep: sparing(from, to, hit, nearby(cleft, heap, guarded), lip + 2 * wide + 16 + PAD) };
+  const out = [-uz * side, ux * side];
+
+  // The furrow's rock, split along the line, and where each piece comes down on the bank.
+  const s0 = -deep / wall, s1 = len + deep / wall, count = Math.max(1, Math.round(len / D.piece));
+  const slabs = [], far = [], air = [], apex = [], turn = [];
+  for (let k = 0; k < count; k++) {
+    slabs.push({ s0: s0 + (s1 - s0) * k / count, s1: s0 + (s1 - s0) * (k + 1) / count });
+    far.push(lip + 6 + wide * (0.5 + 0.45 * chance(k, 2)));
+    air.push(Math.round(D.air * (0.85 + 0.3 * chance(k, 1))));
+    apex.push(D.apex + deep * 0.5 + 16 * chance(k, 3));
+    turn.push(side * D.turn * (0.7 + 0.6 * chance(k, 4)));
+  }
+  const ends_ = land.query([...slabs.map((p) => at((p.s0 + p.s1) / 2)), ...slabs.map((p, k) => at((p.s0 + p.s1) / 2, side * far[k]))], 4, true);
+  const rise = slabs.map((_, k) => ends_[count + k].h + 2 - (ends_[k].h - deep));
+  const gap = within(Math.round(D.zip / count), 2, 8);
+  return { ok: true, dug: true, cleft, heap, volume, mouth: at(len / 2), out, sign: 1, deepest: deep, slabs, length: len, ground: before, thrown: { gap, air, far, rise, apex, turn } };
+}
+
 // A line from `from` to `to` ([x, z] each) laid across the land. `guarded` is what may not be
 // cut or buried (src/world/guarded.js): the world's guards unless it says otherwise, as a list
-// or as fn(rect) for those near a rectangle; [] for none. Returns { ok: false, why, guard? } or
-// the whole cast:
+// or as fn(rect) for those near a rectangle; [] for none. `dig` asks for a furrow where no rock
+// stands above the line (planFurrow, below). Returns { ok: false, why, guard? } or the whole cast:
 //   cleft, heap     the two edits (src/world/edits.js)
 //   volume          the rock the cleft takes, m3
 //   mouth, out      where the rock leaves, and which way ([x, z] and a unit vector)
@@ -133,7 +267,72 @@ const refuse = (why, guard) => ({ ok: false, why, ...(guard ? { guard: { kind: g
 //   ground          the ground as it stood before the cast, on a grid in the cut's own frame:
 //                   { cell, s0, d0, ns, nd, h } with h[i * nd + j] at s0 + i * cell along, d0 + j * cell across
 //   run             the ground along the way out from the mouth: { step, h }, to the heap's far end
-export function planCleave(land, from, to, { half = CLEAVE.half, wall = CLEAVE.wall, guarded = (rect) => edits.guarded(rect) } = {}) {
+//   trimmed         true if the cut is a part of the line and not all of it
+// `trim` lets it be so: a line refused for the sea or for something guarded is cut along the
+// longest stretch of it that may be. Without it a line is cut whole or not at all.
+export function planCleave(land, from, to, opts = {}) {
+  const made = planning(land, from, to, opts);
+  while (!made.step());
+  return made.result;
+}
+
+// The same plan made a try at a time, for a caller with a frame to keep: step() tries the line,
+// or the next shorter stretch of it, and returns true once `result` is there.
+const TRIES = 5;
+export function planning(land, from, to, opts = {}) {
+  let whole = null, plan = null, a = from, b = to, tries = 0, result = null;
+  return {
+    get result() { return result; },
+    step() {
+      if (result) return true;
+      if (!plan) whole = plan = planLine(land, a, b, opts);
+      else {
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / len, uz = (b[1] - a[1]) / len;
+        let [s0, s1] = plan.keep;
+        if (s1 - s0 < CLEAVE.shortest + 0.5) [s0, s1] = [s0 - 0.25, s1 + 0.25];   // a stretch of just a cut's length, kept so in the adding up
+        [a, b] = [[a[0] + ux * s0, a[1] + uz * s0], [a[0] + ux * s1, a[1] + uz * s1]];
+        plan = planLine(land, a, b, opts);
+        if (plan.ok) plan.trimmed = true;
+        tries++;
+      }
+      if (plan.ok || !opts.trim || tries >= TRIES || !plan.keep || !(plan.keep[1] - plan.keep[0] >= CLEAVE.shortest)) {
+        // A line no part of which may be cut is refused for what was wrong with the whole of it.
+        const { keep, ...said } = plan.ok ? plan : whole;
+        result = said;
+      }
+      return !!result;
+    },
+  };
+}
+
+// The stretch of a line that keeps `reach` clear of every one of some guards, as metres along
+// it from its start: the longest such, or null. The first guard is the one that was harmed. If
+// the line is clear of them all the way, that one was reached by what lies beyond an end (a heap
+// below a mouth), and the end nearer it is given up.
+function clearOf(from, to, guards, reach) {
+  const len = Math.hypot(to[0] - from[0], to[1] - from[1]), n = Math.ceil(len / 8);
+  let best = null;
+  for (let i = 0, run = -1; i <= n + 1; i++) {
+    const p = [from[0] + (to[0] - from[0]) * i / n, from[1] + (to[1] - from[1]) * i / n];
+    const clear = i <= n && guards.every((g) => toSegment(p, g.a, g.b) > g.r + reach);
+    if (clear && run < 0) run = i;
+    if (clear || run < 0) continue;
+    if (!best || i - 1 - run > best[1] - best[0]) best = [run, i - 1];
+    run = -1;
+  }
+  if (!best) return null;
+  if (best[0] > 0 || best[1] < n) return [len * best[0] / n, len * best[1] / n];
+  const give = Math.max(len * 0.3, CLEAVE.shortest), g = guards[0];
+  return toSegment(from, g.a, g.b) < toSegment(to, g.a, g.b) ? [give, len] : [0, len - give];
+}
+// What is left of a line to try when a guard is harmed: clear of every guard on the ground near
+// it if that leaves a cut's length, and of the harmed one alone if not.
+function sparing(from, to, hit, near, reach) {
+  const all = clearOf(from, to, [hit, ...near.filter((g) => g !== hit && g.above == null)], reach);
+  return all && all[1] - all[0] >= CLEAVE.shortest ? all : clearOf(from, to, [hit], reach);
+}
+
+function planLine(land, from, to, { half = CLEAVE.half, wall = CLEAVE.wall, guarded = (rect) => edits.guarded(rect), dig = false } = {}) {
   const len = Math.hypot(to[0] - from[0], to[1] - from[1]);
   if (!(len >= CLEAVE.shortest)) return refuse('Too short a line to cut by');
   if (len > CLEAVE.longest) return refuse('Too long a line to cut at once');
@@ -155,8 +354,14 @@ export function planCleave(land, from, to, { half = CLEAVE.half, wall = CLEAVE.w
       last = i;
     }
   }
-  if (deepest < CLEAVE.least) return refuse('Nothing stands in the way of this line');
-  if (Math.min(fa, fb) < 1) return refuse('The sea would come in. Not yet');
+  if (deepest < CLEAVE.least) return dig ? planFurrow(land, from, to, { wall, guarded }) : refuse('Nothing stands in the way of this line');
+  if (Math.min(fa, fb) < 1) {
+    // An end in the water: the cut could run from the first dry ground to the last.
+    let i0 = 0, i1 = n;
+    while (i0 < n && ground[i0] < WET) i0++;
+    while (i1 > 0 && ground[i1] < WET) i1--;
+    return { ...refuse('The sea would come in. Not yet'), keep: i1 > i0 ? [len * i0 / n, len * i1 / n] : null };
+  }
 
   // How high the ground it meets stands decides how far out its walls reach.
   const loose = boundsOf({ kind: 'cleft', a: from, b: to, fa, fb, half, wall, top: Math.max(...ground) + 400 });
@@ -189,18 +394,8 @@ export function planCleave(land, from, to, { half = CLEAVE.half, wall = CLEAVE.w
   for (let z = under[1]; z <= under[3]; z += 24) for (let x = under[0]; x <= under[2]; x += 24) bed.push([x, z]);
   heap.top = Math.max(...land.query(bed, 4, true).map((p) => p.h)) + high + 20;
 
-  // How high the land stands about each of them, which says how far their shadows can change.
-  const about = (rect) => {
-    const pts = [];
-    for (let z = rect[1] - ABOUT; z <= rect[3] + ABOUT; z += 32) for (let x = rect[0] - ABOUT; x <= rect[2] + ABOUT; x += 32) pts.push([x, z]);
-    return land.query(pts, 8, true).reduce((top, p) => Math.max(top, p.h), -Infinity) + 30;
-  };
-  cleft.over = about(boundsOf(cleft));
-  heap.over = Math.max(about(boundsOf(heap)), heap.top);
-
-  const guards = typeof guarded === 'function' ? guarded(union([boundsOf(cleft), boundsOf(heap)])) : guarded;
-  const hit = guards.length ? harmed(land, guards, changed, heap) : null;
-  if (hit) return refuse(hit.say || 'Something stands in the way', hit);
+  const hit = stands(land, cleft, heap, changed, guarded);
+  if (hit) return { ...refuse(hit.say || 'Something stands in the way', hit), keep: sparing(from, to, hit, nearby(cleft, heap, guarded), reach + PAD) };
 
   // The gap's rock, split across the line. The slab nearest the mouth goes first.
   const s0 = len * first / n, s1 = len * last / n, count = Math.max(1, Math.round((s1 - s0) / CLEAVE.slab));
@@ -227,6 +422,7 @@ function travelled(ticks) {
 //   moved   metres along the way out          drop    metres its foot has come down (or up)
 //   whole   1 while it stands, 0 once it has all come down     gone    it is part of the heap
 export function slabAt(plan, k, ticks) {
+  if (plan.dug) return thrownAt(plan, k, ticks);
   const { cleft, slabs, sign, length, run, heap } = plan;
   const slab = slabs[k];
   // How far its middle starts from the mouth, and how far the floor falls for each metre out.
@@ -243,8 +439,20 @@ export function slabAt(plan, k, ticks) {
   return { moved, drop, whole: 1 - u * u * (3 - 2 * u), gone: past >= apart, past };
 }
 
+// The same for a piece of a furrow, which is thrown: up out of the ground, over on its side as
+// it goes, and down on the bank, where it lies broken until the bank itself is laid.
+//   turn    how far over it has rolled, radians
+function thrownAt(plan, k, ticks) {
+  const { gap, air, far, rise, apex, turn } = plan.thrown, rest = CLEAVE.dig.rest;
+  const t = (ticks - k * gap) / air[k], gone = ticks >= landsAt(plan);
+  if (t <= 0) return { moved: 0, drop: 0, whole: 1, turn: 0, gone, past: 0 };
+  const u = Math.min(t, 1), down = within((t - 0.9) / 0.22, 0, 1);
+  return { moved: far[k] * u, drop: 4 * apex[k] * u * (1 - u) + rise[k] * u, whole: 1 - (1 - rest) * down * down * (3 - 2 * down), turn: turn[k] * u, gone, past: far[k] * u };
+}
+
 // The tick, counted from the cast, at which the last slab has come down and the heap stands.
 export function landsAt(plan) {
+  if (plan.dug) return Math.max(...plan.thrown.air.map((a, k) => k * plan.thrown.gap + Math.ceil(a * 1.12))) + 12;
   const last = plan.slabs.length - 1, slab = plan.slabs[last];
   const middle = (slab.s0 + slab.s1) / 2, inside = plan.sign > 0 ? plan.length - middle : middle;
   const far = inside + plan.heap.long + 12, full = CLEAVE.speed / CLEAVE.push, ramp = 0.5 * CLEAVE.push * full * full;
