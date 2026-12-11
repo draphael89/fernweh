@@ -173,10 +173,11 @@ export function create(S) {
   /**
    * Fire burning at a place for a while: flames, embers, smoke, its light and its roar.
    * On the ground it stays on the ground, whatever a spell does to the ground under it.
-   * @param {number[]} at @param {{ radius?: number, life?: number, power?: number, colour?: number[], bare?: boolean }} [how]
+   * @param {number[]} at @param {{ radius?: number, life?: number, power?: number, colour?: number[], bare?: boolean, sinks?: boolean }} [how]
    *   bare: flames, embers and smoke only, with no body of fire and no column standing over it
+   *   sinks: false keeps it up when the ground under it is dug away (it still rises with rising ground)
    */
-  function fire(at, { radius = 6, life = 8, power = 1, colour = HOT, bare = false } = {}) {
+  function fire(at, { radius = 6, life = 8, power = 1, colour = HOT, bare = false, sinks = true } = {}) {
     const place = [...at], k = clamp(power, 0.2, 3), area = clamp(radius * radius / 36, 0.3, 40);
     const stands = Math.abs(place[1] - ground(place[0], place[2], place[1])) < radius * 0.6 + 3;
     const lamp = fx.light([place[0], place[1] + radius * 0.6, place[2]], { colour, power: 5 + 9 * k + radius * 0.25, reach: radius * 7 + 20, rise: 0.4 });
@@ -194,7 +195,7 @@ export function create(S) {
     const blaze = !bare && room >= 4 ? media.add(BODY.blaze, place, { radius: radius * 1.15, life: life + 0.6, colour: [0.05, 0.045, 0.04], thick: 1.1, heat: colour === HOT ? 1.5 * k ** 0.3 : [colour[0] * 1.5, colour[1] * 1.5, colour[2] * 1.5], rise: 0.04, wane: 0.82 }) : null;
     let owed = 0, puff = 0;
     const g = keep(life, (dt, left) => {
-      if (stands) place[1] = ground(place[0], place[2], place[1] - 0.3) + 0.3;
+      if (stands) { const to = ground(place[0], place[2], place[1] - 0.3) + 0.3; place[1] = sinks ? to : Math.max(place[1], to); }
       if (blaze) { blaze.at[0] = place[0]; blaze.at[1] = place[1]; blaze.at[2] = place[2]; }
       const on = smoothstep(0, 0.5, life - left) * smoothstep(0, 1.2, left);
       lamp.power = power0 * on * (0.8 + 0.3 * noise3(time.now * 9, 0.3, 0.7, 5));
@@ -368,7 +369,8 @@ export function create(S) {
       motes.burst(KIND.smoke, Math.round(clamp(38 * k, 16, 180) * (1 - 0.7 * great)), [at[0], y + W * 0.12, at[2]], { spread: 2.5 + W * 0.1, up: 2.5 + W * 0.09, cone: 0.5, radius: W * 0.7, size: 2.2 + W * 0.16, vary: 0.9, grow: 2.6, life: 7 + 4 * big - 4 * great, colour: [0.15, 0.14, 0.13], alpha: 0.6 - 0.2 * great, drag: 0.5, fall: -1.4, heat: 0.7, stagger: 1.2 });
       // The fire left in the hole: one fire in a small hole, many about the rim and floor of a great one.
       if (R > 60) fires(foot, R, { life: 11 + 8 * huge, power: 1.4, colour: hot });
-      else if (R >= 10) fire([at[0], y + 0.3, at[2]], { radius: clamp(R * 0.3, 3, 48), life: 6 + 6 * big, power: 0.8 + 0.6 * big, colour: hot });
+      // The one fire of a lesser blast fills its hole: it is not let down to the floor as the hole is dug.
+      else if (R >= 10) fire([at[0], y + 0.3, at[2]], { radius: clamp(R * 0.3, 3, 48), life: 6 + 6 * big, power: 0.8 + 0.6 * big, colour: hot, sinks: false });
       if (R >= 26) audio.collapse?.(at, { seconds: 2.6 + 3.2 * big + 2 * huge, strength: 0.7 + 0.5 * big + 0.5 * huge });
     }
 

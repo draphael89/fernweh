@@ -419,9 +419,10 @@ uniform vec3 uImpactPaper;    // and the light one
     float r = length(c), d = (r - ring.z) / max(ring.w, 1e-4);
     float lip = exp(-d * d);
     // It never reaches for what is off the picture: the push dies away toward the picture's
-    // edge, and is never further than the edge is (smoothstep(0, 1, x) <= 2x).
+    // edge over four times its own length, so it is never more than three eighths of the way
+    // to the edge and the picture beside the edge is stretched by no more than 1.6.
     float room = min(min(uv.x, 1.0 - uv.x) * shape.x, min(uv.y, 1.0 - uv.y));
-    float by = push * lip * smoothstep(0.0, 2.0 * abs(push * lip) + 1e-5, room);
+    float by = push * lip * smoothstep(0.0, 4.0 * abs(push * lip) + 1e-5, room);
     uv -= c / max(r, 1e-4) * by / shape;
     shockEdge += abs(by);
   }

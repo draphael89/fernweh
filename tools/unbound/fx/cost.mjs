@@ -50,7 +50,7 @@ const SETTLED = `import('/src/world/edits.js').then((m) => { const land = __fern
 const median = (v) => { const s = [...v].sort((a, b) => a - b); return (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2; };
 
 const server = await startServer({ quiet: true });
-let worst = 0, control = null, added = 0, plain = 0, casts = 0;
+let worst = 0, control = null, added = 0, plain = 0, casts = 0, nothing = 0;
 try {
   await withPage({ width: 1600, height: 900 }, async ({ send, evaluate, waitFor, logs }) => {
     await send('Page.navigate', { url: `${server.url}index.html?unbound=1&seed=42&paused=1&quality=1&time=11` });
@@ -153,6 +153,14 @@ try {
         for (let r = 0; r < rounds * 2; r++) {
           for (const shown of r % 2 ? [false, true] : [true, false]) (shown ? drawn : hidden).push(await held(shown, 20));
         }
+        // The null of this measure, once: the same arm against itself must come out at nothing.
+        if (mark === marks[0]) {
+          const same = [];
+          for (let r = 0; r < rounds * 2; r++) same.push((await held(true, 20)) - (await held(true, 20)));
+          same.sort((a, b) => a - b);
+          nothing = Math.max(Math.abs(same[same.length >> 2]), Math.abs(same[(same.length * 3) >> 2]));
+          console.log(`  null: drawn against drawn, ${same.length} pairs: ${median(same).toFixed(2)} ms (the middle half from ${same[same.length >> 2].toFixed(2)} to ${same[(same.length * 3) >> 2].toFixed(2)})`);
+        }
         const live = await evaluate(`${FX}.live`);
         const diff = drawn.map((v, r) => v - hidden[r]).sort((a, b) => a - b), adds = median(diff), d = median(drawn);
         added = Math.max(added, adds + 2 * ticked);
@@ -167,7 +175,10 @@ try {
   });
 } finally { await server.close(); }
 const sees = control >= 2;
-if (!sees) console.log('the control was not seen, so this judges nothing');
+// The load in the ticks is the control of the plain scenes (it proves bench() sees a cost); the
+// cataclysm's measure has its own null, and is judged only if that null is under 1 ms.
+if (plain && !sees) console.log('the control was not seen, so the plain scenes judge nothing');
 if (plain) console.log(`${worst < 16.7 && sees ? 'pass' : 'FAIL'}  the worst drawn median of the plain scenes is ${worst.toFixed(1)} ms (bar 16.7)`);
-if (casts) console.log(`${added < 4 && sees ? 'pass' : 'FAIL'}  the most the track adds to a frame of a cataclysm, its passes and two of its steps, is ${added.toFixed(2)} ms (bar 4)`);
-process.exit(worst < 16.7 && added < 4 && sees ? 0 : 1);
+const still = nothing < 1;
+if (casts) console.log(`${added < 4 && still ? 'pass' : 'FAIL'}  the most the track adds to a frame of a cataclysm, its passes and two of its steps, is ${added.toFixed(2)} ms (bar 4)${still ? '' : `; its null ran to ${nothing.toFixed(2)} ms, so this judges nothing`}`);
+process.exit((!plain || (worst < 16.7 && sees)) && (!casts || (added < 4 && still)) ? 0 : 1);

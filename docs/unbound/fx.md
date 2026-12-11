@@ -65,9 +65,10 @@ ball of fire, the dust and the glare covered the picture from anywhere the blast
 whole. Now a blast is great by its scale against the land and not by how much of the picture it
 hides.
 
-- Up to 60 m nothing is changed. Past it, what is seen is as wide as `W = 60 * (r / 60) ** 0.7`
-  (100 m: 86; 150 m: 114; 300 m: 185): the ball, the glare, the puffs of smoke, the reach of the
-  lamps, the flash. The column stands as tall as before (4.4 r) and the stone flies as far.
+- Up to 60 m the recipe and its sizes are as they were (what changed at every size is the
+  stone, the foot of the column, and the shake, below). Past it, what is seen is as wide as
+  `W = 60 * (r / 60) ** 0.7` (100 m: 86; 150 m: 114; 300 m: 185): the ball, the glare, the puffs
+  of smoke, the reach of the lamps, the flash. The column stands as tall as before (4.4 r).
 - The wall of dust goes out to 1.25 r instead of 2.7 r (from 130 m up), and for an eye outside
   the blast it thins as it comes: an eighth of itself where it reaches them.
 - The column has almost no smoke lying about its foot, and its foot rides the land: on the floor
@@ -75,14 +76,19 @@ hides.
   not sink into a hole. The low dust over a great hole is thinner and gone in a third of the time.
 - The fire left in a hole wider than 60 m is 5 to 11 fires about its rim and floor (`fires()` in
   `fx/index.js`), each standing on the land as it changes; two of them have a blaze and smoke of
-  their own, the rest are flames, embers and a lamp. Three fires roar at once, not eleven.
-- Thrown stone is as dark as the land's own rock (it was three to five times lighter, and read as
-  pale crystal against the hills) and varies in lightness, not hue; a great piece falls beside
-  the hole.
+  their own, the rest are flames, embers and a lamp. Three fires roar at once, not eleven. The
+  one fire of a lesser blast rises with rising land and is not let down into its hole (a Smite's
+  fire fills its crater as it did; let down to the floor it was half hidden behind the rim).
+- Thrown stone, at every size of blast, is as dark as the land's own rock (it was three to five
+  times lighter, and read as pale crystal against the hills) and varies in lightness, not hue; a
+  great piece falls beside the hole (a Smite's stone, under 3 m and thrown at 44 m/s, flies as
+  it did).
 - `S.blast` shakes the eye in the same tick the explosion knocks it. The two are one blow now:
   the harder is kept, not both added.
-- The bending of the picture (shock rings, the dark star) is cut down to the room there is
-  between a pixel and the picture's edge, so nothing is fetched from past the edge and smeared.
+- The bending of the picture (shock rings, the dark star) dies away toward the picture's edge
+  over four times its own length, so nothing is fetched from past the edge. The last columns
+  under a dark star at the edge were one colour along each row; now the picture there is
+  stretched toward the star by at most 1.6, which is the bending itself.
 
 ### The four cataclysms
 
@@ -190,8 +196,9 @@ quieter, duller, more of it in the hall, and late by distance / 343 m/s (5 s at 
   Starfall's first second is the whoosh alone, 640 m off: that is its 0.020. The fires in a great
   hole are 5 to 11 and three of them roar. Nobody has listened to these either.
 - `node tools/unbound/fx/cost.mjs`: 1600 by 900, arms by turns in one page (nothing live; live
-  but not drawn; drawn), each scene set again before every measure. Two runs of 3 rounds, ms a
-  frame; the machine's load was 7 in the first and 10 to 13 in the second:
+  but not drawn; drawn), each plain scene set again before every measure. The machine was
+  shared and busy (load 6 to 28), so read what the track adds, not the totals. First pass, two
+  runs of 3 rounds, ms a frame:
 
   | scene | none | hidden | drawn | drawing it | share of the frame |
   | --- | --- | --- | --- | --- | --- |
@@ -203,15 +210,62 @@ quieter, duller, more of it in the hall, and late by distance / 343 m/s (5 s at 
   | a scar and nothing else | 5.9, 7.8 | 6.0, 7.7 | 6.1, 7.5 | +0.1, -0.2 | 3%, -4% |
   | three Smites at once, 40 to 70 m off (second run only) | 7.9 | 8.0 | 12.5 | +4.5 | 37% |
 
-  Scars last, so they are the cost of standing about afterwards: one seen from outside costs
-  nothing that can be measured; 20 about with the eye standing in one (12 are drawn at most,
-  over the whole picture) cost +1.3 ms in a run whose noise was 2 ms.
-  The control (1.5 ms added to each tick) is seen as +2.5 to +3.6 ms a frame. Other sessions
-  were benching on the machine: the scar's -4% is the size of the noise. The worst median drawn
-  is 12.5 ms, against 16.7. The blasts are set off with `S.fx.explosion`, so the cost of cutting
-  the crater is not in these. The first run was taken before the air was thinned at the eye.
+  After the combined pass, five runs of 5 rounds. What the track adds to a frame (drawn less
+  none), run by run, and the frame with nothing live in those runs:
+
+  | scene | drawn less none, runs 1 to 5 | none |
+  | --- | --- | --- |
+  | the Smite 60 m off, its ball of fire | +2.5, +2.1, +3.3, +1.4, +1.1 | 7.9 to 11.8 |
+  | the same 3 s on | +2.3, +3.9, +2.5, +2.2, +4.7 | 7.6 to 14.4 |
+  | 210 m from a blast 300 m across | +2.4, +2.3, +3.4, +6.1, +8.4 | 7.6 to 11.3 |
+  | that blast from 2 km in the air | +1.4, +1.0, +1.3, +0.7, -0.4 | 6.3 to 11.0 |
+  | every call at once, 100 m off | +0.9, +1.2, +0.2, +0.7, +2.5 | 7.6 to 12.0 |
+  | three Smites at once | +4.9, +5.3, +4.8, +12.8, +5.3 | 7.9 to 11.9 |
+  | 20 scars about, the eye standing in one | +1.7, +0.4, +0.1, -1.9, +0.1 | 8.0 to 12.5 |
+
+  The tool's bar is the worst drawn median under 16.7 ms with its control seen (1.5 ms added to
+  each tick must show as 2 ms a frame or more). Runs 1 and 3: the control showed as +0.4 and
+  +0.7, so by the tool's own rule they judge nothing; the tool did not yet wait for the page to
+  be in play before its control, and now does and says how often the track is stepped (2.00
+  times a frame, control +2.1 to +3.9 in the five takes since). Whether that was the cause was
+  not proved. Run 2: control +3.5, FAIL, three Smites at once drawn at 17.2 ms where the frame
+  with nothing live was 11.9. Run 4: control +3.0, FAIL, the same scene at 24.6 ms (its 95th
+  47.7: something else had the machine). Run 5: control +3.0, pass, worst 16.6 ms. In the first
+  pass the frame with nothing live was 6 to 8 ms and the worst drawn 12.5. So on this machine
+  today the bar is passed or failed by what else is running; what the track adds has not grown:
+  three Smites at once cost +4.5 then and +4.8 to +5.3 now.
+
+  Starfall cast with its key from the wing, 661 m off (the last scene): a cast takes seconds,
+  and setting it again for each arm gave differences from -10 to +14 ms, so it is cast once and
+  at each moment the world is held still and the frame taken drawn and with the track's passes
+  hidden by turns, 20 frames each, 10 pairs. What the passes add, ms a frame, in the five runs:
+
+  | after the blow | the track's passes add | of the frame | its step, ms a tick |
+  | --- | --- | --- | --- |
+  | 0.3 s | +1.2, +1.2, +1.9, +0.6, +1.6 | 5 to 17% | 0.02 |
+  | 1.1 s | +1.2, +1.6, +1.5, +3.7, +2.1 | 14 to 30% | 0.08 |
+  | 3.0 s | +2.2, +2.5, +2.8, +3.4, +2.0 | 15 to 25% | 0.06 |
+  | 6.0 s | +1.4, +1.8, +1.9, +2.5, +2.3 | 15 to 22% | 0.04 to 0.05 |
+
+  640 chunks, 10 bodies of air and all 14 000 motes are live through the first three. The
+  most in any run, passes and two steps: 3.9 ms (run 4, the disturbed one); 2.3 to 2.9 in the
+  others. This covers the track's passes and its step only: its lamps and its bending of the
+  picture are drawn by the renderer and are in both arms. The blasts of the plain scenes are set
+  off with `S.fx.explosion`, so the cost of cutting a crater is not in those; Starfall's is in
+  both arms. All of this was measured before the last two changes (a Smite's fire kept up out
+  of its hole; the bending faded over a wider band), which move one fire and no cost.
 
 ## The other checks, on this branch (2026-12-11)
+
+After the combined pass, with track 1's spells merged in:
+
+- `npm run lint`, `npm run typecheck`: pass. `npm run check`: 8 of 8. `npm run check:unbound`,
+  every track: 176 of 176 (fx 35, spells 56).
+- `tools/hunt-parity.mjs` against the integration base: "same" in state and frame on 12 of 13
+  legs, and it exits 1 on the thirteenth, "page errors": the WebSocket refused on 127.0.0.1:8787,
+  as before.
+- `check:sandbox`, `check:rend` and `check:music` were not run again. What follows is the first
+  pass, before the spells were merged.
 
 Three of these end with a failure. None of the three pages has `?unbound`, so none fetches
 any of this track (the fx check's first control counts the files: 0), and the one file changed
@@ -251,10 +305,13 @@ outside the mode is `src/audio/audio.js`, by one method nothing in the base game
   a white frame, stone and sparks, a haze with flames in it for about a second, then the fire in
   the hole. The ball itself is only seen as a ball from further off.
 - The cataclysms, from the sixteen pictures:
-  - A third of a second after the blow the picture is still pale for Starfall, Pyre and the
-    Maw: the spell's own shell of light (`air.shell`, track 1's drawing, not touched) and its
-    lamp. The Maw's shell reaches 276 m and its nearest caster stands 275 m off, so they are
-    inside it: white with a violet cast at a third of a second, clear by one second.
+  - The white of the blow is not gone in 0.3 s. Starfall and the Maw were taken at 0.3, 0.4,
+    0.5 and 0.7 s four ways (as played; the rig's passes hidden; every lamp put out; both).
+    Starfall is pale at 0.3 to 0.5 s and clear at 0.7; the Maw is veiled at 0.3 and 0.4 s and
+    clear at 0.5. With the rig hidden and the lamps out the veil is still there: it is the
+    spell's own shell of light (`air.shell`, track 1's drawing, not touched) passing through the
+    eye. The Maw's reaches 276 m and its nearest caster stands 275 m off. The spell's lamp makes
+    the veil whiter; the rig adds the ball of fire and the fires inside it, nothing over it.
   - Sunder's cracks are not in any of its four pictures, with the rig or without: from where the
     horse stands a hill and trees hide them. The check's own `sunder-6-from-above` shows them.
     What this track adds to Sunder is a ball of dark smoke over the pit and dark stone.
