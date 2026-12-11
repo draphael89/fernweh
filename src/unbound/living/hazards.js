@@ -49,7 +49,7 @@ export function createHazards(S, help) {
         fx.ring(up, { from: r, to: r * 1.02, life: warn, width: clamp(r * 0.02, 0.3, 1), colour, power: 1.5 });
         fx.light([h.at[0], h.at[1] + Math.max(4, r * 0.3), h.at[2]], { colour, power: 7 + r * 0.5, reach: Math.max(40, r * 3.2), life: warn + 0.05, rise: warn });
       }
-      bus.emit('living:omen', { id: p.id, kind: p.kind, at: p.at, radius: p.radius, lands: p.lands, aimed: !!p.aimed });
+      bus.emit('living:omen', { id: p.id, kind: p.kind, at: p.at, radius: p.radius, lands: p.lands, aimed: !!p.aimed, storm: p.storm ?? 0 });
       return p;
     },
 

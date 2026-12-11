@@ -27,7 +27,7 @@ export const STORM = {
   strikes: 0.55,            // a cell throws bolts to the ground once it is this strong (0 to 1)
   bolt: {
     every: [2.6, 7],        // seconds between bolts that come to ground
-    warn: 1.5,              // seconds a bolt is marked before it lands
+    warn: 1.8,              // seconds a bolt is marked before it lands (a wizard at a run is 12 m off by then)
     radius: 9,              // how far it hurts, m
     damage: 85,             // at its middle (a player has 100)
     fling: 9,
