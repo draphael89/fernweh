@@ -17,6 +17,7 @@ import numpy as np
 from mathutils import Quaternion, Vector
 
 import dragon_anatomy as A
+import dragon_rig as R
 
 FPS = 30
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
@@ -165,6 +166,66 @@ def mixed(a, b, w):
     return P
 
 
+# ------------------------------------------------------------------------------- where a pose puts things
+
+BONES = R.bone_table()
+REST = {name: (Vector(head), Vector(tail)) for name, _, head, tail in BONES}
+
+
+def placed(P):
+    """Where a pose puts every bone, in studio units: name -> (its turn in the model, its head, its tail)."""
+    out = {}
+    for name, parent, head, tail in BONES:
+        q = P.get(name, Quaternion())
+        if parent is None:
+            world, at = q, Vector(head) + P.root
+        else:
+            pq, ph, _ = out[parent]
+            world, at = pq @ q, ph + pq @ (Vector(head) - REST[parent][0])
+        out[name] = (world, at, at + world @ (Vector(tail) - Vector(head)))
+    return out
+
+
+def settle(P, chains, ground=A.SOLE):
+    """Lays chains of bones on level ground. Each bone in turn, from the body outward, is tipped
+    about the level line square to it until its far end is `clear` over the ground (its own
+    thickness there): what was under the ground comes up, and what hangs in the air comes down,
+    by no more than `most` degrees a bone and never steeper than `steep` degrees below level,
+    so that a long neck comes down from the shoulders by degrees. `flat`, if given, then turns
+    the bone about its own length, by no more than that many degrees, toward lying level from
+    side to side (a paw with its sole or its back to the earth, the tail's blade flat; or, with
+    an axis of the bone at rest given after it, that axis level: Y for a wing bone, whose sail
+    trails toward the tail; and after that 0 or 1 to say which of the two ways of lying level is
+    meant, where the nearer is not). chains: lists of (bone, clear in studio units, most, steep[, flat[, axis[, way]]])."""
+    parent = {name: par for name, par, _, _ in BONES}
+    for chain in chains:
+        for bone, clear, most, steep, *more in chain:
+            W = placed(P)
+            _, head, end = W[bone]
+            v = end - head
+            level = Vector((v.x, v.y, 0))
+            if level.length < 1e-6 * v.length:
+                continue
+            now = math.atan2(v.z, level.length)
+            want = max(math.asin(min(max((ground + clear - head.z) / v.length, -1.0), 1.0)), -math.radians(steep))
+            by = min(max(want - now, -math.radians(most)), math.radians(70))
+            tip = Quaternion(level.normalized().cross(Z), by)
+            pq = W[parent[bone]][0]
+            P[bone] = pq.inverted() @ tip @ pq @ P.get(bone, Quaternion())
+            if more:
+                q, head, end = placed(P)[bone]
+                along, side = (end - head).normalized(), q @ (more[1] if len(more) > 1 else X)
+                a, b, c = side.z, along.cross(side).z, along.z * along.dot(side)
+                r = math.hypot(a - c, b)
+                if r > 1e-6:
+                    mid, half = math.atan2(b, a - c), math.acos(min(max(-c / r, -1.0), 1.0))
+                    ways = [((mid + sign * half + math.pi) % TAU) - math.pi for sign in (1, -1)]
+                    by = ways[more[2]] if len(more) > 2 else min(ways, key=abs)
+                    by = min(max(by, -math.radians(more[0])), math.radians(more[0]))
+                    P[bone] = pq.inverted() @ Quaternion(along, by) @ pq @ P[bone]
+    return P
+
+
 # ------------------------------------------------------------------------------- clips
 
 def beat(phase, down=0.44):
@@ -274,7 +335,7 @@ HOVER_BEAT = 1.5          # seconds a hovering beat takes
 REAR = 20.0               # degrees the body stands up to hover
 
 
-def hovering(seconds, rear=REAR, legs=1.0, reach=38.0, mid=13.0):
+def hovering(seconds, rear=REAR, legs=1.0, reach=38.0, mid=13.0, ease_=1.0):
     """What a hovering dragon is doing at a moment: leaning into the air on beating wings held
     high, the neck coiled with the head low and forward, legs drawn up and ready, the tail
     streaming out behind in a long curve. The fight's moves are laid over this, so they begin and
@@ -295,6 +356,20 @@ def hovering(seconds, rear=REAR, legs=1.0, reach=38.0, mid=13.0):
     sway = seconds / (HOVER_BEAT * 2)
     tail(P, lambda k: (-1.5 - 5.5 * k - 5 * k * math.cos(TAU * (b - 0.30 - 0.5 * k)),
                        2.2 + 2.0 * k + 6 * k * math.sin(TAU * (sway - 0.5 * k))))
+    # Nothing alive hangs square in the air: it carries its head to one side and looks along its
+    # snout, one shoulder a little down, one wing a little ahead of the other, the legs not a pair;
+    # and all of it shifts slowly over the two beats (`ease_` takes it off, for a blow that must land true).
+    e, drift = ease_, math.sin(TAU * sway)
+    P.add("root", bank((3.0 + 2.5 * drift) * e) @ yaw(-1.5 * drift * e))
+    neck(P, left=(10 + 5 * drift) * e)
+    P.add("head", yaw((-7 - 4 * drift) * e) @ bank(6 * e))
+    wing(P, "L", up=(2.0 + 2.0 * drift) * e, sweep=3 * e)
+    wing(P, "R", up=(-2.0 - 2.0 * drift) * e, sweep=-2 * e, curl=3 * e)
+    P.add("arm.L", turn(X, -9 * e))
+    P.add("arm.R", mirrored(turn(X, 7 * e)))
+    P.add("paw.L", turn(X, -8 * e))
+    P.add("thigh.L", turn(X, 6 * e))
+    P.add("thigh.R", mirrored(turn(X, -5 * e)))
     return P
 
 
@@ -312,7 +387,7 @@ def fire(t):
     s = t * FIRE[2]
     wind = bump(s, 0.0, 0.85, FIRE[0], FIRE[0] + 0.18)
     out = bump(s, FIRE[0], FIRE[0] + 0.16, FIRE[1], FIRE[1] + 0.5)
-    P = hovering(s, reach=38 - 20 * out, mid=13 + 9 * out + 5 * wind)
+    P = hovering(s, reach=38 - 20 * out, mid=13 + 9 * out + 5 * wind, ease_=1 - bump(s, FIRE[0] - 0.6, FIRE[0] - 0.1, FIRE[1], FIRE[1] + 0.6))
     neck(P, up=16 * wind - 20 * out, s=30 * wind - 34 * out)
     P.add("head", pitch(-20 * wind + 12 * out) @ yaw(3.5 * out * math.sin(TAU * s * 1.7)))
     P.add("jaw", turn(X, 6 * wind + 38 * out))
@@ -330,9 +405,11 @@ BITE = (0.62, 0.74, 0.90, 1.8)      # seconds: the lunge begins, the jaws meet, 
 def bite(t):
     """A bite: the neck coils back with the jaws opening, then strikes."""
     s = t * BITE[3]
-    P = hovering(s)
     wind = bump(s, 0.0, 0.50, 0.60, 0.70)
     strike = bump(s, 0.60, 0.72, 0.86, 1.45)
+    # As it lunges the wings are thrown up and back and held there, braking: they do not beat down under the body.
+    high = bump(s, 0.40, 0.66, 0.95, 1.5)
+    P = hovering(s, reach=38 - 26 * high, mid=13 + 24 * high, ease_=1 - bump(s, 0.25, 0.55, 0.95, 1.45))
     neck(P, up=16 * wind - 30 * strike, s=46 * wind - 44 * strike)
     P.add("head", pitch(-26 * wind + 16 * strike))
     P.add("jaw", turn(X, 34 * bump(s, 0.10, 0.50, 0.71, 0.77)))
@@ -378,18 +455,22 @@ def hit(t):
     flung; it hangs there beaten for a moment, then catches the air and its head comes back with
     the jaws open."""
     s = t * HIT
-    jolt = bump(s, 0.0, 0.15, 0.28, 0.72)
+    jolt = bump(s, 0.0, 0.13, 0.26, 0.70)
     back = bump(s, 0.46, 0.64, 0.68, HIT)
-    P = hovering(s, rear=REAR + 26 * jolt, legs=1 - 0.8 * jolt, reach=38 - 18 * jolt, mid=13 + 4 * jolt)
-    neck(P, up=44 * jolt - 9 * back, left=30 * jolt - 5 * back, s=18 * jolt)
-    P.add("head", pitch(26 * jolt - 6 * back) @ yaw(24 * jolt) @ bank(-18 * jolt))
-    P.add("jaw", turn(X, 30 * jolt + 18 * back))
-    P.add("root", yaw(20 * jolt) @ bank(24 * jolt))
-    P.add("waist", pitch(-9 * jolt))
-    P.add("hips", pitch(-10 * jolt))
-    P.root += Vector((0.07 * jolt, 0.28 * jolt, -0.10 * jolt))
-    wing(P, "L", sweep=12 * jolt, fold=0.30 * jolt, curl=18 * jolt)
-    wing(P, "R", up=14 * jolt, sweep=6 * jolt, fold=0.12 * jolt, curl=10 * jolt)
+    P = hovering(s, rear=REAR + 13 * jolt, legs=1 - 0.45 * jolt, reach=38 - 24 * jolt, mid=13 + 6 * jolt)
+    # the head thrown back and aside on the neck, the jaws open
+    neck(P, up=34 * jolt - 9 * back, left=26 * jolt - 5 * back, s=14 * jolt)
+    P.add("head", pitch(20 * jolt - 6 * back) @ yaw(20 * jolt) @ bank(-14 * jolt))
+    P.add("jaw", turn(X, 26 * jolt + 16 * back))
+    # the heavy body knocked back and a little round, not turned over
+    P.add("root", yaw(9 * jolt) @ bank(11 * jolt))
+    P.add("chest", pitch(5 * jolt))
+    P.add("waist", pitch(-6 * jolt))
+    P.add("hips", pitch(-7 * jolt))
+    P.root += Vector((0.04 * jolt, 0.20 * jolt, -0.08 * jolt))
+    # the beat broken: the near wing buckles and drops, the far one is flung up and open
+    wing(P, "L", up=-10 * jolt, sweep=10 * jolt, fold=0.26 * jolt, curl=16 * jolt)
+    wing(P, "R", up=15 * jolt, sweep=4 * jolt, fold=0.06 * jolt, curl=-6 * jolt)
     for i, bone in enumerate(TAILS):
         k = (i + 0.5) / 10
         late = bump(s, 0.04 + 0.10 * k, 0.18 + 0.14 * k, 0.30 + 0.16 * k, 0.82)
@@ -400,32 +481,55 @@ def hit(t):
 FALL = 2.4                # seconds the falling body takes to rock once
 DEATH = 2.6
 CRASH = 2.2
-LYING = -0.44             # studio units from standing height down to lying on its back
+LYING = -0.405            # studio units from standing height down to lying on its breast
+ROLL = -26.0              # degrees it is tipped onto its right shoulder, falling and lying
+
+WINGS = [f"{b}.{side}" for side in "LR" for b in ["humerus", "radius", "hand", "thumb"] + [f"f{k}{j}" for k in "1234" for j in "abc"]]
+
+
+def mixed_by(a, b, share):
+    """The pose part of the way from a to b, each bone by its own share: share(bone) -> 0..1."""
+    P = Pose()
+    for bone in sorted(set(a) | set(b)):
+        P[bone] = a.get(bone, Quaternion()).slerp(b.get(bone, Quaternion()), min(max(share(bone), 0.0), 1.0))
+    w = min(max(share("root"), 0.0), 1.0)
+    P.root = a.root.lerp(b.root, w)
+    for key in sorted(set(a.curves) | set(b.curves)):
+        P.curves[key] = a.curves.get(key, 0.0) * (1 - w) + b.curves.get(key, 0.0) * w
+    return P
 
 
 def falling(seconds):
-    """Falling dead, back first: the heavy breast lowest, and everything that can trail torn
-    upward by the air: wings, neck, legs and tail, all shaking, the whole body rocking as it goes.
-    (How fast it falls and whether it turns is the game's.)"""
+    """Falling dead, breast first: the heavy body lowest, nose down and tipped onto one shoulder,
+    and everything that can trail torn upward by the air: both wings over its back, the neck
+    thrown up and aside, the tail and the legs after it, all shaking, the whole body rocking as it
+    goes. (How fast it falls and whether it turns is the game's.)"""
     P = Pose()
     w = math.sin(TAU * seconds / FALL)
 
     def torn(phase):
         return math.sin(TAU * (3 * seconds / FALL - phase))
 
-    wing(P, "L", up=-46 + 7 * torn(0.0), sweep=10, twist=6, fold=0.30 + 0.05 * torn(0.2), bend=-24 + 8 * torn(0.15), curl=26 + 10 * torn(0.3))
-    wing(P, "R", up=-30 + 9 * torn(0.4), sweep=18, twist=4, fold=0.50 + 0.05 * torn(0.6), bend=-30 + 8 * torn(0.55), curl=30 + 10 * torn(0.7))
-    P.add("root", bank(158 + 9 * w) @ pitch(12 + 5 * math.sin(TAU * seconds / FALL + 1.1)))
-    legs_ready(P, 0.6)
-    P.both("thigh", turn(X, 6 * torn(0.1)))
-    P.both("arm", turn(X, 7 * torn(0.5)))
-    P.add("waist", pitch(-8))
-    P.add("hips", pitch(-10))
-    # (at rest the neck climbs from the shoulders; on its back that is downward, so it is bent far the other way)
-    neck(P, up=-112 + 7 * torn(0.25), left=12 * w, s=0)
-    P.add("head", pitch(-8 + 6 * torn(0.45)) @ yaw(9 * w))
-    P.add("jaw", turn(X, 18))
-    tail(P, lambda k: (5.5 + 3.0 * k + 2.5 * k * torn(0.3 + 0.9 * k), 4.0 * k * math.sin(TAU * (seconds / FALL - 0.5 * k))))
+    wing(P, "L", up=50 + 7 * torn(0.0), sweep=14, twist=-4, fold=0.24 + 0.05 * torn(0.2), bend=14 + 8 * torn(0.15), curl=-16 + 10 * torn(0.3))
+    wing(P, "R", up=70 + 8 * torn(0.4), sweep=26, twist=-2, fold=0.50 + 0.05 * torn(0.6), bend=10 + 8 * torn(0.55), curl=-14 + 10 * torn(0.7))
+    P.add("root", bank(ROLL - 14 + 9 * w) @ pitch(-12 + 5 * math.sin(TAU * seconds / FALL + 1.1)))
+    P.add("waist", pitch(-5))
+    P.add("hips", pitch(-7))
+    # limp legs, left behind by the body: all four streaming back along it, shaken by the air
+    P.add("thigh.L", turn(X, 62 + 6 * torn(0.1)) @ turn(Y, -14))
+    P.add("thigh.R", mirrored(turn(X, 50 + 6 * torn(0.6)) @ turn(Y, -8)))
+    P.both("shin", turn(X, -30))
+    P.both("hock", turn(X, 30))
+    P.both("foot", turn(X, 40))
+    P.add("arm.L", turn(X, 58 + 7 * torn(0.5)) @ turn(Y, -14))
+    P.add("arm.R", mirrored(turn(X, 46 + 7 * torn(0.9)) @ turn(Y, -8)))
+    P.both("forearm", turn(X, -30))
+    P.both("paw", turn(X, 56))
+    # the neck hanging from the shoulders, swung to one side, the head lolling at the end of it and the jaw slack
+    neck(P, up=-36 + 6 * torn(0.25), left=14 + 9 * w, s=-8)
+    P.add("head", pitch(-16 + 6 * torn(0.45)) @ yaw(12 + 8 * w) @ bank(26))
+    P.add("jaw", turn(X, 11))
+    tail(P, lambda k: (-3.0 - 5.0 * k + 2.5 * k * torn(0.3 + 0.9 * k), -2.0 * k + 4.0 * k * math.sin(TAU * (seconds / FALL - 0.5 * k))))
     P.curves["air"] = -0.9
     P.curves["fire"] = 0.0
     return P
@@ -437,7 +541,7 @@ def fall(t):
 
 def death(t):
     """Killed in the air: thrown back with a last roar, wings flung wide; then one wing gives,
-    it rolls onto its back and is falling. Ends as fall begins."""
+    it tips over that shoulder and is falling. Ends as fall begins."""
     s = t * DEATH
     gone = ease((s - 0.45) / 1.75)
     P = mixed(hovering(s, reach=38 * (1 - gone)), falling(s - DEATH), gone)
@@ -448,50 +552,116 @@ def death(t):
     P.add("root", pitch(14 * recoil))
     P.add("chest", pitch(8 * recoil))
     for side in "LR":
-        wing(P, side, up=22 * recoil, fan=3 * recoil)
+        wing(P, side, up=22 * recoil * (1 - gone), fan=3 * recoil)
     wing(P, "R", fold=0.36 * bump(s, 0.35, 0.80, 0.95, 1.7), curl=20 * bump(s, 0.35, 0.80, 0.95, 1.7))
     P.root += Vector((0, 0.10 * recoil, -0.15 * gone))
     return P
 
 
+def girth(y):
+    """How far the underside of the trunk is from its axis, y along the body (studio units)."""
+    rows = sorted((r[0], r[3]) for r in A.BODY)
+    return float(np.interp(y, [r[0] for r in rows], [r[1] for r in rows]))
+
+
 def lying():
-    """Dead on the ground, on its back: wings thrown out flat, neck and tail slack along the earth."""
+    """Brought down: on its breast and slumped onto its right shoulder, the hips fallen flatter
+    than the shoulders, the neck stretched out along the earth with the head on its cheek and
+    the jaw slack, both wings fallen open over the ground (the left thrown wide, the right
+    trailing back along its flank), the legs sprawled where they fell, the tail slack behind.
+    Authored loosely, then every chain of it is laid on level ground (settle)."""
     P = Pose()
-    wing(P, "L", up=-7, sweep=14, twist=0, fold=0.22, bend=2, curl=-5)
-    wing(P, "R", up=-5, sweep=24, twist=0, fold=0.52, bend=4, curl=-4)
-    P.add("root", bank(170) @ pitch(0))
-    legs_ready(P, 0.85)
-    P.both("thigh", turn(Y, -10))
-    neck(P, up=-24, left=30, s=0)
-    P.add("head", pitch(-4) @ yaw(22) @ bank(-25))
-    P.add("jaw", turn(X, 24))
-    tail(P, lambda k: (-0.9, 1.0 + 5.0 * k))
+    P.add("root", bank(ROLL) @ pitch(7))
     P.root = Vector((0, 0, LYING))
-    P.curves["air"] = 0.0
+    P.add("waist", yaw(-4) @ bank(-ROLL * 0.4))
+    P.add("hips", yaw(-5) @ bank(-ROLL * 0.4))
+    wing(P, "L", up=-40, sweep=10, twist=3, fold=0.28, bend=40, curl=4)
+    wing(P, "R", up=-34, sweep=40, twist=0, fold=0.20, bend=34, curl=4)
+    neck(P, up=-40, left=-22, s=-6)
+    P.add("head", pitch(22) @ yaw(-14) @ bank(-16))
+    P.add("jaw", turn(X, 5))
+    tail(P, lambda k: (-0.4, 6.0 * math.sin(math.pi * (0.2 + 1.5 * k))))
+    # the legs: the left hind trailing back, the right drawn up under its flank; the forelegs thrown out ahead
+    P.add("thigh.L", turn(X, 70) @ turn(Y, -30))
+    P.add("shin.L", turn(X, -28))
+    P.add("hock.L", turn(X, 30))
+    P.add("foot.L", turn(X, 40))
+    P.add("thigh.R", mirrored(turn(X, 58) @ turn(Y, -34)))
+    P.add("shin.R", mirrored(turn(X, -40)))
+    P.add("hock.R", mirrored(turn(X, 36)))
+    P.add("foot.R", mirrored(turn(X, 30)))
+    P.add("arm.L", turn(X, -64) @ turn(Y, -26))
+    P.add("forearm.L", turn(X, 34))
+    P.add("paw.L", turn(X, 40))
+    P.add("arm.R", mirrored(turn(X, -50) @ turn(Y, -30)))
+    P.add("forearm.R", mirrored(turn(X, 30)))
+    P.add("paw.R", mirrored(turn(X, 44)))
+    y = {name: tail[1] for name, _, _, tail in BONES}
+    spine = [("waist", girth(y["waist"]), 8, 20), ("hips", girth(y["hips"]), 8, 20)]
+    throat = [(b, girth(y[b]) + (0.07 if b == "neck6" else 0.03), 14, 32) for b in NECK] + [("head", 0.20, 40, 14, 40)]
+    behind = [(b, max(girth(y[b]) + 0.016, 0.05 if n < 8 else 0.075), 6, 12, 5 if n < 6 else 40) for n, b in enumerate(TAILS)]
+    chains = [spine, throat, behind]
+    for side in "LR":
+        chains.append([(f"humerus.{side}", 0.10, 70, 60), (f"radius.{side}", 0.07, 60, 40, 50, Y), (f"hand.{side}", 0.055, 60, 40, 50, Y), (f"thumb.{side}", 0.04, 70, 40)]
+                      + [(f"f{k}{j}.{side}", c, 70, 40) for k in "1234" for j, c in zip("abc", (0.05 + 0.006 * int(k), 0.04 + 0.004 * int(k), 0.02))])
+        chains.append([(f"thigh.{side}", 0.16, 80, 70), (f"shin.{side}", 0.08, 70, 60), (f"hock.{side}", 0.07, 70, 60), (f"foot.{side}", 0.085, 70, 60, 180, X, 0)])
+        chains.append([(f"arm.{side}", 0.10, 70, 70), (f"forearm.{side}", 0.075, 70, 60), (f"paw.{side}", 0.06, 70, 60, 180)])
+    settle(P, chains)
+    P.curves["air"] = 0.22        # the sails lie on the ground: the hollow they hang in at rest is taken out
     P.curves["fire"] = 0.0
     return P
 
 
+_REST = []
+
+
+def at_rest():
+    if not _REST:
+        _REST.append(lying())
+    P = Pose()
+    P.update(_REST[0])
+    P.root = _REST[0].root.copy()
+    P.curves = dict(_REST[0].curves)
+    return P
+
+
 def crash(t):
-    """The fall ends: it strikes on its back, is thrown up once with everything loose flung after
-    it, and lies still. The game sets it at standing height over the ground as this begins."""
+    """The fall ends: its breast strikes and stops, it is thrown up once, and what was trailing
+    comes down after it: the neck whipped forward onto the ground, the wings falling open over
+    it, the tail last. Then it lies still. The game sets it at standing height over the ground
+    as this begins."""
     s = t * CRASH
-    P = mixed(falling(s), lying(), ease(s / 0.14))
-    bounce = bump(s, 0.10, 0.34, 0.38, 0.74)
-    again = bump(s, 0.74, 0.92, 0.95, 1.30)
+    rest = at_rest()
+
+    def share(bone):
+        if bone in WINGS:
+            return ease((s - 0.06) / (0.62 if bone.endswith(".L") else 0.46))
+        if bone.startswith("neck") or bone in ("head", "jaw"):
+            return ease((s - 0.02) / 0.34)
+        if bone.startswith("tail"):
+            return ease((s - 0.05 - 0.035 * int(bone[4:])) / 0.42)
+        return ease(s / 0.14)
+
+    P = mixed_by(falling(s), rest, share)
+    bounce = bump(s, 0.10, 0.30, 0.34, 0.70)
+    again = bump(s, 0.72, 0.88, 0.92, 1.25)
     loose = bounce + 0.3 * again
-    P.root = Vector((0, 0, LYING + 0.11 * bounce + 0.025 * again))
-    P.add("root", bank(-7 * bounce) @ pitch(-4 * bounce))
-    for side in "LR":
-        wing(P, side, up=-13 * loose, curl=10 * loose, bend=-6 * loose)
-    neck(P, up=-16 * bump(s, 0.14, 0.40, 0.44, 0.84) - 4 * again, left=-5 * loose)
-    P.add("jaw", turn(X, 12 * loose))
-    P.both("thigh", turn(X, 10 * loose))
-    P.both("arm", turn(X, 12 * loose))
+    P.root = Vector((0, 0, LYING + 0.085 * bounce + 0.02 * again))
+    P.add("root", bank(5 * bounce) @ pitch(-3 * bounce))
+    # the head strikes, is thrown up a little, and lies
+    nod = bump(s, 0.36, 0.50, 0.54, 0.86)
+    neck(P, up=7 * nod + 3 * again)
+    P.add("jaw", turn(X, 14 * nod + 4 * again))
+    # the wings strike after the body and lift once from the ground
+    flop = bump(s, 0.66, 0.84, 0.88, 1.25)
+    wing(P, "L", up=7 * flop, curl=-6 * flop)
+    wing(P, "R", up=5 * bump(s, 0.50, 0.66, 0.70, 1.0))
+    P.both("thigh", turn(X, 6 * loose))
+    P.both("arm", turn(X, -6 * loose))
     for i, bone in enumerate(TAILS):
         k = (i + 0.5) / 10
-        late = bump(s, 0.12 + 0.2 * k, 0.36 + 0.3 * k, 0.40 + 0.3 * k, 0.9 + 0.5 * k)
-        P.add(bone, pitch(2.2 * late))
+        late = bump(s, 0.30 + 0.3 * k, 0.50 + 0.4 * k, 0.54 + 0.4 * k, 1.0 + 0.5 * k)
+        P.add(bone, pitch(-1.6 * late))
     return P
 
 

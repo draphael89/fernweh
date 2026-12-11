@@ -130,6 +130,21 @@ def head(P, N, jaw):
     return col, mouth, scale
 
 
+def fluke(along, out, top):
+    """The tail's fluke: the hide's own red down its midrib, darkening through wine to a dark
+    warm horn at the edges, which are worn a little pale as a blade's are; ribbed like a fin,
+    the ribs sweeping back from the midrib; darker above, as the back is."""
+    along, out = np.asarray(along, float), np.asarray(out, float)
+    edge = np.array([0.070, 0.030, 0.024])
+    base = blend(CRIMSON * 0.80, CRIMSON * 0.40, smoothstep(0.03, 0.40, out))
+    base = blend(base, edge, smoothstep(0.50, 0.96, out))
+    worn = np.clip(smoothstep(0.93, 1.0, out) * 0.16 + smoothstep(0.90, 1.0, along) * 0.20, 0, 1)
+    base = blend(base, HORN_TIP * 0.6, worn)
+    ribs = 0.58 + 0.42 * np.cos(along * 21.0 - out * 5.5) ** 2
+    ribs = 1 - (1 - ribs) * smoothstep(0.04, 0.22, out)        # the midrib itself is not ribbed
+    return base * ribs[:, None] * np.where(np.asarray(top, bool), 0.84, 1.0)[:, None]
+
+
 def horn(along, dark=0.0):
     """Root to tip: dark where it grows out of the hide, ringed with growth, worn to pale bone
     toward the point. dark: 0 a great horn .. 1 dark all the way (claws, the tail's blade)."""

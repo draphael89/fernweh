@@ -573,30 +573,50 @@ def blade(base, along, normal, height, length, lean=0.55):
 
 
 def tail_blade():
-    """The tail's weapon: a broad barbed spear head, its vanes swept back to two points, with a
-    keel fin above and below. Returns V, F, how far along it each vertex is."""
-    y0, y1 = 2.560, 3.200
-    n = 18
-    V, U = [], []
+    """The tail's end: a fluke the tail itself grows into, not a thing stuck on it. Its midrib is
+    the tail going on: it starts inside the tail, stands proud of it as the tail thins, and runs
+    to the point. Its vanes swell out of the tail's sides from nothing into a broad leaf and draw
+    in again. Returns V, F, and for every vertex how far along it is (0 root .. 1 point), how far
+    out from the rib (0 .. 1 the edge), and whether it is of the upper side."""
+    y0, y1 = 2.300, 3.200
+    n = 30
+    steps = [k / 10 for k in range(10, -11, -1)]
+    V, U, E, TOP = [], [], [], []
     for i in range(n + 1):
         t = i / n
         y = y0 + (y1 - y0) * t
-        z = -0.062 - 0.014 * t
-        w = 0.262 * math.sin(math.pi * min(t / 0.30, 1.0) * 0.5) ** 1.1 * (1 - smoothstep(0.26, 1.0, t)) ** 0.80 + 0.004
-        hgt = 0.092 * math.sin(math.pi * min(t / 0.26, 1.0) * 0.5) * (1 - smoothstep(0.22, 1.0, t)) + 0.004
-        core = 0.030 * (1 - t) + 0.003
-        # eight points round: the vanes' edges and the fin's, with the shaft's thickness between
-        ring = [(w, 0), (core, core), (0, hgt), (-core, core), (-w, 0), (-core, -core), (0, -hgt * 0.7), (core, -core)]
-        for x, dz in ring:
-            # the vanes' edges hang back toward the root in barbs
-            V.append(v3(x, y - 0.62 * abs(x) * (1 - t) ** 0.6, z + dz))
+        zc = float(np.interp(y, [2.05, 2.38, 2.64, 2.84, 3.20], [-0.037, -0.052, -0.064, -0.072, -0.082]))
+        rib = 0.034 * (1 - t) ** 0.8 + 0.004
+        w = 0.235 * smoothstep(0.0, 0.42, t) * (1 - smoothstep(0.38, 1.0, t)) ** 0.75 + rib * 0.9
+
+        def half(x):
+            # the rib's swell, and a vane that thins to its edge
+            return rib * math.exp(-(x / (1.25 * rib)) ** 2) + 0.008 * math.sqrt(max(1 - (x / w) ** 2, 0.0)) + 0.0012
+
+        # round the section: over the top from the left edge to the right, and back underneath;
+        # the points crowd toward the rib, where the shape is
+        ring = [(f, 1.0) for f in steps] + [(-f, -0.8) for f in steps[1:-1]]
+        for f, side in ring:
+            x = w * math.copysign(abs(f) ** 1.8, f)
+            V.append(v3(x, y, zc + (side * half(x) if abs(f) < 1 else 0.0)))
             U.append(t)
+            E.append(abs(f) ** 1.8)
+            TOP.append(side > 0)
+    m = len(steps) * 2 - 2
     F = []
     for i in range(n):
-        for k in range(8):
-            a, b = i * 8 + k, i * 8 + (k + 1) % 8
-            F += [(a, b, b + 8), (a, b + 8, a + 8)]
-    return np.array(V), np.array(F, np.int64)[:, ::-1], np.array(U)
+        for k in range(m):
+            a, b = i * m + k, i * m + (k + 1) % m
+            F += [(a, b, b + m), (a, b + m, a + m)]
+    # the point, closed
+    tip = len(V)
+    V.append(v3(0, y1 + 0.012, -0.082))
+    U.append(1.0)
+    E.append(0.0)
+    TOP.append(True)
+    for k in range(m):
+        F.append((n * m + k, n * m + (k + 1) % m, tip))
+    return np.array(V), np.array(F, np.int64)[:, ::-1], np.array(U), np.array(E), np.array(TOP)
 
 
 def claws():
