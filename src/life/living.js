@@ -48,6 +48,10 @@ export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefA
   // A shared world (src/net/coop.js) sets this while a companion is here; alone it stays null and
   // nothing below is any different. { keeper, herds, guests, onBolt, onMeteor, onVoice }
   let shared = null;
+  // Under Unbound the storms, the falling stars and the great herds are sent by the living track
+  // (src/unbound/living/), which says so here; the director then keeps only its stirring of
+  // packs. Never set without the flag.
+  const ruled = { sky: false, herds: false };
 
   const sound = (name, x, z, extra = {}, height = listener.y, range = Infinity) => {
     if (listener.submerged && name !== 'chitter' && name !== 'serpent' && name !== 'podWhistle') return false;
@@ -158,7 +162,7 @@ export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefA
       sound('thunder', bolt.x, bolt.z);
     }
     fire.update(dt, { wind: life.wind, rain: weather.rain, gust: weather.storm });
-    director.update(dt, { x: body.x, z: body.z, night: sky.night, sky: !shared || shared.keeper, herds: !shared || shared.herds });
+    director.update(dt, { x: body.x, z: body.z, night: sky.night, sky: !ruled.sky && (!shared || shared.keeper), herds: !ruled.herds && (!shared || shared.herds) });
     for (const [name] of director.drain()) {
       if (name === 'meteor') {
         shared?.onMeteor?.(director.meteors);
@@ -234,5 +238,7 @@ export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefA
   return {
     life, habitat, weather, fire, director, sifter, population, stories, update, relocate, view, sounds, sound,
     hear, strike, starfall, share: (with_) => { shared = with_ || null; },
+    /** Unbound's living track takes the sky, the herds, or both from the director. @param {{ sky?: boolean, herds?: boolean }} what */
+    rule: (what) => { Object.assign(ruled, what); },
   };
 }
