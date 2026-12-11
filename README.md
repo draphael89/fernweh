@@ -129,6 +129,13 @@ stones. None of it is marked: birds wheel over it, light falls on it, the air it
 The first time you reach a place a small light leaves it for the next, and a star is set; the
 journal gathers them into figures.
 
+Past about 19 km from where you wake the land is of another size. A broken ring of mountains
+stands round the home country, their summits five and six kilometres up, above the cloud and
+white from about four; between them are stepped tablelands and fields of rock towers. One
+volcano stands in sight of every home bay, more than six kilometres to a breached rim, snow on
+its shoulders and a river of lava down the side the breach opens to; others stand alone far out.
+The bird is let climb over all of it.
+
 At sea, follow the bannerfish through the home arch. Silver jacks wheel over the drop.
 Hatchetfish part around the dolphin as they descend through the ribs. Smaller schools gather along steep offshore slopes.
 Moon jellies drift beside the fossil vault, and a moving echo can lead you to a solitary
@@ -253,6 +260,21 @@ world and the hour itself) · `?server=wss://…` another relay than the usual o
 - `src/shaders/terrain-gen.js` is the one definition of the land. It is rendered into
   nested textures around you (2 m to 128 m texels, out to about 70 km); drawing, mountain
   shadows, planting and collision all read those texels.
+- `src/world/provinces.js` is the far lands. They are a second program made from the first by
+  splicing the great relief into it, and it writes only texels more than 19 km from the origin;
+  home's texels are written by the program they always were, so the home country, its places
+  and its journey are the same to the last bit, on every seed (`npm run check:far`). Each store
+  of the land is laid in two passes, home inside a scissor box and the far lands over the rest.
+  Wonders are still chosen on the land as it first was and then stood on the land as it is.
+  So are the small places, and the sea's sites whose patch of bed crosses the rim: whatever
+  searched ground past 19 km to settle about home settles where it always did, and what
+  settles past the rim on ground that has since moved is settled again on the ground as it is.
+  The ground is drawn the same way: patches that lie wholly about home by the shader they always
+  had, and patches that reach past it by a twin with the far lands' rock, snow line and lava
+  spliced in. The twin has a vertex shader of its own, which says at each corner which high
+  country stands there (asked at every pixel it doubled a far frame), and from a few kilometres
+  off its rock takes broader tones than home's mottle, which reads as a halftone on a face
+  five kilometres high.
 - A physically based atmosphere, volumetric clouds you can fly through, a sea with
   reflections, valley mist, stars, moon and aurora.
 - The reef, twilight water and midnight trench share their terrain with the swimming simulation.
@@ -322,6 +344,9 @@ Sleeper's prompt, the landing hint, music under a duck, distances on the compass
 high ground. `node tools/handoff-check.mjs` holds what the title hands to the flight and the horse to the bird,
 and `node tools/pace-check.mjs` the rule that picks the picture's resolution. `node tools/fight-strips.mjs` lays
 the frames round a blow side by side for the eye, and with `--clip` films a whole fight (needs ffmpeg).
+`npm run check:far` holds the far lands to their word: home made by its own generator alone, every texel of the
+drawn land written by one of the two, ground wholly about home drawn by the shader it always was, the land under its ceilings (2.9 km about home, 9 km beyond), a summit of
+4 km or more in sight of where the world wakes, and the volcano where the script that lights it says it is.
 `bench` times frames on this GPU. `npm run check:coop` starts the relay and two games on this machine, joins them by
 an invitation, and checks what each sees of the other: the same world and hour, each other's bird, horse and dolphin in
 the picture, one sky (the hour, a storm, lightning, falling stars, the whale), a companion's animals where they are when
@@ -352,6 +377,10 @@ or loses its picture; `node tools/mobile-cost.mjs` measures what a phone-shaped 
   drawn as the wild dolphins are. A room is opened with the L key, so not yet from a phone, and following an invitation
   by touch has not been tried. A page taken away while in a room comes back to the title, not to where it was. The relay
   runs on Cloudflare's free plan, and how many hours of play its daily allowance holds is not yet known (`server/README.md`).
+- The far lands are a heightfield like the rest: no overhangs or caves, and their lava is light and colour only, with
+  nothing in the simulation that burns. The clouds keep their 1.5 to 3.5 km deck, so the giants stand through it. On a
+  graphics card that cannot filter float textures the land is kept in half floats, which step by 4 m above 4.1 km (and
+  by 1 to 2 m on the home mountains, as before); the far summits have not been looked at on such a card.
 - Tested in Chromium. Safari and Firefox are untried.
 - Water exists only at sea level, so there are no mountain lakes or rivers.
 - Trees, boulders, the whale and your wingtips do not collide; land, cliffs and the standing

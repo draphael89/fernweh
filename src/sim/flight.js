@@ -435,7 +435,9 @@ export function createFlight(land) {
     s.pitch += urgency * 3.1 * dt;
     s.wall = Math.max(0, s.wall - dt);
     steerClear(dt, cmd);
-    if (s.pos[1] > 4300) s.pitch -= smoothstep(4300, 5200, s.pos[1]) * 1.6 * dt;
+    // The air thins at 4.3 km, or 1.9 km over the ground where the far lands stand higher than that.
+    const lid = Math.max(4300, Math.max(surfaceAt(s.pos[0], s.pos[2]), surfaceAt(s.pos[0] + f[0] * s.speed * 1.5, s.pos[2] + f[2] * s.speed * 1.5)) + 1900);
+    if (s.pos[1] > lid) s.pitch -= smoothstep(lid, lid + 900, s.pos[1]) * 1.6 * dt;
     s.pitch = clamp(s.pitch, -1.36, 1.22);
 
     // Move.
