@@ -4,6 +4,7 @@
 import { createRng, hashInts } from '../core/rng.js';
 import { clamp, smoothstep } from '../core/math.js';
 import { CUT } from './carving.js';
+import { FAR_FROM } from './provinces.js';
 
 export const CELL = 780;
 const OCCUPIED = 0.84;
@@ -98,45 +99,69 @@ function planCells(seed, keys) {
   return { plans, points };
 }
 
-function finishCells(plans, info, seed, spawn) {
-  const out = [];
-  for (const p of plans) {
-    // Open water holds spouts and wandering lights; land holds all four.
-    const dry = p.cands.some((c, k) => info[p.at + k * 3].h > 3);
-    // Fewer over open water: a plume or a light is seen a long way across it.
-    if (!dry && p.roll > 0.7) continue;
-    const first = !dry ? (p.roll < 0.45 ? 'spout' : 'wisp')
-      : p.roll < 0.36 ? 'breath' : p.roll < 0.66 ? 'choir' : p.roll < 0.86 ? 'spout' : 'wisp';
-    let made = null;
-    for (const kind of FALLBACK[first]) {
-      for (let k = 0; k < TRIES && !made; k++) {
-        const [x, z] = p.cands[k];
-        const base = p.at + k * 3;
-        // The waking place is arranged by hand (layHome).
-        if (Math.hypot(x - spawn.x, z - spawn.z) < 1050) continue;
-        if (!fits(kind, info[base], info[base + 1], info[base + 2]) || !allowed(kind, x, z, seed, spawn)) continue;
-        made = makePlace(`n${p.i},${p.j}`, kind, x, z, info[base], p.rng);
-      }
-      if (made) break;
+// The place one square makes on the land `info` describes (its spots' samples start at `at`), or
+// none. `keep` leaves out spots it is false for.
+function settleCell(p, info, at, seed, spawn, keep = null) {
+  // Open water holds spouts and wandering lights; land holds all four.
+  const dry = p.cands.some((c, k) => info[at + k * 3].h > 3);
+  // Fewer over open water: a plume or a light is seen a long way across it.
+  if (!dry && p.roll > 0.7) return null;
+  const first = !dry ? (p.roll < 0.45 ? 'spout' : 'wisp')
+    : p.roll < 0.36 ? 'breath' : p.roll < 0.66 ? 'choir' : p.roll < 0.86 ? 'spout' : 'wisp';
+  for (const kind of FALLBACK[first]) {
+    for (let k = 0; k < TRIES; k++) {
+      const [x, z] = p.cands[k];
+      const base = at + k * 3;
+      // The waking place is arranged by hand (layHome).
+      if (Math.hypot(x - spawn.x, z - spawn.z) < 1050) continue;
+      if (keep && !keep(x, z)) continue;
+      if (!fits(kind, info[base], info[base + 1], info[base + 2]) || !allowed(kind, x, z, seed, spawn)) continue;
+      p.spot = k;
+      return makePlace(`n${p.i},${p.j}`, kind, x, z, info[base], p.rng);
     }
-    if (made) out.push(made);
   }
-  return out;
+  return null;
 }
 
-// Lays a batch of squares at once (one readback). keys: [[i, j]]. Returns the places made.
+// Every square is settled on the land as it was before the far lands rose
+// (src/world/provinces.js), so that each place about home is the place it always was. One that
+// settles past home, on ground the far lands have since moved, is settled again on the land as
+// it is, among its square's spots past home: `real` describes those, from `at`.
+const past = (x, z) => Math.hypot(x, z) > FAR_FROM;
+const spotsOf = (p, points) => points.slice(p.at, p.at + TRIES * 3);
+function settleAgain(p, made, info, real, at, seed, spawn) {
+  if (Math.abs(real[at + p.spot * 3].h - info[p.at + p.spot * 3].h) < 0.01) return made;
+  return settleCell(p, real, at, seed, spawn, past);
+}
+
+// The squares settled on the first land (`info`), and those of them that settled past home
+// settled again on the land as it is, which `askAgain(points, then)` is asked for once.
+function settle(plans, points, info, seed, spawn, askAgain, onDone) {
+  const made = plans.map((p) => settleCell(p, info, p.at, seed, spawn));
+  const far = plans.filter((p, n) => made[n] && past(made[n].x, made[n].z));
+  if (!far.length) { onDone(made.filter(Boolean)); return; }
+  askAgain(far.flatMap((p) => spotsOf(p, points)), (real) => {
+    far.forEach((p, m) => { const n = plans.indexOf(p); made[n] = settleAgain(p, made[n], info, real, m * TRIES * 3, seed, spawn); });
+    onDone(made.filter(Boolean));
+  });
+}
+
+// Lays a batch of squares at once (one readback, and one more if any settle past home).
+// keys: [[i, j]]. Returns the places made.
 export function layCells(land, seed, spawn, keys) {
   const { plans, points } = planCells(seed, keys);
   if (!points.length) return [];
-  return finishCells(plans, land.query(points, 8), seed, spawn);
+  let out = [];
+  settle(plans, points, land.query(points, 8, false, true), seed, spawn, (again, then) => then(land.query(again, 8)), (made) => { out = made; });
+  return out;
 }
 
 // Non-blocking variant for live exploration.
 export function layCellsAsync(land, seed, spawn, keys, onDone) {
+  if (!land.queryAsync) { onDone(layCells(land, seed, spawn, keys)); return; }
   const { plans, points } = planCells(seed, keys);
   if (!points.length) { onDone([]); return; }
-  if (!land.queryAsync) { onDone(finishCells(plans, land.query(points, 8), seed, spawn)); return; }
-  land.queryAsync(points, 8, (info) => onDone(finishCells(plans, info, seed, spawn)));
+  land.queryAsync(points, 8, (info) => settle(plans, points, info, seed, spawn, (again, then) => land.queryAsync(again, 8, then), onDone), false, true);
 }
 
 // The first few minutes are arranged: a light just ahead that leads to the arch, a plume in
