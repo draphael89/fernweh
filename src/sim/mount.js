@@ -39,6 +39,9 @@ export function createMount(land) {
     footing: 0,         // how long since leaving the ground a leap still counts
     leapt: false,       // in the air because it jumped, not because the ground fell away
     stagger: 0,         // speed a hard landing has still to take
+    side: 0,            // m/s it is still springing to one hand (a sidestep: only ever asked for by cmd.agile)
+    spring: 0,          // seconds of that spring still to run
+    fell: 0,            // how fast it last came down, m/s (told with 'land')
   };
   const ground = (x, z) => land.footingAt?.(x, z) ?? land.heightAt(x, z);
   const snapshot = () => ({ x: m.x, y: m.y, z: m.z, heading: m.heading, speed: m.speed, phase: m.phase, lean: m.lean, turn: m.turn });
@@ -57,7 +60,7 @@ export function createMount(land) {
   function place({ x, z, heading = m.heading, speed = 0 }) {
     const h = ground(x, z);
     // Pulling back to land means halting, not backing off, until the rein is let go.
-    Object.assign(m, { x, z, y: Math.max(h, -1.3), vy: 0, heading, speed, onGround: h >= -1.3, swimming: h < -1.3, busy: 0, held: speed > 6 ? 2 : 0, still: 0, turn: 0, lean: 0, braced: speed < 0.5, asked: 0, footing: 0, leapt: false, stagger: 0, skid: 0, shaken: 0, sprung: 0, rung: speed > RUNG ? Math.floor(Math.log2(speed / RUNG)) : -1 });
+    Object.assign(m, { x, z, y: Math.max(h, -1.3), vy: 0, heading, speed, onGround: h >= -1.3, swimming: h < -1.3, busy: 0, held: speed > 6 ? 2 : 0, still: 0, turn: 0, lean: 0, braced: speed < 0.5, asked: 0, footing: 0, leapt: false, stagger: 0, skid: 0, shaken: 0, sprung: 0, side: 0, spring: 0, rung: speed > RUNG ? Math.floor(Math.log2(speed / RUNG)) : -1 });
     m.gait = gaitFor(speed, speed > 11 ? 'gallop' : speed > 6 ? 'canter' : speed > 2.7 ? 'trot' : 'stand');
     m.surface = surfaceAt(x, z, h);
     m.phase = 0; // first bearing hoof lands on contact; subsequent feet follow the gait
@@ -94,7 +97,7 @@ export function createMount(land) {
   }
 
   // A face or a body seen coming: how near it is (0..1) and which hand goes round it.
-  function mind(blockers) {
+  function mind(blockers, bold = false) {
     const look = m.speed * SEES;
     const seen = { near: 0, side: 0, room: Infinity };
     if (look < 1.2 || !m.onGround) return seen;
@@ -107,6 +110,8 @@ export function createMount(land) {
     }
     for (const b of blockers) {
       if (b.y !== undefined && Math.abs(b.y - m.y) > (b.ry ?? b.r) + 2.4) continue;
+      // (A horse that fights does not step round what it is charging.)
+      if (bold && b.what === 'beast') continue;
       const dx = b.x - m.x, dz = b.z - m.z, min = b.r + 0.6;
       const along = dx * fx + dz * fz, across = dx * -fz + dz * fx;
       if (along <= 0 || along > look + min || Math.abs(across) >= min) continue;
@@ -246,6 +251,7 @@ export function createMount(land) {
           const hx = Math.sin(m.heading), hz = -Math.cos(m.heading);
           const away = Math.max(0, (ground(m.x, m.z) - ground(m.x + hx * 3, m.z + hz * 3)) / 3);
           const down = -m.vy - Math.max(0, m.sprung) - fast * away;
+          m.fell = -m.vy;
           m.events.push([sinks ? 'splash' : 'land', { surface: surfaceAt(m.x, m.z, bed), strength: clamp(-m.vy / 12), speed: fast }]);
           if (down > 15 && !sinks) {
             hold('hurt', 0.8);
@@ -267,7 +273,12 @@ export function createMount(land) {
   }
 
   // cmd: x, y relative to the eyes; run (urge it on), jump, lift (the leap held), crouch (creep), sing.
+  // cmd.agile, when a mode sends it (Unbound: src/unbound/controls/tune.js HORSE), is a horse that
+  // fights: it is off at a canter from the first stride, comes round and pulls up harder, answers
+  // the rein in the air, leaps higher, springs aside, and does not shy from what it charges.
+  // Without it every line below is the calm game's.
   function update(dt, cmd, camYaw, blockers = []) {
+    const A = cmd.agile || null;
     m.prev = snapshot();
     m.t += dt;
     m.busy = Math.max(0, m.busy - dt);
@@ -302,7 +313,7 @@ export function createMount(land) {
       else if (keeping) want = m.speed;
       else if (push < 0.55 && !urged) want = PACE.walk;
       // It starts out at a trot, and down on the carved flags it picks its way, unless urged.
-      else if (!urged && (land.cutAt?.(m.x, m.z) > 0.25 || (m.held < 1.1 && m.speed < 5))) want = PACE.trot;
+      else if (!urged && (land.cutAt?.(m.x, m.z) > 0.25 || (!A && m.held < 1.1 && m.speed < 5))) want = PACE.trot;
       else {
         want = urged ? PACE.gallop : PACE.canter;
         free = true;
@@ -332,10 +343,16 @@ export function createMount(land) {
         const gather = (GATHER + RUNAWAY * v) * (urged ? SPUR : 1) * grade;
         m.speed += Math.max(gather * CLIMB, gather - GRAVITY * hill) * dt;
       } else {
-        const rate = want > v ? (v < 8 ? 8.4 : 9.8) : going ? 9.5 + REIN * over : 5.2 + EASE * over;
+        let rate = want > v ? (v < 8 ? 8.4 : 9.8) : going ? 9.5 + REIN * over : 5.2 + EASE * over;
+        if (A) rate *= want > v ? A.gather : pulling ? A.wheel : A.rein;
         m.speed += clamp(want - v, -rate * dt, rate * dt);
         if (going && want < v - 1) m.skid = clamp(over / 25);
       }
+    } else if (A && going) {
+      // In the air it keeps the pace it left the ground (or the sky) with. Reined right back, that
+      // comes off; urged on from nothing, a little is found.
+      if (pulling) m.speed = Math.max(0, m.speed - A.airRein * dt);
+      else if (m.speed < A.airPace) m.speed = Math.min(A.airPace, m.speed + A.airGather * dt);
     }
 
     // Each doubling of a flat gallop is a rung on a ladder with no top, and is told once.
@@ -345,13 +362,15 @@ export function createMount(land) {
 
     // Turn, tighter when slow, leaning into it when fast: at a run it comes round in a wide arc.
     const fast = Math.abs(m.speed);
-    const rate = fast < 2 ? 2.8 : fast < 6 ? 2.5 : fast < 11 ? 1.95 : Math.min(1.3, 26 / fast + 0.45);
-    let turn = going && !backing && !(pulling && fast > SURE) && (m.onGround || m.swimming) ? clamp(turnWant * 3.6, -rate, rate) : 0;
+    let rate = fast < 2 ? 2.8 : fast < 6 ? 2.5 : fast < 11 ? 1.95 : Math.min(1.3, 26 / fast + 0.45);
+    const aloft = !m.onGround && !m.swimming;
+    if (A) rate *= aloft ? A.airTurn : A.turn;
+    let turn = going && !backing && !(pulling && fast > (A ? A.wheelAt : SURE)) && (m.onGround || m.swimming || !!A) ? clamp(turnWant * 3.6, -rate, rate) : 0;
     // Stepping round what is coming, whatever the rein says, and easing off a little for it:
     // but only at a horse's pace. At a run nothing is seen in time, and it is for the rider.
     const wits = 1 - smoothstep(WITS[0], WITS[1], fast);
     if (wits > 0) {
-      const seen = mind(blockers);
+      const seen = mind(blockers, !!(A && A.bold));
       if (seen.near) {
         turn = lerp(turn, seen.side * (rate + 1.4), clamp(seen.near * 1.7) * wits);
         if (m.speed > 6) m.speed -= 12 * seen.near * wits * dt;
@@ -370,6 +389,7 @@ export function createMount(land) {
     m.footing = m.onGround ? LATE : Math.max(0, m.footing - dt);
     if (m.asked > 0 && (m.onGround || (m.footing > 0 && !m.leapt)) && !m.swimming && m.busy <= 0) {
       m.vy = LEAP + Math.min(fast, 40) * 0.045 + 1.4 * Math.log2(Math.max(1, fast / 40));
+      if (A) m.vy *= A.leap;
       m.sprung = m.vy;
       m.onGround = false;
       m.leapt = true;
@@ -383,6 +403,36 @@ export function createMount(land) {
       m.stagger = take > 0 ? m.stagger - take : 0;
     }
 
+    // A spring to one hand (cmd.agile.dodge: -1 left, +1 right, as the horse faces): a hop off all
+    // four, carried sideways and soon over. Its hooves do not climb what its stride would not.
+    if (A) {
+      if (A.dodge && m.spring <= 0 && !m.swimming && m.busy <= 0) {
+        m.side = A.dodge * A.spring;
+        m.spring = A.springFor;
+        if (m.onGround) {
+          m.vy = Math.max(m.vy, A.springUp);
+          m.sprung = m.vy;
+          m.onGround = false;
+          m.leapt = true;
+        }
+        m.events.push(['dodge', { side: A.dodge, speed: fast }]);
+      }
+      if (m.spring > 0) {
+        m.spring = Math.max(0, m.spring - dt);
+        const go = m.side * smoothstep(0, 0.35, m.spring / A.springFor) * dt;
+        const sx = m.x + Math.cos(m.heading) * go, sz = m.z + Math.sin(m.heading) * go;
+        if (!tooSteep(sx, sz)) { m.x = sx; m.z = sz; }
+        // It throws its weight the way it springs.
+        m.lean = damp(m.lean, clamp(m.side / A.spring, -1, 1) * 0.4, 16, dt);
+        if (m.spring <= 0) m.side = 0;
+      }
+      // Bolting (cmd.agile.bolt): the quarters driven under it, and it is away at a gallop at once.
+      if (A.bolt && !m.swimming && m.busy <= 0) {
+        m.speed = Math.max(m.speed + A.boltKick * (m.onGround ? 1 : 0.5), m.onGround ? A.boltTo : m.speed);
+        m.stagger = 0;
+        m.events.push(['bolt', { speed: m.speed }]);
+      }
+    }
     // The ground is felt every pace, however far a tick carries it: nothing is stepped over.
     const paces = clamp(Math.ceil((fast * dt) / PACE_LEN), 1, 64);
     let floor = 0;
@@ -419,6 +469,7 @@ export function createMount(land) {
       x: mix('x'), y: mix('y'), z: mix('z'), heading: a.heading + wrap(b.heading - a.heading) * alpha,
       speed: mix('speed'), phase: mix('phase'), lean: mix('lean'), turn: mix('turn'),
       gait: m.gait, anim: m.anim, t: m.t, vy: m.vy, slope: m.slope, crouch: m.crouch, skid: m.skid,
+      side: m.side,
     };
   }
 

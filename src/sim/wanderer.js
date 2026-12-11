@@ -15,6 +15,12 @@ export function createWanderer(land, gait = {}) {
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, heading: 0, speed: 0, phase: gait.person ? 0.275 : 0, lean: 0,
     anim: 'idle', t: 0, onGround: true, swimming: false, crouch: false, surface: 'grass',
     hurt: 0, busy: 0, busyAnim: null, events: [], prev: null,
+    // What only cmd.agile ever moves (see update): a leap asked for early or late, a roll under
+    // way, a blink just made, robes spread to glide, and how the last fall ended.
+    asked: 0, footing: 0, leapt: false,
+    dodge: 0, dodgeCd: 0, dvx: 0, dvz: 0, airDodged: false,
+    blinkCd: 0, blinked: 9,
+    glide: 0, fell: 0, landed: 0,
   };
   let lastHalf = 0;
 
@@ -36,6 +42,7 @@ export function createWanderer(land, gait = {}) {
   function place({ x, z, heading = w.heading }) {
     const h = ground(x, z);
     Object.assign(w, { x, z, y: Math.max(h, -1.15), vx: 0, vy: 0, vz: 0, heading, speed: 0, onGround: true, swimming: h < -1.15, busy: 0, hurt: 0 });
+    Object.assign(w, { asked: 0, footing: 0, leapt: false, dodge: 0, dodgeCd: 0, airDodged: false, blinkCd: 0, blinked: 9, glide: 0, landed: 0 });
     w.prev = snapshot();
   }
 
@@ -52,7 +59,105 @@ export function createWanderer(land, gait = {}) {
     }
   }
 
+  // A blink (cmd.agile.blink): gone from here and there at once, along the ground or through the
+  // air, as far as the way is open. It does not pass a trunk or a stone, climb a face, or end in
+  // deep water. Returns whether it went anywhere.
+  function blink(A, ux, uz, blockers) {
+    const from = [w.x, w.y, w.z], STEP = 0.75;
+    let x = w.x, z = w.z, y = w.y;
+    for (let d = STEP; d <= A.blinkFar + 1e-6; d += STEP) {
+      const tx = w.x + ux * d, tz = w.z + uz * d, g = ground(tx, tz);
+      if (g < -1.0 || g > y + STEP * 1.7) break;
+      if (blockers.some((b) => !(b.y !== undefined && Math.abs(b.y - y) > (b.ry ?? b.r) + 2) && Math.hypot(tx - b.x, tz - b.z) < b.r + 0.4)) break;
+      x = tx; z = tz; y = Math.max(y, g);
+    }
+    if (Math.hypot(x - w.x, z - w.z) < 1.5) return false;
+    const keep = Math.max(Math.hypot(w.vx, w.vz), A.blinkOut);
+    Object.assign(w, { x, z, y, vx: ux * keep, vz: uz * keep, vy: Math.max(w.vy, 0), heading: Math.atan2(ux, -uz), blinkCd: A.blinkEvery, blinked: 0, dodge: 0 });
+    if (y - Math.max(ground(x, z), -1.15) > 0.7) w.onGround = false;
+    // It is not drawn part of the way there.
+    w.prev = snapshot();
+    w.events.push(['blink', { from, to: [x, y, z] }]);
+    return true;
+  }
+
+  // The hands of the wizard that fights (cmd.agile), for one tick: the roll, the blink, the pace on
+  // the ground and in the air, which way it faces, and the leap.
+  function agile(dt, cmd, A, { moving, top, wx, wz }, blockers) {
+    w.dodgeCd = Math.max(0, w.dodgeCd - dt);
+    w.blinkCd = Math.max(0, w.blinkCd - dt);
+    w.blinked += dt;
+    w.landed = Math.max(0, w.landed - dt);
+    if (w.onGround) w.airDodged = false;
+    const free = w.busy <= 0;
+    if (A.blink && free && w.blinkCd <= 0) blink(A, A.blink[0], A.blink[1], blockers);
+    if (A.dodge && free && w.dodge <= 0 && w.dodgeCd <= 0 && (w.onGround || !w.airDodged)) {
+      Object.assign(w, { dodge: A.dodgeFor, dodgeCd: A.dodgeEvery, dvx: A.dodge[0] * A.dodgeSpeed, dvz: A.dodge[1] * A.dodgeSpeed });
+      if (!w.onGround) { w.airDodged = true; w.vy = Math.max(w.vy, A.dodgeUp); }
+      w.events.push(['dodge', { x: A.dodge[0], z: A.dodge[1], air: !w.onGround }]);
+    }
+    const v = Math.hypot(w.vx, w.vz), ux = moving ? wx / top : 0, uz = moving ? wz / top : 0;
+    if (w.dodge > 0) {
+      // The roll: fast out, easing into whatever pace follows it.
+      w.dodge = Math.max(0, w.dodge - dt);
+      const k = 1 - 0.62 * smoothstep(0.45, 1, 1 - w.dodge / A.dodgeFor);
+      w.vx = w.dvx * k;
+      w.vz = w.dvz * k;
+    } else if (!w.onGround) {
+      if (cmd.lift && w.glide > 0.2) {
+        // Robes spread: carried forward the way it is asked, or the way it was going.
+        const gx = moving ? ux : v > 0.5 ? w.vx / v : Math.sin(w.heading), gz = moving ? uz : v > 0.5 ? w.vz / v : -Math.cos(w.heading);
+        const pace = Math.max(A.glideSpeed, v - A.glideShed * dt);
+        w.vx = damp(w.vx, gx * pace, A.glideGrip, dt);
+        w.vz = damp(w.vz, gz * pace, A.glideGrip, dt);
+      } else if (moving) {
+        // A hand on the air: pace is found the way it is asked, and none already carried is lost.
+        const along = w.vx * ux + w.vz * uz, add = Math.min(A.airAccel * dt, Math.max(0, Math.max(top, A.airTop) - along));
+        w.vx += ux * add;
+        w.vz += uz * add;
+      } else {
+        const k = Math.exp(-A.airDrag * dt);
+        w.vx *= k;
+        w.vz *= k;
+      }
+    } else if (v > top * 1.25 + 0.5) {
+      // Brought down at more than a run: a slide that sheds it, bent a little the way asked.
+      const left = Math.max(top, v - A.slide * dt);
+      const sx = w.vx + ux * A.slideSteer * dt, sz = w.vz + uz * A.slideSteer * dt, l = Math.hypot(sx, sz) || 1;
+      w.vx = (sx / l) * left;
+      w.vz = (sz / l) * left;
+    } else {
+      w.vx = damp(w.vx, wx, A.grip, dt);
+      w.vz = damp(w.vz, wz, A.grip, dt);
+    }
+    // It faces the way it is asked to face (a fight), else the way it goes.
+    const going = Math.hypot(w.vx, w.vz);
+    const face = A.face !== undefined && A.face !== null && w.dodge <= 0 ? A.face
+      : w.dodge > 0 || (!w.onGround && going > 2) ? Math.atan2(w.vx, -w.vz)
+        : moving ? Math.atan2(wx, -wz) : null;
+    if (face !== null) {
+      const off = wrap(face - w.heading);
+      w.heading = wrap(w.heading + off * Math.min(1, dt * A.turn));
+      w.lean = damp(w.lean, clamp(off * 2, -1, 1) * Math.min(1, top / run), 6, dt);
+    } else w.lean = damp(w.lean, 0, 5, dt);
+
+    // A leap asked for a moment early waits for the ground; a moment late still has it.
+    w.asked = cmd.jump ? A.early : Math.max(0, w.asked - dt);
+    if (w.onGround) w.leapt = false;
+    w.footing = w.onGround ? A.late : Math.max(0, w.footing - dt);
+    if (w.asked > 0 && (w.onGround || (w.footing > 0 && !w.leapt)) && free) {
+      w.vy = leap * A.leap;
+      Object.assign(w, { onGround: false, leapt: true, asked: 0, footing: 0 });
+      w.events.push(['jump']);
+    }
+  }
+
+  // cmd.agile, when a mode sends it (Unbound: src/unbound/controls/tune.js WIZARD), is a wizard
+  // that fights: quicker on its feet, a leap that waits for the ground and still counts a moment
+  // past the edge, a hand on the air while it falls, robes spread to glide, a roll, a blink, and
+  // a fall of any height taken on its feet. Without it every line below is the calm game's.
   function update(dt, cmd, camYaw, blockers = []) {
+    const A = cmd.agile || null;
     const beforeSpeed = w.speed;
     const wasAirborne = !w.onGround && !w.swimming;
     w.prev = snapshot();
@@ -65,25 +170,28 @@ export function createWanderer(land, gait = {}) {
     const len = Math.hypot(mx, my);
     if (len > 1) { mx /= len; my /= len; }
     const moving = len > 0.12;
-    const top = w.swimming ? SWIM * (cmd.run ? 1.5 : 1) : w.crouch ? creep : cmd.run ? run : walk;
+    const top = w.swimming ? SWIM * (cmd.run ? 1.5 : 1) : w.crouch ? creep : cmd.run ? (A ? A.run : run) : (A ? A.walk : walk);
     // Movement is relative to where the camera looks.
     const fx = Math.sin(camYaw), fz = -Math.cos(camYaw);
     const wx = moving ? (fx * my - fz * mx) * top : 0;
     const wz = moving ? (fz * my + fx * mx) * top : 0;
-    const grip = w.onGround || w.swimming ? 11 : 2;
-    w.vx = damp(w.vx, wx, grip, dt);
-    w.vz = damp(w.vz, wz, grip, dt);
-    if (moving) {
-      const face = Math.atan2(wx, -wz);
-      const off = wrap(face - w.heading);
-      w.heading = wrap(w.heading + off * Math.min(1, dt * turn));
-      w.lean = damp(w.lean, clamp(off * 2, -1, 1) * Math.min(1, top / run), 6, dt);
-    } else w.lean = damp(w.lean, 0, 5, dt);
+    if (A && !w.swimming) agile(dt, cmd, A, { moving, top, wx, wz }, blockers);
+    else {
+      const grip = w.onGround || w.swimming ? 11 : 2;
+      w.vx = damp(w.vx, wx, grip, dt);
+      w.vz = damp(w.vz, wz, grip, dt);
+      if (moving) {
+        const face = Math.atan2(wx, -wz);
+        const off = wrap(face - w.heading);
+        w.heading = wrap(w.heading + off * Math.min(1, dt * turn));
+        w.lean = damp(w.lean, clamp(off * 2, -1, 1) * Math.min(1, top / run), 6, dt);
+      } else w.lean = damp(w.lean, 0, 5, dt);
 
-    if (cmd.jump && w.onGround && !w.swimming && w.busy <= 0) {
-      w.vy = leap;
-      w.onGround = false;
-      w.events.push(['jump']);
+      if (cmd.jump && w.onGround && !w.swimming && w.busy <= 0) {
+        w.vy = leap;
+        w.onGround = false;
+        w.events.push(['jump']);
+      }
     }
 
     let nx = w.x + w.vx * dt, nz = w.z + w.vz * dt;
@@ -124,12 +232,23 @@ export function createWanderer(land, gait = {}) {
         w.vy = 0;
       } else {
         w.onGround = false;
-        w.vy -= GRAVITY * dt;
+        if (A) {
+          // Held, a leap carries higher; let go, it comes down sooner. Falling, the robes are
+          // spread while the leap is held, and the air is given up to no faster than it may be.
+          const gliding = !!cmd.lift && w.vy < 0 && (w.glide > 0.05 || w.y - rest > A.glideOver);
+          w.glide = damp(w.glide, gliding ? 1 : 0, gliding ? 9 : 6, dt);
+          const most = A.fall + (A.sink - A.fall) * w.glide;
+          w.vy -= GRAVITY * (w.leapt && w.vy > 0 ? (cmd.lift ? A.held : A.cut) : 1) * dt;
+          if (w.vy < -most) w.vy = Math.min(-most, w.vy + (GRAVITY + A.flare) * dt);
+        } else w.vy -= GRAVITY * dt;
         w.y += w.vy * dt;
         if (w.y <= rest) {
           const hard = smoothstep(7, 18, -w.vy);
+          w.fell = -w.vy;
           w.events.push([deep ? 'splash' : 'land', { surface: surfaceAt(w.x, w.z, floor), strength: clamp(-w.vy / 14) }]);
-          if (hard > 0.5 && !deep) hold('hurt', hard);
+          // (The wizard that fights takes any fall on its feet, down on one knee for a moment.)
+          if (A) { if (!deep && -w.vy > A.thud) w.landed = A.kneel; }
+          else if (hard > 0.5 && !deep) hold('hurt', hard);
           w.y = rest;
           w.vy = 0;
           w.onGround = !deep;
@@ -158,9 +277,12 @@ export function createWanderer(land, gait = {}) {
     }
     lastHalf = half;
 
+    if (A && w.onGround) w.glide = 0;
     if (w.busy > 0) setAnim(w.busyAnim);
     else if (w.swimming) setAnim('swim');
-    else if (!w.onGround) setAnim(w.vy > 0 ? 'jump' : 'fall');
+    else if (A && w.dodge > 0) setAnim('dodge');
+    else if (!w.onGround) setAnim(A && w.glide > 0.5 ? 'glide' : w.vy > 0 ? 'jump' : 'fall');
+    else if (A && w.landed > 0 && w.speed < 2.5) setAnim('landed');
     else if (w.speed > 4.6) setAnim('run');
     else if (w.speed > 0.25) setAnim('walk');
     else setAnim(cmd.sing ? 'sing' : 'idle');
@@ -169,7 +291,7 @@ export function createWanderer(land, gait = {}) {
   function pose(alpha) {
     const a = w.prev || snapshot(), b = snapshot();
     const mix = (k) => a[k] + (b[k] - a[k]) * alpha;
-    return { x: mix('x'), y: mix('y'), z: mix('z'), heading: a.heading + wrap(b.heading - a.heading) * alpha, phase: mix('phase'), lean: mix('lean'), speed: w.speed, anim: w.anim, t: w.t, groundAt: gait.person ? ground : undefined, vx: w.vx, vy: w.vy, vz: w.vz };
+    return { x: mix('x'), y: mix('y'), z: mix('z'), heading: a.heading + wrap(b.heading - a.heading) * alpha, phase: mix('phase'), lean: mix('lean'), speed: w.speed, anim: w.anim, t: w.t, groundAt: gait.person ? ground : undefined, vx: w.vx, vy: w.vy, vz: w.vz, glide: w.glide, fell: w.fell };
   }
 
   return { state: w, update, place, pose, hold, drain: () => w.events.splice(0) };

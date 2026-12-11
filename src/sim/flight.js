@@ -40,6 +40,7 @@ export function createFlight(land) {
     cush: 0,                    // upward speed the ground ahead is asking for
     clear: 1,                   // how much of its level speed the last step got to keep
     diveCharge: 0, slingshotCd: 0, // stored dive energy ready to snap into a pull-out slingshot
+    brake: 0,                   // 0..1, the wings flared against the air (only ever asked for by cmd.agile)
     events: [],
     prev: null,
   };
@@ -60,7 +61,7 @@ export function createFlight(land) {
 
   function place({ x, y, z, yaw = s.yaw, pitch = 0, roll = 0, speed = CRUISE, surge = 0 }) {
     s.pos = [x, y, z];
-    Object.assign(s, { yaw, pitch, speed, roll, spin: 0, spinDir: 0, boost: 0, tuck: 0, wall: 0, updraft: 0 });
+    Object.assign(s, { yaw, pitch, speed, roll, spin: 0, spinDir: 0, boost: 0, tuck: 0, wall: 0, updraft: 0, brake: 0 });
     settle(surge);
     stroke = 1;
     queuedStroke = heldWing = false;
@@ -262,7 +263,11 @@ export function createFlight(land) {
     s.pos = [x + v[0] * dt * go, ny, z + v[2] * dt * go];
   }
 
+  // cmd.agile, when a mode sends it (Unbound: src/unbound/controls/tune.js BIRD), is a quicker
+  // bird: it banks and comes round faster, flares its wings to brake, snaps its roll into a
+  // sidestep, and holds the nose where it is put. Without it every line below is the calm game's.
   function update(dt, cmd, obstacles = [], now = 0) {
+    const A = cmd.agile || null;
     // A deliberate plunge feels the bed below the water. Skimming and unattended
     // flight still ride the waterline. The traveller changes shape at contact.
     plunging = !!cmd.plunge;
@@ -295,14 +300,17 @@ export function createFlight(land) {
     s.tuck = damp(s.tuck, powering ? 0 : wantTuck, 5, dt);
 
     // Attitude. The bird banks into a turn and the turn follows the bank.
-    const bankTarget = cmd.x * 1.18;
-    s.roll = damp(s.roll, bankTarget, cmd.x ? 3.1 : 2.2, dt);
+    const bankTarget = cmd.x * (A ? A.bank : 1.18);
+    s.roll = damp(s.roll, bankTarget, cmd.x ? (A ? A.bankRate : 3.1) : (A ? A.bankBack : 2.2), dt);
     const agility = 0.5 + 21 / Math.max(s.speed, 32);
-    s.yaw += s.roll * agility * 0.96 * dt;
+    if (A) s.yaw += s.roll * agility * A.turn * (1 + A.brakeTurn * s.brake) * dt;
+    else s.yaw += s.roll * agility * 0.96 * dt;
 
     let pitchRate = cmd.y * (cmd.y > 0 ? 1.15 : 1.05);
+    if (A) pitchRate *= A.pitch;
     if (cmd.dive && cmd.y <= 0.15) pitchRate += clamp(-0.92 - s.pitch, -1.2, 0) * 1.3;
-    else if (Math.abs(cmd.y) < 0.08) pitchRate += ((cmd.flap ? 0.17 : -0.015) - s.pitch) * (cmd.flap ? 1.5 : 0.85);
+    // (A nose that is being aimed is held where it is put, and does not level itself.)
+    else if (Math.abs(cmd.y) < 0.08 && !(A && A.hold)) pitchRate += ((cmd.flap ? 0.17 : -0.015) - s.pitch) * (cmd.flap ? 1.5 : 0.85);
     s.pitch += pitchRate * dt;
     if (Math.abs(s.roll) > 0.4) s.pitch += (Math.abs(s.roll) - 0.4) * cmd.y * 0.25 * dt;
     // Something else guiding the approach (setting down from high up).
@@ -320,8 +328,8 @@ export function createFlight(land) {
     let sidestep = 0;
     if (s.spinDir) {
       const left = TAU - Math.abs(s.spin);
-      s.spin += s.spinDir * Math.min(left, dt * (2.2 + 11 * Math.sin(Math.min(left, Math.PI) / 2)));
-      sidestep = s.spinDir * 23 * Math.sin(Math.abs(s.spin) / 2);
+      s.spin += s.spinDir * Math.min(left, dt * (2.2 + 11 * Math.sin(Math.min(left, Math.PI) / 2)) * (A ? A.spin : 1));
+      sidestep = s.spinDir * (A ? A.sidestep : 23) * Math.sin(Math.abs(s.spin) / 2);
       if (Math.abs(s.spin) >= TAU - 0.02) {
         s.spin = 0;
         s.spinDir = 0;
@@ -332,6 +340,12 @@ export function createFlight(land) {
     const drag = lerp(DRAG_OPEN, DRAG_TUCKED, s.tuck) * (s.boost > 0 ? 0.5 : 1) / k;
     let accel = -GRAVITY * Math.sin(s.pitch) - drag * s.speed * s.speed;
     accel += Math.max(CRUISE - s.speed, 0) * 0.62 + 1.1;
+    if (A) {
+      // The wings flared against the air: the pace comes off fast, down to a hover's worth, and
+      // the air stops urging it back up to a cruise.
+      s.brake = damp(s.brake, A.brake ? 1 : 0, A.brake ? 9 : 6, dt);
+      if (s.brake > 0.001) accel -= s.brake * (Math.max(CRUISE - s.speed, 0) * 0.62 + 1.1 + A.brakeDrag * Math.max(s.speed - A.brakeFloor, 0) + 4);
+    }
     if (powering) {
       // Give the loaded downstroke the thrust; preserve mean power across a full cycle.
       const thrust = stroking ? 0.18 + load * 2.26 : 1;
@@ -341,9 +355,10 @@ export function createFlight(land) {
     s.beating = cmd.flap && !cmd.auto ? s.beating + dt : 0;
     if (s.breath <= 0.02) s.blown = true;
     else if (s.breath > 0.35) s.blown = false;
-    s.sprint = damp(s.sprint, s.beating > 0.55 && !s.blown ? 1 : 0, 5.5, dt);
+    s.sprint = damp(s.sprint, s.beating > (A ? A.sprintAfter : 0.55) && !s.blown ? 1 : 0, 5.5, dt);
     s.breath = clamp(s.breath + (s.sprint > 0.5 ? -dt / 8.5 : cmd.flap ? dt / 30 : dt / 11));
     accel += s.sprint * 25 * k * (1 - smoothstep(92 * k, 116 * k, s.speed));
+    if (A) accel += s.sprint * A.sprint * k * (1 - smoothstep(104 * k, 132 * k, s.speed));
     if (Math.abs(s.roll) > 0.5) accel -= (Math.abs(s.roll) - 0.5) * 2.2;
     s.skim = smoothstep(17, 2.5, s.agl) * smoothstep(32, 62, s.speed);
     accel += s.skim * 5.5;
@@ -351,6 +366,12 @@ export function createFlight(land) {
     // Guided down: the air is braked, or leaned into, toward the pace the approach wants.
     if (cmd.assist) s.speed = toward(s.speed, cmd.assist.speed, (s.speed > cmd.assist.speed ? 45 : 20) * dt);
 
+    // A snap of the wings (asked for in the tick it is wanted): speed owed, paid over a moment.
+    if (A && A.surge) {
+      s.surge = Math.min(s.surge + A.surge, Math.max(0, TOP_SPEED * k - s.speed));
+      s.surging = 0;
+      s.boost = Math.max(s.boost, 1.2);
+    }
     // Apply momentum from a breach, ring or slingshot gradually.
     if (s.surge > 0) {
       s.surging += dt;
@@ -367,14 +388,16 @@ export function createFlight(land) {
     // Faster than the wings can hold (a tailwind gone): it bleeds away.
     const top = TOP_SPEED * k;
     if (s.speed > top) s.speed = Math.max(top, s.speed - 60 * dt);
-    s.speed = Math.max(s.speed, 17);
+    s.speed = Math.max(s.speed, A ? lerp(17, A.brakeFloor, s.brake) : 17);
     s.boost = Math.max(0, s.boost - dt);
-    if (s.speed < 27) s.pitch -= (27 - s.speed) * 0.055 * dt;
+    if (s.speed < 27) s.pitch -= (27 - s.speed) * 0.055 * dt * (A ? 1 - s.brake : 1);
 
     // Dive-to-slingshot: banking kinetic energy in a steep fast dive and snapping smoothly up
     // rewards aerodynamic mastery with a surging wing-snap boost (still obeying STEP_CAP).
     s.slingshotCd = Math.max(0, s.slingshotCd - dt);
     const manualDive = !cmd.auto && !cmd.assist && cmd.allowSlingshot !== false;
+    // The quicker bird banks a dive's speed sooner and from a shallower one.
+    if (A && manualDive && s.pitch < -0.28 && s.speed > 46) s.diveCharge = Math.min(1, s.diveCharge + dt * A.sling * smoothstep(44, 78, s.speed));
     if (manualDive && s.pitch < -0.35 && s.speed > 55) {
       s.diveCharge = Math.min(1, s.diveCharge + dt * 1.15 * smoothstep(54, 88, s.speed));
     } else if (manualDive && s.diveCharge > 0.35 && s.slingshotCd <= 0 && s.pitch > -0.22 && cmd.y > 0.25 && s.pitch > s.prev.pitch + 0.002) {
@@ -389,6 +412,7 @@ export function createFlight(land) {
     } else {
       s.diveCharge = Math.max(0, s.diveCharge - dt * (cmd.y > 0.2 ? 0.15 : 0.45));
     }
+    if (A && s.slingshotCd > A.slingCd) s.slingshotCd = A.slingCd;
 
     // Rising air: gently in the breeze, hard when a gust comes through, hardly at all in the
     // lee of higher ground. Anything else that lifts (set from outside) adds to it.
@@ -421,7 +445,7 @@ export function createFlight(land) {
     const side = [Math.cos(s.yaw) * sidestep, 0, Math.sin(s.yaw) * sidestep];
     const path = [
       fw[0] * s.speed + side[0] + wind[0] * 1.2,
-      fw[1] * s.speed + s.updraft + s.hop - Math.max(32 - s.speed, 0) * 0.35,
+      fw[1] * s.speed + s.updraft + s.hop - Math.max(32 - s.speed, 0) * 0.35 * (A ? 1 - A.brakeFloat * s.brake : 1),
       fw[2] * s.speed + side[2] + wind[1] * 1.2,
     ];
     const { v, touch } = bend(dt, path, obstacles);
@@ -432,8 +456,8 @@ export function createFlight(land) {
       heed(dt, touch, v, side);
     }
     // Whatever is asking, the nose and the heading only come round so fast.
-    s.pitch = toward(s.prev.pitch, s.pitch, 5 * dt);
-    s.yaw = turnToward(s.prev.yaw, s.yaw, 3.4 * dt);
+    s.pitch = toward(s.prev.pitch, s.pitch, (A ? A.pitchCap : 5) * dt);
+    s.yaw = turnToward(s.prev.yaw, s.yaw, (A ? A.yawCap : 3.4) * dt);
     const y0 = s.pos[1];
     advance(dt, v);
     // Whatever lift the ground gave beyond what was foreseen is momentum too: it dies away.
@@ -501,7 +525,7 @@ export function createFlight(land) {
       pos: [0, 1, 2].map((i) => a.pos[i] + (b.pos[i] - a.pos[i]) * alpha),
       yaw, pitch, roll,
       quat: Q.euler(yaw, pitch, roll),
-      flapPhase: mix('flapPhase'), flapAmp: mix('flapAmp'), tuck: mix('tuck'), sprint: s.sprint,
+      flapPhase: mix('flapPhase'), flapAmp: mix('flapAmp'), tuck: mix('tuck'), sprint: s.sprint, brake: s.brake,
     };
   }
 

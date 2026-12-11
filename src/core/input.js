@@ -44,6 +44,9 @@ export function createInput(canvas) {
   let sensitivity = 1;
   let inWater = false, padActive = false;
   let titleStick = 0, acceptHeld = false;
+  // Set by a mode that aims with the mouse on the wing (Unbound, src/unbound/controls): the mouse is
+  // then left for whoever asks with takeLook(), and is no stick. Never set, nothing here changes.
+  let mouseAim = false;
 
   const emit = (key) => listeners.forEach((fn) => fn(key));
   // Keys down now, and those that were down when the input was cleared. A spent key does
@@ -246,6 +249,11 @@ export function createInput(canvas) {
     letGo,
     toggleInvert() { invert = !invert; return invert; },
     set sensitivity(v) { sensitivity = v; },
+    get sensitivity() { return sensitivity; },
+    get inverted() { return invert; },
+    /** The mouse aims and does not steer a stick (see mouseAim, above). @param {boolean} on */
+    set mouseAim(on) { mouseAim = !!on; },
+    get mouseAim() { return mouseAim; },
     takeLook() {
       const out = [mouse.dx, mouse.dy];
       mouse.dx = 0;
@@ -260,7 +268,7 @@ export function createInput(canvas) {
       const glance = swimming && (down('crouch') || !!pad?.buttons[11]?.pressed);
       if (glance) {
         stick.x = stick.y = 0;
-      } else if (!freeLook) {
+      } else if (!freeLook && !(mouseAim && !swimming)) {
         stick.x = clamp(stick.x + mouse.dx * 0.0032 * sensitivity, -1, 1);
         stick.y = clamp(stick.y - mouse.dy * 0.0032 * sensitivity * (invert ? -1 : 1), -1, 1);
         mouse.dx = 0;

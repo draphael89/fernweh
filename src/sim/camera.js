@@ -306,8 +306,13 @@ export function createCamera(land) {
 
   // With the horse: behind and a little above, drawing back and opening up as it runs; or
   // from the saddle between its ears. Near something worth reading, it steps aside.
+  // `soft`, when a mode sends it (Unbound: src/unbound/controls), keeps `focus` in the picture from
+  // further off: { near, far } the metres over which it comes on, `most` the share of the way the
+  // view turns to it, `back` and `wide` how far the eye draws back and opens for the two of them,
+  // `give` 0..1 what is left of it while a hand is on the view. It turns the picture and never the
+  // look: where the body goes and what it aims along are the player's. Unsent, nothing changes.
   let aside = 0;
-  function follow(dt, who, { yaw, pitch }, { focus = null, solids = null } = {}) {
+  function follow(dt, who, { yaw, pitch }, { focus = null, solids = null, soft = null } = {}) {
     walking = true;
     underwater = false;
     unlean();
@@ -331,8 +336,9 @@ export function createCamera(land) {
     subject = head;
     const dir = forwardOf(yaw, pitch);
     const right = [Math.cos(yaw), 0, Math.sin(yaw)];
-    const near = focus ? 1 - smoothstep(4, 10, Math.hypot(focus.x - who.x, focus.z - who.z)) : 0;
-    aside = damp(aside, near, 3, dt);
+    const near = focus ? (soft ? (1 - smoothstep(soft.near, soft.far, Math.hypot(focus.x - who.x, focus.z - who.z))) * soft.give * (c.calm ? LEAN_CALM : 1)
+      : 1 - smoothstep(4, 10, Math.hypot(focus.x - who.x, focus.z - who.z))) : 0;
+    aside = damp(aside, near, soft && near < aside ? LEAN_OUT : 3, dt);
     if (c.mode === 'eyes') {
       const saddle = V.add(head, [Math.sin(who.heading) * 0.25, 0.38, -Math.cos(who.heading) * 0.25]);
       c.pos = saddle;
@@ -341,7 +347,7 @@ export function createCamera(land) {
     } else {
       const wide = c.mode === 'wide';
       const far = wide ? 15 : 4.9;
-      c.dist = damp(c.dist > 22 ? far : c.dist, far + quick * (wide ? 2.1 : 1.55) - more * 1.5 + aside * 0.7, 3.2, dt);
+      c.dist = damp(c.dist > 22 ? far : c.dist, far + quick * (wide ? 2.1 : 1.55) - more * 1.5 + aside * (soft ? soft.back : 0.7), 3.2, dt);
       // Keep an angle on the neck, barrel and far legs at every gait. The line the
       // horse is running along remains in view to its right.
       const shoulder = wide ? 0 : 2.05 + quick * 0.60 + aside * 0.65;
@@ -350,9 +356,9 @@ export function createCamera(land) {
       const eye = place(dt, head, V.add(V.mad(anchor, dir, -c.dist), [0, 0.28 + (c.mode === 'wide' ? 2 : 0) - quick * 0.22 - more * 0.3, 0]), solids, 0.6);
       c.pos = eye;
       let at = V.add(V.mad(V.mad(head, right, shoulder * 0.28), dir, wide ? 12 : 7), [0, 0.1 - quick * 0.5, 0]);
-      if (aside > 0.01 && focus) at = V.lerp(at, [focus.x, (focus.y ?? who.y) + 1.5, focus.z], aside * 0.34);
+      if (aside > 0.01 && focus) at = V.lerp(at, [focus.x, (focus.y ?? who.y) + 1.5, focus.z], aside * (soft ? soft.most : 0.34));
       aim(eye, at, c.roll);
-      c.fov = damp(c.fov, 0.98 + quick * 0.27 + more * 0.36, 3.2, dt);
+      c.fov = damp(c.fov, 0.98 + quick * 0.27 + more * 0.36 + (soft ? aside * soft.wide : 0), 3.2, dt);
     }
     ease(dt);
     leaveWater(before);
@@ -388,7 +394,12 @@ export function createCamera(land) {
 
   // Place the flight camera and return the strength of the air buffeting the bird.
   // In a duel the chase view leans to keep the other wizard in the picture.
-  function move(dt, pose, bird, { title = false, sunYaw = null, solids = null, foe = null, arch = null } = {}) {
+  // `gaze`, when a mode sends it (Unbound: src/unbound/controls), is where the mouse has put the
+  // aim, { yaw, pitch } in the world: the chase view comes round to look along it, about the bird,
+  // and comes back behind the bird when it is no longer sent. Never sent, nothing changes.
+  const gazed = [0, 0];
+  let gazing = false;
+  function move(dt, pose, bird, { title = false, sunYaw = null, solids = null, foe = null, arch = null, gaze = null } = {}) {
     c.time += dt;
     const speed = bird.speed;
     const rush = smoothstep(45, 160, speed);
@@ -433,7 +444,19 @@ export function createCamera(land) {
       const wide = c.mode === 'wide';
       const wantDist = (wide ? 52 : 12.6) + rush * (wide ? 8 : 3.4) - bird.tuck * 1.6;
       c.dist = damp(c.dist, wantDist, 2.4, dt);
-      const dir = forwardOf(c.yaw + c.look[0], clamp(c.pitch + c.look[1], -1.4, 1.4));
+      let lookYaw = c.look[0], lookPitch = c.look[1], aheadYaw = c.yaw, aheadPitch = c.pitch;
+      if (gaze || gazing) {
+        const to = gaze ? [Math.atan2(Math.sin(gaze.yaw - c.yaw), Math.cos(gaze.yaw - c.yaw)), gaze.pitch - c.pitch] : [0, 0];
+        gazed[0] = damp(gazed[0], to[0], gaze ? 22 : 4.5, dt);
+        gazed[1] = damp(gazed[1], to[1], gaze ? 22 : 4.5, dt);
+        gazing = !!gaze || Math.hypot(gazed[0], gazed[1]) > 1e-4;
+        if (!gazing) gazed[0] = gazed[1] = 0;
+        lookYaw += gazed[0];
+        lookPitch += gazed[1];
+        aheadYaw = c.yaw + gazed[0];
+        aheadPitch = clamp(c.pitch + gazed[1], -1.4, 1.4);
+      }
+      const dir = forwardOf(c.yaw + lookYaw, clamp(c.pitch + lookPitch, -1.4, 1.4));
       const lift = (wide ? 11 : 3.9) - rush * 0.7;
       const baseFov = 0.98 + rush * 0.46 + bird.skim * 0.09;
       const wanted = wide || foe ? 0 : archApproach(pose, bird, arch);
@@ -441,7 +464,7 @@ export function createCamera(land) {
       if (reveal < 0.001) reveal = 0;
       const fov = baseFov + (44 * Math.PI / 180 - baseFov) * reveal;
       let eye = V.add(V.mad(pose.pos, dir, -c.dist), [0, lift, 0]);
-      let target = V.add(V.mad(pose.pos, forwardOf(c.yaw, c.pitch), wide ? 26 : 13), [0, wide ? 1 : 2.15, 0]);
+      let target = V.add(V.mad(pose.pos, forwardOf(aheadYaw, aheadPitch), wide ? 26 : 13), [0, wide ? 1 : 2.15, 0]);
       if (reveal) {
         // Dolly back with the tighter lens to keep the wingspan in frame. The bird
         // stays left of the opening and can still bank away under the player's hand.
@@ -681,6 +704,6 @@ export function createCamera(land) {
     c.blend(0.45);
     return c.mode;
   };
-  c.snap = () => { c.ready = false; c.dist = 13.2; c.roll = 0; mix = null; cut = true; reveal = 0; unlean(); };
+  c.snap = () => { c.ready = false; c.dist = 13.2; c.roll = 0; mix = null; cut = true; reveal = 0; gazed[0] = gazed[1] = 0; gazing = false; unlean(); };
   return c;
 }
