@@ -82,7 +82,7 @@ export function starfall(S, air, target) {
       fx.particles('spark', 40, up, { spread: 40, up: 30, size: 0.2, life: 1.5, colour: fx.HUES.gold, glow: 3.4, drag: 0.6, fall: 13, radius: pit.r * 0.3 });
       fx.shake(0.4 + 0.05 * i);
       if (i % 3 !== 0) audio.play('thud', { strength: 0.8 });
-      fx.debris?.(to, { n: 22, speed: 42, size: 2.2, kind: 'rock', up: 34, life: 4 });
+      fx.debris?.(to, { n: 22, speed: 42, size: 2.2, kind: 'rock', up: 0.8, life: 4 });
       fx.fire?.(to, { radius: pit.r, life: 9, power: 0.8 });
     });
   });
@@ -92,30 +92,36 @@ export function starfall(S, air, target) {
   act.on(lands - down, () => {
     end(star, 0.2);
     audio.cast({ heavy: true });
+    // The great star heard coming, from where it will land (track 4's voice).
+    audio.whoosh?.(mid, { power: 1.6, seconds: down + 0.3 });
   });
   air.streak(from(mid), mid, { life: down, w: 13, power: 18, head: 80, tail: 0.5, hue: HUE.white, wait: lands - down });
   act.on(lands, () => {
     act.land({ shown: N.n, main: 1 });
     // The middle of it at once; the rest as a front going out past the rim.
-    act.strike({ at: mid, radius: N.radius, upto: N.radius * 0.22, damage: N.damage, fling: N.fling, heavy: true, fright: 2600 });
+    // What is seen of it is the size of the hole, not of how far it hurts (track 4: the fire, the
+    // smoke, the wall of dust and the thrown stone of a blast grow with the radius it is told).
+    // Seen first, at the same place, so that it is heard and felt at its true size.
+    S.blast({ at: mid, radius: N.r, wet: false, fell: false, scorch: false, shock: false, startle: false, sound: false, heavy: false });
+    act.strike({ at: mid, radius: N.radius, upto: N.radius * 0.22, damage: N.damage, fling: N.fling, heavy: true, fright: 2600, fx: false, sound: false });
+    // Heard at the size of what it hurts (track 4: S.blast's own sound stops at 67 m).
+    audio.blast(mid, N.radius / 40);
     act.front({ at: mid, radius: N.radius, from: N.radius * 0.22, life: 1.1, damage: N.damage, fling: N.fling });
     S.time.slow(0.4, 40);
     fx.scorch(x, z, N.r * 1.7);
     const up = V.add(mid, [0, 20, 0]);
-    air.glow(up, { r: N.r * 1.1, power: 13, life: 0.45, hue: HUE.white, swell: 1.2 });
+    air.glow(up, { r: N.r * 1.1, power: 13, life: 0.2, hue: HUE.white, swell: 1.2 });
     air.shell(up, { r0: N.r * 0.2, r1: N.r * 3.4, life: 1.1, power: 2.4, hue: HUE.star });
     air.fireball(V.add(mid, [0, N.r * 0.25, 0]), { r0: N.r * 0.5, r1: N.r * 1.3, life: 13, rise: 15, hot: 0.34, thick: 1.25, seed: 3.1 });
     air.fireball(V.add(mid, [0, N.r * 0.9, 0]), { r0: N.r * 0.2, r1: N.r * 0.85, life: 11, rise: 26, hot: 0.4, thick: 1.1, seed: 8.3, wait: 0.35 });
     air.front([x, z], { reach: N.r * 5.5, life: 5, strength: 1.3, wide: 55, dust: 1 });
     air.column(mid, { r: N.r * 0.5, high: 950, life: 55, climb: 10, thick: 1.15, hue: HUE.smoke, fire: 1, wait: 1.4 });
     air.heat(act.edit, { glow: 1, life: 60, reach: N.r * IMPACT_REACH, own: 1 });
-    fx.light(V.add(mid, [0, 80, 0]), { colour: fx.HUES.ember, power: 240, reach: N.r * 7, life: 2.6 });
+    // A flash over the land and not a light left on it (track 4: for 2 s and more it coloured the whole picture of anyone within its reach).
+    fx.light(V.add(mid, [0, 80, 0]), { colour: fx.HUES.ember, power: 240, reach: N.r * 7, life: 1.3 });
     // What is burning round the rim, where there is anything left to burn.
     for (let k = 0; k < 8; k++) game.living.fire.ignite(x + Math.cos(k * 0.785 + 0.3) * N.r * 1.9, z + Math.sin(k * 0.785 + 0.3) * N.r * 1.9, null, 2);
-    fx.debris?.(mid, { n: 170, speed: 115, size: 7, kind: 'rock', up: 85, life: 7 });
-    fx.wave?.(mid, { reach: N.r * 6, life: 5, power: 1.5, kind: 'dust' });
-    fx.column?.(V.add(mid, [0, -N.deep * 0.5, 0]), { radius: N.r * 0.5, height: 1000, life: 55, kind: 'smoke', rise: 30 });
-    fx.fire?.(mid, { radius: N.r * 0.9, life: 14, power: 1.6 });
+    fx.debris?.(mid, { n: 170, speed: 115, size: 4.5, kind: 'rock', up: 1, life: 7 });
   });
   act.on(lands + 0.75, () => audio.at('thunder', mid, { size: 1 }));
   return { ok: true, act };

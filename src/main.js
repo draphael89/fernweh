@@ -82,6 +82,11 @@ function pickUp(seed) {
 
 async function boot() {
   const stepped = params.get('paused') === '1';
+  // Was this page opened by a title button of the other address (reopen, below)? The word is
+  // taken now and never left behind: a page that fails to wake, or is left before it has, must
+  // not make the next one opened in this tab begin without its title.
+  const reopened = !!readJson(BEGIN, 0, { session: true });
+  removeKey(BEGIN, { session: true });
   // An invitation (?room=) names a companion's world: which one to wake in, and its hour.
   const coop = createCoop({ params, say: (text) => ui.toast(text) });
   if (params.has('room')) ui.loading('Looking for your companion', 0.14);
@@ -261,7 +266,7 @@ async function boot() {
   // fetched. A companion's land is not this page's to cut: the list of edits is one page's own.
   // Unbound has the blade too, and on hooves and on foot as well as on the wing.
   const spells = (params.has('sandbox') || UNBOUND) && !coop.active ? (await import('./spell/sandbox.js')).createSandbox({
-    gl, canvas, land, renderer, calm,
+    gl, canvas, land, renderer, calm, greet: !UNBOUND,
     free: () => mode === 'fly' && !sheet && !traveller.caught && (traveller.form === 'bird' || (UNBOUND && traveller.form === 'human')) && !coop.company && !unbound?.busy(),
     drop: () => input.takeLook(), say: (line) => say(line), toast: (text) => ui.toast(text),
     feel: (name, data) => juice.event(name, data), sound: (name, data) => audio.event(name, data),
@@ -832,7 +837,10 @@ async function boot() {
     // What to give up and when to take it back is decided in core/pace.js, where it can be
     // judged without a page. Here the window is measured and the answer applied.
     const { quality: scale, grassTarget, ...kept } = decide({ ...pace, quality, grassTarget: plants.grassTarget }, {
-      typical: sorted[40], late: sorted[Math.floor(sorted.length * 0.95)], grass: plants.stats.grass,
+      typical: sorted[40], late: sorted[Math.floor(sorted.length * 0.95)],
+      // A far tussock is a fifth of a blade to the pacer: high over a meadow no blade is drawn,
+      // and without them it would take the picture's resolution before any of the grass.
+      grass: plants.stats.grass + 0.2 * plants.stats.tussocks,
     });
     Object.assign(pace, kept);
     plants.grassTarget = grassTarget;
@@ -1212,8 +1220,7 @@ async function boot() {
   if (coop.note) setTimeout(() => ui.toast(coop.note), 900);
   // Opened again by a title button (reopen, above): it begins as the button meant. Nobody has
   // touched this page yet, so its sound waits for the first touch.
-  if (!stepped && readJson(BEGIN, 0, { session: true })) {
-    removeKey(BEGIN, { session: true });
+  if (!stepped && reopened) {
     if (mode === 'title') {
       begin();
       for (const kind of ['pointerdown', 'keydown']) addEventListener(kind, sound, { once: true, capture: true });

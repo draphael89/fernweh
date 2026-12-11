@@ -90,6 +90,8 @@ export function maw(S, air, target) {
   act.on(N.warn + 0.2, () => {
     air.heat(act.edit, { glow: 0.9, life: bursts + 45, reach: N.reach, own: 0 });
     fx.vortex?.(mouth, { radius: N.r, height: N.high, life: N.drink, power: 1, kind: 'dark' });
+    // The land going into it, heard under the star's own howl (track 4's voice).
+    audio.collapse?.(mid, { seconds: N.drink, strength: 0.8 });
   });
 
   // ---- it shuts, and bursts
@@ -98,18 +100,22 @@ export function maw(S, air, target) {
     end(orb, 0.12);
     act.land({ grow: 1 });
     audio.cast({ heavy: true });
-    act.strike({ at: mid, radius: N.radius, upto: N.radius * 0.3, damage: N.damage, fling: N.fling, heavy: true, fright: 2600, scorch: false, fx: { colour: fx.HUES.arc } });
+    // What is seen of the burst is the size of the bowl, not of how far it hurts (track 4).
+    S.blast({ at: mid, radius: N.r * 0.85, wet: false, fell: false, scorch: false, shock: false, startle: false, sound: false, heavy: false, fx: { colour: fx.HUES.arc } });
+    act.strike({ at: mid, radius: N.radius, upto: N.radius * 0.3, damage: N.damage, fling: N.fling, heavy: true, fright: 2600, scorch: false, fx: false, sound: false });
+    // Heard at the size of what it hurts (track 4: S.blast's own sound stops at 67 m).
+    audio.blast(mid, N.radius / 40);
     act.front({ at: mid, radius: N.radius, from: N.radius * 0.3, life: 0.8, damage: N.damage, fling: N.fling });
     S.time.slow(0.4, 40);
-    air.glow(mouth, { r: N.r * 1.1, power: 11, life: 0.4, hue: [0.86, 0.72, 1.0], swell: 1.5 });
+    air.glow(mouth, { r: N.r * 1.1, power: 11, life: 0.2, hue: [0.86, 0.72, 1.0], swell: 1.5 });
     air.shell(mouth, { r0: 8, r1: N.r * 4.2, life: 1.0, power: 2.6, hue: HUE.void, thin: 0.1 });
     air.shell(mouth, { r0: 4, r1: N.r * 2.4, life: 1.5, power: 1.4, hue: [0.9, 0.8, 1.0], thin: 0.2, wait: 0.12 });
     air.fireball(V.add(mid, [0, N.high * 0.5, 0]), { r0: N.r * 0.5, r1: N.r * 1.25, life: 11, rise: 12, hot: 0.12, smoke: [0.2, 0.16, 0.3], thick: 1.1, seed: 5.2 });
     air.front([x, z], { reach: N.r * 5, life: 4, strength: 1.2, wide: 44, dust: 1, hue: [0.5, 0.42, 0.5] });
     air.column(mid, { r: N.r * 0.42, high: 620, life: 34, climb: 8, thick: 0.9, hue: [0.3, 0.26, 0.36], fire: 0, wait: 1.2 });
-    fx.light(mouth, { colour: fx.HUES.arc, power: 240, reach: N.r * 7, life: 2.2 });
-    fx.debris?.(mouth, { n: 150, speed: 120, size: 6, kind: 'rock', up: 60, life: 7 });
-    fx.wave?.(mid, { reach: N.r * 5, life: 4, power: 1.4, kind: 'dust' });
+    // A flash over the land and not a light left on it (track 4: for 2 s and more it coloured the whole picture of anyone within its reach).
+    fx.light(mouth, { colour: fx.HUES.arc, power: 240, reach: N.r * 7, life: 1.3 });
+    fx.debris?.(mouth, { n: 150, speed: 120, size: 4, kind: 'rock', up: 1, life: 7 });
     for (let k = 0; k < 5; k++) game.living.fire.ignite(x + Math.cos(k * 1.257) * N.r * 1.5, z + Math.sin(k * 1.257) * N.r * 1.5, null, 1);
   });
   act.on(bursts + 0.7, () => audio.at('thunder', mid, { size: 1 }));

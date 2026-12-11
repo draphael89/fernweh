@@ -64,7 +64,11 @@ export function sunder(S, air, target) {
       if (i === 0) {
         end(under, 0.3);
         audio.cast({ heavy: true });
-        act.strike({ at: mid, radius: N.radius, upto: N.r * g, damage: N.damage, fling: N.fling, lift: N.lift, heavy: true, fright: 2600, fire: true, scorch: false });
+        // What is seen of the blow is the pit it falls in, not the reach of the cracks (track 4).
+        S.blast({ at: mid, radius: N.r * 0.14, wet: false, fell: false, scorch: false, shock: false, startle: false, sound: false, heavy: false });
+        act.strike({ at: mid, radius: N.radius, upto: N.r * g, damage: N.damage, fling: N.fling, lift: N.lift, heavy: true, fright: 2600, fire: true, scorch: false, fx: false, sound: false });
+        // Heard at the size of what it hurts (track 4: S.blast's own sound stops at 67 m).
+        audio.blast(mid, N.radius / 40);
         fx.scorch(x, z, N.r * 0.12);
         S.time.slow(0.45, 30);
         const up = V.add(mid, [0, 8, 0]);
@@ -74,10 +78,9 @@ export function sunder(S, air, target) {
         air.front([x, z], { reach: N.r * 1.5, life: N.gap * N.steps.length + 1.6, strength: 1.2, wide: 46, dust: 1 });
         air.column(mid, { r: 44, high: 560, life: 34, climb: 7, thick: 0.95, hue: HUE.dust, fire: 0.7, wait: 0.5 });
         air.heat(act.edit, { glow: 1, life: 50, reach: N.r, own: 0 });
-        fx.light(V.add(mid, [0, 40, 0]), { colour: fx.HUES.ember, power: 200, reach: N.r * 2.4, life: 2.4 });
-        fx.debris?.(mid, { n: 110, speed: 80, size: 6, kind: 'rock', up: 70, life: 6 });
-        fx.column?.(mid, { radius: 44, height: 560, life: 34, kind: 'dust', rise: 20 });
-        fx.wave?.(mid, { reach: N.r * 1.5, life: 3.5, power: 1.2, kind: 'dust' });
+        // A flash over the land and not a light left on it (track 4: for 2 s and more it coloured the whole picture of anyone within its reach).
+        fx.light(V.add(mid, [0, 40, 0]), { colour: fx.HUES.ember, power: 200, reach: N.r * 2.4, life: 1.3 });
+        fx.debris?.(mid, { n: 110, speed: 80, size: 3.5, kind: 'rock', up: 1, life: 6 });
       } else {
         act.strike({ at: mid, radius: N.radius, beyond: N.r * from, upto: N.r * g, damage: N.damage, fling: N.fling, lift: N.lift, heavy: false, fx: false, sound: false, shock: i === 3, startle: false, scorch: false });
         fx.shake(0.9 - 0.08 * i);
@@ -93,7 +96,7 @@ export function sunder(S, air, target) {
         // Four of the cracks stand up as curtains of dust with fire at their feet, so that the
         // breaking is seen from the ground as well as from over it.
         if ((i === 1 && j % 2 === 0 && j < 6) || (i === 3 && j === 1)) air.column(p, { r: 24, high: 300, life: 18, climb: 7, thick: 0.9, hue: HUE.dust, fire: 0.9 });
-        fx.debris?.(p, { n: 10, speed: 34, size: 2.4, kind: 'earth', up: 30, life: 3.5 });
+        fx.debris?.(p, { n: 10, speed: 34, size: 2.4, kind: 'earth', up: 0.8, life: 3.5 });
       });
     });
   });
