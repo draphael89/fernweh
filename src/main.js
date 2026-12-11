@@ -261,7 +261,7 @@ async function boot() {
   // fetched. A companion's land is not this page's to cut: the list of edits is one page's own.
   // Unbound has the blade too, and on hooves and on foot as well as on the wing.
   const spells = (params.has('sandbox') || UNBOUND) && !coop.active ? (await import('./spell/sandbox.js')).createSandbox({
-    gl, canvas, land, renderer, calm,
+    gl, canvas, land, renderer, calm, greet: !UNBOUND,
     free: () => mode === 'fly' && !sheet && !traveller.caught && (traveller.form === 'bird' || (UNBOUND && traveller.form === 'human')) && !coop.company && !unbound?.busy(),
     drop: () => input.takeLook(), say: (line) => say(line), toast: (text) => ui.toast(text),
     feel: (name, data) => juice.event(name, data), sound: (name, data) => audio.event(name, data),
