@@ -17,7 +17,9 @@ import { KIND as MOTE } from './motes.js';
 
 const MOST = 640, GRAVITY = 17;
 export const STUFF = Object.freeze({ rock: 0, earth: 1, wood: 2, ice: 3 });
-const TINT = [[0.4, 0.34, 0.27], [0.27, 0.2, 0.13], [0.36, 0.24, 0.13], [0.74, 0.86, 0.95]];
+// As dark as the land's own rock and soil (src/shaders/composite.js has its rock at 0.12): a
+// stone as big as a house is seen beside the hill it came out of.
+const TINT = [[0.135, 0.12, 0.105], [0.11, 0.082, 0.056], [0.17, 0.115, 0.065], [0.74, 0.86, 0.95]];
 
 const SHARED = `
 ${COMMON}
@@ -145,6 +147,8 @@ export function createDebris(gl, S, motes) {
     { loc: 6, data: tint, size: 4, divisor: 1, dynamic: true },
   ]);
   const chance = S.rng('fx-debris');
+  // One stone lighter or darker than the next, and only a little redder or greyer.
+  const tinted = (base, k) => [base[0] * k * (0.95 + 0.1 * chance()), base[1] * k, base[2] * k * (0.95 + 0.1 * chance())];
   /** @type {any[]} */
   const chunks = [];
   const stats = { thrown: 0, landed: 0, draws: 0 };
@@ -175,8 +179,9 @@ export function createDebris(gl, S, motes) {
           chunks.splice(old, 1);
         }
         const a = chance() * 6.2831853, lift = Math.min(0.98, up * (0.45 + 0.75 * chance())), flat = Math.sqrt(1 - lift * lift);
-        // A few great ones and many small: the small ones fly furthest.
-        const big = chance() ** 2.6, s = size * (0.4 + 1.9 * big), pace = speed * (0.35 + 0.65 * chance()) * (1.1 - 0.45 * big);
+        // A few great ones and many small: the small ones fly furthest, and the greatest fall
+        // near the hole they came out of (a third as fast, a ninth as far).
+        const big = chance() ** 2.6, s = size * (0.4 + 1.9 * big), pace = speed * (0.35 + 0.65 * chance()) * (1.1 - 0.75 * big);
         const rr = radius * Math.sqrt(chance()), long = stuff === 2 ? 2.4 + 2 * chance() : 1;
         const ax = [chance() - 0.5, chance() - 0.5, chance() - 0.5], al = Math.hypot(ax[0], ax[1], ax[2]) || 1;
         const q = [chance() - 0.5, chance() - 0.5, chance() - 0.5, chance() - 0.5], ql = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
@@ -185,7 +190,7 @@ export function createDebris(gl, S, motes) {
           v: [Math.cos(a) * flat * pace + (push ? push[0] : 0), lift * pace + (push ? push[1] : 0), Math.sin(a) * flat * pace + (push ? push[2] : 0)],
           q: q.map((c) => c / ql), axis: ax.map((c) => c / al), spin: (2 + 9 * chance()) / Math.max(0.5, s),
           r: [s * long * (0.7 + 0.5 * chance()), s * (0.55 + 0.5 * chance()) / Math.sqrt(long), s * (0.7 + 0.5 * chance()) / Math.sqrt(long)],
-          s, luck: chance(), stuff, tint: [base[0] * (0.85 + 0.3 * chance()), base[1] * (0.85 + 0.3 * chance()), base[2] * (0.85 + 0.3 * chance())],
+          s, luck: chance(), stuff, tint: tinted(base, 0.78 + 0.44 * chance()),
           heat: heat * (0.5 + 0.5 * chance()), age: 0, life: life * (0.7 + 0.6 * chance()), rest: 0, bounces: 0, trail: s > size * 1.1 ? chance() * s : -1, gone: 0,
         });
         stats.thrown++;

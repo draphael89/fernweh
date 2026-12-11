@@ -92,6 +92,8 @@ export function starfall(S, air, target) {
   act.on(lands - down, () => {
     end(star, 0.2);
     audio.cast({ heavy: true });
+    // The great star heard coming, from where it will land (track 4's voice).
+    audio.whoosh?.(mid, { power: 1.6, seconds: down + 0.3 });
   });
   air.streak(from(mid), mid, { life: down, w: 13, power: 18, head: 80, tail: 0.5, hue: HUE.white, wait: lands - down });
   act.on(lands, () => {
@@ -100,8 +102,10 @@ export function starfall(S, air, target) {
     // What is seen of it is the size of the hole, not of how far it hurts (track 4: the fire, the
     // smoke, the wall of dust and the thrown stone of a blast grow with the radius it is told).
     // Seen first, at the same place, so that it is heard and felt at its true size.
-    S.blast({ at: mid, radius: N.r, fell: false, scorch: false, shock: false, startle: false, sound: false, heavy: false });
-    act.strike({ at: mid, radius: N.radius, upto: N.radius * 0.22, damage: N.damage, fling: N.fling, heavy: true, fright: 2600, fx: false });
+    S.blast({ at: mid, radius: N.r, wet: false, fell: false, scorch: false, shock: false, startle: false, sound: false, heavy: false });
+    act.strike({ at: mid, radius: N.radius, upto: N.radius * 0.22, damage: N.damage, fling: N.fling, heavy: true, fright: 2600, fx: false, sound: false });
+    // Heard at the size of what it hurts (track 4: S.blast's own sound stops at 67 m).
+    audio.blast(mid, N.radius / 40);
     act.front({ at: mid, radius: N.radius, from: N.radius * 0.22, life: 1.1, damage: N.damage, fling: N.fling });
     S.time.slow(0.4, 40);
     fx.scorch(x, z, N.r * 1.7);
@@ -116,7 +120,7 @@ export function starfall(S, air, target) {
     fx.light(V.add(mid, [0, 80, 0]), { colour: fx.HUES.ember, power: 240, reach: N.r * 7, life: 2.6 });
     // What is burning round the rim, where there is anything left to burn.
     for (let k = 0; k < 8; k++) game.living.fire.ignite(x + Math.cos(k * 0.785 + 0.3) * N.r * 1.9, z + Math.sin(k * 0.785 + 0.3) * N.r * 1.9, null, 2);
-    fx.debris?.(mid, { n: 170, speed: 115, size: 7, kind: 'rock', up: 85, life: 7 });
+    fx.debris?.(mid, { n: 170, speed: 115, size: 4.5, kind: 'rock', up: 85, life: 7 });
   });
   act.on(lands + 0.75, () => audio.at('thunder', mid, { size: 1 }));
   return { ok: true, act };

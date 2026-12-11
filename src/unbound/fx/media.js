@@ -15,7 +15,7 @@ import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL } from '../../shaders/world.js';
 import { clamp, smoothstep } from '../../core/math.js';
 import { BREEZE } from '../../world/gust.js';
 
-const MOST = 10;
+export const MOST = 10;
 export const BODY = Object.freeze({ column: 0, ball: 1, whirl: 2, ring: 3, star: 4, blaze: 5 });
 // What each is made of: its colour, and how thick it is.
 export const AIRS = Object.freeze({
@@ -79,6 +79,8 @@ vec2 spun(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(c * v.x -
 float bodyAt(int i, vec3 p, float over, out vec3 q, out float puff, out float heat) {
   vec3 l = p - uFxA[i].xyz;
   float kind = uFxA[i].w, R = uFxC[i].x, tall = uFxC[i].y, k = uFxC[i].z, age = uFxB[i].w, own = uFxE[i].w;
+  // A column says beside its kind how much of a skirt it has (tell(), below).
+  float skirted = 1.0 - fract(kind) * 2.5;
   heat = 0.0;
   q = vec3(0.0);
   puff = max(R * 0.5, 0.5);
@@ -95,7 +97,7 @@ float bodyAt(int i, vec3 p, float over, out vec3 q, out float puff, out float he
     float cap = 1.0 - smoothstep(0.3, 1.0, cd);
     // The head of a great blast rolls: thin in its middle underneath, where the stem feeds it.
     cap *= 1.0 - 0.6 * own * (1.0 - smoothstep(0.0, 0.6, r / capR)) * (1.0 - smoothstep(-0.6, 0.1, capY / capR));
-    float skirt = (1.0 - smoothstep(R * 0.7, R * 2.3, r)) * (1.0 - smoothstep(0.0, R * (0.35 + 0.35 * own) + 1.0, over)) * 0.85 * smoothstep(-0.1, 0.0, h);
+    float skirt = (1.0 - smoothstep(R * 0.7, R * 2.3, r)) * (1.0 - smoothstep(0.0, R * (0.35 + 0.35 * own) + 1.0, over)) * 0.85 * skirted * smoothstep(-0.1, 0.0, h);
     puff = max(R * 0.52, 0.6);
     q = vec3(spun(l.xz, h * 1.7), l.y - tall * 0.74) / puff - vec3(0.0, age * 0.14, 0.0);
     heat = (1.0 - smoothstep(0.0, 0.6, h)) * (1.0 - smoothstep(0.0, stemR * 1.5, r)) + cap * 0.8;
@@ -324,7 +326,13 @@ export function createMedia(gl, S) {
   function tell(b, i, now) {
     const age = Math.max(0, now - b.born), k = clamp(age / b.life), o = i * 4;
     const fade = smoothstep(0, b.rise ?? 0.08, k) * (1 - smoothstep(b.wane ?? 0.55, 1, k));
-    let x = b.at[0], y = b.at[1], z = b.at[2], R = b.radius, tall = b.height, drumR, y0, y1, own = b.own ?? 0;
+    let x = b.at[0], y = b.at[1], z = b.at[2], R = b.radius, tall = b.height, drumR, y0, y1, own = b.own ?? 0, thin = 1;
+    if (b.rides != null) {
+      // It stands on the land as the land is now: the floor of the hole when the hole is made, the
+      // side of the mountain when the mountain rises.
+      const h = S.terrain.height(x, z);
+      if (h > -40) y = b.at[1] = b.floats ? Math.max(y, Math.max(h, 0) + b.rides) : Math.max(h, 0) + b.rides;
+    }
     if (b.kind === BODY.column) {
       // It climbs fast and then ever slower, and goes on widening after.
       tall = b.height * (1 - Math.exp(-age * b.climb / b.height)) + 4;
@@ -348,6 +356,10 @@ export function createMedia(gl, S) {
         if (h > -40) { lo = Math.min(lo, Math.max(h, 0)); hi = Math.max(hi, h); }
       }
       drumR = R + tall * 2.6; y0 = lo - tall * 0.5; y1 = hi + tall * 1.7;
+      // An eye that stands outside the blast is not left standing in its dust: the wall thins
+      // away as it comes up to them. (One far above it sees the whole of it.)
+      const eye = S.game.camera.sample(1).pos, off = Math.hypot(eye[0] - x, eye[2] - z);
+      if (off > (b.spare ?? 0) && eye[1] < hi + tall * 2.5) thin = 1 - 0.88 * smoothstep(off - tall * 3.5, off - tall * 0.9, R);
     } else if (b.kind === BODY.blaze) {
       R = b.radius * (0.3 + 0.7 * ease(clamp(age / 0.6)));
       drumR = R * 1.12; y0 = y - R * 0.45; y1 = y + R * 1.9;
@@ -355,10 +367,10 @@ export function createMedia(gl, S) {
       R = b.radius * ease(clamp(age / 0.7)) * (1 - 0.9 * smoothstep(0.9, 1, k));
       drumR = R * 1.05; y0 = y - R * 1.05; y1 = y + R * 1.05;
     }
-    A[o] = x; A[o + 1] = y; A[o + 2] = z; A[o + 3] = b.kind;
+    A[o] = x; A[o + 1] = y; A[o + 2] = z; A[o + 3] = b.kind + (b.kind === BODY.column ? 0.4 * (1 - clamp(b.skirt ?? 1)) : 0);
     B[o] = drumR; B[o + 1] = y0; B[o + 2] = y1; B[o + 3] = age;
     // Thick enough to hide what is behind it across its own width, whatever its size.
-    C[o] = R; C[o + 1] = tall; C[o + 2] = k; C[o + 3] = b.thick * fade * 3.2 / Math.max(b.kind === BODY.ring ? tall : R, 2);
+    C[o] = R; C[o + 1] = tall; C[o + 2] = k; C[o + 3] = b.thick * fade * thin * 3.2 / Math.max(b.kind === BODY.ring ? tall : R, 2);
     D[o] = b.colour[0]; D[o + 1] = b.colour[1]; D[o + 2] = b.colour[2]; D[o + 3] = b.luck;
     const hot = typeof b.heat === 'number' ? [b.heat, b.heat, b.heat] : b.heat;
     // The fire in a column dies down as it stands; a blaze burns for as long as it is there.
@@ -378,6 +390,9 @@ export function createMedia(gl, S) {
      *   radius, height, life (s), colour, thick, heat (how hot: a number for fire's own colours, or
      *   [r, g, b] for fire of another colour), own, climb
      *   (m/s at first, a column), swell (s, a ball), lift (m/s, a ball), rise, wane, delay.
+     *   skirt (a column): how much of the smoke about its foot it has, 0 to 1 (1).
+     *   rides: m over the land as it is now, kept as the land changes (floats: only as it rises). spare (a ring): the eye
+     *   within this many metres of its middle is not spared its dust.
      */
     add(kind, at, how) {
       const b = { kind, at: [...at], radius: 20, height: 120, life: 10, colour: AIRS.smoke.colour, thick: 1, heat: 0, climb: 40, luck: chance(), ...how, born: S.time.now + (how.delay ?? 0) };

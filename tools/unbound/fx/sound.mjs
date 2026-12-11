@@ -23,13 +23,21 @@ export const TAKES = {
   'hit-light': { voice: 'hit', how: { heavy: false, distance: 5 }, seconds: 7 },
   'thud': { voice: 'thud', how: { size: 2, hard: 20, distance: 30 }, seconds: 7 },
   'zap': { voice: 'zap', how: { power: 1, distance: 20 }, seconds: 7 },
+  // The cataclysms (src/unbound/spells), each as what of it is track 4's own voices, together, from
+  // where the spells' check casts it: `more` are the other voices of the take, and when (s after the first).
+  // (What the game's own sounds add, its 'thunder' and 'thud' and the spell's own cast, is not in these.)
+  'starfall-blow': { voice: 'whoosh', how: { power: 1.6, seconds: 1.15, distance: 640 }, seconds: 17, more: [{ voice: 'blast', how: { size: 3, distance: 640 }, at: 0.85 }, { voice: 'collapse', how: { seconds: 7.5, strength: 1.7, distance: 640 }, at: 0.85 }] },
+  'sunder-blow': { voice: 'blast', how: { size: 3, distance: 320 }, seconds: 16, more: [{ voice: 'collapse', how: { seconds: 5.8, strength: 1.2, distance: 320 }, at: 0 }] },
+  'maw-drinking': { voice: 'howl', how: { seconds: 4.6, power: 1, dark: true, distance: 275 }, seconds: 12, more: [{ voice: 'collapse', how: { seconds: 4.6, strength: 0.8, distance: 275 }, at: 0 }] },
+  'maw-burst': { voice: 'blast', how: { size: 3, distance: 275 }, seconds: 16, more: [{ voice: 'collapse', how: { seconds: 6.3, strength: 1.3, distance: 275 }, at: 0 }] },
+  'pyre-blow': { voice: 'blast', how: { size: 3, distance: 640 }, seconds: 16, more: [{ voice: 'collapse', how: { seconds: 6.3, strength: 1.3, distance: 640 }, at: 0 }] },
 };
 
 /** When in the take the voice is asked for, s: after the game's sound has faded itself in. */
 export const ASKED = 3;
 
 // Runs in the page.
-async function take(name, how, seconds, asked, wav, times = 1, apart = 0) {
+async function take(name, how, seconds, asked, wav, times = 1, apart = 0, more = []) {
   const { createAudio } = await import('/src/audio/audio.js');
   const { VOICES } = await import('/src/unbound/fx/sound.js');
   const { createRng } = await import('/src/core/rng.js');
@@ -51,6 +59,7 @@ async function take(name, how, seconds, asked, wav, times = 1, apart = 0) {
           }
           let first = null;
           for (let i = 0; i < times; i++) { const v = VOICES[name]({ ...to, chance: createRng(11 + i) }, ctx.currentTime + 0.02 + i * apart, how); first = first || v; }
+          more.forEach((m, i) => VOICES[m.voice]({ ...to, chance: createRng(31 + i) }, ctx.currentTime + 0.02 + (m.at || 0), m.how));
           return first;
         });
       }
@@ -164,7 +173,7 @@ function flatControl() {
  */
 export function measure(evaluate, name, { how = null, wav = false } = {}) {
   const t = TAKES[name] ?? { voice: '', how: {}, seconds: 7 };
-  return evaluate(`(${take})(${JSON.stringify(t.voice)}, ${JSON.stringify({ ...t.how, ...how })}, ${t.seconds}, ${ASKED}, ${wav}, ${t.times || 1}, ${t.apart || 0})`);
+  return evaluate(`(${take})(${JSON.stringify(t.voice)}, ${JSON.stringify({ ...t.how, ...how })}, ${t.seconds}, ${ASKED}, ${wav}, ${t.times || 1}, ${t.apart || 0}, ${JSON.stringify(t.more || [])})`);
 }
 export const flatJudge = (evaluate) => evaluate(`(${flatControl})()`);
 

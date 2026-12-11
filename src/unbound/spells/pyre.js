@@ -79,8 +79,10 @@ export function pyre(S, air, target) {
       if (i === 0) {
         audio.cast({ heavy: true });
         // What is seen of the ground bursting is the size of that burst, not of how far it hurts (track 4).
-        S.blast({ at: mid, radius: 100, fell: false, scorch: false, shock: false, startle: false, sound: false, heavy: false });
-        act.strike({ at: mid, radius: N.radius, upto: N.r * 0.45, damage: N.damage, fling: N.fling, lift: N.lift, heavy: true, fright: 3000, fire: true, scorch: false, fx: false });
+        S.blast({ at: mid, radius: 100, wet: false, fell: false, scorch: false, shock: false, startle: false, sound: false, heavy: false });
+        act.strike({ at: mid, radius: N.radius, upto: N.r * 0.45, damage: N.damage, fling: N.fling, lift: N.lift, heavy: true, fright: 3000, fire: true, scorch: false, fx: false, sound: false });
+        // Heard at the size of what it hurts (track 4: S.blast's own sound stops at 67 m).
+        audio.blast(mid, N.radius / 40);
         act.front({ at: mid, radius: N.radius, from: N.r * 0.45, life: 0.9, damage: N.damage, fling: N.fling });
         S.time.slow(0.45, 30);
         air.glow(V.add(mid, [0, 20, 0]), { r: 110, power: 11, life: 0.45, hue: HUE.fire, swell: 1.5 });
@@ -90,7 +92,7 @@ export function pyre(S, air, target) {
         air.column(mid, { r: 60, high: 640, life: N.rise + 5, climb: 2.6, thick: 1.0, hue: HUE.ash, fire: 0.9 });
         air.heat(act.edit, { glow: 1, life: 90, reach: N.r, own: 0.2, to: 0.95, flow: 30 });
         fx.light(V.add(mid, [0, 60, 0]), { colour: fx.HUES.ember, power: 220, reach: N.r * 2.6, life: 2.4 });
-        fx.debris?.(mid, { n: 120, speed: 90, size: 6, kind: 'rock', up: 110, life: 6 });
+        fx.debris?.(mid, { n: 120, speed: 90, size: 4, kind: 'rock', up: 110, life: 6 });
       } else {
         // What stands on it as it heaves is thrown up with it.
         act.strike({ at: mid, radius: foot, damage: 46, fling: 10, lift: 30, heavy: false, fx: false, sound: false, shock: false, startle: false, scorch: false });
