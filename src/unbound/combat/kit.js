@@ -159,7 +159,7 @@ export function createKit(S, bolts, actor) {
     fx.wave?.(at, { reach: 22, life: 0.7, power: 1, kind: 'dust' });
     fx.vortex?.(V.lerp(n.pos, at, 0.5), { radius: 5, height: reach, life: 0.5, power: 0.8, kind: 'wind' });
     fx.ring(at, { from: 1.5, to: 20, life: 0.55, width: 1.4, colour: fx.HUES.white, power: 1.3, soft: 1 });
-    fx.particles('dust', 46, at, { spread: 17, up: 2.2, size: 1.5, vary: 0.8, life: 1.3, colour: fx.HUES.dust, alpha: 0.5, grow: 2.2, drag: 1.3, fall: 0.3, flat: true, radius: 3, cx: n.dir[0] * 9, cz: n.dir[2] * 9 });
+    fx.particles('dust', 30, at, { spread: 17, up: 2.2, size: 1.3, vary: 0.8, life: 1.2, colour: fx.HUES.dust, alpha: 0.32, grow: 2.2, drag: 1.3, fall: 0.3, flat: true, radius: 3, cx: n.dir[0] * 9, cz: n.dir[2] * 9 });
     fx.particles('leaf', 16, at, { spread: 13, up: 5, size: 0.22, life: 1.5, drag: 1, fall: 2.5, radius: 3 });
     fx.particles('feather', 8, n.pos, { spread: 6, up: 2, size: 0.3, life: 0.9, alpha: 0.8, drag: 1.4, fall: 1.2 });
     fx.shake(0.2, { tight: true });
@@ -180,8 +180,8 @@ export function createKit(S, bolts, actor) {
     fx.column?.(at, { radius: 5, height: 20, life: 2.4, kind: 'dust', rise: 9 });
     fx.ring(at, { from: 1, to: B.radius * 1.5, life: 0.5, width: 1.6, colour: fx.HUES.white, power: 2.6 });
     fx.ring(at, { from: 0.5, to: B.radius, life: 0.8, width: 2.6, colour: fx.HUES.gold, power: 1.5, soft: 1 });
-    fx.particles('dust', 90, at, { spread: 22, up: 9, size: 2, vary: 0.8, life: 2, colour: fx.HUES.earth, alpha: 0.8, grow: 2.2, drag: 0.9, fall: 5, radius: B.radius * 0.3 });
-    fx.particles('dust', 50, at, { spread: 26, up: 1.5, size: 2.6, vary: 0.7, life: 1.8, colour: fx.HUES.dust, alpha: 0.5, grow: 2.4, drag: 1.1, fall: 0.2, radius: B.radius * 0.4, flat: true });
+    fx.particles('dust', 44, at, { spread: 22, up: 9, size: 1.5, vary: 0.8, life: 1.7, colour: fx.HUES.earth, alpha: 0.5, grow: 2.2, drag: 0.9, fall: 5, radius: B.radius * 0.3 });
+    fx.particles('dust', 28, at, { spread: 26, up: 1.5, size: 1.9, vary: 0.7, life: 1.5, colour: fx.HUES.dust, alpha: 0.3, grow: 2.4, drag: 1.1, fall: 0.2, radius: B.radius * 0.4, flat: true });
     fx.particles('feather', 14, n.pos, { spread: 9, up: 4, size: 0.3, life: 1.2, alpha: 0.85, drag: 1.2, fall: 1.4 });
     fx.light(V.add(at, [0, 2, 0]), { colour: fx.HUES.gold, power: 26, reach: B.radius * 3, life: 0.5 });
     fx.shockwave(at, { reach: B.radius * 3, life: 0.6, strength: 0.9 });
@@ -226,7 +226,7 @@ export function createKit(S, bolts, actor) {
       first = false;
     }
     const low = [at[0], feet[1] + 0.15, at[2]];
-    fx.particles('dust', third ? 60 : 26, at, { spread: third ? 14 : 9, up: third ? 5 : 2.5, size: 1.1, life: 1.1, colour: fx.HUES.dust, alpha: 0.6, grow: 1.6, drag: 1.6, fall: 0.5, flat: true, radius: 1.5 });
+    fx.particles('dust', third ? 26 : 10, at, { spread: third ? 14 : 9, up: third ? 4 : 2, size: 0.8, life: 0.9, colour: fx.HUES.dust, alpha: 0.32, grow: 1.4, drag: 1.6, fall: 0.5, flat: true, radius: 1.5 });
     fx.ring(low, { from: 0.8, to: r, life: 0.26, width: 0.5, colour: fx.HUES.gold, power: third ? 2.2 : 1.3 });
     if (third) {
       fx.ring(low, { from: 0.5, to: r * 1.5, life: 0.5, width: 1.4, colour: fx.HUES.white, power: 1.6, soft: 1 });
@@ -245,7 +245,7 @@ export function createKit(S, bolts, actor) {
     st.rush = { until: time.now + C.time, met: new Map(), began: time.now };
     const at = actor.middle();
     fx.ring(actor.feet(), { from: 1, to: 9, life: 0.4, width: 0.9, colour: fx.HUES.gold, power: 2 });
-    fx.particles('dust', 30, at, { spread: 10, up: 2, size: 1.2, life: 1, colour: fx.HUES.dust, alpha: 0.6, grow: 1.8, drag: 1.5, fall: 0.4, flat: true, radius: 1.5 });
+    fx.particles('dust', 14, at, { spread: 10, up: 2, size: 0.9, life: 0.9, colour: fx.HUES.dust, alpha: 0.32, grow: 1.5, drag: 1.5, fall: 0.4, flat: true, radius: 1.5 });
     fx.light(at, { colour: fx.HUES.gold, power: 8, reach: 24, life: 0.4 });
     audio.play('thud', { strength: 0.8 });
     audio.charge();
@@ -267,7 +267,7 @@ export function createKit(S, bolts, actor) {
     }
     if (speed > 6 && (time.ticks & 3) === 0) {
       const p = actor.feet();
-      fx.particles('dust', st.rush ? 4 : 1, [p[0], p[1] + 0.2, p[2]], { spread: 3, up: 1.4, size: st.rush ? 1.3 : 0.8, life: 0.9, colour: fx.HUES.dust, alpha: 0.5, grow: 1.8, drag: 1.8, fall: 0.3, flat: true });
+      fx.particles('dust', st.rush ? 2 : 1, [p[0], p[1] + 0.2, p[2]], { spread: 3, up: 1.2, size: st.rush ? 0.8 : 0.6, life: 0.7, colour: fx.HUES.dust, alpha: 0.28, grow: 1.4, drag: 1.8, fall: 0.3, flat: true });
       if (st.rush && (time.ticks & 15) === 0) fx.ring([p[0], p[1] + 0.15, p[2]], { from: 0.6, to: 3.2, life: 0.3, width: 0.4, colour: fx.HUES.gold, power: 1.2 });
     }
   }
@@ -282,7 +282,7 @@ export function createKit(S, bolts, actor) {
     }
     const low = [at[0], feet[1] + 0.15, at[2]], f = actor.facing();
     fx.ring(low, { from: 0.6, to: K.radius, life: 0.22, width: 0.6, colour: fx.HUES.gold, power: 1.8 });
-    fx.particles('dust', 30, at, { spread: 9, up: 3, size: 1, life: 1, colour: fx.HUES.dust, alpha: 0.6, grow: 1.6, drag: 1.5, fall: 0.5, radius: 1.2, cx: -f[0] * 10, cz: -f[2] * 10 });
+    fx.particles('dust', 14, at, { spread: 9, up: 3, size: 0.8, life: 0.9, colour: fx.HUES.dust, alpha: 0.32, grow: 1.4, drag: 1.5, fall: 0.5, radius: 1.2, cx: -f[0] * 10, cz: -f[2] * 10 });
     fx.shake(0.3, { tight: true });
     audio.swing();
     audio.play('thud', { strength: 0.75 });
@@ -353,7 +353,7 @@ export function createKit(S, bolts, actor) {
       fx.ring(at, { from: 0.3, to: r, life: 0.7, width: 2.2, colour: hue(), power: 2, soft: 1 });
       fx.particles('spark', 70 + 60 * k, at, { spread: 18 + 10 * k, up: 10, size: 0.15, life: 1, colour: hue(), glow: 3.6, drag: 1, fall: 9, radius: r * 0.2 });
       fx.particles('flame', 26 + 20 * k, at, { spread: 7, up: 5, size: 2 + 1.5 * k, life: 0.5, colour: hue(), alpha: 0.85, glow: 3.4, drag: 2, fall: -1, grow: 3, radius: r * 0.25 });
-      fx.particles('dust', 40, at, { spread: 15, up: 5, size: 1.6, vary: 0.8, life: 1.7, colour: fx.HUES.earth, alpha: 0.7, grow: 2, drag: 1, fall: 4, radius: r * 0.3 });
+      fx.particles('dust', 22, at, { spread: 15, up: 5, size: 1.2, vary: 0.8, life: 1.4, colour: fx.HUES.earth, alpha: 0.42, grow: 2, drag: 1, fall: 4, radius: r * 0.3 });
       fx.light(V.add(at, [0, 1.5, 0]), { colour: hue(), power: 30 + 30 * k, reach: r * 5, life: 0.7 });
       fx.shockwave(at, { reach: r * 3.5, life: 0.55, strength: 0.5 + 0.5 * k });
       fx.debris?.(at, { n: 10 + 14 * k, speed: 12, size: 0.3, kind: 'earth', up: 10, life: 1.5 });
@@ -404,8 +404,8 @@ export function createKit(S, bolts, actor) {
     fx.column?.(at, { radius: r * 0.4, height: 14 + 30 * k, life: 3, kind: 'dust', rise: 10 });
     for (const h of done.hits.slice(0, 5)) fx.arc?.(V.add(at, [0, 1, 0]), combat.middle(h.c), { power: 1, life: 0.25, branches: 2 });
     fx.particles('spark', 110, at, { spread: 22, up: 13, size: 0.16, life: 1.1, colour: hue(), glow: 3.6, drag: 0.9, fall: 10, radius: r * 0.2 });
-    fx.particles('dust', 90, at, { spread: 20, up: 10, size: 2.2, vary: 0.8, life: 2.2, colour: fx.HUES.earth, alpha: 0.85, grow: 2.2, drag: 0.8, fall: 6, radius: r * 0.3 });
-    fx.particles('dust', 60, at, { spread: 28, up: 1.5, size: 3, vary: 0.7, life: 2, colour: fx.HUES.dust, alpha: 0.5, grow: 2.4, drag: 1, fall: 0.2, radius: r * 0.4, flat: true });
+    fx.particles('dust', 44, at, { spread: 20, up: 10, size: 1.5, vary: 0.8, life: 1.8, colour: fx.HUES.earth, alpha: 0.5, grow: 2.2, drag: 0.8, fall: 6, radius: r * 0.3 });
+    fx.particles('dust', 30, at, { spread: 28, up: 1.5, size: 2, vary: 0.7, life: 1.6, colour: fx.HUES.dust, alpha: 0.3, grow: 2.4, drag: 1, fall: 0.2, radius: r * 0.4, flat: true });
     fx.light(V.add(at, [0, 2, 0]), { colour: hue(), power: 40 + 40 * k, reach: r * 5, life: 0.9 });
     fx.shockwave(at, { reach: r * 4, life: 0.7, strength: 0.8 + 0.6 * k });
     fx.flash(0.12 + 0.2 * k);

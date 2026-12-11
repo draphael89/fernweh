@@ -365,4 +365,170 @@ export default async (kit) => {
     kit.control('loosed from 260 m up they find nothing', feathersHigh.hits.length === 0, `${feathersHigh.hits.length} hits`);
     errors('the bird');
   }
+
+  // Was every blow that hurt the player warned? Each `hurt` by a hunter against the last wind-up of that same animal.
+  const warned = async (since) => {
+    const hurt = (await told('hurt', since)).filter((h) => h.kind === 'bite'), wind = await told('windup', 0);
+    const gaps = hurt.map((h) => { const w = wind.filter((o) => o.id === h.by && o.now <= h.now).pop(); return w ? h.now - w.now : 0; });
+    return { hurt, gaps, least: gaps.length ? Math.min(...gaps) : 0, unwarned: gaps.filter((g) => g < 0.4 - 1e-6).length, taken: hurt.reduce((a, h) => a + h.dealt, 0) };
+  };
+  const firstOf = async (name, since, where = 'true') => (await told(name, since, where))[0] ?? null;
+  // Stepped until something is told (or the ticks run out).
+  const until = async (name, since, most, where = 'true', by = 4) => { let e = null; for (let i = 0; i < most && !e; i += by) { await step(by); e = await firstOf(name, since, where); } return e; };
+
+  // ------------------------------------------------------------------------------------------
+  if (want('wolves')) {
+    console.log('  Wolves');
+    await open();
+    // One wolf, come up behind a wizard.
+    const bitten = async (runs) => {
+      await ground(3);
+      const t = await ticks();
+      await put('wolf', -13);
+      const wind = await until('windup', t, 1500);
+      if (wind && runs) { await kit.key('KeyW', true); await kit.key('ShiftLeft', true); }
+      if (wind && !runs) { await step(60); await kit.shot('combat-wolf-warns'); }
+      const strike = await until('strike', t, 400, 'true', 2);
+      await step(30);
+      if (runs) { await kit.key('KeyW', false); await kit.key('ShiftLeft', false); }
+      return { wind, strike, w: await warned(t) };
+    };
+    const stood = await bitten(false), ran = await bitten(true);
+    claim('a wolf comes up behind a wizard who only stands: it warns, and then it bites', !!stood.wind && stood.strike?.lands && stood.w.hurt.length === 1 && stood.w.least >= 0.4, `warned ${r1(stood.w.least)} s before, ${r1(stood.w.taken)} taken`);
+    kit.control('the same wolf, and the wizard runs (W and Shift) when it is warned: the bite finds nothing', !!ran.wind && ran.strike && !ran.strike.lands && ran.w.hurt.length === 0, `the bite landed: ${ran.strike?.lands}, ${r1(ran.w.taken)} taken`);
+
+    // How often one wolf alone comes at a horse that only stands.
+    await ground(2);
+    let t0 = await ticks();
+    await put('wolf', 10);
+    await step(9 * 120);
+    const alone = (await told('windup', t0)).length, aloneW = await warned(t0);
+    // And five.
+    await ground(2);
+    t0 = await ticks();
+    const pack = [await put('wolf', 12, -6), await put('wolf', 13, 0), await put('wolf', 12, 6), await put('wolf', -12, 4), await put('wolf', -12, -4, 1.35)];
+    let most = 0, shot = false;
+    for (let i = 0; i < 9 * 120; i += 4) {
+      await step(4);
+      const winding = await check(`c.foes.filter((f) => f.phase === 'windup' || f.phase === 'leap').length`);
+      most = Math.max(most, winding);
+      if (winding && !shot && i > 240) { await step(40); await kit.shot('combat-pack-ring'); shot = true; }
+    }
+    const winds = await told('windup', t0), pw = await warned(t0), who = new Set(winds.map((w) => w.id)).size;
+    claim('five wolves about a horse that only stands: they come by turns, never more than two at once, and not one wolf over and over', most >= 1 && most <= 2 && who >= 3 && pw.unwarned === 0 && pw.hurt.length >= 2, `${winds.length} blows begun in 9 s by ${who} of the ${pack.length} wolves (${winds.map((w) => w.move).join(', ')}), at most ${most} at once; ${pw.hurt.length} landed for ${Math.round(pw.taken)}, the shortest warning ${r1(pw.least)} s`);
+    kit.control('one wolf alone begins a blow about as often as the whole pack does: five do not come five times as often', alone >= 2 && winds.length < alone * 3, `one wolf: ${alone} in 9 s (${aloneW.hurt.length} landed); five: ${winds.length}`);
+    errors('the wolves');
+  }
+
+  // ------------------------------------------------------------------------------------------
+  if (want('bear')) {
+    console.log('  The bear');
+    await open();
+    // Beside a horse that only stands: its three blows in their order.
+    await ground(2);
+    let t0 = await ticks();
+    await put('bear', 7);
+    let shots = 0;
+    for (let i = 0; i < 16 * 120 && (await told('strike', t0)).length < 3; i += 4) {
+      await step(4);
+      const n = (await told('windup', t0)).length;
+      if (n > shots && (n === 1 || n === 3)) { await step(n === 3 ? 110 : 70); await kit.shot(n === 3 ? 'combat-bear-slam-warns' : 'combat-bear-warns'); shots = n; }
+    }
+    await step(20);
+    const order = (await told('windup', t0)).map((w) => w.move), bw = await warned(t0), F = await check('c.FOES.bear');
+    claim('a bear beside a horse that only stands: a swipe, a swipe, and then both paws, each warned a second or more', order.slice(0, 3).join(' ') === 'swipe swipe slam' && bw.hurt.length === 3 && bw.unwarned === 0 && bw.least >= 0.95, `${order.slice(0, 3).join(', ')}: ${bw.hurt.map((h) => Math.round(h.dealt)).join(', ')} taken, warned ${bw.gaps.map(r1).join(', ')} s before`);
+    kit.control('and each takes what the bear\'s numbers say', Math.abs(bw.hurt[0]?.dealt - F.hit) < 0.5 && Math.abs(bw.hurt[2]?.dealt - F.slam.hit) < 0.5, `${F.hit} and ${F.slam.hit} asked`);
+
+    // Spent after a blow of its own, it is open.
+    await ground(3);
+    t0 = await ticks();
+    const b2 = await put('bear', 9);
+    await step(2);
+    await click();
+    await until('hit', t0, 200, `e.mine && e.target === ${b2}`, 2);
+    const strike = await until('strike', t0, 900, 'true', 2);
+    const t1 = await ticks();
+    await step(30);
+    await click();
+    await until('hit', t1, 200, `e.mine && e.target === ${b2}`, 2);
+    await kit.shot('combat-bear-open');
+    const fresh = (await mine(t0, `e.target === ${b2}`))[0], open2 = (await mine(t1, `e.target === ${b2}`))[0];
+    claim('a bolt at a bear that has just struck takes half as much again as a bolt at one that has not', !!strike && !!fresh && !!open2 && open2.dealt > fresh.dealt * 1.35 && open2.open > 1, `${Math.round(fresh?.dealt)} before its blow, ${Math.round(open2?.dealt)} just after`);
+
+    // The charge, from a way off.
+    const charged = async (aside) => {
+      await ground(3);
+      const t = await ticks();
+      const id = await put('bear', 32);
+      const wind = await until('windup', t, 1200, `e.move === 'charge'`);
+      if (wind && !aside) { await step(80); await kit.shot('combat-bear-charge-warns'); }
+      if (wind && aside) { await kit.key('KeyD', true); await kit.key('KeyW', true); await kit.key('ShiftLeft', true); }
+      const strike = await until('strike', t, 700, 'true', 2);
+      await step(20);
+      if (aside) { await kit.key('KeyD', false); await kit.key('KeyW', false); await kit.key('ShiftLeft', false); }
+      const foe = await check(`c.foes.find((f) => f.id === ${id})`);
+      return { wind, strike, w: await warned(t), phase: foe?.phase };
+    };
+    const hit = await charged(false), dodged = await charged(true);
+    claim('from thirty metres a bear charges a wizard who only stands: warned a second before it moves, and it lands', hit.wind && hit.strike?.lands && hit.w.hurt.length === 1 && hit.w.least >= 1, `warned ${r1(hit.w.least)} s before the blow, ${Math.round(hit.w.taken)} taken`);
+    kit.control('the same charge, and the wizard runs aside (D, W and Shift) from the warning: the bear goes by, and stands spent', dodged.wind && dodged.strike && !dodged.strike.lands && dodged.w.hurt.length === 0 && dodged.phase === 'recover', `the blow landed: ${dodged.strike?.lands}; the bear is in '${dodged.phase}'`);
+    errors('the bear');
+  }
+
+  // ------------------------------------------------------------------------------------------
+  if (want('eagle')) {
+    console.log('  The eagle');
+    await open();
+    const sortie = async (how) => {
+      await quiet(); await wing(80, 40);
+      const t = await ticks();
+      const id = await evaluate(`(() => { const S = ${S}, b = S.player.body(), c = S.life.spawn('eagle', b.pos[0] + Math.sin(b.yaw + 0.5) * 150, b.pos[2] - Math.cos(b.yaw + 0.5) * 150, { size: 1, hunger: 0.9 }); c.y = c.py = c.alt = b.pos[1] + 40; ${C}.send(c.id); return c.id; })()`);
+      let wind = null, strike = null, rolled = false, shot = false, nearest = 999;
+      for (let i = 0; i < 2400 && !strike; i += 2) {
+        await step(2);
+        wind = wind ?? await firstOf('windup', t);
+        const e = await evaluate(`(() => { const S = ${S}, f = ${C}.foes.find((o) => o.id === ${id}), m = S.player.middle(); return f ? { phase: f.phase, far: Math.hypot(f.x - m[0], f.y - m[1], f.z - m[2]) } : null; })()`);
+        if (!e) break;
+        if (wind && !shot && how === 'cruise' && e.phase === 'windup') { await step(70); await kit.shot('combat-eagle-warns'); shot = true; }
+        if (e.phase === 'stoop') nearest = Math.min(nearest, e.far);
+        if (how === 'roll' && e.phase === 'stoop' && e.far < 34 && !rolled) { await tap('KeyQ'); rolled = true; }
+        strike = await firstOf('strike', t);
+      }
+      if (how === 'cruise') await kit.shot('combat-eagle-strikes');
+      await step(30);
+      return { id, wind, strike, rolled, w: await warned(t), slipped: (await told('combat:slipped', t)).length };
+    };
+    const cruise = await sortie('cruise'), roll = await sortie('roll');
+    claim('an eagle sent at a bird that flies straight on: it cries its warning, stoops, and strikes', !!cruise.wind && cruise.strike?.lands && cruise.w.hurt.length === 1 && cruise.w.least >= 0.9, `warned ${r1(cruise.w.least)} s before it struck, ${Math.round(cruise.w.taken)} taken`);
+    kit.control('the same eagle, and the bird rolls (Q) as it comes in: it goes by', roll.rolled && roll.strike && !roll.strike.lands && roll.slipped === 1 && roll.w.hurt.length === 0, `the blow landed: ${roll.strike?.lands}, slipped: ${roll.slipped}, ${Math.round(roll.w.taken)} taken`);
+    errors('the eagle');
+  }
+
+  // ------------------------------------------------------------------------------------------
+  if (want('sky')) {
+    console.log('  The sky answers');
+    await open();
+    const rake = async (strike) => {
+      await quiet(); await wing(24, 44);
+      const wolf = await put('wolf', 150);
+      const t = await ticks();
+      let clicks = 0, answered = null;
+      for (let i = 0; i < 900 && !answered; i += 6) {
+        const w = await seen(wolf);
+        if (strike && w.far < 40 && w.far > 6 && clicks < 4) { await click(); clicks++; }
+        await step(clicks ? 46 : 6);
+        answered = await firstOf('combat:sky', t);
+        if (w.far > 60 && clicks) break;
+      }
+      const hits = await mine(t, `e.target === ${wolf}`);
+      // And the eagle that answers is a foe like any other: it warns before it strikes.
+      let wind = null;
+      if (answered) { wind = await until('windup', t, 1500, `e.sp === 'eagle'`); await step(60); await kit.shot('combat-sky-answers'); }
+      return { hits, answered, wind, eagles: await check(`c.foes.filter((f) => f.sp === 'eagle').length`), said: await kit.said?.() };
+    };
+    const struck = await rake(true), passed = await rake(false);
+    claim('a bird that rakes a wolf from out of its reach is answered: an eagle comes for it, told before it is near', struck.hits.length >= 1 && !!struck.answered && struck.eagles === 1 && !!struck.wind, `${struck.hits.length} talon blows from the air; an eagle sent, and it wound up ${struck.wind ? r1(struck.wind.now - struck.answered.now) : '?'} s after it was told`);
+    kit.control('the same pass with the button not pressed brings nothing out of the sky', passed.hits.length === 0 && !passed.answered && passed.eagles === 0, `${passed.eagles} eagles`);
+    errors('the sky');
+  }
 };

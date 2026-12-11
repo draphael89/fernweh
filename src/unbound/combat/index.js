@@ -100,7 +100,7 @@ export function create(S) {
     renderers: { solids: [rivalView.solid] },
     check: {
       ATTACKS, FOES, FLOW, RIVAL, DIRECTOR,
-      get foes() { return foes.list().map((f) => ({ id: f.id, sp: f.sp, phase: f.phase, move: f.move, t: f.t, far: f.far, alpha: f.alpha })); },
+      get foes() { return foes.list().map((f) => ({ id: f.id, sp: f.sp, phase: f.phase, move: f.move, t: f.t, lands: f.lands, far: f.far, alpha: f.alpha, x: f.c.x, y: f.c.y, z: f.c.z, hp: combat.of(f.c)?.hp ?? 0 })); },
       get swings() { return kit.swings; },
       get last() { return kit.last; },
       get kit() { const s = kit.state; return { combo: s.combo.n, chain: kit.chain, charge: s.charge ? s.charge.t : null, ward: { on: s.ward.on, energy: s.ward.energy }, bomb: !!s.bomb, rush: !!s.rush, slam: s.slam, cooling: kit.cooling() }; },
@@ -112,7 +112,7 @@ export function create(S) {
       /** A rival wizard at a place, for a check. @param {number} x @param {number} z @param {object} [how] */
       rival: (x, z, how) => { rivalView.warm(); const r = rivals.spawn(x, z, how); return r ? r.c.id : null; },
       /** An animal of the living world sent for the player, as the director sends them. @param {number} id */
-      send: (id) => { const c = life.byId.get(id); if (c) { combat.reach(c.x, c.z, 4); foes.send(c); } return !!c; },
+      send: (id) => { const c = life.byId.get(id); if (c) { combat.adopt(c); foes.send(c); } return !!c; },
       clear() { director.check.end(); rivals.clear(); bolts.clear(); },
     },
     dispose() { view.dispose(); },

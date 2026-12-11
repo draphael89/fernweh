@@ -269,7 +269,7 @@ export function createFoes(S) {
         fx.ring(at, { from: 0.8, to: L.radius, life: 0.3, width: 1, colour: fx.HUES.white, power: 2 });
         fx.wave?.(at, { reach: L.radius * 2, life: 0.7, power: 1, kind: 'dust' });
         fx.debris?.(at, { n: 16, speed: 9, size: 0.35, kind: 'earth', up: 9, life: 1.4 });
-        fx.particles('dust', 60, at, { spread: 13, up: 5, size: 1.6, vary: 0.8, life: 1.5, colour: fx.HUES.earth, alpha: 0.7, grow: 2, drag: 1.2, fall: 2.5, radius: 2 });
+        fx.particles('dust', 30, at, { spread: 13, up: 5, size: 1.2, vary: 0.8, life: 1.3, colour: fx.HUES.earth, alpha: 0.42, grow: 2, drag: 1.2, fall: 2.5, radius: 2 });
         fx.shake(lands ? 0.3 : 0.5);
         audio.play('thud', { strength: 1 });
         return spent(c, foe, F, L.recover);
@@ -285,7 +285,7 @@ export function createFoes(S) {
       c.speed = G.speed;
       life.setState(c, 'charge');
       life.go(c, c.x + Math.sin(foe.dir) * 40, c.z - Math.cos(foe.dir) * 40, G.speed);
-      if ((time.ticks & 3) === 0) fx.particles('dust', 3, [c.x, c.y + 0.3, c.z], { spread: 4, up: 1.6, size: 1.4, life: 1, colour: fx.HUES.dust, alpha: 0.55, grow: 1.8, drag: 1.6, fall: 0.3, flat: true });
+      if ((time.ticks & 3) === 0) fx.particles('dust', 2, [c.x, c.y + 0.3, c.z], { spread: 4, up: 1.4, size: 1, life: 0.8, colour: fx.HUES.dust, alpha: 0.32, grow: 1.8, drag: 1.6, fall: 0.3, flat: true });
       if (!foe.struck && !high && gap < G.reach) {
         strike(c, foe, true, { amount: G.hit, knock: G.knock, lift: G.lift, stagger: G.stagger, heavy: true });
         foe.t = Math.max(foe.t, G.time - 0.3);

@@ -16,7 +16,7 @@ export const ATTACKS = {
     // G in level flight: the wings beaten down at the ground, and a gale of it that throws a pack about.
     gale: { name: 'Gale', cool: 3, range: 38, half: 0.8, drop: 0.6, damage: 12, knock: 18, lift: 7, stagger: 1.1 },
     // G in a dive: the stoop is armed, and goes off where the bird meets the ground or a foe.
-    bomb: { name: 'Dive-bomb', cool: 2.2, pitch: -0.24, speed: 48, armed: 3.5, low: 11, near: 8, radius: 15, base: 22, perSpeed: 0.55, most: 78, fling: 9, lift: 15, bounce: { ticks: 10, up: 12, on: 15 } },
+    bomb: { name: 'Dive-bomb', cool: 2.2, pitch: -0.24, speed: 48, armed: 3.5, low: 11, near: 8, radius: 15, base: 22, perSpeed: 0.55, most: 78, fling: 9, lift: 15, bounce: { ticks: 10, up: 8, on: 15 } },
     // Y: a storm of feathers that find their own marks.
     volley: { name: 'Feather storm', cool: 5.5, darts: 6, range: 85, half: 0.95, drop: 0.3, damage: 11, speed: 62, turn: 9, radius: 1.5, knock: 4, stagger: 0.3 },
   },
@@ -113,19 +113,16 @@ export const DIRECTOR = {
     { say: 'Wolves on the wind.', wolf: 3 },
     { say: 'Something heavy is coming through the grass.', bear: 1 },
     { say: 'A pack, and its leader.', wolf: 4, alpha: 1 },
-    { say: 'Another wizard has found you.', rival: 1 },
     { say: 'A bear, and wolves at its heels.', bear: 1, wolf: 3 },
     { say: 'Eagles, high and coming down.', eagle: 3 },
-    { say: 'A wizard, and what runs with it.', rival: 1, wolf: 3 },
     { say: 'Two bears.', bear: 2 },
-    { say: 'Two wizards.', rival: 2 },
-    { say: 'Everything at once.', rival: 1, bear: 1, wolf: 4, eagle: 2, alpha: 1 },
+    { say: 'Everything at once.', bear: 1, wolf: 4, eagle: 2, alpha: 1 },
   ],
   air: [
     { say: 'Eagles, high and coming down.', eagle: 2 },
     { say: 'Eagles, high and coming down.', eagle: 3 },
-    { say: 'Another wizard is in the sky.', rival: 1 },
-    { say: 'A wizard, and eagles with it.', rival: 1, eagle: 2 },
   ],
+  // A bird that strikes what walks from out of its reach is answered: an eagle, so often, so many.
+  sky: { every: 7, most: 2, far: 130, above: 40, stay: 50 },
   grow: 0.08, growMost: 0.5,       // past the last wave, each round's foes have this much more health
 };

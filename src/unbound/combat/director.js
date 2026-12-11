@@ -28,8 +28,38 @@ export function createDirector(S, { foes, rivals, rivalView }) {
     /** @type {any[]} */ wizards: [],
     total: 0, leftFor: 0, quietFor: 0, air: false,
   };
-  bus.on('hit', () => { st.quietFor = 0; });
+  bus.on('hit', ({ target, hit }) => {
+    st.quietFor = 0;
+    // Strike from the sky and the sky answers: a bird that rakes what walks from out of its
+    // reach is hunted in its turn. (Without this the bird takes nothing from a fight on the ground.)
+    const c = target.native;
+    if (!c || hit.by !== player.combatant || player.form !== 'bird' || player.clear() <= HIGH) return;
+    if ((c.sp !== 'wolf' && c.sp !== 'bear') || time.now - skyAt < D.sky.every) return;
+    if (foes.list().filter((f) => f.sp === 'eagle').length >= D.sky.most) return;
+    sky();
+  });
   bus.on('fallen', () => { if (st.state !== 'calm') end(false, true); });
+
+  // An eagle out of the sky for the bird, said and heard before it is near.
+  let skyAt = -99;
+  /** @type {{ id: number, until: number }[]} */
+  const answered = [];
+  function sky() {
+    const m = player.middle(), face = player.facing();
+    const a = Math.atan2(face[0], -face[2]) + rng.sign() * rng.range(0.5, 1.1);
+    const x = m[0] + Math.sin(a) * D.sky.far, z = m[2] - Math.cos(a) * D.sky.far;
+    const c = life.spawn('eagle', x, z, { size: 1, hunger: 0.9 });
+    c.y = c.py = c.alt = Math.max(m[1] + D.sky.above, Math.max(terrain.height(x, z), 0) + 30);
+    c.heading = bearingTo(x, z, m[0], m[2]);
+    combat.adopt(c);
+    foes.send(c);
+    skyAt = time.now;
+    answered.push({ id: c.id, until: time.now + D.sky.stay });
+    S.say('The sky answers.', 3);
+    audio.at('cry', [x, c.y, z], { size: 0.9, sp: 'eagle' }, 900);
+    fx.light([x, c.y, z], { colour: fx.HUES.blood, power: 18, reach: 80, life: 2.5, rise: 2 });
+    bus.emit('combat:sky', { c, at: [x, c.y, z] });
+  }
 
   const members = () => {
     let n = 0;
@@ -126,6 +156,13 @@ export function createDirector(S, { foes, rivals, rivalView }) {
 
   function step(dt) {
     st.t += dt;
+    // An eagle that answered does not hunt for ever.
+    for (let i = answered.length - 1; i >= 0; i--) {
+      const a = answered[i], c = life.byId.get(a.id);
+      if (c?.alive && time.now < a.until) continue;
+      if (c?.alive) foes.recall(a.id);
+      answered.splice(i, 1);
+    }
     if (st.state === 'calm') {
       if (!st.on || !player.alive || player.form === 'dolphin' || player.fallen !== null) return;
       // Nothing is sent while the world's own hunters already have the player.
@@ -168,6 +205,7 @@ export function createDirector(S, { foes, rivals, rivalView }) {
       get at() { return st.at; },
       get sent() { return [...st.sent]; },
       get wave() { return st.wave; },
+      get answered() { return answered.map((a) => a.id); },
       /** Starts a fight at once: a wave by its place in the table, or one made up ({ wolf: 3 }). @param {number | object} what @param {boolean} [air] */
       force(what, air = false) {
         if (st.state !== 'calm') end(false);
