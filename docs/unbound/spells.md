@@ -147,7 +147,14 @@ in the whole check.
 - Nothing here cuts the sea or the sky.
 - A full world is handled (the spell falls, nothing is cut) but the check does not fill a world
   to prove it.
-- No sounds of its own: it plays the game's charge, bolt, thud and thunder.
+- It makes no sound of its own. It plays the game's charge, thud and thunder, and since track
+  4's retune each great blow is heard through `S.audio.blast` at its true size, Starfall's fall
+  through `audio.whoosh` and the Maw's drinking through `audio.collapse`. Nobody has listened
+  to them: they are judged in numbers by `tools/unbound/fx/sound.mjs`.
+- How a great blow is drawn is track 4's since that retune: each spell calls `S.blast` once for
+  the picture alone, at the size that reads from where the caster stands, and its real strike
+  passes `fx: false, sound: false`. The spell's own ball of light at the blow lasts 0.2 s for
+  Starfall and the Maw, so the picture is clear again by 0.3 s.
 
 ## Asked of others
 

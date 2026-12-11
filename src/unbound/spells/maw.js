@@ -107,7 +107,7 @@ export function maw(S, air, target) {
     audio.blast(mid, N.radius / 40);
     act.front({ at: mid, radius: N.radius, from: N.radius * 0.3, life: 0.8, damage: N.damage, fling: N.fling });
     S.time.slow(0.4, 40);
-    air.glow(mouth, { r: N.r * 1.1, power: 11, life: 0.4, hue: [0.86, 0.72, 1.0], swell: 1.5 });
+    air.glow(mouth, { r: N.r * 1.1, power: 11, life: 0.2, hue: [0.86, 0.72, 1.0], swell: 1.5 });
     air.shell(mouth, { r0: 8, r1: N.r * 4.2, life: 1.0, power: 2.6, hue: HUE.void, thin: 0.1 });
     air.shell(mouth, { r0: 4, r1: N.r * 2.4, life: 1.5, power: 1.4, hue: [0.9, 0.8, 1.0], thin: 0.2, wait: 0.12 });
     air.fireball(V.add(mid, [0, N.high * 0.5, 0]), { r0: N.r * 0.5, r1: N.r * 1.25, life: 11, rise: 12, hot: 0.12, smoke: [0.2, 0.16, 0.3], thick: 1.1, seed: 5.2 });
