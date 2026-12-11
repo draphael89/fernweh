@@ -897,8 +897,9 @@ void main() {
   // Leaves give way at the lens: in a close wood the eye is often inside a crown, and a leaf
   // half a metre off is a slab across the picture.
   // The lump inside a crown, there to darken its gaps from afar, goes first.
-  if (mat == 1 || (mat >= 3 && mat <= 5)) {
-    float near = mat == 1 ? smoothstep(2.6, 5.6, dist) : smoothstep(0.7, 2.8, dist);
+  // A bough across the eye goes too, later than its leaves.
+  if (mat <= 1 || (mat >= 3 && mat <= 5) || mat == 13) {
+    float near = mat == 1 ? smoothstep(2.6, 5.6, dist) : mat == 0 || mat == 13 ? smoothstep(0.5, 2.0, dist) : smoothstep(0.7, 2.8, dist);
     if (near < 0.999 && ign(gl_FragCoord.xy, uFrame) > near) discard;
   }
   ${leafy ? `

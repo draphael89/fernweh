@@ -374,8 +374,8 @@ function broadleaf(level) {
       const d = [x - from[0], 0, z - from[2]], dl = Math.hypot(d[0], d[2]) || 1;
       if (i) branch(b, from, [d[0] / dl, 0, d[2] / dl], Math.max(dl, 0.6) * 0.95, low ? 0.1 : 0.14, (y - from[1]) / Math.max(dl, 0.6) * 0.8, low ? 4 : 5, rng);
       else b.tube([[from, 0.15], [[0.05, 5.6, 0], 0.09], [[0, 6.6, 0], 0.04]], 5, 0.5, MAT.BARK, 0.7);
-      // A dark inner mass so gaps read as depth, not sky.
-      b.clump([x, y - 0.1, z], r * 0.46, 0.8, 0, heart, i * 7 + 3, MAT.BLOB, 0.4);
+      // A dark inner mass so gaps read as depth, not sky. The low boughs are too thin to hide one.
+      if (!low) b.clump([x, y - 0.1, z], r * 0.46, 0.8, 0, heart, i * 7 + 3, MAT.BLOB, 0.4);
       if (!low) b.leafCrown([x, y, z], [r * 0.7, r * 0.55, r * 0.7], Math.round(5 + r * 3), 1.05, heart, rng, MAT.BROAD, 0.4);
       b.leafCrown([x, y, z], [r * 1.08, r * (low ? 0.74 : 0.86), r * 1.08], Math.round((low ? 12 : 17) + r * (low ? 7 : 10)), 1.14, heart, rng, MAT.BROAD, 0.6);
     });
@@ -412,7 +412,7 @@ function oak(level) {
       const d = [x - from[0], 0, z - from[2]], dl = Math.hypot(d[0], d[2]) || 1;
       if (i) branch(b, from, [d[0] / dl, 0, d[2] / dl], Math.max(dl, 0.6) * 0.95, low ? 0.15 : 0.2, (y - from[1]) / Math.max(dl, 0.6) * 0.8, 5, rng);
       else b.tube([[from, 0.3], [[0.05, 5.4, 0], 0.16], [[0, 7.0, 0], 0.05]], 6, 0.5, MAT.BARK, 0.7);
-      b.clump([x, y - 0.1, z], r * 0.5, 0.8, 0, heart, i * 11 + 5, MAT.BLOB, 0.4);
+      if (!low) b.clump([x, y - 0.1, z], r * 0.5, 0.8, 0, heart, i * 11 + 5, MAT.BLOB, 0.4);
       if (!low && i < 5) b.leafCrown([x, y, z], [r * 0.7, r * 0.5, r * 0.7], Math.round(4 + r * 2.5), 1.2, heart, rng, MAT.BROAD, 0.4);
       b.leafCrown([x, y, z], [r * 1.08, r * (low ? 0.7 : 0.8), r * 1.08], Math.round((low ? 12 : 16) + r * (low ? 6 : 8)), 1.3, heart, rng, MAT.BROAD, 0.62);
     });
