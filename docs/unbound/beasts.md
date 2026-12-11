@@ -129,7 +129,9 @@ key; every warning and every blow is also on the bus as `windup` and `strike`.
   living world's animals, so the `windup` and `strike` this track sends are dropped by
   track 3's listeners (measured: it knows the body in 0 of 12). On foot the eye still frames
   whichever capsule is within 34 m in front; on the wing this track's own `aim` does the work.
-- The swoop is for the bird. On the ground it pulls out 28 m up and does not reach you.
+- The swoop is for the bird. On the ground it pulls out 28 m up and does not reach you. When
+  it strikes the bird the world stands still for nine ticks (the mode's own freeze on a heavy
+  hit): that is the only stop in the dive.
 - The wing membranes have no thickness (`assets/dragon.hero` was not built again): a wing seen
   exactly edge-on is a line.
 - A page stepped by hand has no sound, so no check hears the game play the cry in a fight: the
@@ -162,8 +164,11 @@ key; every warning and every blow is also on the bus as `windup` and `strike`.
 - **Track 4 (fx):** a fire that can be stood near. `fx.fire` of any size whites out the
   picture when the eye is inside it, so this track puts its fire out within 15 m of the eye; a
   fire that thinned as the eye came into it would let it burn where the player stands. And
-  `fx.debris` of kind `earth` reads as grey boulders at any size over about 0.3: a `turf` kind
-  (dark, flat, soon gone) would suit a landing on grass.
+  `fx.debris` of kind `earth` read as grey boulders on the grass at the sizes first tried (0.5
+  to 0.8), so a landing now throws it at 0.2 to 0.3: a `turf` kind (dark, flat, soon gone)
+  would suit a landing on grass. And the smoke of `fx.fire` outlives the fire by seven seconds
+  whatever is asked: a breath leaves a black column 50 m tall for some fifteen seconds, which
+  can stand between the eye and the dragon.
 - **Track 4:** sound.js's helpers (`placed`, `standing`, the far-off filter) are not exported,
   so `voice.js` has its own copy of where a voice comes from. An exported `placed(k, how)`
   would let another track's voice sit in the same space by the same rule.
