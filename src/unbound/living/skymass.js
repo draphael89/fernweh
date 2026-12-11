@@ -127,6 +127,8 @@ float gAsked = 0.0, gStrides = 0.0;
 #define STRODE
 #endif
 #define ENV_LEAST ${ENV_LEAST.toFixed(3)}
+#define BASE_LIFT 0.07
+#define BASE_SOFT 0.05
 #define LACK_REACH 0.1
 #define EMPTY_STEP 1.6
 #define RAIN_STEP 3.2
@@ -194,7 +196,10 @@ float bodyOf(int i, vec3 q, out float h, out float rainy) {
     float rad = R * mix(waist, 2.05, spread * spread);
     // The top: a dome over the updraft, falling away to the anvil's thin edge.
     float top = mix(1.0 - 0.35 * smoothstep(0.0, 1.0, r / R), 0.95 - 0.1 * smoothstep(0.4, 1.9, r / R), crown);
-    return (1.0 - smoothstep(rad * 0.35, rad * 1.2, r)) * (1.0 - smoothstep(top - 0.14, top, h)) * smoothstep(-0.004, 0.02, h);
+    // The underside is no plate: it rises toward its rim, and gives way over enough height for
+    // the heaps to hang from it unevenly.
+    float lift = BASE_LIFT * smoothstep(0.4, 1.0, r / rad);
+    return (1.0 - smoothstep(rad * 0.35, rad * 1.2, r)) * (1.0 - smoothstep(top - 0.14, top, h)) * smoothstep(-0.004 + lift, BASE_SOFT + lift * 1.6, h);
   }
   if (h < 0.0 || h > 1.0) return 0.0;
   // A stem that widens as it climbs and is bent downwind, under an umbrella where it stalls.
