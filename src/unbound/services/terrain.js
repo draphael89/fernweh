@@ -12,7 +12,7 @@
 // protected-ground test (src/world/cleave.js, src/world/guarded.js): a change that would harm a
 // held place is refused with the reason, and nothing here casts an edit that was not weighed.
 import { edits, boundsOf, CRATER_REACH } from '../../world/edits.js';
-import { planCrater } from '../../world/cleave.js';
+import { planCrater, planShape } from '../../world/cleave.js';
 import { strike } from '../../spell/stroke.js';
 import { V } from '../../core/math.js';
 
@@ -117,6 +117,67 @@ export function createTerrain({ game }) {
       if (!cast) return { ok: false, why: FULL };
       return { ok: true, cast, crater: plan.crater };
     },
+
+    /**
+     * A cataclysm weighed and not yet cast: an edit of kind 'impact', 'sunder', 'maw', 'cone' or
+     * 'scour' (src/world/edits.js says what each is made of), given as it will stand when all of
+     * it is there. Returns { ok: true, edit, share } to hand to cast(), or { ok: false, why,
+     * guard? }: held ground is never cut or buried, the sea is never let in, and a full world
+     * takes no more. `share` is how much of the wished depth it was let keep. Asks the GPU: slow.
+     * Do it while the blow is on its way. One slot of the world's 128, however much it is made of.
+     * @param {any} want
+     */
+    plan(want) {
+      if (!edits.room(1)) return { ok: false, why: FULL };
+      const plan = planShape(land, want, { guarded });
+      return plan.ok ? { ...plan, want: { ...want }, weighed: edits.version } : plan;
+    },
+
+    /**
+     * Casts a cataclysm weighed by plan(). `start`, if given, is laid over the edit first: what
+     * of it is there at the outset (a mountain not yet risen: { grow: 0.2 }; a star's lesser
+     * craters still to fall: { shown: 0, main: 0 }), to be brought on with reshape(). A plan
+     * weighed before the land last changed is weighed again here (slow). Returns
+     * { ok: true, cast, edit } or { ok: false, why }; refused, nothing is changed.
+     * @param {any} plan @param {object} [start]
+     */
+    cast(plan, start = null) {
+      if (plan?.ok && plan.want && plan.weighed !== edits.version) plan = terrain.plan(plan.want);
+      if (!plan?.ok) return plan ?? { ok: false, why: 'Nowhere to strike' };
+      const edit = { ...plan.edit, ...start };
+      const cast = edits.cast([edit]);
+      if (!cast) return { ok: false, why: FULL };
+      return { ok: true, cast, edit: cast.edits[0], full: plan.edit };
+    },
+
+    /**
+     * A cast that is still happening, brought on: `change` is laid over its edit (the same
+     * slot, no new one). `touched` says where the land changes, if that is less than all of it:
+     * { at: [x, z], r }. False if the cast is no longer there (U took it back).
+     * @param {{ id: number, edits: any[] }} cast @param {object} change @param {{ at: number[], r: number } | null} [touched]
+     */
+    reshape(cast, change, touched = null) {
+      const had = edits.casts.find((c) => c.id === cast?.id);
+      if (!had) return false;
+      const now = { ...had.edits[0], ...change };
+      const where = touched ? [{ kind: 'crater', at: [touched.at[0], touched.at[1]], r: touched.r / CRATER_REACH, deep: 1, rim: 0, top: now.top, over: now.over }] : null;
+      return edits.reshape(had.id, [now], where);
+    },
+    /** Whether a cast still stands in the land (U may have taken it back). @param {{ id: number }} cast */
+    stands: (cast) => !!cast && edits.casts.some((c) => c.id === cast.id),
+    /** A cast's edit as it stands in the land now, or null if it is no longer there. @param {{ id: number }} cast */
+    editOf: (cast) => (cast && edits.casts.find((c) => c.id === cast.id)?.edits[0]) || null,
+    /** What plan() and dig() say when the world's list of edits is full. */
+    FULL,
+    /** Whether every store of the land has caught up with the last change to it. */
+    get settled() { return edits.settled; },
+
+    /**
+     * Whether the sea lies over each of some places, asked of the land itself: true anywhere,
+     * where wet() is only true near the player. Asks the GPU: slow.
+     * @param {[number, number][]} points @returns {boolean[]}
+     */
+    wetAt: (points) => land.query(points, 4, true).map((p) => p.h < 0),
 
     /** Takes back the last change to the land, whoever made it. Returns whether there was one. */
     undo: () => !!edits.undo(),
