@@ -252,8 +252,24 @@ quieter, duller, more of it in the hall, and late by distance / 343 m/s (5 s at 
   others. This covers the track's passes and its step only: its lamps and its bending of the
   picture are drawn by the renderer and are in both arms. The blasts of the plain scenes are set
   off with `S.fx.explosion`, so the cost of cutting a crater is not in those; Starfall's is in
-  both arms. All of this was measured before the last two changes (a Smite's fire kept up out
-  of its hole; the bending faded over a wider band), which move one fire and no cost.
+  both arms. The five runs were made before the last two changes (a Smite's fire kept up out
+  of its hole; the bending faded over a wider band).
+
+  On the final source the cast scene was run three more times, now with a null of its own
+  (drawn against drawn, 10 pairs; the scene is judged only if the middle half of the null stays
+  within 1 ms, and no longer by the load in the ticks, which proves `bench()` and not this
+  measure):
+
+  | run | null, middle half | passes at 0.3, 1.1, 3.0, 6.0 s | most added | the tool says |
+  | --- | --- | --- | --- | --- |
+  | 1 | -1.51 to +1.97 | +2.0, +1.7, +3.9, +1.2 | 4.00 ms | judges nothing |
+  | 2 | -0.37 to +0.16 | +1.0, +1.3, +2.3, +1.8 | 2.44 ms | pass (bar 4) |
+  | 3 | -1.97 to +2.04 | +1.2, +1.2, +1.4, +0.6 | 1.53 ms | judges nothing |
+
+  So one still run of three, and it passes; in the two disturbed runs a pair of the same arm
+  differed by as much as the thing measured. Read together with the five above: the track's
+  passes add 1 to 2.5 ms to a frame of Starfall seen from the wing, most at 3 s, and a run can
+  show 3.9 when the machine is busy. Its step is 0.02 to 0.09 ms a tick throughout.
 
 ## The other checks, on this branch (2026-12-11)
 
@@ -264,6 +280,9 @@ After the combined pass, with track 1's spells merged in:
 - `tools/hunt-parity.mjs` against the integration base: "same" in state and frame on 12 of 13
   legs, and it exits 1 on the thirteenth, "page errors": the WebSocket refused on 127.0.0.1:8787,
   as before.
+- All four were run again on the final source (after the Smite's fire and the edge bending
+  were changed) with the same results: lint and typecheck pass, 8 of 8, 176 of 176, parity 12
+  of 13 with the WebSocket leg.
 - `check:sandbox`, `check:rend` and `check:music` were not run again. What follows is the first
   pass, before the spells were merged.
 
@@ -342,7 +361,12 @@ outside the mode is `src/audio/audio.js`, by one method nothing in the base game
   and no `audio.blast` of their own.
 - Track 1, the spells: `air.shell` for the Maw reaches its nearest caster (276 m against 275 m),
   so the first half second is seen from inside it. Sunder's check stands where the cracks cannot
-  be seen.
+  be seen. `docs/unbound/spells.md` still says the spells have no sounds of their own and does
+  not know of the calls changed here (the list is under "The four cataclysms" above): each
+  great blow now makes a drawing-only `S.blast` at its seen size, a strike with `fx: false,
+  sound: false` and its own `audio.blast`; Starfall a `whoosh`, the Maw a `collapse`; the
+  great lamps last 1.3 s; the spells' own `fx.wave`, Starfall's and Sunder's `fx.column` and
+  Starfall's `fx.fire` are gone, as is Pyre's last `fx.column`.
 - The lead, `src/main.js` `addFlash`: the flash fades at 0.9 a second whatever it was for. A
   blast wants a flash that is gone in a fifth of a second; with a rate to give it, the flash
   could be brighter without hiding the ball of fire. The rig keeps its flashes small meanwhile.
