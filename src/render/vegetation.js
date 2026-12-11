@@ -17,10 +17,11 @@ const CELLS = WIDTH * ROWS;
 
 const TREE_RINGS = [
   // Within `split` metres trees are cut from leaf cards; beyond, the lighter crowns.
-  { n: 8, cell: 10.5, inner: 0, outer: 210, lod: 0, detail: 'near', alt: 'close', split: 55, margin: 85, blendIn: 0, blendOut: 30 },
-  { n: 8, cell: 10.5, inner: 210, outer: 600, lod: 0, detail: 'mid', margin: 165, blendIn: 30, blendOut: 80 },
-  { n: 16, cell: 10.5, inner: 600, outer: 2350, lod: 1.5, impostor: true, detail: 'far', margin: 360, blendIn: 80, blendOut: 200, scaleBoost: 1.0 },
-  { n: 16, cell: 21.0, inner: 2250, outer: 5000, lod: 2.5, impostor: true, sparse: true, detail: 'far', margin: 650, blendIn: 200, blendOut: 1000, scaleBoost: 1.12 },
+  // A cell holds at most one tree, so the cell is the closest a wood can stand: 7 m closes the canopy.
+  { n: 12, cell: 7.0, inner: 0, outer: 210, lod: 0, detail: 'near', alt: 'close', split: 55, margin: 85, blendIn: 0, blendOut: 30 },
+  { n: 12, cell: 7.0, inner: 210, outer: 600, lod: 0, detail: 'mid', margin: 165, blendIn: 30, blendOut: 80 },
+  { n: 24, cell: 7.0, inner: 600, outer: 2350, lod: 1.5, impostor: true, detail: 'far', margin: 360, blendIn: 80, blendOut: 200, scaleBoost: 1.0 },
+  { n: 24, cell: 14.0, inner: 2250, outer: 5000, lod: 2.5, impostor: true, sparse: true, detail: 'far', margin: 650, blendIn: 200, blendOut: 1000, scaleBoost: 1.12 },
 ];
 // Distant canopy fades in as 5 km octahedral impostors dither out.
 export const TREE_FADE = 4800;
@@ -105,17 +106,15 @@ export class Vegetation {
 
     this.rings = [...TREE_RINGS, CLUTTER_RING, ...GRASS_RINGS].map((spec, index) => {
       let kinds;
+      // Capacities are ceilings, not allocations: buffers start small and grow as a view fills.
       if (spec.grass) kinds = [this.kind(grassClump(spec.fine), spec.fine ? 12000 : 24000, 16)];
       else if (spec.clutter) kinds = CLUTTER.map((f) => this.kind(f(), 6000, 12));
       else if (spec.impostor && this.impostors) {
-        kinds = SPECIES.map((_, i) => {
-          const capacity = spec.sparse ? 45000 : 60000;
-          return this.impostorKind(capacity, 12, i >= 5 ? 256 : capacity);
-        });
+        kinds = SPECIES.map((_, i) => this.impostorKind(spec.sparse ? 110000 : 150000, 12, i >= 5 ? 256 : 8192));
       } else {
         kinds = SPECIES.map((s, i) => {
-          const capacity = spec.detail === 'far' ? 60000 : 16000;
-          const k = this.kind(s[spec.detail](), capacity, 12, spec.alt ? s[spec.alt]() : null, i >= 5 ? 128 : capacity);
+          const capacity = spec.detail === 'far' ? 150000 : 40000;
+          const k = this.kind(s[spec.detail](), capacity, 12, spec.alt ? s[spec.alt]() : null, i >= 5 ? 128 : 2048);
           k.solidCull = i === 4; // boulders are closed solid meshes
           return k;
         });
@@ -566,6 +565,13 @@ export class Vegetation {
     }
   }
 
+  // Plants left out of the last gathers because a buffer was full: nought, unless a capacity is too small.
+  get dropped() {
+    let n = 0;
+    for (const ring of this.rings) for (const g of ring.gathered) if (g) n += g.dropped;
+    return n;
+  }
+
   // Gathers the records of one ring that fall inside the planes into one set of buffers.
   // `useAlt` gathers Ring 0's `close` crown tiles separately from its `near` leaf-card tiles.
   gather(ring, tiles, cam, planes, cascade, useAlt = false) {
@@ -578,7 +584,7 @@ export class Vegetation {
         if (useAlt) return cascade < 0 ? k.altMain : (k.altShadow[cascade] ||= this.view(k, k.alt));
         return cascade < 0 ? k.main : (k.shadow[cascade] ||= this.view(k, k.shape));
       }),
-      tiles: [], stamps: [], held: 0, starts: kinds.map(() => 0),
+      tiles: [], stamps: [], held: 0, starts: kinds.map(() => 0), dropped: 0,
     };
     const { views, starts } = g;
     const splitNearMax = ring.split ? ring.split + 30 : 1e9;
@@ -605,6 +611,7 @@ export class Vegetation {
     if (same === n && n === was) return views;
     const { gl } = this;
     for (let s = 0; s < views.length; s++) views[s].count = 0;
+    g.dropped = 0;
     for (let k = 0; k < n; k++) {
       if (k === same) for (let s = 0; s < views.length; s++) starts[s] = views[s].count;
       const data = g.tiles[k].data;
@@ -613,7 +620,10 @@ export class Vegetation {
         if (!records) continue;
         const kind = kinds[s], view = views[s];
         const count = records.length / kind.stride;
-        if (view.count + count > kind.capacity) continue;
+        if (view.count + count > kind.capacity) {
+          g.dropped += count;
+          continue;
+        }
         if (k >= same) {
           const required = (view.count + count) * kind.stride;
           if (required > view.records.length) {

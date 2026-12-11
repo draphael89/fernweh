@@ -70,12 +70,17 @@ void main() {
       float extra = fract(r2.z * 31.7 + r.y * 11.3);
       float patchy = smoothstep(-0.15, 0.45, gnoise(wp / 74.0 + 13.0));
       stray = t.x > 3.0 && t.x < treeLine(clim.x) + 380.0 && steep < 0.33 && extra < 0.17 * patchy * (1.0 - b.frost * 0.7);
-      boulder = !stray && t.x > 0.5 && steep > 0.07 && steep < 0.42 && extra > 1.0 - 0.07 * smoothstep(-0.1, 0.5, gnoise(wp / 108.0 + 29.0));
+      boulder = !stray && t.x > 0.5 && steep > 0.07 && steep < 0.42 && extra > 1.0 - 0.034 * smoothstep(-0.1, 0.5, gnoise(wp / 108.0 + 29.0));
       if (!stray && !boulder) return;
       species = boulder ? 4 : 3;
     }
     float line = treeLine(clim.x);
     float scale = mix(0.6, 1.32, r.w * r.w * 0.6 + r.w * 0.4) * (1.0 - 0.45 * smoothstep(line - 230.0, line + 40.0, t.x)) * mix(0.76, 1.0, smoothstep(0.1, 0.65, density));
+    // A wood is all ages: a few old giants stand over the canopy and young growth fills under it.
+    float age = fract(r.w * 53.7 + r2.y * 7.13);
+    float old = smoothstep(0.90, 0.99, age) * smoothstep(0.25, 0.7, density);
+    float young = (1.0 - smoothstep(0.0, 0.26, age)) * smoothstep(0.2, 0.6, density);
+    scale *= (1.0 + 0.52 * old) * (1.0 - 0.5 * young);
     float mixk = r2.x;
     vec3 col;
     if (species == 0) col = mix(vec3(0.020, 0.062, 0.030), vec3(0.058, 0.108, 0.030), mixk);
