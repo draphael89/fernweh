@@ -587,9 +587,7 @@ Each of these has one owner. The other track reads what the owner offers and doe
   texel sizes, on seeds 42 and 7, and a summit of 6582 m in sight of the wake (28 km off, 13
   degrees above the eye). No placed landmark moved: 239 placements on seed 42 and 294 on seed 7
   keep their x and z; those past about 20 km stand at a new height because the ground under them
-  is higher. In `hunt-parity` the calm game's state is the same on every leg but for one number,
-  the count of ground tiles drawn (289 to 291 on the two flight legs): there is more land in view.
-  The bird's ceiling is now 4.3 km or 1.9 km over the ground, whichever is higher
+  is higher. The bird's ceiling is now 4.3 km or 1.9 km over the ground, whichever is higher
   (`src/sim/flight.js`), which near home is the old ceiling.
 - *The lusher land* (`src/render/vegetation.js`, `plant-meshes.js`, `assets/foliage.js`, the
   plant and impostor shaders): woods that gather into groves, an understory, tussock and flower
@@ -597,6 +595,12 @@ Each of these has one owner. The other track reads what the owner offers and doe
   landmark. Judged blind on 16 pairs of pictures from the same eye, the new planting was picked
   11 times, the old once (a wood at night, where the closed canopy hides the stars) and 4 were
   called the same. In the bench scenes it costs no frame time that could be measured.
+
+With both in, what the calm game does is what it did: `node tools/hunt-parity.mjs --base <a copy
+without them> --sim` says `same` on all twelve legs. `--sim` leaves out the picture, which was
+meant to change, and the three counts of what was drawn (`nodes`, `trees`, `grass`: there is more
+land in view and there are more trees). Rule 3's comparison for every other track is made
+against a copy that already has this world.
 
 **The summit and the land's height.** A summit of 4 km is not one number. The home land is taken
 to stand under about 3 km, and that was written into these places (track 5 raised its own for
