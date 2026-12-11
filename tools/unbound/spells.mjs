@@ -19,6 +19,8 @@
 //     there finished, the shape its own numbers say.
 // The page's handles set the scene (a body put somewhere, a wolf put somewhere) and read what
 // happened; the casting is done with the key.
+// What it asks of a spell's numbers: key, name, kind, near, warn (s from the key to the first
+// hurt), blow (s from the key to its great blow), radius, reach, digs, whole.
 const QUERY = 'seed=42&quality=1&time=11&unbound=1&edits=keep';
 const r1 = (v) => Math.round(v * 10) / 10;
 const SETTLED = `import('/src/world/edits.js').then((m) => { const land = __fernweh.debug.land; return m.edits.queue.length === 0 && !land.fine.pending && !land.wide.pending; })`;

@@ -38,7 +38,6 @@ export function pyre(S, air, target) {
   const want = { kind: 'cone', at: [x, z], r: N.r, high: N.high, throat: N.throat, turn: rng() * TAU, gullies: N.gullies, pit: N.pit, grow: 1 };
   const plan = terrain.plan(want);
   if (!plan.ok && plan.why !== terrain.FULL) return { ok: false, why: plan.why };
-  const shape = plan.ok ? plan.edit : want;
   const y = Math.max(y0, 0), mid = [x, y, z], lands = N.warn, gap = N.rise / (N.steps.length - 1);
   const act = createAct(S, { spell: N.id, at: mid, plan, lands });
   // How high its lip stands over the old ground when `g` of it is there, and where its fire is.

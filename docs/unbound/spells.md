@@ -9,7 +9,7 @@ others. The contract is `docs/unbound.md`; this page says only what that page do
 |---|---|---|---|
 | `4` | Smite | As the foundation left it: 0.55 s of warning, a 26 m crater | `crater` (4) |
 | `5` | Starfall | The day dims and a star stands over the place. Eight lesser stars fall round it, each with its own crater. A breath. Then the great one: a crater 300 m from lip to lip and 64 m deep with a peak in its middle, rays of thrown rock over burnt ground, a ball of fire that climbs into a column of smoke, fires round the rim, rock that glows for a minute | `impact` (5) |
-| `6` | Sunder | The ground glows from under and shakes, then opens: a pit, and seven cracks that race out 420 m in six reaches, wandering and forking, fire in them, dust at their tips, the ground between them broken into tilted plates. What stands over a crack as it opens is thrown | `sunder` (6) |
+| `6` | Sunder | The ground glows from under and shakes, then opens: a pit, and seven cracks that race out 420 m in six reaches, wandering and forking, fire in them, dust at their tips, four of them standing up as curtains of dust 300 m high, the ground between them broken into tilted plates. What stands over a crack as it opens is thrown | `sunder` (6) |
 | `7` | Maw | A black ball hangs 64 m over the place with the light bent round it. For 4.6 s it grows and drinks: beasts are dragged in from 300 m and lifted into it, trees go down, the land under it goes a bowlful at a time. It shuts. Then it bursts, and leaves half a sphere 230 m across taken out of the ground, the land about it wound into a spiral | `maw` (7) |
 | `8` | Pyre | The ground glows and shakes, then bursts, and a mountain comes up out of it: a cone 920 m across whose lip climbs 360 m in six seconds, fire in its throat, ash going up from it. As it climbs it throws thirteen burning rocks over the country round it, each a blast where it comes down. When it stands, fire runs over the low side of its lip and down its gullies for a minute and a half | `cone` (8) |
 
@@ -42,7 +42,10 @@ frame struck, the shake, one sound. The lesser parts of a cataclysm do not hold 
 | `src/unbound/services/blast.js` | `beyond`, `upto`, `wet`, `fright`, `lift` |
 
 A new cataclysm is a file like `starfall.js` and a row in `CATACLYSMS` in `index.js`. The check
-picks it up from `check.SPELLS` with no change.
+picks it up from `check.SPELLS` with no change, and asks these of its numbers: `key`, `name`,
+`kind`, `near`, `warn` (seconds from the key to the first hurt), `blow` (seconds from the key to
+its great blow), `radius` (nothing is hurt farther from its middle), `reach` (the land does not
+change farther from its middle), `digs` and `whole` (what its edit holds when all of it is there).
 
 ## Land edit kinds
 
@@ -71,15 +74,28 @@ and is seen, says `This world can hold no more`, and cuts nothing.
 
 ## No hitches
 
-- The cut is weighed on the tick of the key (one GPU read, 130 to 160 ms on the test Mac: this
-  is the one stall, and it is under the warning's first frame), never on the tick a blow lands.
+- The cut is weighed on the tick of the key, never on the tick a blow lands: one GPU read, 9 to
+  20 ms measured in the page for each of the four shapes.
 - A change to the land is made only when the land has finished the last (`terrain.settled`), so
   no tick remakes the ground twice. A change that touches part of a shape refreshes only that part.
 - A great blow is dealt as a front: its middle at once, the rest as rings over about a second,
   each ring a blast that fells and hurts only its own band.
 - The veil's shader is built at its first draw, on one texel, when the mode starts.
-- Measured stepping 4 ticks at a time on a busy machine: a mean of 8 to 12 ms and a worst of
-  42 to 84 ms through a whole cast. Other builders were running; the numbers are a bound, not a benchmark.
+- Measured a tick at a time (each with its frame drawn) with nothing else of this track running,
+  on a Mac other builders were using: through a whole Pyre the median tick took 12.4 ms, the same
+  as the 240 ticks before the key, and the slowest 84 ms (the slowest idle tick: 61 ms); through
+  a Sunder 11.9 ms against 10.8 ms idle, the slowest 61 ms (idle: 41 ms). The slowest tick of
+  each is a few ticks after its great blow, inside the 8 ticks the world is held for it. So
+  there is one stall of about a twentieth of a second, where the blow is, and it is not spread
+  further: the cast of the edit, the heavy blast and its felling share that tick.
+
+## What the veil can hold
+
+`MOST` in `view.js`: 24 balls and lights, 14 streaks and bolts, 8 columns, 6 marks on the
+ground, 4 patches of hot rock. Pyre, Sunder and Starfall cast one after another as fast as the
+conductor allows had at most 27, 3, 6, 4 and 3 of them in the air at once (a scratch run, not a
+claim of the check). Over a cap, the balls that look smallest from where the eye is go first, and
+the oldest columns and the oldest hot rock: a new cataclysm does not lose its own to the last one's.
 
 ## Held ground and the sea
 
@@ -100,18 +116,24 @@ and is seen, says `This world can hold no more`, and cuts nothing.
 keys themselves on seed 42, for every cataclysm in `check.SPELLS`:
 
 - the spell bar is on the screen and says what is held and what is being cast;
-- cast from a body of its own (Starfall from the bird 246 m up, Sunder from the horse, Maw from
-  the wizard): a warning first, with nothing cut and nothing hurt until its `warn`;
+- cast from ONE body each (Starfall from the bird 246 m up, Sunder from the horse, Maw from
+  the wizard, Pyre from the bird 162 m up; the conductor is the same code for every body, but
+  no spell is proved from all three): a warning first, with nothing cut and nothing hurt until
+  its `warn`;
 - then one slot more in the list, and at 60 places the land the GPU made is the planner's own
   copy of the shape (within 0.5 m; it comes out at 0);
 - no two changes to the land in one tick;
 - the wolf in its middle dead. Control: a wolf 1.2 radii off lost nothing;
 - a held place under its edge: refused, the reason on the screen, list and 24 heights
   unchanged, nothing spent. Control: the same cast on open ground cut;
-- on ground 56 m above the sea: shallowed, and the lowest of 2401 places is over the line;
+- on ground 56 m above the sea, the three that dig: shallowed, and the lowest of 2401 places is
+  over the line (Pyre raises the land and is not asked);
 - U while Starfall is happening takes its cut back and the rest of it cuts nothing;
 - loaded again: every finished cut is where it was left (60 heights each), and each one broken
   off as soon as its first change was in the land is there finished, the shape its numbers say.
+
+With four cataclysms that is 56 claims, beside the foundation's own for Smite and the blade
+in the whole check.
 
 ## What is not there
 
@@ -130,13 +152,16 @@ keys themselves on seed 42, for every cataclysm in `check.SPELLS`:
 ## Asked of others
 
 - **Lead, `docs/unbound.md`**: the land-edit table's row `5 to 9 | free` to become the five rows
-  above; the key table to give `5` Starfall, `6` Sunder, `7` Maw (and leave `8` `9` `0` to
+  above; the key table to give `5` Starfall, `6` Sunder, `7` Maw, `8` Pyre (and leave `9` `0` to
   spells); the terrain service's list to name `plan`, `cast`, `reshape`, `stands`, `editOf`,
   `settled`, `wetAt`, `FULL`, and `S.blast`'s to name `beyond`, `upto`, `wet`, `fright`, `lift`;
   the HUD panels to list `spells` at `bottom`.
 - **Track 4, effects**: these are called where they exist and skipped where they do not
   (`S.fx.debris?.(…)`): `debris`, `column`, `fire`, `wave`, `vortex`, with the arguments the
-  brief gave. `arc` is not called yet. A heavy blast's own flash (`fx.impact`) and its scorch
+  brief gave. `arc` is not called yet. And one thing to change: `fx.explosion` flashes the whole
+  picture (`fx.flash`) however far off the blast is, so a small blast a kilometre away whitens
+  the frame. Pyre's thirteen bombs pass `fx: false` and show their own burst for that reason; a
+  flash that fell off with distance would let them use the service's. A heavy blast's own flash (`fx.impact`) and its scorch
   disc are track 4's; Sunder and the Maw pass `scorch: false` because a 300 m black disc hid
   what they do to the land.
 - **Track 7, living**: `plants.trunksNear()` answers only near the player, which is why a far

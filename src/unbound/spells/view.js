@@ -12,7 +12,7 @@
 import { program, fullscreen } from '../../gl/gl.js';
 import { CATACLYSM_GLSL, firstDraw } from '../../world/edits.js';
 
-export const MOST = { orbs: 16, beams: 14, pillars: 5, marks: 6, heats: 3 };
+export const MOST = { orbs: 24, beams: 14, pillars: 8, marks: 6, heats: 4 };
 export const ORB = { fire: 0, glow: 1, dark: 2, shell: 3 };
 export const BEAM = { streak: 0, bolt: 1 };
 export const PILLAR = { column: 0, funnel: 1 };
@@ -384,14 +384,16 @@ export class CataclysmView {
       u.uBeamHue.set([b.hue[0], b.hue[1], b.hue[2], b.seed ?? 0], i * 4);
     });
     u.uBeamN = beams.length;
-    const pillars = scene.pillars.slice(0, MOST.pillars).sort((a, b) => near(b.at) - near(a.at));
+    // Over the most it can draw, the oldest go (the scene gives columns oldest first): a new
+    // cataclysm never loses its own column to the smoke of the last.
+    const pillars = scene.pillars.slice(-MOST.pillars).sort((a, b) => near(b.at) - near(a.at));
     pillars.forEach((p, i) => {
       u.uPillar.set([p.at[0], p.at[1], p.at[2], p.r], i * 4);
       u.uPillarHow.set([p.high, p.kind, p.age, p.thick], i * 4);
       u.uPillarHue.set(p.hue.length === 4 ? p.hue : [...p.hue, 0], i * 4);
     });
     u.uPillarN = pillars.length;
-    const marks = scene.marks.slice(0, MOST.marks);
+    const marks = scene.marks.slice(0, MOST.marks);   // (the scene gives the newest first)
     marks.forEach((m, i) => {
       u.uMark.set([m.at[0], m.at[1], m.r, m.kind], i * 4);
       u.uMarkHow.set(m.how, i * 4);
