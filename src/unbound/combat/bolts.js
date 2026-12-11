@@ -8,6 +8,7 @@ import { clamp, V } from '../../core/math.js';
 
 /** @param {any} S the shared services */
 const TURNED = 0.5;   // s: the least time a bolt turned back by a ward takes to reach whoever threw it
+const TURNED_MOST = 30;   // and the most it takes when it does: under a third of a wizard's health
 
 export function createBolts(S) {
   const { combat, fx, audio, terrain, time } = S;
@@ -71,7 +72,7 @@ export function createBolts(S) {
           b.turned = true;
           b.pierce = false;
           b.onHit = null;
-          if (b.hit) b.hit = { ...b.hit, amount: b.hit.amount * 1.3, stagger: Math.max(b.hit.stagger ?? 0, 0.9) };
+          if (b.hit) b.hit = { ...b.hit, amount: Math.min(b.hit.amount * 1.3, TURNED_MOST), stagger: Math.max(b.hit.stagger ?? 0, 0.9) };
           fx.ring(f.at, { from: 0.3, to: 4.5, life: 0.3, width: 0.5, colour: fx.HUES.white, power: 3, lie: 'wheel', yaw: Math.atan2(b.dir[0], -b.dir[2]) });
           fx.particles('spark', 22, f.at, { spread: 9, up: 3, size: 0.12, life: 0.45, colour: fx.HUES.white, glow: 3.4, drag: 2, fall: 4 });
           audio.play('parry', { perfect: true });

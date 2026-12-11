@@ -536,7 +536,7 @@ export default async (kit) => {
   }
 
   // ------------------------------------------------------------------------------------------
-  // A hand on the keys that fights: it turns the body with A and D (and W and S on the wing),
+  // A hand on the keys that fights: it turns the eye and the body with A and D (and W and S on the wing),
   // rides with W and Shift, and presses the three moves when they would reach. It reads where
   // things are, as eyes do, and touches nothing but the keys and the mouse.
   const wrap = (a) => ((((a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
@@ -549,7 +549,8 @@ export default async (kit) => {
   // What the hand sees: itself, every foe, and the animals it was told to fight (which may not have noticed it yet).
   const sense = (ids = []) => evaluate(`(() => { const S = ${S}, c = ${C}, p = S.player, b = p.body(), m = p.middle(), k = c.kit, foes = c.foes, f = p.feet();
     for (const id of ${JSON.stringify(ids)}) { const a = S.life.byId.get(id); if (a && a.alive && !a.gone && !foes.some((o) => o.id === id)) foes.push({ id, sp: a.sp, phase: 'calm', move: '', t: 0, lands: 0, far: Math.hypot(a.x - f[0], a.z - f[2]), x: a.x, y: a.y, z: a.z, hp: S.combat.of(a)?.hp ?? 1 }); }
-    return { form: p.form, hp: p.hp, alive: p.alive, x: m[0], y: m[1], z: m[2], yaw: b.heading ?? b.yaw, pitch: b.pitch ?? 0, speed: b.speed ?? 0, clear: p.clear(), now: S.time.now, tick: S.time.ticks,
+    const eye = p.aim(10).dir;
+    return { form: p.form, hp: p.hp, alive: p.alive, x: m[0], y: m[1], z: m[2], yaw: b.heading ?? b.yaw, look: Math.atan2(eye[0], -eye[2]), pitch: b.pitch ?? 0, speed: b.speed ?? 0, clear: p.clear(), now: S.time.now, tick: S.time.ticks,
       foes, cool: k.cooling, ward: k.ward, rush: k.rush, rivals: c.rivals.filter((r) => r.alive) }; })()`);
   // One beat of the hand: what it holds and what it presses, for what it sees. `skill`: it wards and rolls too.
   const act = async (s, skill) => {
@@ -558,8 +559,12 @@ export default async (kit) => {
     const live = marks.filter((f) => f.phase !== 'flee'), all = live.length ? live : marks;
     if (!all.length || !s.alive) return hands(want);
     const d3 = (f) => Math.hypot(f.x - s.x, f.y - s.y, f.z - s.z), flat = (f) => Math.hypot(f.x - s.x, f.z - s.z);
+    // On foot and on hooves A and D turn the eye, and the body follows it when it moves: a bolt
+    // goes the way the eye looks, so the wizard aims by the eye. Hooves fall where the body
+    // faces, so the horse steers by the body. On the wing the two are one.
     const brg = (f) => wrap(Math.atan2(f.x - s.x, -(f.z - s.z)) - s.yaw);
-    const t = all.reduce((a, b) => (d3(a) < d3(b) ? a : b)), off = brg(t), far = flat(t);
+    const t = all.reduce((a, b) => (d3(a) < d3(b) ? a : b)), far = flat(t);
+    const eyed = wrap(Math.atan2(t.x - s.x, -(t.z - s.z)) - s.look), off = s.form === 'wizard' ? eyed : brg(t);
     const coming = (f) => (f.phase === 'windup' || f.phase === 'tell') && f.lands - s.now < 0.2 && f.lands - s.now > -0.04;
     // An eagle is struck at when it is in reach: as it comes in, and as it beats away.
     const reachable = (f) => f.sp !== 'eagle' || d3(f) < 9;
@@ -572,13 +577,15 @@ export default async (kit) => {
       else if (s.cool.attack === 0 && Math.abs(off) < 0.22 && d3(t) < 66 && (t.sp !== 'rival' || t.phase === 'cast' || t.phase === 'rest')) await click();
       if (far > 55 && Math.abs(off) < 0.5) want.add('KeyW');
     } else if (s.form === 'horse') {
+      // It steers by where the body points (the eye, which the keys turn, runs a little ahead of
+      // the body and so turns it in tighter), and it stands to trade blows once it is close.
       if (off > 0.12) want.add('KeyD'); else if (off < -0.12) want.add('KeyA');
       const behind = all.find((f) => f.far < 4.2 && Math.abs(brg(f)) > 2.2 && reachable(f));
       if (behind && s.cool.special === 0) await tap('KeyY');
       else if (s.cool.heavy === 0 && !s.rush && far > 9 && far < 40 && Math.abs(off) < 0.25 && (t.sp !== 'eagle' || t.phase === 'recover')) await tap('KeyG');
       else if (s.cool.attack === 0 && skill && t.sp === 'eagle' && t.phase === 'stoop' && d3(t) < 11 && Math.abs(off) < 0.8) await click();
       else if (s.cool.attack === 0 && t.far < 3.8 && Math.abs(off) < 0.7 && reachable(t)) await click();
-      // It gallops at what is ahead of it; at a rival, which will not stand, only when it is well lined up.
+      // At a rival, which will not stand, it gallops only when it is well lined up.
       if (!s.rush && t.far > 2.6 && Math.abs(off) < 1 && (t.sp !== 'eagle' || t.phase === 'recover')) { want.add('KeyW'); if (t.far > 9 && (t.sp !== 'rival' || Math.abs(off) < 0.4)) want.add('ShiftLeft'); }
     } else if (s.form === 'bird') {
       const air = t.sp === 'eagle' || (t.sp === 'rival' && t.y - s.y > -12);
@@ -608,7 +615,7 @@ export default async (kit) => {
       if ((await told('fallen', t)).length || await over(s)) break;
       await act(s, skill);
       await step(6);
-      if (process.env.COMBAT_DEBUG && i % 10 === 0) console.log(`      ${r1(s.now - began)} s  hp ${Math.round(s.hp)}  clear ${r1(s.clear)}  ${[...s.foes, ...s.rivals.map((r) => ({ sp: 'rival', phase: r.mode, far: Math.hypot(r.x - s.x, r.z - s.z), y: r.y, hp: r.hp }))].map((f) => `${f.sp}:${f.phase} far ${Math.round(f.far)} dy ${Math.round(f.y - s.y)} hp ${Math.round(f.hp)}`).join(' | ')}  cool ${r1(s.cool.attack)}/${r1(s.cool.heavy)}/${r1(s.cool.special)} held ${[...bot.held].join('+')}`);
+      if (process.env.COMBAT_DEBUG && i % 10 === 0) console.log(`      ${r1(s.now - began)} s  hp ${Math.round(s.hp)}  clear ${r1(s.clear)}  ${[...s.foes, ...s.rivals.map((r) => ({ sp: 'rival', phase: r.mode, far: Math.hypot(r.x - s.x, r.z - s.z), y: r.y, hp: r.hp }))].map((f) => `${f.sp}:${f.phase} far ${Math.round(f.far)} dy ${Math.round(f.y - s.y)} hp ${Math.round(f.hp)}`).join(' | ')}  v ${Math.round(s.speed)} body ${r1(wrap(Math.atan2((s.foes[0]?.x ?? 0) - s.x, -((s.foes[0]?.z ?? 0) - s.z)) - s.yaw))} eye ${r1(wrap(Math.atan2((s.foes[0]?.x ?? 0) - s.x, -((s.foes[0]?.z ?? 0) - s.z)) - s.look))}  cool ${r1(s.cool.attack)}/${r1(s.cool.heavy)}/${r1(s.cool.special)} held ${[...bot.held].join('+')}`);
       if (shot && first !== null && shots < shot.length && s.now - first > shot[shots].at) { await kit.shot(shot[shots].name); shots++; }
     }
     await hands(new Set());

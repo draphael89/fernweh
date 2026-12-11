@@ -98,7 +98,7 @@ export const RIVAL = {
   tell: 0.55,                  // how long a rival shows a cast before it is let go
   keep: [12, 21],              // the range it likes on foot
   rest: [0.9, 1.6],            // between casts: when to hit it
-  wards: 0.5,                  // how often it wards a bolt it sees coming
+  wards: 0.3,                  // how often it wards a bolt it sees coming
   near: 6,                     // nearer than this it answers with the nova
   wing: { after: 2.5, clear: 12, far: 95, land: 3 },   // when it takes wing after you, and when it comes down
   names: ['Ember adept', 'Ash wizard', 'Cinder magus', 'The Burnt King'],
