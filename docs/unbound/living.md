@@ -189,7 +189,8 @@ under 0.2 ms; the rest is the march).
    whoever dealt it (`if (hit.heavy || (killed && target.team !== 'grazer')) time.hitstop(...)`).
    A wolf killed by lightning a kilometre off freezes the player's game for those ticks. Ask: hold
    only for kills by the player, or near the player. (The coordinator has this for the combat
-   merge; nothing here works around it.)
+   merge; nothing here works around it. Integration's log at `2d1a946` reads as if it is done,
+   in `7c5c2d1` and `49b82a5`; that was not tried here.)
 2. **Track 4 (fx)**, after running its path (see "What a bolt is made of"):
    - `S.fx.arc` from a cloud to the ground is as wide as it gets whatever its power (read in
      `motes.bolt`: the width goes by the bolt's length and stops at 2.4 m; with its glow it looked
@@ -205,6 +206,15 @@ under 0.2 ms; the rest is the march).
      row "a minute on nothing is left but the scar" in `tools/unbound/fx.mjs` counts every scar
      in the world (`after.scars === 1`); it failed on this branch while far bolts still left
      theirs, and would be safer counting the scars at its own blast.
+3. **Track 2 (combat), `tools/unbound/combat.mjs`**, found on a scratch merge of this branch with
+   integration at `2d1a946` (this branch itself holds integration only as far as `cc5f60d`): the
+   row "G in a dive arms the stoop, and it goes off at the ground" stands four hungry wolves on
+   a spot and dives at it. With the herds' hearing on, the herds that heard the check's earlier
+   blows have run, the new pack goes after them, and the burst finds none of it within its 15 m
+   (0 struck; 3 struck with the hearing turned off in a copy, and 3 on integration alone). The
+   row would hold with its pack stood sated or held for the dive. Every other row of the seven
+   tracks held on that merge but two of track 6's ("the wizard wounds it with the left button"
+   and its control), which fail the same way on integration alone.
 3. **Lead (foundation), `S.blast`**: `life.quake()` under a blast frightens wolves, bears and birds
    as well as herds, every one within 120 m, and `S.blast` skips scorch and fire only for water,
    not for rain. Both are fine for a bolt; said here in case a spell wants otherwise.
