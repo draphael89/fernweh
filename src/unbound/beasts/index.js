@@ -20,7 +20,7 @@ const TICK = 1 / 120;
 const TEAM = 'beast';
 const GUARD_REACH = 700;      // held ground is asked about this far round, and the answer kept while the fight stays inside it
 /** @type {[RegExp, string][]} */
-const GROUPS = [[/^head/, 'head'], [/^neck/, 'neck'], [/^tail/, 'tail'], [/^(humerus|radius)/, 'wing'], [/^(thigh|arm)/, 'leg']];
+const GROUPS = [[/^head/, 'head'], [/^neck/, 'neck'], [/^tail/, 'tail'], [/^(humerus|radius)/, 'wing'], [/^(thigh|shin|hock|foot|arm|forearm|paw)/, 'leg']];
 const groupOf = (bone) => (GROUPS.find(([re]) => re.test(bone)) ?? [null, 'body'])[1];
 
 // The summit it keeps: the best peak in sight of the waking place, tall, clear of held ground,
@@ -228,8 +228,18 @@ export async function create(S) {
     return done;
   }
 
+  // The tick a strike can first hurt is told once, so that a judge can set it beside its warning.
+  /** @type {any} */
+  let opened = null;
+  function opens(A, attack) {
+    if (opened === A) return;
+    opened = A;
+    bus.emit('beasts:open', { attack, tick: time.ticks });
+  }
+
   // What its open strike touches, by the posed body itself.
   function strikes(A) {
+    opens(A, A.kind);
     if (A.kind === 'bite') {
       const B = D.bite;
       for (const { c } of combat.sphere(mouth.pos, B.reach, others)) {
@@ -260,6 +270,7 @@ export async function create(S) {
     const F = D.fire, cone = breath.cone;
     const long = V.dist(cone.a, cone.b);
     if (long < 2) return;
+    opens(m.attack, 'fire');
     // The land stops it: nothing burns behind the place the fire strikes the ground.
     const met = terrain.ray(cone.a, breath.dir, long);
     const reach = met ? Math.min(long, met.t + F.past) : long, end = V.mad(cone.a, breath.dir, reach);
@@ -576,8 +587,7 @@ export async function create(S) {
       if (seen) bar.set(pool.hp / D.hp, m.exposed ? `${D.name}  ·  down` : D.name);
     },
     view(picture, alpha) {
-      if (hidden || mind.mode === 'gone') return;
-      picture.dragon = shown(picture.playing === false ? 1 : alpha);
+      picture.dragon = hidden || mind.mode === 'gone' ? null : shown(picture.playing === false ? 1 : alpha);
     },
     check: {
       DRAGON: D, lair, beat, mind, stats,

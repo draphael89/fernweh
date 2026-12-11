@@ -299,6 +299,19 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
       };
     },
 
+    // Hung in the air where it is, looking at you. (A scene for a judge; in the fight it hangs
+    // so only inside its other acts.)
+    hang(seconds = 8) {
+      return {
+        name: 'hang', phase: 'hang', t: 0, at: [...m.pos], yaw: m.yaw,
+        step(dt) {
+          unlook();
+          hover(dt, this.at, this.yaw, { most: 6, clear: D.low });
+          return (this.t += dt) > seconds;
+        },
+      };
+    },
+
     // A turn round you, high and out of reach of the ground: the breath between its attacks.
     circle(seconds = 3) {
       return {
@@ -397,10 +410,8 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
               // Where you will be when it gets there, if you do nothing.
               const far = V.dist(m.pos, T.pos), lead = Math.min(far / D.dive, 1.3);
               this.at = V.mad(T.pos, T.vel, lead * 0.8);
-              const d = V.sub(this.at, m.pos);
-              m.yaw = bearing(d[0], d[2]);
-              m.pitch = Math.atan2(d[1], Math.hypot(d[0], d[2]));
-              m.speed = 40;
+              // It tips over into the dive in a third of a second: nothing of it turns in one tick.
+              m.speed = Math.max(m.speed, 18);
               this.phase = 'dive'; this.t = 0;
               m.attack = { kind: 'swoop', victims: new Set() };
             }
@@ -408,12 +419,13 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
             // A little of the turn is still its own: enough to follow one who flies straight on.
             const want = V.mad(T.pos, T.vel, 0.25), d = V.sub(want, m.pos), far = V.len(d);
             const f = fwdOf(m.yaw, m.pitch);
-            const k = Math.min(1, 0.42 * dt / Math.max(1e-3, Math.acos(clamp(V.dot(f, d) / (far || 1), -1, 1))));
+            const turn = this.t < 0.4 ? 5.5 : 0.42;
+            const k = Math.min(1, turn * dt / Math.max(1e-3, Math.acos(clamp(V.dot(f, d) / (far || 1), -1, 1))));
             const dir = V.norm(V.lerp(f, V.scale(d, 1 / (far || 1)), k));
             m.yaw = bearing(dir[0], dir[2]);
             m.pitch = Math.asin(clamp(dir[1], -1, 1));
             m.roll = damp(m.roll, 0, 3, dt);
-            m.speed = Math.min(D.dive, m.speed + 70 * dt);
+            m.speed = Math.min(D.dive, m.speed + (this.t < 0.4 ? 110 : 70) * dt);
             m.vel = V.scale(dir, m.speed);
             m.pos = V.mad(m.pos, m.vel, dt);
             const low = m.pos[1] < floorAt(m.pos[0] + dir[0] * m.speed * 0.5, m.pos[2] + dir[2] * m.speed * 0.5) + D.clear + 4;

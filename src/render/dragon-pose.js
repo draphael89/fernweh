@@ -85,10 +85,23 @@ export function dragonMouth(d, state) {
   return { pos: place(state, at), dir: V.norm(turned(state, V.sub(tip, at))) };
 }
 
+// The lower limbs, radius in metres at the bone's head and tail. The file's own list stops at the
+// thigh and the upper arm, and what stands on the ground beside it can reach nothing higher.
+const LOWER = [['shin', 1.1, 0.85], ['hock', 0.85, 0.75], ['foot', 0.8, 0.95], ['forearm', 1.0, 0.75], ['paw', 0.8, 0.95]];
+function hurtboxesOf(d) {
+  if (d.hurt) return d.hurt;
+  d.hurt = [...d.rig.hurtboxes];
+  for (const [bone, r0, r1] of LOWER) for (const side of ['L', 'R']) {
+    const name = `${bone}.${side}`;
+    if (d.rig.byName[name] !== undefined && !d.hurt.some((h) => h.bone === name)) d.hurt.push({ bone: name, radius: [r0, r1] });
+  }
+  return d.hurt;
+}
+
 // The capsules a blow can land on, in the world: { bone, a, b, ra, rb }. Call after poseDragon.
 export function dragonHurtboxes(d, state) {
   const s = state.scale ?? 1;
-  return d.rig.hurtboxes.map((box) => {
+  return hurtboxesOf(d).map((box) => {
     const i = d.rig.byName[box.bone];
     const a = [d.solved.heads[i * 3], d.solved.heads[i * 3 + 1], d.solved.heads[i * 3 + 2]];
     return { bone: box.bone, a: place(state, a), b: place(state, boneReach(d.rig, d.solved, i)), ra: box.radius[0] * s, rb: box.radius[1] * s };

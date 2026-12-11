@@ -68,6 +68,11 @@ HURTBOXES = [
     ("tail2", 2.1, 1.7), ("tail4", 1.4, 1.0), ("tail6", 0.9, 0.7), ("tail8", 0.6, 0.4),
     ("humerus.L", 1.3, 1.1), ("radius.L", 0.9, 0.7), ("humerus.R", 1.3, 1.1), ("radius.R", 0.9, 0.7),
     ("thigh.L", 1.7, 1.2), ("thigh.R", 1.7, 1.2), ("arm.L", 1.5, 1.0), ("arm.R", 1.5, 1.0),
+    # The lower limbs: what stands on the ground beside it reaches nothing higher. (Until the
+    # file is built again, src/render/dragon-pose.js adds these to what the file lists.)
+    ("shin.L", 1.1, 0.85), ("shin.R", 1.1, 0.85), ("hock.L", 0.85, 0.75), ("hock.R", 0.85, 0.75),
+    ("foot.L", 0.8, 0.95), ("foot.R", 0.8, 0.95), ("forearm.L", 1.0, 0.75), ("forearm.R", 1.0, 0.75),
+    ("paw.L", 0.8, 0.95), ("paw.R", 0.8, 0.95),
 ]
 
 
