@@ -14,6 +14,10 @@ import { clamp } from '../../core/math.js';
 export const NATIVE_HP = { hare: 12, deer: 55, aurochs: 240, wolf: 60, bear: 170, eagle: 45, raven: 10, flamingo: 20, fish: 6, dolphin: 80, serpent: 400 };
 const NEAR = 460, FAR = 620;        // animals are adapted within NEAR of the player, and let go past FAR
 const GRAVITY = 24;
+// A body struck while it is off the ground takes this much more: what was launched is there to be hit again.
+export const JUGGLE = 1.4;
+// A thrown body that meets another hurts both, and one that comes down from high is hurt by the ground.
+const THROWN = { fast: 7, perSpeed: 1.1, most: 26, give: 0.55, fallFrom: 2.2, perMetre: 3.2, fallMost: 40 };
 
 /**
  * @typedef {object} Hit
@@ -26,6 +30,9 @@ const GRAVITY = 24;
  * @property {number} [stagger] seconds the struck cannot act
  * @property {boolean} [heavy] one of the heaviest hits: the world stands still a moment
  * @property {number[]} [at] where the spark is shown, if not the target's middle
+ * @property {number} [juggle] what a body in the air takes of it (JUGGLE if not given)
+ * @property {boolean} [bolt] it is a thing in flight that a ward may turn back (the hit is then not dealt: `reflected`)
+ * @property {boolean} [quiet] no spark and no sound of its own (the striker shows it another way)
  */
 
 /** @param {{ game: any, time: any, bus: any, fx: any, audio: any }} S */
@@ -35,8 +42,10 @@ export function createCombat({ game, time, bus, fx, audio }) {
   const all = new Map();
   /** @type {Map<number, any>} */
   const natives = new Map();
-  /** @type {Map<number, { vx: number, vy: number, vz: number, h: number, spin: number, turn: number }>} */
+  /** @type {Map<number, { vx: number, vy: number, vz: number, h: number, spin: number, turn: number, top: number, by: any, met: Set<any> }>} */
   const flung = new Map();
+  /** @type {((o: any) => void)[]} */
+  const posers = [];
   let nextId = 1, sinceSync = 99;
 
   const middle = (c) => [c.x, c.y + c.height * 0.5, c.z];
@@ -56,6 +65,10 @@ export function createCombat({ game, time, bus, fx, audio }) {
       maxHp: spec.maxHp ?? 100, hp: spec.hp ?? spec.maxHp ?? 100, alive: true,
       x: 0, y: 0, z: 0, staggerUntil: 0, safeUntil: 0, native: null,
       onHit: spec.onHit ?? null, onDeath: spec.onDeath ?? null, push: spec.push ?? null,
+      // open: what it takes of a hit just now (over 1 while it is spent and can be punished).
+      // block(hit): a guard of its own, asked before every hit: { scale, firm, reflect, parry } or null.
+      // aloft(): whether it is off the ground (a body in the air takes more).
+      open: 1, block: spec.block ?? null, aloft: spec.aloft ?? null,
     };
     // A combatant that moves itself says where it is each time it is asked.
     if (spec.at) {
@@ -84,14 +97,17 @@ export function createCombat({ game, time, bus, fx, audio }) {
       id: `life${n.id}`, kind: n.sp, name: n.sp, native: n,
       team: HUNTERS.includes(n.sp) ? 'wild' : 'grazer',
       radius: Math.max(0.35, S.length * 0.36 * size), height: Math.max(0.4, S.height * size), mass: S.mass * size,
-      maxHp, staggerUntil: 0, safeUntil: 0, onHit: null, onDeath: null,
-      get x() { return n.x; }, get y() { return n.y; }, get z() { return n.z; },
+      maxHp, staggerUntil: 0, safeUntil: 0, onHit: null, onDeath: null, open: 1, block: null,
+      aloft: () => (flung.get(n.id)?.h ?? 0) > 0.45,
+      get x() { return n.x; }, get y() { return n.y + (flung.get(n.id)?.h ?? 0); }, get z() { return n.z; },
       get hp() { return Math.max(0, n.health) * maxHp; },
       set hp(v) { n.health = v / maxHp; },
       get alive() { return n.alive && !n.gone; },
       set alive(_v) { /* the life sim says */ },
       push(vx, vy, vz) {
-        const f = flung.get(n.id) ?? { vx: 0, vy: 0, vz: 0, h: 0, spin: 0, turn: 0 };
+        const f = flung.get(n.id) ?? { vx: 0, vy: 0, vz: 0, h: 0, spin: 0, turn: 0, top: 0, by: null, met: new Set() };
+        // What flies is knocked about the sky, not thrown up it: its height is its own.
+        if (S.realm === 'air') vy = 0;
         f.vx += vx; f.vy = Math.max(f.vy, 0) + vy; f.vz += vz;
         f.turn = (Math.abs(vx) + Math.abs(vz)) * 0.12 * (n.id % 2 ? 1 : -1);
         flung.set(n.id, f);
@@ -129,13 +145,38 @@ export function createCombat({ game, time, bus, fx, audio }) {
       f.h += f.vy * dt;
       f.vy -= GRAVITY * dt;
       f.spin += f.turn * dt;
+      f.top = Math.max(f.top, f.h);
       const drag = Math.exp(-(f.h > 0 ? 0.4 : 7) * dt);
       f.vx *= drag; f.vz *= drag;
       // The living animal does not run back along the way it was thrown.
       n.gx = n.x; n.gz = n.z; n.speed = 0;
+      // A body thrown fast into another: both are hurt, and the one struck is carried along.
+      const fast = Math.hypot(f.vx, f.vz), me = natives.get(id);
+      if (me && fast > THROWN.fast && n.S.realm === 'land') {
+        for (const o of all.values()) {
+          if (o === me || !o.alive || o.team === 'player' || o === f.by || f.met.has(o.id)) continue;
+          if (Math.hypot(o.x - n.x, o.z - n.z) > o.radius + me.radius + 0.3 || Math.abs(o.y - (n.y + f.h)) > Math.max(o.height, 1.6)) continue;
+          f.met.add(o.id);
+          const amount = Math.min(THROWN.most, fast * THROWN.perSpeed * clamp(Math.sqrt(me.mass / Math.max(o.mass, 5)), 0.4, 1.6));
+          damage(o, { amount, by: f.by, kind: 'thrown', from: [n.x - f.vx, n.y, n.z - f.vz], knock: fast * THROWN.give, lift: 3, stagger: 0.5 });
+          if (me.alive) damage(me, { amount: amount * 0.6, by: f.by, kind: 'thrown' });
+          f.vx *= 1 - THROWN.give; f.vz *= 1 - THROWN.give;
+          break;
+        }
+      }
       if (f.h <= 0 && f.vy <= 0) {
+        // Down again: from high enough the ground is a blow of its own.
+        const fell = f.top;
         f.h = 0;
+        f.top = 0;
         f.turn *= 0.5;
+        if (fell > THROWN.fallFrom && n.S.realm === 'land') {
+          const at = [n.x, n.y + 0.2, n.z];
+          fx.particles('dust', 10 + fell * 2, at, { spread: 5 + fell * 0.5, up: 1.6, size: 0.9, life: 1.1, colour: fx.HUES.dust, alpha: 0.55, grow: 1.6, drag: 1.8, fall: 0.4, flat: true, radius: 1 });
+          fx.debris?.(at, { n: 6, speed: 5 + fell * 0.4, size: 0.25, kind: 'earth', up: 4, life: 1.2 });
+          if (me?.alive) damage(me, { amount: Math.min(THROWN.fallMost, (fell - THROWN.fallFrom) * THROWN.perMetre), by: f.by, kind: 'fall', stagger: 0.7 });
+          else audio.play('thud', { strength: clamp(0.25 + fell / 20, 0.2, 0.8) });
+        }
         if (Math.hypot(f.vx, f.vz) < 0.6) flung.delete(id);
         else f.vy = 0;
       }
@@ -150,22 +191,35 @@ export function createCombat({ game, time, bus, fx, audio }) {
   function damage(target, hit) {
     if (!target || !target.alive) return { dealt: 0, killed: false, hp: 0, blocked: true };
     if (time.now < target.safeUntil) return { dealt: 0, killed: false, hp: target.hp, blocked: true };
-    const amount = Math.max(0, hit.amount ?? 0), before = target.hp;
+    // Its own guard is asked first: a ward turns a thing in flight back whole, or takes most of a blow.
+    const guard = target.block ? target.block(hit) : null;
+    if (guard?.reflect && hit.bolt) return { dealt: 0, killed: false, hp: target.hp, blocked: true, reflected: true };
+    const air = !!target.aloft?.();
+    let amount = Math.max(0, hit.amount ?? 0) * (target.open || 1) * (guard?.scale ?? 1);
+    if (air && hit.by && hit.kind !== 'thrown' && hit.kind !== 'fall') amount *= hit.juggle ?? JUGGLE;
+    const before = target.hp;
     const left = Math.max(0, before - amount);
     target.hp = left;
+    const firm = guard?.firm ? 0.25 : 1;
     const from = hit.from ?? (hit.by ? middle(hit.by) : null);
     if (from && (hit.knock || hit.lift) && target.push) {
       const dx = target.x - from[0], dz = target.z - from[2], d = Math.hypot(dx, dz) || 1;
       // The heavy are moved less by the same blow.
-      const give = clamp(Math.sqrt(90 / Math.max(target.mass, 5)), 0.25, 1.8);
+      const give = clamp(Math.sqrt(90 / Math.max(target.mass, 5)), 0.25, 1.8) * firm;
       target.push((dx / d) * (hit.knock ?? 0) * give, (hit.lift ?? 0) * give, (dz / d) * (hit.knock ?? 0) * give);
+      const f = target.native && flung.get(target.native.id);
+      if (f) { f.by = hit.by ?? null; f.met.clear(); }
     }
-    if (hit.stagger) target.staggerUntil = Math.max(target.staggerUntil, time.now + hit.stagger);
+    if (hit.stagger && !guard?.firm) target.staggerUntil = Math.max(target.staggerUntil, time.now + hit.stagger);
+    // A blow met in the moment the guard went up is turned on whoever struck it.
+    if (guard?.parry && hit.by && hit.by !== target && !hit.bolt) hit.by.staggerUntil = Math.max(hit.by.staggerUntil, time.now + guard.parry);
     const killed = left <= 0;
-    const told = { target, hit, dealt: before - left, killed, at: hit.at ?? middle(target) };
+    const told = { target, hit, dealt: before - left, killed, at: hit.at ?? middle(target), air, guarded: !!guard, parried: !!guard?.parry };
     // Every hit is seen and heard; only the heaviest hold the world still.
-    fx.hit(told.at, { heavy: !!hit.heavy, killed, amount: told.dealt, kind: hit.kind });
-    audio.hit(told.at, { heavy: !!hit.heavy, killed, kind: hit.kind });
+    if (!hit.quiet) {
+      fx.hit(told.at, { heavy: !!hit.heavy, killed, amount: told.dealt, kind: hit.kind });
+      audio.hit(told.at, { heavy: !!hit.heavy, killed, kind: hit.kind });
+    }
     if (hit.heavy || (killed && target.team !== 'grazer')) time.hitstop(hit.heavy ? 9 : 5);
     target.onHit?.(hit, told);
     bus.emit('hit', told);
@@ -179,7 +233,7 @@ export function createCombat({ game, time, bus, fx, audio }) {
       target.onDeath?.(hit, told);
       bus.emit('death', told);
     }
-    return { dealt: told.dealt, killed, hp: left, blocked: false };
+    return { dealt: told.dealt, killed, hp: left, blocked: false, air, guarded: told.guarded, parried: told.parried };
   }
 
   // The hunters' minds, shared between tracks: each brain is asked in turn about an animal that
@@ -284,6 +338,13 @@ export function createCombat({ game, time, bus, fx, audio }) {
     staggered: (c) => time.now < c.staggerUntil,
     /** How high above the ground a thrown animal is, and how it has turned, or null. @param {any} native */
     flight: (native) => flung.get(native?.id) ?? null,
+    /**
+     * A say in how an animal of the living world is drawn this frame: fn(o) is handed each one's
+     * record of the picture (o.id is the animal's; pitch, y, size, heading and anim may be changed),
+     * so that a wind-up, a stagger or a lunge can be read on the body. Returns a function that takes it away.
+     * @param {(o: any) => void} fn
+     */
+    pose(fn) { posers.push(fn); return () => { const i = posers.indexOf(fn); if (i >= 0) posers.splice(i, 1); }; },
 
     // ---- for the root only
     step(dt, px, pz) {
@@ -292,8 +353,9 @@ export function createCombat({ game, time, bus, fx, audio }) {
     },
     // Thrown animals are drawn where they are: off the ground, turning.
     view(picture) {
-      if (!flung.size || !picture.creatures) return;
+      if (!picture.creatures || (!flung.size && !posers.length)) return;
       for (const o of picture.creatures) {
+        for (const fn of posers) fn(o);
         const f = flung.get(o.id);
         if (!f || f.h <= 0.02) continue;
         o.grounded = false;
