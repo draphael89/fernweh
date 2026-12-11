@@ -178,7 +178,7 @@ export function createKit(S, bolts, actor) {
     const at = [p[0], why?.c ? p[1] : ground(p[0], p[2]) + 0.4, p[2]];
     const done = burst(rec, at, { radius: B.radius, damage: Math.min(B.most, B.base + B.perSpeed * n.speed), fling: B.fling, lift: B.lift, heavy: true });
     fx.wave(at, { reach: B.radius * 2.2, life: 0.9, power: 1.4, kind: 'dust' });
-    fx.debris(at, { n: 26, speed: 15, size: 0.4, kind: 'earth', up: 0.75, life: 7 });
+    fx.debris(at, { n: 26, speed: 15, size: 0.2, kind: 'earth', up: 0.75, life: 7, radius: 2 });
     fx.column(at, { radius: 5, height: 20, life: 2.4, kind: 'dust', rise: 9 });
     fx.ring(at, { from: 1, to: B.radius * 1.5, life: 0.5, width: 1.6, colour: fx.HUES.white, power: 2.6 });
     fx.ring(at, { from: 0.5, to: B.radius, life: 0.8, width: 2.6, colour: fx.HUES.gold, power: 1.5, soft: 1 });
@@ -233,7 +233,7 @@ export function createKit(S, bolts, actor) {
     if (third) {
       fx.ring(low, { from: 0.5, to: r * 1.5, life: 0.5, width: 1.4, colour: fx.HUES.white, power: 1.6, soft: 1 });
       fx.wave(low, { reach: r * 2, life: 0.6, power: 1, kind: 'dust' });
-      fx.debris(low, { n: 14, speed: 9, size: 0.3, kind: 'earth', up: 0.65, life: 5 });
+      fx.debris(low, { n: 14, speed: 9, size: 0.13, kind: 'earth', up: 0.65, life: 5, radius: 2.5 });
       fx.shockwave(low, { reach: 30, life: 0.45, strength: 0.5 });
     }
     fx.shake(third ? 0.5 : 0.22, { tight: !third });
@@ -379,7 +379,7 @@ export function createKit(S, bolts, actor) {
       fx.particles('dust', 22, at, { spread: 15, up: 5, size: 1.2, vary: 0.8, life: 1.4, colour: fx.HUES.earth, alpha: 0.42, grow: 2, drag: 1, fall: 4, radius: r * 0.3 });
       fx.light(V.add(at, [0, 1.5, 0]), { colour: hue(), power: 30 + 30 * k, reach: r * 5, life: 0.7 });
       fx.shockwave(at, { reach: r * 3.5, life: 0.55, strength: 0.5 + 0.5 * k });
-      fx.debris(at, { n: 10 + 14 * k, speed: 12, size: 0.3, kind: 'earth', up: 0.7, life: 6 });
+      fx.debris(at, { n: 10 + 14 * k, speed: 12, size: 0.18, kind: 'earth', up: 0.7, life: 6 });
       for (const h of done.hits.slice(0, 4)) fx.arc(at, combat.middle(h.c), { power: ARC, life: 0.2, branches: 1 });
       told(O.name, 'lands', { at, hits: done.hits.length, k });
     };
@@ -423,7 +423,7 @@ export function createKit(S, bolts, actor) {
     fx.ring(at, { from: 1, to: r * 1.7, life: 0.5, width: 1.8, colour: fx.HUES.white, power: 3.2 });
     fx.ring(at, { from: 0.5, to: r * 1.1, life: 0.9, width: 3, colour: hue(), power: 2, soft: 1 });
     fx.wave(at, { reach: r * 2.4, life: 1, power: 1.2 + k, kind: 'dust' });
-    fx.debris(at, { n: 20 + 30 * k, speed: 14 + 8 * k, size: 0.45, kind: 'rock', up: 0.8, life: 9 });
+    fx.debris(at, { n: 20 + 30 * k, speed: 14 + 8 * k, size: 0.16, kind: 'rock', up: 0.8, life: 9, radius: r * 0.3 });
     fx.column(at, { radius: r * 0.4, height: 14 + 30 * k, life: 3, kind: 'dust', rise: 10 });
     for (const h of done.hits.slice(0, 5)) fx.arc(V.add(at, [0, 1, 0]), combat.middle(h.c), { power: ARC, life: 0.25, branches: 2 });
     fx.particles('spark', 110, at, { spread: 22, up: 13, size: 0.16, life: 1.1, colour: hue(), glow: 3.6, drag: 0.9, fall: 10, radius: r * 0.2 });

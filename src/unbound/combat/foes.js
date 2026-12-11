@@ -292,7 +292,7 @@ export function createFoes(S) {
         strike(c, foe, lands, { amount: L.hit, knock: L.knock, lift: L.lift, stagger: L.stagger, heavy: true, from: at });
         fx.ring(at, { from: 0.8, to: L.radius, life: 0.3, width: 1, colour: fx.HUES.white, power: 2 });
         fx.wave(at, { reach: L.radius * 2, life: 0.7, power: 1, kind: 'dust' });
-        fx.debris(at, { n: 16, speed: 9, size: 0.35, kind: 'earth', up: 0.7, life: 6 });
+        fx.debris(at, { n: 16, speed: 9, size: 0.16, kind: 'earth', up: 0.7, life: 6, radius: 1.5 });
         fx.particles('dust', 30, at, { spread: 13, up: 5, size: 1.2, vary: 0.8, life: 1.3, colour: fx.HUES.earth, alpha: 0.42, grow: 2, drag: 1.2, fall: 2.5, radius: 2 });
         fx.shake(lands ? 0.3 : 0.5);
         audio.play('thud', { strength: 1 });

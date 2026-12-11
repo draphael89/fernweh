@@ -186,7 +186,7 @@ export function createCombat({ game, time, bus, fx, audio }) {
         if (fell > THROWN.fallFrom && n.S.realm === 'land') {
           const at = [n.x, n.y + 0.2, n.z];
           fx.particles('dust', 10 + fell * 2, at, { spread: 5 + fell * 0.5, up: 1.6, size: 0.9, life: 1.1, colour: fx.HUES.dust, alpha: 0.55, grow: 1.6, drag: 1.8, fall: 0.4, flat: true, radius: 1 });
-          fx.debris(at, { n: 6, speed: 5 + fell * 0.4, size: 0.25, kind: 'earth', up: 0.5, life: 5 });
+          fx.debris(at, { n: 6, speed: 5 + fell * 0.4, size: 0.12, kind: 'earth', up: 0.5, life: 5 });
           if (me?.alive) damage(me, { amount: Math.min(THROWN.fallMost, (fell - THROWN.fallFrom) * THROWN.perMetre), by: f.by, kind: 'fall', stagger: 0.7 });
           else audio.play('thud', { strength: clamp(0.25 + fell / 20, 0.2, 0.8) });
         }
