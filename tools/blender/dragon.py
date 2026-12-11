@@ -12,26 +12,48 @@ same bytes.
 The file, for whoever puts it in a fight
 ----------------------------------------
 Engine space: metres, +Y up, the dragon faces -Z, its right is +X; the origin is the middle of
-the body between the wing shoulders. About 73 m from wingtip to wingtip and 60 m from snout to
-tail's tip. Standing, its soles are `performance.ground` below the origin.
+the body between the wing shoulders. About 74 m from wingtip to wingtip and 60 m from snout to
+tail's tip. Standing, its soles are `performance.ground` (about -9.1 m) below the origin.
+src/render/dragon.js draws it, src/render/dragon-pose.js poses it and answers where the mouth
+and the hurtboxes are, src/render/hero-clips.js plays the clips, tools/dragon-check.mjs judges
+the file (against matrices Blender evaluated, with --proof), tools/blender/dragon_render.py
+renders it for the eye.
 
-Material ids (extra.x): 0 hide, 1 sail, 2 horn, 3 eye, 4 mouth, 5 tooth.
+Material ids (extra.x): 0 hide, 1 sail, 2 horn, 3 eye, 4 mouth, 5 tooth. extra.y: on hide, how
+much the point is a belly plate; on horn and tooth, root to tip; on a sail, how far it bellies
+in the air. extra.zw: on hide, sixteen bits of the run along the body from the tail's tip
+(performance.hide.along metres at full scale; performance.hide.throat is where the throat begins
+and ends, for the furnace's glow); on a sail and an eye, a place on it. Colours are stored as
+square roots; alpha is baked occlusion.
 
-Bones: root; chest, waist, hips; neck1..neck6, head, jaw; tail1..tail10; thigh, shin, hock, foot
-and arm, forearm, paw (.L/.R); humerus, radius, hand, thumb and f1a..f4c (.L/.R) in each wing.
-`mouth` is a socket with no skin: its head is the point fire leaves from, between the front
-teeth, and its tail is the way the fire goes. Hurtboxes are capsules along bones, listed with
-their radii in `performance.hurtboxes`.
+Bones (69): root; chest, waist, hips; neck1..neck6, head, jaw; tail1..tail10; thigh, shin, hock,
+foot and arm, forearm, paw (.L/.R); humerus, radius, hand, thumb and f1a..f4c (.L/.R) in each
+wing (f1 the leading finger; a, b, c from the palm out). `mouth` is a socket with no skin: its
+head is the point fire leaves from, between the front teeth, and its tail is the way the fire
+goes (performance.sockets.mouth names it).
+
+Hurtboxes (performance.hurtboxes) are capsules along bones, radius in metres at the bone's head
+and at its tail: head, neck2, neck4, neck6, chest, waist, hips, tail2, tail4, tail6, tail8,
+humerus and radius (.L/.R), thigh (.L/.R), arm (.L/.R). The head is the one to make count.
+
+Clips (30 a second): glide, flap, hover, dive and stand loop; fire, bite, tailswipe, hit, death
+and land play once. They stay in place (the game moves the dragon); the root carries only a
+beat's bob, a lunge's reach, the hover's rearing and the death's tumble. fire, bite, tailswipe,
+hit, death and land begin in the hover's pose and the first four return to it; land ends as
+stand begins; death ends limp and holds while the game drops it. Events, in frames:
+  flap, hover { down, up }                 fire { windup, active, recover }
+  bite, tailswipe { windup, active, hit, recover }     death { limp }     land { touch }
+Curves, a value a frame: air (how hard the wings press down: the sails belly with it) and fire
+(the furnace: climbs 0 to 1 through the fire clip's wind-up, 1 while it breathes).
 
 header.performance = {
   format: "hero-clips-1", fps, sockets: { mouth: "mouth" }, ground: metres,
-  hurtboxes: [{ bone, radius: [at head, at tail] }],
+  hurtboxes: [{ bone, radius: [at head, at tail] }], hide: { along, throat: [from, to] },
   clips: { name: { frames, fps, loop, bones: [index into header.bones], rot: base64 of int16
            (frames x bones x 4: x y z w, each / 32767), pos: [[x, y, z] a frame] for root if it
            moves, events: { name: frame }, curves: { name: [value a frame] } } } }
 A bone's turn is relative to its parent's and given in the model's own axes at rest:
 world turn = parent's world turn x this one; a bone's head stays where its parent carries it.
-src/render/hero-clips.js plays them.
 """
 import json
 import math
@@ -55,6 +77,7 @@ import dragon_anatomy as A          # noqa: E402
 import dragon_rig as rig            # noqa: E402
 import dragon_wing as wing          # noqa: E402
 import dragon_clips as clips        # noqa: E402
+import dragon_paint as paint        # noqa: E402
 
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 
@@ -68,7 +91,9 @@ BLEND = arg("--blend", "")
 PROOF = arg("--proof", "")
 FAST = "--fast" in ARGS
 VOXEL = arg("--voxel", 0.014 if FAST else 0.0075)
-SKIN_TRIS = arg("--triangles", 16000 if FAST else 42000)
+SKIN_TRIS = arg("--triangles", 16000 if FAST else 40000)
+HEAD_VOXEL = 0.0065 if FAST else 0.0036
+HEAD_TRIS = 5000 if FAST else 11000
 MATERIALS = ("hide", "sail", "horn", "eye", "mouth", "tooth")
 MAT = {name: i for i, name in enumerate(MATERIALS)}
 S = A.SCALE
@@ -111,20 +136,17 @@ def arrays(mesh):
     return V.reshape(-1, 3).astype(float), F.reshape(-1, 3).astype(np.int64)
 
 
-def build_skin():
-    F = A.build_field(VOXEL)
-    log("field", F.f.shape)
+def remeshed(F, triangles, smooth=6):
+    """A distance field's surface as triangles: surface nets, relaxed, then thinned evenly on both sides."""
     verts, quads = sdf.surface_nets(F)
-    edges = sdf.edges_of(quads)
-    verts = sdf.taubin(verts, edges, 6)
-    log(f"surface nets: {len(verts)} verts")
+    verts = sdf.taubin(verts, sdf.edges_of(quads), smooth)
     obj = make_object("skin", verts, quads)
     bpy.context.view_layer.objects.active = obj
     obj.select_set(True)
     m = obj.modifiers.new("t", "TRIANGULATE")
     bpy.ops.object.modifier_apply(modifier=m.name)
     m = obj.modifiers.new("d", "DECIMATE")
-    m.ratio = min(1.0, SKIN_TRIS / len(obj.data.polygons))
+    m.ratio = min(1.0, triangles / len(obj.data.polygons))
     m.use_symmetry = True
     m.symmetry_axis = "X"
     m.use_collapse_triangulate = True
@@ -133,11 +155,81 @@ def build_skin():
     bpy.data.objects.remove(obj)
     used = np.zeros(len(V), bool)
     used[T] = True
-    V, T = V[used], (np.cumsum(used) - 1)[T]
+    return V[used], (np.cumsum(used) - 1)[T]
+
+
+def packed(s):
+    """A run along the body as the two free bytes: sixteen bits of it."""
+    q = np.clip(np.floor(np.asarray(s, float) / A.S_MAX * 65535 + 0.5), 0, 65535)
+    return np.stack([np.floor(q / 256), q % 256], 1) / 255.0
+
+
+def build_skin():
+    F = A.build_field(VOXEL)
+    log("field", F.f.shape)
+    V, T = remeshed(F, SKIN_TRIS)
     N = sdf.vertex_normals(V, T)
-    col, rough = A.body_colour(V, N)
+    col, plate, s = paint.hide(V, N)
     log(f"skin: {len(V)} verts, {len(T)} tris")
-    return Part(V, T, col, rough, MAT["hide"], N=N, name="skin")
+    return Part(V, T, col, plate, MAT["hide"], N=N, uv=packed(s), name="skin")
+
+
+def build_head():
+    """The skull and the lower jaw: fields of their own, finer, each rigid on its bone."""
+    parts = []
+    for name, bone, field, tris in (("skull", "head", A.build_skull, HEAD_TRIS), ("jaw", "jaw", A.build_jaw, HEAD_TRIS // 2)):
+        V, T = remeshed(field(HEAD_VOXEL), tris, smooth=4)
+        N = sdf.vertex_normals(V, T)
+        col, mouth = paint.head(V, N, name == "jaw")
+        p = Part(V, T, col, 0.0, MAT["hide"], N=N, weights={bone: np.ones(len(V))}, name=name)
+        p.mat = np.where(mouth > 0.5, MAT["mouth"], MAT["hide"])
+        parts.append(p)
+        log(f"{name}: {len(V)} verts, {len(T)} tris")
+    return parts
+
+
+def rigid(V, F, col, rough, mat, bone, name, uv=None):
+    return Part(V, F, col, rough, MAT[mat], weights={bone: np.ones(len(V))}, uv=uv, name=name)
+
+
+def build_trim():
+    """What grows out of the hide, left side and midline: horns, spikes, teeth, eyes, claws, tongue, the tail's blade."""
+    left, middle = [], []
+    for V, F, u, _ in A.horn_meshes():
+        left.append(rigid(V, F, paint.horn(u), u, "horn", "head", "horn"))
+    for base, tip, r, bone in A.small_spikes():
+        V, F, u = A.spike(base, tip, r, n=6, bend=(tip - base)[[0, 2, 1]] * np.array([0, 0.12, -0.12]))
+        (middle if abs(base[0]) < 1e-9 else left).append(rigid(V, F, paint.horn(u, 0.5), u, "horn", bone, "spike"))
+    for base, tip, r, bone in A.teeth():
+        V, F, u = A.spike(base, tip, r, n=6, bend=A.HU * -0.006)
+        col = paint.blend(paint.TOOTH * 0.70, paint.TOOTH, sdf.smoothstep(0.0, 0.35, u))
+        left.append(rigid(V, F, col, u, "tooth", bone, "tooth"))
+    c = A.H(A.EYE[0], A.EYE[1], A.EYE[2])
+    V, F = A.sphere(c, A.EYE_R)
+    d = (V - c) / A.EYE_R
+    uv = np.clip(np.stack([0.5 + 0.5 * (d @ A.HU), 0.5 + 0.5 * (d @ A.HN)], 1), 0, 1)
+    left.append(rigid(V, F, np.tile(paint.EYE, (len(V), 1)), 0.1, "eye", "head", "eye", uv=uv))
+    for base, tip, bend, r, bone in A.claws():
+        V, F, u = A.spike(base, tip, r, n=7, bend=bend, rows=5)
+        left.append(rigid(V, F, paint.horn(u, 0.75), u, "horn", f"{bone}.L", "claw"))
+    V, F, u = A.tongue()
+    middle.append(rigid(V, F, paint.blend(paint.FLESH, paint.FLESH * 1.5, u), 0.4, "mouth", "jaw", "tongue"))
+    V, F, u = A.tail_blade()
+    middle.append(rigid(V, F, paint.horn(0.55 + 0.45 * u, 1.0), u, "horn", "tail9", "tailblade"))
+    return left, middle
+
+
+def build_spines(skin):
+    """The crest down the back: each blade rides on the skin under it."""
+    parts = []
+    for base, along, normal, height, length in A.spine_rows():
+        V, F, u = A.blade(base, along, normal, height, length)
+        near = int(np.argmin(np.linalg.norm(skin.V - base, axis=1)))
+        weights = {name: np.full(len(V), w[near]) for name, w in skin.weights.items() if w[near] > 0.02}
+        total = sum(w[0] for w in weights.values())
+        weights = {k: w / total for k, w in weights.items()}
+        parts.append(Part(V, F, paint.horn(0.15 + 0.85 * u, 0.7), u, MAT["horn"], weights=weights, name="spine"))
+    return parts
 
 
 def make_rig(bones):
@@ -185,6 +277,17 @@ def heat_weights(skin, arm, names):
     deg = sdf.degrees(edges, len(W))
     for _ in range(4):
         W = W + 0.5 * (sdf.neighbour_mean(W, edges, deg) - W)
+    # The wing's arm carries only the root of itself: the mound of muscle it springs from stays on the chest.
+    for side, sfx in rig.SIDES:
+        m = np.array([side, 1, 1])
+        a = A.WING["shoulder"] * m
+        ab = (A.WING["elbow"] * m - a) * 0.25
+        t = np.clip(((skin.V - a) @ ab) / (ab @ ab), 0, 1)
+        d = np.linalg.norm(skin.V - (a + t[:, None] * ab), axis=1)
+        i = names.index(f"humerus.{sfx}")
+        lost = W[:, i] * sdf.smoothstep(0.10, 0.24, d)
+        W[:, i] -= lost
+        W[:, names.index("chest")] += lost
     return {name: W[:, i] for i, name in enumerate(names) if W[:, i].max() > 0}
 
 
@@ -221,6 +324,8 @@ def occlusion(parts, reach, rays=40):
             edges = sdf.edges_of(p.F)
             deg = sdf.degrees(edges, len(p.V))
             ao = 0.45 * ao + 0.55 * sdf.neighbour_mean(ao, edges, deg)
+        if p.name == "tooth":
+            ao = 0.55 + 0.45 * ao                 # teeth stay bright in the dark of the mouth
         p.ao = ao if p.ao is None else p.ao * ao
 
 
@@ -234,7 +339,7 @@ def assemble(parts, names):
             W[o:o + len(p.V), names.index(name)] += w
     return dict(
         V=V * S, F=F, W=rig.four(W),
-        col=np.concatenate([p.col for p in parts]),
+        col=np.sqrt(np.clip(np.concatenate([p.col for p in parts]), 0, 1)),
         ao=np.clip(np.concatenate([np.ones(len(p.V)) if p.ao is None else p.ao for p in parts]), 0.14, 1.0),
         rough=np.concatenate([p.rough for p in parts]),
         mat=np.concatenate([p.mat for p in parts]),
@@ -305,12 +410,14 @@ def main():
     log(f"{len(bones)} bones")
 
     skin = build_skin()
-    left = wing.bones(Part, MAT) + wing.sails(Part, MAT)
-    parts = [skin] + left + [wing.mirrored(p, Part) for p in left]
+    head = build_head()
+    trim, middle = build_trim()
+    left = wing.bones(Part, MAT) + wing.sails(Part, MAT) + trim
 
     arm = make_rig(bones)
     log("weighting the skin")
     skin.weights = heat_weights(skin, arm, names)
+    parts = [skin] + head + middle + build_spines(skin) + left + [wing.mirrored(p, Part) for p in left]
     if not FAST:
         log("tracing occlusion")
         occlusion(parts, reach=0.42)
@@ -324,6 +431,7 @@ def main():
     performance = {
         "format": "hero-clips-1", "fps": clips.FPS, "sockets": {"mouth": "mouth"}, "ground": round(A.SOLE * S, 4),
         "hurtboxes": [{"bone": b, "radius": [r0, r1]} for b, r0, r1 in rig.HURTBOXES],
+        "hide": {"along": round(A.S_MAX * S, 4), "throat": [round(v * S, 4) for v in A.throat_span()]},
         "clips": tracks,
     }
     arm.animation_data.action = None

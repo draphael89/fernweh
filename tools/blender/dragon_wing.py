@@ -20,8 +20,8 @@ ARM_N = 7           # points a span along the arm
 FINGER_N = 8
 BONE_DARK = np.array([0.030, 0.022, 0.024])
 BONE_WARM = np.array([0.110, 0.030, 0.020])
-SAIL = np.array([0.210, 0.030, 0.018])
-SAIL_DARK = np.array([0.060, 0.012, 0.012])
+SAIL = np.array([0.105, 0.016, 0.012])
+SAIL_DARK = np.array([0.040, 0.010, 0.011])
 SAIL_EDGE = np.array([0.028, 0.010, 0.012])
 
 
@@ -49,7 +49,7 @@ def bones(Part, MAT):
     V, F, _ = A.tube(path, radii, n=10, squash=0.82)
     sv = np.concatenate([np.repeat(s, 10), [s[0], s[-1]]])
     col = np.outer(np.ones(len(V)), BONE_DARK) + np.outer(smoothstep(0.2, -0.6, sdf.vertex_normals(V, F)[:, 2]), BONE_WARM - BONE_DARK)
-    parts.append(Part(V, F, col, 0.45, MAT["hide"], weights=R.arm_weights(sv, "L"), name="wingarm"))
+    parts.append(Part(V, F, col, 0.0, MAT["hide"], weights=R.arm_weights(sv, "L"), name="wingarm"))
     for k in range(4):
         path = finger_path(k)
         s = np.arange(len(path)) / FINGER_N
@@ -57,7 +57,7 @@ def bones(Part, MAT):
         V, F, _ = A.tube(path, radii, n=7, squash=0.9)
         sv = np.concatenate([np.repeat(s, 7), [s[0], s[-1]]])
         col = np.outer(np.ones(len(V)), BONE_DARK)
-        parts.append(Part(V, F, col, 0.40, MAT["hide"], weights=R.finger_weights(k, sv, "L"), name="finger"))
+        parts.append(Part(V, F, col, 0.0, MAT["hide"], weights=R.finger_weights(k, sv, "L"), name="finger"))
     # the thumb: a hooked claw standing forward of the wrist
     w, t = A.WING["wrist"], A.WING["thumb"]
     path = A.bezier([w, w + (t - w) * 0.55 + v3(0.02, 0, 0.012), t], 5)
@@ -125,18 +125,18 @@ def sails(Part, MAT):
     edge = np.maximum(tt, 0)
     parts.append(Part(V, F, sail_colour(tt, ss, edge), np.sin(math.pi * ss) * np.sin(math.pi * tt ** 0.8), MAT["sail"],
                       weights=w, uv=np.stack([tt, ss], 1), name="sail"))
-    # in front of the arm, from the root of the neck to the wrist
+    # in front of the arm, from before the shoulder to the wrist: it shuts with the elbow
     s, t = np.linspace(0, 1, 18)[:, None] * np.ones((1, 7)), np.ones((18, 1)) * np.linspace(0, 1, 7)[None, :]
     back = at(arm, s * 2.0, ARM_N)
     wrist = arm[2 * ARM_N]
-    front = A.PROP + (wrist - A.PROP) * s[..., None] + v3(0, 0.10, 0) * (np.sin(math.pi * s) ** 1.2)[..., None]
+    front = A.PROP + (wrist - A.PROP) * s[..., None] + v3(0, 0.06, 0) * (np.sin(math.pi * s) ** 1.2)[..., None]
     P = back * (1 - t[..., None]) + front * t[..., None]
     V, F = A.sheet(P, flip=True)
     ss, tt = s.ravel(), t.ravel()
     lead = 0.55 * tt
     w = R.summed(
         R.scaled(R.arm_weights(ss * 2.0, "L"), 1 - lead),
-        {"chest": lead * (1 - ss), "radius.L": lead * ss},
+        {"humerus.L": lead * (1 - ss), "radius.L": lead * ss},
     )
     parts.append(Part(V, F, sail_colour(tt, ss * 0 + 0.5, tt), np.sin(math.pi * ss) * tt * 0.5, MAT["sail"], weights=w,
                       uv=np.stack([tt, ss], 1), name="sail"))

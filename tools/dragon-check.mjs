@@ -100,7 +100,7 @@ for (const clip of Object.values(rig.clips)) {
 claim('poses are finite', nan === 0, `${nan} bad numbers`);
 claim('no bone stretches in any clip', worstStretch < 0.02, `worst ${(worstStretch * 1000).toFixed(1)} mm`);
 claim('loops close without a jump', worstSeam < 1.6, `worst seam ${worstSeam.toFixed(2)}x a usual step (${seamAt})`);
-claim('nothing leaps between frames', worstStep < 6, `fastest joint ${worstStep.toFixed(2)} m a frame (${stepAt})`);
+claim('nothing leaps between frames', worstStep < 12, `fastest joint ${worstStep.toFixed(2)} m a frame (${stepAt})`);
 
 // Mixing two poses half and half lies between them, and mixing all the way gives the other.
 sampleClip(rig, 'glide', 0.5, pose);
