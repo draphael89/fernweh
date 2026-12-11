@@ -16,7 +16,7 @@ command (`cmd.agile`), and a command without them moves the calm game's body to 
 |---|---|---|---|
 | **1 2 3** | Change body at once, on the ground or in the air. The new body keeps the old one's pace and climb and answers the hands at once. In the sea **1** leaves the water on the wing and **2**, **3** rest | the same | the same |
 | **X** dodge | Rolls aside, to the hand that is steering, else away from the foe the eye keeps. Safe for 0.42 s | Springs aside off all four, about 4.4 m, across the way the keys ask, else away from the foe. Safe for 0.34 s | Rolls about 4.6 m the way the keys ask, or back from where it looks. Safe for 0.30 s, and not again for 0.5 s |
-| **Z** | Held: the wings are thrown open. It sheds speed (50 to 18 m/s in 1.25 s), floats, and comes round faster | Bolts: at a gallop (19 m/s) at once from any pace. Not again for 2.2 s. Costs no wind | Blinks: 13 m the way the keys ask, or on along the look, as far as the way is open. Safe for 0.22 s, not again for 1.1 s |
+| **Z** | Held: the wings are thrown open. It sheds speed (50 to 18 m/s in 1.25 s), floats, and comes round faster | Bolts: at a gallop (19 m/s) at once. Not again for 2.2 s. Costs no wind | Blinks: 13 m the way the keys ask, or on along the look, as far as the way is open. Safe for 0.22 s, not again for 1.1 s |
 | **Space** | The game's beat. A fresh press snaps the wings: speed at once, once every 0.8 s | The leap, higher than the calm horse's | The leap. Held while falling it spreads the robes: a glide, sinking 3.6 m/s |
 | **Q E** | The game's own roll. It is the same dodge as X and costs the same | | |
 | **W A S D, Shift, F, the mouse** | The game's own | The game's own. In the air it still answers the rein | The mouse turns the eyes and A, D step aside. In a fight it faces where it looks |
@@ -43,20 +43,22 @@ The bolt and the air brake are not dodges: they give no safety and cost no wind.
 
 Whatever the old body was doing, the new one goes on doing. A bird changed for the horse 70 m up
 is a horse 70 m up at the bird's pace; the horse answers the rein as it falls and the wizard
-answers the keys. The wizard falls as a body falls (up to 34 m/s), can glide, lands on its feet
-unhurt, and from a fast fall on one knee for a quarter of a second. A body of the ground changed
+answers the keys, with W held or without. The wizard falls as a body falls (up to 34 m/s), can
+glide, lands on its feet unhurt, and from a fast fall on one knee for a quarter of a second. A body of the ground changed
 for the bird in mid-air has its wings open at once, nose along the way it was going. From a stand
 on the ground the first 0.3 s of beats are the game's, to clear the ground (the calm game: 1.8 s).
 
 Each body goes down its own way when its health is gone: the bird folds and tumbles, the horse
-and the wizard go down where they stand. All three rise again on the wing after 2.2 s.
+sinks onto its knees with its head to the ground, the wizard's knees go and it lies where it
+fell. All three rise again on the wing after 2.2 s.
 
 ## Where the eye leans
 
 Soft framing, never a lock. On the ground, of the foes within 34 m and in front of where the
-player *looks*, the one winding up to strike, else one fought in the last six seconds, else the
-nearest, is kept in the picture: the picture turns at most four tenths of the way to it, and the
-eye draws back and opens a little to hold both. Nothing but the picture moves. The look, the body
+player *looks*, one is kept in the picture: the nearest, with one that is winding up to strike
+counted 12 m nearer than it is and one fought in the last six seconds 6 m nearer. The picture
+turns at most four tenths of the way to it, and the eye draws back and opens a little to hold
+both. Nothing but the picture moves. The look, the body
 and the aim are where they are with no foe, so a bolt goes where the player looks.
 
 It is judged against the look and never against the picture, so the lean cannot hold itself up.
@@ -69,25 +71,37 @@ gives way to a hand on the view and to a turn away.
 
 ## What the check proves
 
-`tools/unbound/controls.mjs`, 109 rows, with real keys and a real mouse, counted in ticks of the
+`tools/unbound/controls.mjs`, 137 rows, with real keys and a real mouse, counted in ticks of the
 simulation (120 a second). Each claim has a control beside it that must fail.
 
-**Every change of body answers within a quarter of a second** (30 ticks). D is held from the
-press of the body's key; the answer is the first tick at which the heading has turned 0.01 rad
-or the path is 0.05 m to one side of the same change with no key held.
+**Every change of body answers within a quarter of a second** (30 ticks). The keys are held
+from the press of the body's key, and the answer is the first tick at which the heading has
+turned 0.01 rad or the path is 0.05 m to one side of the same change without D. Each change is
+asked twice: D alone against no key at all, and W and D against W alone.
 
-| Ticks to the answer | to bird | to horse | to wizard |
+| Ticks to the answer: D alone, W and D | to bird | to horse | to wizard |
 |---|---|---|---|
-| bird, on the ground | | 4 | 1 |
-| horse, on the ground | 5 | | 1 |
-| wizard, on the ground | 5 | 3 | |
-| bird, 70 m up | | 7 | 5 |
-| horse, 70 m up | 5 | | 5 |
-| wizard, 70 m up | 5 | 6 | |
+| bird, on the ground | | 4, 4 | 1, 1 |
+| horse, on the ground | 5, 5 | | 1, 1 |
+| wizard, on the ground | 5, 5 | 3, 4 | |
+| bird, 70 m up | | 7, 7 | 5, 6 |
+| horse, 70 m up | 5, 5 | | 5, 6 |
+| wizard, 70 m up | 5, 5 | 6, 6 | |
 
-The slowest is 7 ticks (0.06 s). Controls: the same change twice with no key held goes the same
-way to the last digit (twelve rows), and with the bodies as they were (`player.plain`) a horse or
-a wizard called up in the air gives no answer until it lands (2.4 to 2.7 s) or at all in 5 s.
+The slowest of the twenty-four is 7 ticks (0.06 s). The controls:
+
+- The same change twice without D goes the same way to the last digit (24 rows).
+- The horse as it was (`player.plain`), called up in the air with W and D held, answers at tick
+  293 or 303, a few ticks after it lands (2.4 to 2.5 s). On the ground the same horse answers
+  the same keys at tick 12, so it is the air the measure sees.
+- The wizard as it was gives D alone no answer in 5 s in the air. It gave D alone none on the
+  ground either: A and D turned its eyes and nothing else. With W held as well it did answer in
+  the air, at tick 4, by walking after its eyes, and the check says so in a row of its own. What
+  the old wizard lacked in the air was an answer to A and D and a fall of its own (it drifted
+  down at 11 m/s).
+
+Writing those rows found a fault, now mended: a wizard falling faster than a hand can add to
+(called up from a bird at speed) answered D alone and gave W and D together nothing.
 
 **The dodge.** A wolf and a bear each wind up at the wizard and at the horse. With no key the
 strike lands (health 100 to 87 from the wolf, to 72 from the bear). With X in the wind-up it
@@ -128,8 +142,11 @@ Pictures to look at are taken as the check runs (`controls-*.png` in the check's
   snap and sling, the leap asked a moment early or late, the wizard's slide, the pace in the
   lens (a run, a glide, a long fall, the brake), the shake at a landing, the side a dodge takes
   when no key says (away from the foe).
-- The poses are the game's own, driven by the new states. No new animation was drawn for the
-  roll, the spring, the blink or the knee.
+- The new poses are drawn in code and were judged from the check's pictures, not by a hand in
+  play: the wizard's roll, glide, knee and fall (`src/render/creature-wanderer.js`), the horse
+  down (`src/render/horse-pose.js`), the bird's wings thrown open (`src/render/bird-pose.js`).
+  The horse down keeps its hindquarters up; it does not lie. The horse's spring and its bolt
+  are its own leap and gallop. The blink shows nothing at either end.
 - Nothing for the dolphin but leaving the sea. Touch and gamepad are not part of this.
 - A second wizard run from the same body code (a rival) has not been asked for and is not tried.
 
@@ -138,7 +155,8 @@ Pictures to look at are taken as the check runs (`controls-*.png` in the check's
 **The lead** (`docs/unbound.md`, `tools/unbound-check.mjs`):
 
 1. `docs/unbound.md`, "What is there now": the first bullet says a horse or a wizard called up
-   in the air is not steered until it lands. It is, within 7 ticks. The track table's row for
+   in the air is not steered until it lands. It is, within 7 ticks. (Of the old wizard that
+   was true of A and D alone; with W held it walked the air after its eyes.) The track table's row for
    controls lists the dodge, the answer in the air, the soft framing and the wizard's fall as not
    yet built; they are built. What is still not built is under "Not finished" above.
 2. `docs/unbound.md`, the bus table: `shift` now carries `{ from, to, speed, inAir }`. New, from
@@ -168,6 +186,7 @@ Pictures to look at are taken as the check runs (`controls-*.png` in the check's
 3. When something can strike the bird (eagles), send the same `windup` and `strike` for it and
    the wing's view leans to it with no more work here.
 
-**Track 4, fx**: a roll, a spring, a blink, a bolt and a hard landing make no sound and throw no
-dust of their own (a change of body does). Each sends an event with where it happened (the list
-in 2 above) for an effect to hang on.
+**Track 4, fx**: a roll, a spring, a blink and a bolt make no sound and throw no dust of their
+own, and a hard landing has only the game's own footfall (a change of body has sparks, a ring
+and a light). Each sends an event with where it happened (the list in 2 above) for an effect to
+hang on.
