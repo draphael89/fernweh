@@ -41,6 +41,7 @@ export function createMount(land) {
     stagger: 0,         // speed a hard landing has still to take
     side: 0,            // m/s it is still springing to one hand (a sidestep: only ever asked for by cmd.agile)
     spring: 0,          // seconds of that spring still to run
+    bolted: 0,          // seconds before it can be made to bolt again (cmd.agile.bolt)
     fell: 0,            // how fast it last came down, m/s (told with 'land')
   };
   const ground = (x, z) => land.footingAt?.(x, z) ?? land.heightAt(x, z);
@@ -60,7 +61,7 @@ export function createMount(land) {
   function place({ x, z, heading = m.heading, speed = 0 }) {
     const h = ground(x, z);
     // Pulling back to land means halting, not backing off, until the rein is let go.
-    Object.assign(m, { x, z, y: Math.max(h, -1.3), vy: 0, heading, speed, onGround: h >= -1.3, swimming: h < -1.3, busy: 0, held: speed > 6 ? 2 : 0, still: 0, turn: 0, lean: 0, braced: speed < 0.5, asked: 0, footing: 0, leapt: false, stagger: 0, skid: 0, shaken: 0, sprung: 0, side: 0, spring: 0, rung: speed > RUNG ? Math.floor(Math.log2(speed / RUNG)) : -1 });
+    Object.assign(m, { x, z, y: Math.max(h, -1.3), vy: 0, heading, speed, onGround: h >= -1.3, swimming: h < -1.3, busy: 0, held: speed > 6 ? 2 : 0, still: 0, turn: 0, lean: 0, braced: speed < 0.5, asked: 0, footing: 0, leapt: false, stagger: 0, skid: 0, shaken: 0, sprung: 0, side: 0, spring: 0, bolted: 0, rung: speed > RUNG ? Math.floor(Math.log2(speed / RUNG)) : -1 });
     m.gait = gaitFor(speed, speed > 11 ? 'gallop' : speed > 6 ? 'canter' : speed > 2.7 ? 'trot' : 'stand');
     m.surface = surfaceAt(x, z, h);
     m.phase = 0; // first bearing hoof lands on contact; subsequent feet follow the gait
@@ -427,9 +428,13 @@ export function createMount(land) {
         if (m.spring <= 0) m.side = 0;
       }
       // Bolting (cmd.agile.bolt): the quarters driven under it, and it is away at a gallop at once.
-      if (A.bolt && !m.swimming && m.busy <= 0) {
+      // Not twice in a breath: each one is a kick of speed, and they would add up without end.
+      m.bolted = Math.max(0, m.bolted - dt);
+      if (A.bolt && m.bolted <= 0 && !m.swimming && m.busy <= 0) {
         m.speed = Math.max(m.speed + A.boltKick * (m.onGround ? 1 : 0.5), m.onGround ? A.boltTo : m.speed);
         m.stagger = 0;
+        m.bolted = A.boltEvery;
+        m.braced = false;
         m.events.push(['bolt', { speed: m.speed }]);
       }
     }

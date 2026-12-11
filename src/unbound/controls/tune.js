@@ -11,6 +11,16 @@ export const BUFFER = 0.18;
 // How long nothing can touch you from the start of each dodge.
 export const SAFE = { bird: 0.42, horse: 0.34, wizard: 0.3, blink: 0.22 };
 
+// What a dodge costs. Wind is one breath for all three bodies: each dodge spends some, a dodge
+// that cannot be paid for is not made, and it comes back only after a moment with none spent.
+// From full that is three dodges in a row and then about one every second and a half.
+export const WIND = {
+  full: 1,
+  dodge: 0.3, blink: 0.45,      // the bird's roll, the horse's spring and the wizard's roll; and the blink
+  after: 0.8,                   // seconds after the last one spent before any comes back
+  back: 0.28,                   // and how much a second then
+};
+
 export const BIRD = {
   // Banking and coming round. The calm bird banks to 1.18 at 3.1 a second and turns 0.96 of it.
   bank: 1.34, bankRate: 6.6, bankBack: 4.4, turn: 1.5,
@@ -39,7 +49,7 @@ export const HORSE = {
   bold: true,                   // it does not step round the animals it is ridden at
   // The spring aside (X): a hop off all four, about 4.5 m to one hand.
   spring: 15, springFor: 0.36, springUp: 3.4,
-  // Bolting (Z): at a gallop at once.
+  // Bolting (Z): at a gallop at once, and not again for a moment.
   boltKick: 9, boltTo: 19, boltEvery: 2.2,
 };
 
@@ -86,7 +96,14 @@ export const SOFT = {
   most: 0.4,                    // the share of the way the picture turns to the foe at most
   back: 1.6, wide: 0.07,        // how far the eye draws back, and opens, to hold both
   wing: 320,                    // m: the furthest foe the bird's view leans for
-  ahead: 0.2,                   // a foe must be this far in front of the eye's line (cosine) to be kept
+  // How far in front of the LOOK a foe must be (the cosine of the angle off it): behind the first
+  // it is let go altogether, and from the second on it is kept in full. Never judged against the
+  // picture, which the lean itself has turned.
+  front: [0.05, 0.4],
+  hand: 0.25,                   // the share of the lean left while a hand is turning the view
+  keep: 6,                      // seconds something struck, or that struck, is still being fought
+  out: 0.7,                     // seconds a foe let go is still named to the eye, so the lean eases off
+  facing: 1.2,                  // seconds after a bolt the wizard still faces where it looks
 };
 
 // What speed and weight do to the eye. None of it under a calm setting.

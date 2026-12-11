@@ -16,7 +16,7 @@
 import { createLegs } from '../../hunt/legs.js';
 import { forwardOf } from '../../sim/flight.js';
 import { clamp, wrap, V } from '../../core/math.js';
-import { BIRD, HORSE, WIZARD, SHIFT, AIM, SAFE } from '../controls/tune.js';
+import { BIRD, HORSE, WIZARD, SHIFT, AIM, SAFE, WIND } from '../controls/tune.js';
 
 export const FORMS = ['bird', 'horse', 'wizard'];
 export const PLAYER = {
@@ -42,11 +42,13 @@ export function createPlayer({ game, time, bus, combat, fx, terrain }) {
   let fallen = null;
   let shiftedAt = -99, shifts = 0, hurtAt = -99;
   let engaged = false, handAt = -99;
+  // The breath every dodge is paid from (WIND, ../controls/tune.js).
+  let wind = WIND.full, spentAt = -99, refusedAt = -99;
   // The bodies as they were before track 3 made them quick: no command carries `agile`. For a
   // check's control and nothing else (tools/unbound/controls.mjs sets it; play never does).
   let plain = false;
   // What the horse and the bird were doing a tick ago, to tell a spring, a roll and a landing by.
-  const was = { form: '', spring: 0, spin: 0, aloft: false };
+  const was = { form: '', spring: 0, spin: 0, aloft: false, bolted: 0 };
 
   const formNow = () => (traveller.form === 'dolphin' ? 'dolphin' : legs ? 'wizard' : traveller.form === 'human' ? 'horse' : 'bird');
   // Where the body stands: its feet, or for the bird and the dolphin the underside of it.
@@ -107,8 +109,9 @@ export function createPlayer({ game, time, bus, combat, fx, terrain }) {
     if (fallen || !FORMS.includes(to) || to === from || from === 'dolphin' || traveller.caught) return false;
     const b = traveller.body(), v = motion(), at = feet();
     const flat = Math.hypot(v[0], v[2]), all = Math.hypot(flat, v[1]);
-    // The way it was going, if it was going anywhere; else the way it faced.
-    const heading = flat > 1.5 ? Math.atan2(v[0], -v[2]) : (b.heading ?? b.yaw);
+    // The way it was going, if it was going anywhere; else the way it faced, or, taking wing
+    // from a stand, the way it was looking (as the game's own F does).
+    const heading = flat > 1.5 ? Math.atan2(v[0], -v[2]) : to === 'bird' && from !== 'bird' ? traveller.look.yaw : (b.heading ?? b.yaw);
     const high = from === 'bird' ? b.pos[1] - 1.2 : at[1];
     const inAir = high - Math.max(land.heightAt(at[0], at[2]), 0) > 1.5;
     const pitch = traveller.look.pitch;
@@ -175,16 +178,26 @@ export function createPlayer({ game, time, bus, combat, fx, terrain }) {
     me.alive = true;
     me.hp = me.maxHp;
     me.staggerUntil = 0;
+    wind = WIND.full;
     size();
     combat.shield(me, PLAYER.risen);
     game.setFade(0);
     bus.emit('respawn', { at: feet() });
   }
 
-  // A dodge of any body: nothing can touch it for a moment, and whoever cares is told.
+  // A dodge of any body: it is paid for in wind, nothing can touch the body for a moment, and
+  // whoever cares is told. This is the one place the safety is given, so none is had for nothing.
   function dodged(form, how = {}) {
+    wind = Math.max(0, wind - (how.blink ? WIND.blink : WIND.dodge));
+    spentAt = time.now;
     combat.shield(me, how.blink ? SAFE.blink : SAFE[form]);
-    bus.emit(how.blink ? 'controls:blink' : 'controls:dodge', { form, at: feet(), safe: how.blink ? SAFE.blink : SAFE[form], ...how });
+    bus.emit(how.blink ? 'controls:blink' : 'controls:dodge', { form, at: feet(), safe: how.blink ? SAFE.blink : SAFE[form], wind, ...how });
+  }
+  // A dodge asked for with too little wind left is not made. Said no more than twice a second.
+  function winded(what) {
+    if (time.now - refusedAt < 0.5) return;
+    refusedAt = time.now;
+    bus.emit('controls:winded', { what, wind });
   }
 
   traveller.setExtension({
@@ -258,14 +271,16 @@ export function createPlayer({ game, time, bus, combat, fx, terrain }) {
   // is read off them after the tick (the wizard's legs say so themselves, above).
   function watch() {
     const f = formNow();
+    if (fallen || plain) { was.form = ''; return; }
     if (f === 'horse') {
       const w = traveller.walker.state, air = !w.onGround && !w.swimming;
       if (was.form === f) {
         if (w.spring > was.spring) dodged('horse', { side: Math.sign(w.side) });
+        if (w.bolted > was.bolted) bus.emit('controls:bolt', { form: 'horse', at: feet(), speed: w.speed });
         if (air && !was.aloft && w.leapt && w.vy > 0) bus.emit('controls:leap', { form: 'horse', at: feet() });
         if (!air && was.aloft && !w.swimming) bus.emit('controls:landed', { form: 'horse', at: feet(), fell: w.fell, speed: Math.abs(w.speed) });
       }
-      Object.assign(was, { form: f, spring: w.spring, aloft: air });
+      Object.assign(was, { form: f, spring: w.spring, aloft: air, bolted: w.bolted });
     } else if (f === 'bird') {
       const s = flight.state;
       if (was.form === f && s.spinDir && !was.spin) dodged('bird', { side: s.spinDir });
@@ -341,6 +356,13 @@ export function createPlayer({ game, time, bus, combat, fx, terrain }) {
     /** Whether the view is keeping a foe in the picture (set by the controls track each tick). */
     get engaged() { return engaged; },
     set engaged(on) { engaged = !!on; },
+    /** A hand has just turned the view by a way the bodies do not see for themselves (a drag). */
+    hand() { handAt = time.now; traveller.looked = 0; },
+    /** Seconds since a hand last turned the view on the ground: the mouse, a drag, a stick. */
+    get sinceHand() { return legs ? time.now - handAt : Math.min(traveller.looked, time.now - handAt); },
+    /** The breath a dodge is paid from, 0 to 1 (WIND in ../controls/tune.js says what each costs). */
+    get wind() { return wind; },
+    WIND,
     /** For a check's control only: the bodies as they were before they were made quick (no `agile`). */
     get plain() { return plain; },
     set plain(on) { plain = !!on; },
@@ -351,7 +373,22 @@ export function createPlayer({ game, time, bus, combat, fx, terrain }) {
     // folds its wings and tumbles.
     input(cmd) {
       const f = formNow(), tune = plain ? null : TUNE[f];
-      if (!fallen && !combat.staggered(me)) return cmd.agile || !tune ? cmd : { ...cmd, agile: tune };
+      if (!fallen && !combat.staggered(me)) {
+        if (!tune) return cmd;
+        let out = cmd.agile ? cmd : { ...cmd, agile: tune };
+        // The last word before the body moves: a dodge that cannot be paid for is not made. The
+        // bird's roll is its dodge, whichever key asks for it (X, or the game's own Q and E).
+        const rolls = f === 'bird' && (out.rollLeft || out.rollRight) && !flight.state.spinDir;
+        if ((out.agile.dodge || rolls) && wind < WIND.dodge) {
+          out = { ...out, rollLeft: false, rollRight: false, agile: { ...out.agile, dodge: null } };
+          winded('dodge');
+        }
+        if (out.agile.blink && wind < WIND.blink) {
+          out = { ...out, agile: { ...out.agile, blink: null } };
+          winded('blink');
+        }
+        return out;
+      }
       const still = { ...cmd, x: 0, y: 0, flap: false, dive: false, jump: false, run: false, crouch: false, transform: false, sing: false, rollLeft: false, rollRight: false, agile: tune };
       if (fallen && f === 'bird') Object.assign(still, { dive: true, rollRight: !flight.state.spinDir });
       return still;
@@ -359,6 +396,7 @@ export function createPlayer({ game, time, bus, combat, fx, terrain }) {
     step(dt) {
       if (fallen && (fallen.t += dt) >= PLAYER.fallen) rise();
       watch();
+      if (time.now - spentAt > WIND.after) wind = Math.min(WIND.full, wind + WIND.back * dt);
       // The life sim keeps its own account of the player's health; Unbound's is the one that counts.
       if (life.player) life.player.health = 1;
     },
