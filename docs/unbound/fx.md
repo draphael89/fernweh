@@ -18,7 +18,10 @@ Four passes, each drawn only while it has something to show (the check counts th
 Flame in `media.js` is a medium that gives off light and hides what is behind it (so a ball of
 fire has a surface and does not burn the picture white); smoke is lit by the sun through
 itself, by the sky, by Unbound's lamps and by the fire beside it. Sizes are metres: the same
-recipe makes a blast 6 m across and one 300 m across.
+recipe makes a blast 6 m across and one 300 m across. Up against the eye the air thins (over
+4 to 30 m, by the size of the body), so that a Smite at your feet shows its fire and its stone
+and not a flat colour. There are at most 10 bodies of air at once (a blast is 6 of them); when
+an eleventh is asked for, the one furthest through its life goes at a stroke.
 
 `fx/index.js` is the rig: what each call is made of, and the knocking of the eye.
 
@@ -82,20 +85,41 @@ quieter, duller, more of it in the hall, and late by distance / 343 m/s (5 s at 
   compressor and soft top are working hard on it: it is loud by design, not flattened.
   Nobody has listened to these: they are judged in numbers only.
 - `node tools/unbound/fx/cost.mjs`: 1600 by 900, arms by turns in one page (nothing live; live
-  but not drawn; drawn), each scene set again before every measure. Last run, 3 rounds, ms a frame:
+  but not drawn; drawn), each scene set again before every measure. Two runs of 3 rounds, ms a
+  frame; the machine's load was 7 in the first and 10 to 13 in the second:
 
   | scene | none | hidden | drawn | drawing it | share of the frame |
   | --- | --- | --- | --- | --- | --- |
-  | the Smite 60 m off, its ball of fire | 6.3 | 6.4 | 9.0 | +2.6 | 30% |
-  | the same 3 s on | 6.3 | 6.1 | 7.9 | +1.8 | 20% |
-  | 210 m from a blast 300 m across, in its dust | 6.3 | 6.5 | 9.8 | +3.3 | 36% |
-  | that blast from 2 km in the air | 6.3 | 5.7 | 7.2 | +1.5 | 13% |
-  | every call at once, 100 m off | 6.0 | 6.0 | 6.6 | +0.6 | 9% |
-  | a scar and nothing else | 5.9 | 6.0 | 6.1 | +0.1 | 3% |
+  | the Smite 60 m off, its ball of fire | 6.3, 7.6 | 6.4, 7.8 | 9.0, 9.9 | +2.6, +2.1 | 30%, 23% |
+  | the same 3 s on | 6.3, 7.2 | 6.1, 7.7 | 7.9, 9.5 | +1.8, +1.8 | 20%, 24% |
+  | 210 m from a blast 300 m across, in its dust | 6.3, 7.8 | 6.5, 8.1 | 9.8, 11.8 | +3.3, +3.7 | 36%, 34% |
+  | that blast from 2 km in the air | 6.3, 7.7 | 5.7, 9.4 | 7.2, 9.4 | +1.5, +0.0 | 13%, 18% |
+  | every call at once, 100 m off | 6.0, 7.6 | 6.0, 8.1 | 6.6, 8.3 | +0.6, +0.2 | 9%, 8% |
+  | a scar and nothing else | 5.9, 7.8 | 6.0, 7.7 | 6.1, 7.5 | +0.1, -0.2 | 3%, -4% |
+  | three Smites at once, 40 to 70 m off (second run only) | 7.9 | 8.0 | 12.5 | +4.5 | 37% |
 
-  The control (1.5 ms added to each tick) is seen as +2.5 ms a frame. Other sessions were
-  benching on the machine: trust the differences and shares more than the totals. The blasts
-  are set off with `S.fx.explosion`, so the cost of cutting the crater is not in these.
+  The control (1.5 ms added to each tick) is seen as +2.5 to +3.6 ms a frame. Other sessions
+  were benching on the machine: the scar's -4% is the size of the noise. The worst median drawn
+  is 12.5 ms, against 16.7. The blasts are set off with `S.fx.explosion`, so the cost of cutting
+  the crater is not in these. The first run was taken before the air was thinned at the eye.
+
+## The other checks, on this branch (2026-12-11)
+
+- `npm run lint`, `npm run typecheck`: pass. `npm run check`: 8 of 8. `npm run check:unbound`
+  (whole): 119 of 119. `tools/hunt-parity.mjs` against the base: "same" on 12 of 13 legs; the
+  thirteenth is "page errors", the WebSocket refused on 127.0.0.1:8787.
+- `npm run check:sandbox`: 72 of 73, then 73 of 73. The claim that failed once is a rate
+  ("and the world runs again", 10 ticks a second).
+- `npm run check:rend`: 47 of 48, three times. The one claim is a cost, "peak rockfall + shock
+  cost <= +35% over plain frame median": 57%, 36%, 39%. The same check on a copy of the commit
+  this branch began from (e05fe2e), on the same machine in the same half hour: 15% (pass), 57%
+  and 40% (fail). That page has `?sandbox=1` and no `?unbound`, so it fetches none of this track.
+- `npm run check:music`: 11 pass, 1 fails: "no page errors" sees the browser warn that a filter
+  is set above 12 000 Hz (`src/audio/audio.js:114`, `util.js:218`, `score.js:79`, lines this
+  branch does not touch). The Mac's sound was going to a headset at 24 000 samples a second. The
+  copy of e05fe2e fails the same claim the same way.
+- `src/audio/audio.js` differs from the base by one added method, `voice(make)`, that nothing
+  in the base game calls.
 
 ## What is weak or missing
 
@@ -110,8 +134,13 @@ quieter, duller, more of it in the hall, and late by distance / 343 m/s (5 s at 
 - Scars are kept per seed in storage on a live page; that they come back after a reload was
   not checked (a stepped page keeps nothing).
 - The keys kept for this track (`[` and `,`) are not used.
-- A close Smite (the default lands about 40 m ahead) fills the screen with dust for about two
-  seconds. That is the blast washing over you; it also hides the fire for that time.
+- A close Smite (the default lands about 40 m ahead) is seen from inside its own ball of fire:
+  a white frame, stone and sparks, a haze with flames in it for about a second, then the fire in
+  the hole. The ball itself is only seen as a ball from further off.
+- The dark star bends the picture round itself; at the edge of the screen that bending smears
+  the picture's last column of dots.
+- Three blasts in quick succession ask for 18 bodies of air and get 10: smoke of the first is
+  taken away at a stroke.
 
 ## Asked of others
 

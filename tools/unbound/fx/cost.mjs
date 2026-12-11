@@ -1,7 +1,7 @@
 // What track 4 costs a frame at 1600 by 900, in one page, the arms taken by turns so that the
 // machine's drift (other sessions bench on it at once) falls on all alike. Read the differences
 // and the shares, not the totals.
-//   node tools/unbound/fx/cost.mjs [--rounds 5]
+//   node tools/unbound/fx/cost.mjs [--rounds 5] [--scene <part of a scene's name>]
 // Each scene is set again before every measure, and measured over the second that follows:
 //   none    nothing of the track's is live
 //   hidden  the scene is live and stepped, and the track draws none of it
@@ -11,7 +11,8 @@
 import { startServer } from '../../serve.mjs';
 import { withPage } from '../../browser.mjs';
 
-const rounds = Number(process.argv.includes('--rounds') ? process.argv[process.argv.indexOf('--rounds') + 1] : 5);
+const arg = (name, or) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : or);
+const rounds = Number(arg('--rounds', 5)), only = arg('--scene', '');
 const U = '__fernweh.debug.unbound', S = `${U}.services`, FX = `${U}.tracks.fx.check`;
 const PLAIN = { x: -1480, z: 6330, heading: 3.4 };
 const AHEAD = (d) => `(() => { const h = ${PLAIN.heading}, x = ${PLAIN.x} + Math.sin(h) * ${d}, z = ${PLAIN.z} - Math.cos(h) * ${d}; return [x, Math.max(${S}.terrain.height(x, z), 0), z]; })()`;
@@ -24,6 +25,7 @@ const SCENES = [
   ['210 m from a blast 300 m across, in its dust', FOOT, `${S}.fx.explosion(${AHEAD(210)}, 150)`, 300],
   ['the same blast from 2 km off in the air', ALOFT, `${S}.fx.explosion(${AHEAD(210)}, 150)`, 300],
   ['every call at once, 100 m off', FOOT, `(() => { const S = ${S}, a = ${AHEAD(100)}; S.fx.fire(a, { radius: 9, life: 30 }); S.fx.vortex([a[0] + 40, a[1], a[2]], { radius: 16, life: 30 }); S.fx.column([a[0] - 40, a[1], a[2]], { radius: 16, life: 30 }); S.fx.wave(a, { reach: 80 }); S.fx.debris(a, { n: 60, speed: 30, size: 1 }); S.fx.arc([a[0], a[1] + 200, a[2]], a, { life: 3 }); })()`, 60],
+  ['three Smites at once, 40, 55 and 70 m off', FOOT, `(() => { const S = ${S}; S.fx.explosion(${AHEAD(40)}, 36); S.fx.explosion(${AHEAD(55)}, 36); S.fx.explosion(${AHEAD(70)}, 36); })()`, 90],
   ['a scar 60 m off and nothing else', FOOT, `${S}.fx.scorch(${AHEAD(60)}[0], ${AHEAD(60)}[2], 26)`, 10],
 ];
 const median = (v) => { const s = [...v].sort((a, b) => a - b); return (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2; };
@@ -48,7 +50,7 @@ try {
       c.shown = true;
       return b;
     })()`);
-    for (const [name, stand, set, ticks] of SCENES) {
+    for (const [name, stand, set, ticks] of SCENES.filter((s) => s[0].includes(only))) {
       const got = { none: [], hidden: [], drawn: [] }, tail = { none: [], hidden: [], drawn: [] };
       const order = ['none', 'hidden', 'drawn'];
       for (let r = 0; r < rounds; r++) {
