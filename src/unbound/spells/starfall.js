@@ -97,7 +97,11 @@ export function starfall(S, air, target) {
   act.on(lands, () => {
     act.land({ shown: N.n, main: 1 });
     // The middle of it at once; the rest as a front going out past the rim.
-    act.strike({ at: mid, radius: N.radius, upto: N.radius * 0.22, damage: N.damage, fling: N.fling, heavy: true, fright: 2600 });
+    // What is seen of it is the size of the hole, not of how far it hurts (track 4: the fire, the
+    // smoke, the wall of dust and the thrown stone of a blast grow with the radius it is told).
+    // Seen first, at the same place, so that it is heard and felt at its true size.
+    S.blast({ at: mid, radius: N.r, fell: false, scorch: false, shock: false, startle: false, sound: false, heavy: false });
+    act.strike({ at: mid, radius: N.radius, upto: N.radius * 0.22, damage: N.damage, fling: N.fling, heavy: true, fright: 2600, fx: false });
     act.front({ at: mid, radius: N.radius, from: N.radius * 0.22, life: 1.1, damage: N.damage, fling: N.fling });
     S.time.slow(0.4, 40);
     fx.scorch(x, z, N.r * 1.7);
@@ -113,9 +117,6 @@ export function starfall(S, air, target) {
     // What is burning round the rim, where there is anything left to burn.
     for (let k = 0; k < 8; k++) game.living.fire.ignite(x + Math.cos(k * 0.785 + 0.3) * N.r * 1.9, z + Math.sin(k * 0.785 + 0.3) * N.r * 1.9, null, 2);
     fx.debris?.(mid, { n: 170, speed: 115, size: 7, kind: 'rock', up: 85, life: 7 });
-    fx.wave?.(mid, { reach: N.r * 6, life: 5, power: 1.5, kind: 'dust' });
-    fx.column?.(V.add(mid, [0, -N.deep * 0.5, 0]), { radius: N.r * 0.5, height: 1000, life: 55, kind: 'smoke', rise: 30 });
-    fx.fire?.(mid, { radius: N.r * 0.9, life: 14, power: 1.6 });
   });
   act.on(lands + 0.75, () => audio.at('thunder', mid, { size: 1 }));
   return { ok: true, act };

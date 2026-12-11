@@ -98,7 +98,9 @@ export function maw(S, air, target) {
     end(orb, 0.12);
     act.land({ grow: 1 });
     audio.cast({ heavy: true });
-    act.strike({ at: mid, radius: N.radius, upto: N.radius * 0.3, damage: N.damage, fling: N.fling, heavy: true, fright: 2600, scorch: false, fx: { colour: fx.HUES.arc } });
+    // What is seen of the burst is the size of the bowl, not of how far it hurts (track 4).
+    S.blast({ at: mid, radius: N.r * 0.85, fell: false, scorch: false, shock: false, startle: false, sound: false, heavy: false, fx: { colour: fx.HUES.arc } });
+    act.strike({ at: mid, radius: N.radius, upto: N.radius * 0.3, damage: N.damage, fling: N.fling, heavy: true, fright: 2600, scorch: false, fx: false });
     act.front({ at: mid, radius: N.radius, from: N.radius * 0.3, life: 0.8, damage: N.damage, fling: N.fling });
     S.time.slow(0.4, 40);
     air.glow(mouth, { r: N.r * 1.1, power: 11, life: 0.4, hue: [0.86, 0.72, 1.0], swell: 1.5 });
@@ -109,7 +111,6 @@ export function maw(S, air, target) {
     air.column(mid, { r: N.r * 0.42, high: 620, life: 34, climb: 8, thick: 0.9, hue: [0.3, 0.26, 0.36], fire: 0, wait: 1.2 });
     fx.light(mouth, { colour: fx.HUES.arc, power: 240, reach: N.r * 7, life: 2.2 });
     fx.debris?.(mouth, { n: 150, speed: 120, size: 6, kind: 'rock', up: 60, life: 7 });
-    fx.wave?.(mid, { reach: N.r * 5, life: 4, power: 1.4, kind: 'dust' });
     for (let k = 0; k < 5; k++) game.living.fire.ignite(x + Math.cos(k * 1.257) * N.r * 1.5, z + Math.sin(k * 1.257) * N.r * 1.5, null, 1);
   });
   act.on(bursts + 0.7, () => audio.at('thunder', mid, { size: 1 }));
