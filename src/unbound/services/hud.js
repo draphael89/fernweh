@@ -22,10 +22,12 @@ const CSS = `
 #unbound-hud .ub-bar > b { position: absolute; inset: 0; transform-origin: 0 50%; background: rgba(255, 255, 255, 0.75); transition: transform 520ms ease-out 140ms; }
 #unbound-hud .ub-bar.foe > i { background: linear-gradient(90deg, #7a2030, #c0392b); }
 #unbound-hud .ub-label { text-transform: uppercase; opacity: 0.9; }
-#unbound-hud .ub-card { background: rgba(8, 12, 20, 0.5); border: 1px solid rgba(255, 244, 224, 0.22); padding: 9px 12px 10px; backdrop-filter: blur(6px); line-height: 1.75; letter-spacing: 0.08em; }
+#unbound-hud .ub-card { background: rgba(8, 12, 20, 0.5); border: 1px solid rgba(255, 244, 224, 0.22); padding: 7px 11px 8px; backdrop-filter: blur(6px); line-height: 1.62; letter-spacing: 0.05em; font-size: 10.5px; columns: 2; column-gap: 16px; box-sizing: border-box; max-width: min(400px, 100%); }
+#unbound-keys { width: 100%; }
+#unbound-hud .ub-card div { break-inside: avoid; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #unbound-hud .ub-card kbd { font: inherit; display: inline-block; min-width: 1.5em; text-align: center; padding: 0 5px; margin-right: 8px; border: 1px solid rgba(255, 244, 224, 0.5); border-radius: 3px; background: rgba(255, 244, 224, 0.08); }
 #unbound-hud .ub-card .on { color: #ffd98a; }
-#unbound-hud .ub-card h4 { margin: 0 0 2px; font-weight: 400; font-size: 10px; letter-spacing: 0.3em; text-transform: uppercase; opacity: 0.66; }
+#unbound-hud .ub-card h4 { column-span: all; margin: 0 0 2px; font-weight: 400; font-size: 10px; letter-spacing: 0.3em; text-transform: uppercase; opacity: 0.66; }
 #unbound-hud .ub-fallen { font-size: clamp(20px, 3vw, 34px); letter-spacing: 0.3em; text-transform: uppercase; margin-top: 16vh; }
 `;
 

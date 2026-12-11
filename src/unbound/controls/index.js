@@ -27,9 +27,12 @@ const HANDS = {
   horse: 'W ride  ·  Shift gallop  ·  Space leap  ·  X spring aside  ·  Z bolt',
   wizard: 'W walk  ·  Shift run  ·  Space leap, hold to glide  ·  X roll  ·  Z blink',
 };
-const SAID = 8;          // seconds a body's own keys are said after a change to it
+// Seconds a body's own keys are said after a change to it. Longer than the game says its own
+// line after one (10 s, src/main.js): that line names the horse's keys whatever stands on the
+// ground, and must never be read under the wizard.
+const SAID = 10.5;
 // The sandbox's own keys, which the card lists beside Unbound's (src/spell/sandbox.js).
-const BLADE = [['B', 'hold: the blade, then draw a cut'], ['U', 'take back the last cut']];
+const BLADE = [['B', 'Hold: the blade, drawn'], ['U', 'Take back a cut']];
 
 /** @param {any} S the shared services */
 export function create(S) {
@@ -232,8 +235,15 @@ export function create(S) {
     if (now === was) return;
     was = now;
     if (!shown) { panel.innerHTML = drawn = ''; return; }
-    const rows = keys.card().filter((k) => k.verb !== 'card' && !(k.verb in VERBS && !VERBS[k.verb][form])).map((k) =>
-      `<div class="${k.verb === form ? 'on' : ''}"><kbd>${k.keys}</kbd>${VERBS[k.verb]?.[form] ?? k.says}</div>`);
+    // The card says what no other part of the HUD does. The spells are named on their own bar at
+    // the foot of the picture and the body's three attacks on the chips under its health, so the
+    // spells get one row between them and the attacks none: a card that lists every key covers
+    // a quarter of the picture.
+    const all = keys.card().filter((k) => k.verb !== 'card' && k.owner !== 'combat' && !(k.verb in VERBS && !VERBS[k.verb][form]));
+    const cast = all.filter((k) => k.owner === 'spells');
+    const rows = all.filter((k) => k.owner !== 'spells' || k === cast[0]).map((k) => (k === cast[0]
+      ? `<div><kbd>${cast.length > 1 ? `${k.keys} – ${cast.at(-1).keys}` : k.keys}</kbd>Spells: the bar below</div>`
+      : `<div class="${k.verb === form ? 'on' : ''}"><kbd>${k.keys}</kbd>${VERBS[k.verb]?.[form] ?? k.says}</div>`));
     const html = `<div class="ub-card"><h4>Unbound</h4>${rows.join('')}` +
       `<div><kbd>F</kbd>${form === 'bird' ? 'Set down' : form === 'dolphin' ? 'Leave the sea on the wing' : 'Take wing'}</div>` +
       BLADE.map(([k, says]) => `<div><kbd>${k}</kbd>${says}</div>`).join('') +
