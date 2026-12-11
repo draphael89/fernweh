@@ -4,6 +4,7 @@ import { TERRAIN_VS, TERRAIN_FS } from '../shaders/terrain.js';
 import { DETAIL_BAKE_FS } from '../shaders/detail.js';
 import { boxVisible } from '../core/math.js';
 import { nearCut } from '../world/carving.js';
+import { ceilingOver } from '../world/provinces.js';
 import { EDITS_ON, edits, markedTerrain, firstDraw } from '../world/edits.js';
 import { shock, markedGust } from '../world/shock.js';
 import { skyRend, markedSkyRend } from '../world/sky-rend.js';
@@ -112,7 +113,7 @@ export class Ground {
     const dz = Math.max(z - cam[2], 0, cam[2] - z - size);
     const d = Math.hypot(dx, dz);
     if (d > 58000) return;
-    if (!boxVisible(planes, x - cam[0], -320 - cam[1], z - cam[2], x + size - cam[0], 2900 - cam[1], z + size - cam[2])) return;
+    if (!boxVisible(planes, x - cam[0], -320 - cam[1], z - cam[2], x + size - cam[0], ceilingOver(x, z, size) - cam[1], z + size - cam[2])) return;
     // Round the carved trench the ground is meshed down to half a metre.
     const finer = level > 0 || (level > -2 && this.carved && nearCut(x, z, size));
     if (finer && d <= LEAF * REACH * 2 ** (level - 1)) {
