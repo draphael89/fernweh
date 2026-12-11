@@ -12,7 +12,7 @@
 // tail, the cone of its breath), each after a warning sent as `beasts:windup`. Its fire blackens
 // and lights the land through S.blast(), and never ground that is held.
 import { Dragon } from '../../render/dragon.js';
-import { makeDragon, poseDragon, layDragon, dragonMouth, dragonHurtboxes, dragonBreath } from '../../render/dragon-pose.js';
+import { makeDragon, poseDragon, layDragon, weighLean, propDragon, dragonMouth, dragonHurtboxes, dragonBreath } from '../../render/dragon-pose.js';
 import { createDragonMind, DRAGON } from './dragon-mind.js';
 import { cry, CRIES } from './voice.js';
 import { clamp, wrap, bearingTo, V, Q } from '../../core/math.js';
@@ -577,16 +577,18 @@ export async function create(S) {
   // ------------------------------------------------------------ the picture
   let hidden = false, shownTick = -1, shownAlpha = 0;
   // Lying where it fell, its neck, tail, wings and legs are laid to the ground that is there: looked
-  // at again every few ticks (the crater is cut under it, it settles, a spell breaks the ground),
-  // and each look is come to by halves, so nothing of it jumps.
-  const LAY = { every: 6, toward: 0.5 };
+  // at again every few ticks (the crater is cut under it, it settles, a spell breaks the ground;
+  // less often once it has lain a while), and each look is come to by halves, so nothing of it jumps.
+  const LAY = { every: 6, later: 30, settled: 600, toward: 0.5 };
   /** @type {Float32Array | null} */
   let laid = null;
-  let laidAt = -1e9;
+  let laidAt = -1e9, laidSince = -1e9;
+  const floor = (x, z) => Math.max(ground(x, z) ?? m.floor, 0);
   function lay(s) {
-    if (laid && time.ticks - laidAt < LAY.every) return laid;
-    const fresh = layDragon(rules, s, (x, z) => Math.max(ground(x, z) ?? m.floor, 0));
-    if (!laid || time.ticks - laidAt > LAY.every * 4) laid = Float32Array.from(fresh, (v, i) => (i % 4 === 3 && v === 0 ? 1 : v));
+    if (!laid || time.ticks - laidAt > LAY.later * 4) laidSince = time.ticks;
+    if (laid && time.ticks - laidAt < (time.ticks - laidSince > LAY.settled ? LAY.later : LAY.every)) return laid;
+    const fresh = layDragon(rules, s, floor);
+    if (!laid || time.ticks - laidAt > LAY.later * 4) laid = Float32Array.from(fresh, (v, i) => (i % 4 === 3 && v === 0 ? 1 : v));
     else for (let o = 0; o < laid.length; o += 4) {
       const none = fresh[o + 3] === 0, sign = fresh[o + 3] < 0 ? -1 : 1;
       let n = 0;
@@ -597,9 +599,18 @@ export async function create(S) {
     laidAt = time.ticks;
     return laid;
   }
+  // What is made of that this tick: laid in part as it comes to rest and as it gets up, and,
+  // getting up, its legs kept out of the ground the cross-fade to standing would put them under.
+  /** @type {Float32Array | null} */
+  let fitted = null;
+  function fit(s) {
+    if (!(s.lay > 0) && !s.rising) return null;
+    fitted = weighLean(s.lay > 0 ? lay(s) : null, s.lay, fitted ?? new Float32Array(rules.rig.count * 4));
+    return s.rising ? propDragon(rules, s, floor, fitted) : fitted;
+  }
   const snap = () => {
     const s = mind.state();
-    return { ...s, pos: [...s.pos], vel: [...s.vel], aimAt: s.aimAt ? [...s.aimAt] : null, aim: s.aim ? [...s.aim] : null, rate: m.rate, lean: s.lay > 0 ? lay(s) : null };
+    return { ...s, pos: [...s.pos], vel: [...s.vel], aimAt: s.aimAt ? [...s.aimAt] : null, aim: s.aim ? [...s.aim] : null, rate: m.rate, lean: fit(s) };
   };
   // Between two ticks it is drawn part-way from one to the next, as the bird and the eye are.
   function shown(alpha) {

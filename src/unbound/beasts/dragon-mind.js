@@ -90,6 +90,7 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
     /** @type {[string, any][]} */ events: [],
     clock: 0,
     lying: false, lay: 0,       // on the ground where it fell; and how far it has been laid to that ground (0..1)
+    rising: false,              // getting up from there: its legs are kept out of the ground
   };
   const emit = (name, data = {}) => m.events.push([name, data]);
 
@@ -202,7 +203,6 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
   // (layDragon, src/render/dragon-pose.js), by `lay`.
   const LIE = { fore: 8, aft: 8, side: 5, most: 0.35 };
   function lain() {
-    m.lying = true;
     const f = fwdOf(m.yaw), r = [Math.cos(m.yaw), Math.sin(m.yaw)];
     const at = (a, b) => floorAt(m.pos[0] + f[0] * a + r[0] * b, m.pos[2] + f[2] * a + r[1] * b);
     const mid = at(0, 0), fore = at(LIE.fore, 0), aft = at(-LIE.aft, 0), left = at(0, -LIE.side), right = at(0, LIE.side);
@@ -671,13 +671,18 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
             }
           } else if (this.phase === 'lie') {
             const L = lain();
+            m.lying = true;
             m.pos[1] = damp(m.pos[1], L.y, 8, dt); m.pitch = damp(m.pitch, L.pitch, 6, dt); m.roll = damp(m.roll, L.roll, 6, dt);
             if (this.t > D.down.time) { this.phase = 'rise'; this.t = 0; m.exposed = false; play('stand', 1.0); emit('rights', { at: [m.pos[0], g, m.pos[2]] }); }
           } else if (this.phase === 'rise') {
-            m.pos[1] = damp(m.pos[1], g + D.stand, 8, dt); m.pitch = damp(m.pitch, 0, 4, dt); m.roll = damp(m.roll, 0, 4, dt);
+            // It gets its feet under it on the slope it lay on, and levels as it leaves the ground.
+            const L = lain();
+            m.rising = true;
+            m.pos[1] = damp(m.pos[1], L.y, 8, dt); m.pitch = damp(m.pitch, L.pitch, 6, dt); m.roll = damp(m.roll, L.roll, 6, dt);
             if (this.t > 1.25) { this.phase = 'up'; this.t = 0; play('hover', 0.6); emit('roar', { strength: 0.7 }); emit('takeoff', { at: [m.pos[0], g, m.pos[2]] }); }
           } else {
             hover(dt, [m.pos[0], g + D.low + 14, m.pos[2]], m.yaw, { most: 20, clear: D.stand });
+            m.rising = this.t < 0.5;
             if (this.t > 1.4) { m.speed = Math.max(m.speed, 14); return true; }
           }
           return false;
@@ -727,6 +732,7 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
             if (this.wet) { m.pos[1] -= 2.6 * dt; if (m.pos[1] < -46) { m.mode = 'gone'; return true; } }
             else {
               const L = lain();
+              m.lying = true;
               m.pos[1] += clamp(L.y - m.pos[1], -16 * dt, 16 * dt);
               m.pitch = damp(m.pitch, L.pitch, 4, dt); m.roll = damp(m.roll, L.roll, 4, dt);
             }
@@ -815,7 +821,7 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
       return {
         pos: m.pos, quat: Q.euler(m.yaw, m.pitch, m.roll), clip: m.clip, time: m.time,
         from: m.from ? { clip: m.from.clip, time: m.from.time } : null, mix: m.mix,
-        aimAt: m.aimAt, aim: m.aim, aimWeight: m.aimWeight, lay: m.lay,
+        aimAt: m.aimAt, aim: m.aim, aimWeight: m.aimWeight, lay: m.lay, rising: m.rising,
         fire: m.fire === undefined ? (m.enraged && (m.clip === 'glide' || m.clip === 'flap' || m.clip === 'hover' || m.clip === 'stand') ? 0.3 : undefined) : m.fire,
         breath: m.jet ? 1 : undefined, breathSince: m.jet ? m.jet.since : undefined, breathEnded: m.jet ? m.jet.ended : undefined,
         vel: m.vel, clock: m.clock, hurt: 0, scale: 1,
@@ -867,7 +873,7 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
     },
     /** A new dragon, whole, at the roost. */
     reborn() {
-      Object.assign(m, { pos: [lair.x + 200, lair.y + 95, lair.z], vel: [0, 0, 0], yaw: 0, pitch: 0, roll: 0, speed: 40, mode: 'roost', exposed: false, enraged: false, arrived: false, banished: false, jet: null, fire: undefined, attack: null });
+      Object.assign(m, { pos: [lair.x + 200, lair.y + 95, lair.z], vel: [0, 0, 0], yaw: 0, pitch: 0, roll: 0, speed: 40, mode: 'roost', exposed: false, enraged: false, arrived: false, banished: false, lying: false, lay: 0, rising: false, jet: null, fire: undefined, attack: null });
       play('glide', 0);
       begin(acts.roost());
     },
@@ -915,10 +921,11 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
       // With no one to fight, what it holds mid-fight is seen through against where they last were.
       const who = T ?? m.lastT ?? { pos: [...m.pos], feet: [m.pos[0], m.floor, m.pos[2]], vel: [0, 0, 0], clear: 0, air: false, ok: false };
       if (T) m.lastT = T;
-      m.lying = false;
+      m.lying = m.rising = false;
       const over = m.act.step(dt, who);
-      // Laid to the ground as it comes to rest on it, and let go of as it gets up.
-      m.lay = clamp(m.lay + (m.lying ? dt / 0.6 : -dt / 0.7));
+      // Laid to the ground as the crash of it comes to rest (its breast is down at once, its wings
+      // and tail a second after), and let go of as it gets up.
+      m.lay = m.lying && m.clip === 'crash' ? Math.max(m.lay, smoothstep(0.25, 1.1, m.time)) : clamp(m.lay - dt / 0.7);
       animate(dt);
       if (over) {
         const was = m.act.name;
