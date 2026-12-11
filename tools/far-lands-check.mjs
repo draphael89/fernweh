@@ -1,6 +1,6 @@
 // The far lands (src/world/provinces.js): home is still made by its own generator and by nothing
-// else, every texel of the drawn land was written by one of the two, the land keeps under its
-// ceilings, a summit of 4 km or more stands in sight of where the world wakes, and the volcano
+// else, every texel of the drawn land was written by one of the two, ground wholly about home is
+// drawn by the shader it always was, the land keeps under its ceilings, a summit of 4 km or more stands in sight of where the world wakes, and the volcano
 // stands where script says it does.
 //   node tools/far-lands-check.mjs [--seeds 42,7] [root]
 import { startServer } from './serve.mjs';
@@ -69,6 +69,11 @@ const probe = (vent) => `(() => {
   const rim = ring(rc * 1.05), flank = ring(v.reach * 0.5);
   out.volcano = { rim: Math.max(...rim), low: Math.min(...rim), floor: land.query([[v.x, v.z]], 16)[0].h, flank: flank.reduce((a, b) => a + b, 0) / flank.length };
   out.eye = eye.slice();
+  // The ground's two shaders: the one it always had, and its twin taught the far lands.
+  const G = F.debug.renderer.ground;
+  const fs = (p) => gl.getShaderSource(gl.getAttachedShaders(p.prog).find((sh) => gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER));
+  F.capture(2);
+  out.ground = { home: fs(G.program).includes('farLands('), far: fs(G.programFar).includes('farLands('), patches: [G.countHome, G.countFar] };
   return out;
 })()`;
 
@@ -89,6 +94,7 @@ try {
       say(o.top.home < HOME_CEILING && o.top.far < LAND_CEILING, 'the land keeps under its ceilings', `home ${o.top.home.toFixed(0)} m < ${HOME_CEILING}, far lands ${o.top.far.toFixed(0)} m < ${LAND_CEILING}`);
       say(o.sight.h >= 4000, 'a summit of 4 km or more in sight of the wake', `${o.sight.h.toFixed(0)} m on bearing ${o.sight.bearing}, ${(o.sight.away / 1000).toFixed(1)} km away, ${o.sight.above.toFixed(1)} degrees above the eye at ${o.eye.map(Math.round)}`);
       say(o.volcano.rim > 5000 && o.volcano.floor < o.volcano.rim - 250 && o.volcano.flank < o.volcano.rim - 2000, 'the volcano stands where script says', `vent ${Math.round(vent.x)}, ${Math.round(vent.z)}: rim ${o.volcano.rim.toFixed(0)} m (breached to ${o.volcano.low.toFixed(0)} m), crater floor ${o.volcano.floor.toFixed(0)} m, flank halfway out ${o.volcano.flank.toFixed(0)} m`);
+      say(!o.ground.home && o.ground.far && o.ground.patches[0] > 0, 'ground wholly about home is drawn by the shader it always was', `home's shader knows the far lands: ${o.ground.home}; their twin does: ${o.ground.far}; patches in the waking view: ${o.ground.patches[0]} of home, ${o.ground.patches[1]} that reach past it`);
       const problems = logs.filter((l) => /^(exception|error):/.test(l));
       say(problems.length === 0, 'no errors on the page', problems.length ? [...new Set(problems)].slice(0, 3).join(' | ') : 'none');
     });

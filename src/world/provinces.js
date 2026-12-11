@@ -308,6 +308,88 @@ export function farOnly(fs, asks) {
 }
 
 /**
+ * The ground's shader (shaders/terrain.js TERRAIN_FS) taught the far lands' ground: how much
+ * of a giant stands at a place and what part of a volcano, their bare rock and basalt, the
+ * snow line they carry and the lava's own light. Ground that lies wholly about home is drawn by
+ * the shader it always was (render/ground.js), so none of this is asked there.
+ * @param {string} fs
+ */
+export function farTerrain(fs) {
+  let src = swap(fs, '\nvoid main() {', `\n${PROVINCE_GLSL}\nvoid main() {`, 'the ground\'s main()');
+  src = swap(src, `  Biome b = biomeAt(clim);
+`, `  Biome b = biomeAt(clim);
+  // The far lands' own ground (src/world/provinces.js): how much of a giant stands here, and
+  // what part of a volcano. About home there is neither, and none of this is asked.
+  float giant = 0.0, lava = 0.0;
+  vec3 cone = vec3(0.0);
+  float farK = farLands(p);
+  if (farK > 0.0) {
+    vec3 prov = provinceAt(p) * farK;
+    float breach;
+    vec4 vent = volcanoAt(p, breach);
+    if (vent.z > 0.0) {
+      volcanoCone(p, vent, breach, cone);
+      cone.x *= farK;
+      // Lava lies in the crater and in the bed it has cut down the flank.
+      lava = max(smoothstep(0.82, 0.97, cone.y), cone.z);
+    }
+    giant = max(prov.x, prov.y * 0.4) * (1.0 - smoothstep(0.0, 0.14, cone.x));
+  }
+`, "the land's climate");
+  src = swap(src, `  float slant = steep + n2 * 0.065 + n3 * 0.06 + grit * 0.055 + d8.x * 0.05 * near + smoothstep(700.0, 1700.0, h) * 0.09;
+`, `  float slant = steep + n2 * 0.065 + n3 * 0.06 + grit * 0.055 + d8.x * 0.05 * near + smoothstep(700.0, 1700.0, h) * 0.09;
+  // High on a giant little holds soil, and a volcano's cone none.
+  float volcanic = smoothstep(0.2, 0.46, cone.x + n1 * 0.04);
+  slant += giant * smoothstep(1500.0, 3100.0, h) * 0.15 + max(volcanic, lava) * 0.34;
+`, 'the slant of the ground');
+  src = swap(src, `    faceBump = mix(vec3(-gz.x, -gz.y, 0.0), vec3(0.0, -gx.y, -gx.x), wx) * cliff;
+`, `    faceBump = mix(vec3(-gz.x, -gz.y, 0.0), vec3(0.0, -gx.y, -gx.x), wx) * cliff;
+  }
+
+  // A volcano is its own rock: black basalt, ash lying grey in fans, scoria rusting toward the
+  // vent and sulphur about the crater. The lava's bed is glass where it has cooled.
+  if (cone.x > 0.0) {
+    float flows = gnoise(p / 760.0 + 4.0) + gnoise(p / 190.0 + 1.0) * 0.5;
+    vec3 basalt = mix(vec3(0.034, 0.032, 0.035), vec3(0.092, 0.085, 0.080), smoothstep(-0.5, 0.7, flows + n2 * 0.4));
+    basalt = mix(basalt, vec3(0.150, 0.058, 0.034), smoothstep(0.78, 0.93, cone.x + n1 * 0.03) * (0.55 + 0.45 * smoothstep(-0.2, 0.4, flows)));
+    basalt = mix(basalt, vec3(0.42, 0.37, 0.10), cone.y * (1.0 - cone.y) * 2.2 * smoothstep(0.1, 0.5, gnoise(p / 83.0 + 7.0)));
+    // The faces and joints the rock already carries, kept as light and dark.
+    basalt *= clamp(dot(rock, vec3(1.9)), 0.45, 1.7);
+    rock = mix(rock, mix(basalt, basalt * 0.42, lava), max(volcanic, lava));
+`, 'the soil');
+  src = swap(src, `  float snowHeight = snowLine(clim.x) + n1 * 150.0 + n2 * 46.0 + ridge * 130.0;
+`, `  // The far lands' giants carry their snow far higher than home's hills, so that rock stands
+  // between their forests and their ice; a volcano keeps a cap of it, and none where it is hot.
+  float snowHeight = snowLine(clim.x) + n1 * 150.0 + n2 * 46.0 + ridge * 130.0 + giant * 2300.0 + smoothstep(0.1, 0.45, cone.x) * 3500.0 + lava * 9000.0;
+`, 'the snow line');
+  src = swap(src, `  rough = mix(rough, 0.11, wetSand);
+`, `  rough = mix(rough, 0.11, wetSand);
+  // Basalt and ash are dull: nothing of the sky shows in them.
+  rough = mix(rough, 0.93, volcanic * (1.0 - snow));
+`, "the wet sand's gloss");
+  src = swap(src, `    col += vec3(3.2, 0.95, 0.18) * e * e * e * scorch.y * scorch.x * (0.75 + 0.25 * sin(uTime * 9.0 + p.x * 2.0 + p.y)) * 4.0;
+`, `    col += vec3(3.2, 0.95, 0.18) * e * e * e * scorch.y * scorch.x * (0.75 + 0.25 * sin(uTime * 9.0 + p.x * 2.0 + p.y)) * 4.0;
+  }
+
+  // Lava: a skin of dark crust, forever cracking, over rock that gives its own light.
+  if (lava > 0.001) {
+    float creep = uTime * 0.021;
+    float plates = gnoise(p / 37.0 + vec2(creep, -creep * 0.6)) + gnoise(p / 11.0 - vec2(creep * 1.7, creep)) * 0.5;
+    float cracks = pow(1.0 - min(abs(plates) * 1.6, 1.0), 5.0);
+    // From far off the cracks are finer than a pixel: the bed glows evenly, as embers do.
+    float seen = smoothstep(900.0, 7000.0, dist);
+    // Molten in the crater's lake and in the river's core high on the cone. Lower down the
+    // flow has skinned over, and only its cracks are bright.
+    float molten = max(smoothstep(0.82, 0.97, cone.y), cone.z * cone.z * smoothstep(0.22, 0.6, cone.x));
+    float streaks = 0.55 + 0.45 * gnoise(p / 380.0 + vec2(creep * 0.3, 0.0));
+    float heat = mix(cracks * (0.22 + 0.78 * molten) + molten * 0.22 * (0.5 + 0.5 * gnoise(p / 90.0 + creep)), (0.012 + 0.5 * molten) * streaks, seen);
+    heat *= 0.85 + 0.15 * sin(uTime * 1.3 + plates * 7.0);
+    col += mix(vec3(2.2, 0.2, 0.02), vec3(4.2, 1.5, 0.22), clamp(heat * 1.4, 0.0, 1.0)) * heat * lava * mix(5.5, 3.2, seen);
+`, 'the backlit grass');
+  return src;
+}
+
+/**
  * How a grid of the land is made: `box` is the texels [i, j, wide, high] to make of a grid
  * whose first texel's corner is at `origin`. Answers with the texels the land's own generator
  * must make (home: a box, or null) and whether the far lands' must follow it over the whole.

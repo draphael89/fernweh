@@ -255,6 +255,9 @@ world and the hour itself) · `?server=wss://…` another relay than the usual o
   and its journey are the same to the last bit, on every seed (`npm run check:far`). Each store
   of the land is laid in two passes, home inside a scissor box and the far lands over the rest.
   Wonders are still chosen on the land as it first was and then stood on the land as it is.
+  The ground is drawn the same way: patches that lie wholly about home by the shader they always
+  had, and patches that reach past it by a twin with the far lands' rock, snow line and lava
+  spliced in.
 - A physically based atmosphere, volumetric clouds you can fly through, a sea with
   reflections, valley mist, stars, moon and aurora.
 - The reef, twilight water and midnight trench share their terrain with the swimming simulation.
@@ -325,7 +328,7 @@ high ground. `node tools/handoff-check.mjs` holds what the title hands to the fl
 and `node tools/pace-check.mjs` the rule that picks the picture's resolution. `node tools/fight-strips.mjs` lays
 the frames round a blow side by side for the eye, and with `--clip` films a whole fight (needs ffmpeg).
 `npm run check:far` holds the far lands to their word: home made by its own generator alone, every texel of the
-drawn land written by one of the two, the land under its ceilings (2.9 km about home, 9 km beyond), a summit of
+drawn land written by one of the two, ground wholly about home drawn by the shader it always was, the land under its ceilings (2.9 km about home, 9 km beyond), a summit of
 4 km or more in sight of where the world wakes, and the volcano where the script that lights it says it is.
 `bench` times frames on this GPU. `npm run check:coop` starts the relay and two games on this machine, joins them by
 an invitation, and checks what each sees of the other: the same world and hour, each other's bird, horse and dolphin in

@@ -4,7 +4,7 @@ import { TERRAIN_VS, TERRAIN_FS } from '../shaders/terrain.js';
 import { DETAIL_BAKE_FS } from '../shaders/detail.js';
 import { boxVisible } from '../core/math.js';
 import { nearCut } from '../world/carving.js';
-import { ceilingOver } from '../world/provinces.js';
+import { ceilingOver, farTerrain, HOME_CEILING } from '../world/provinces.js';
 import { EDITS_ON, edits, markedTerrain, firstDraw } from '../world/edits.js';
 import { shock, markedGust } from '../world/shock.js';
 import { skyRend, markedSkyRend } from '../world/sky-rend.js';
@@ -66,6 +66,11 @@ export class Ground {
     this.program = program(gl, 'terrain', TERRAIN_VS, TERRAIN_FS);
     // Once the land has an edit or active shock/sky rend, bare ground, gusts, and cloud rift shadows run marked.
     this.programMarked = EDITS_ON ? program(gl, 'terrain-marked', TERRAIN_VS, markedSkyRend(markedGust(markedTerrain(TERRAIN_FS)))) : null;
+    // The far lands' ground is the same shader taught their rock, snow and lava
+    // (src/world/provinces.js). Only patches that reach past home are drawn with it: the rest are
+    // drawn by the shader they always were, at the cost they always had.
+    this.programFar = program(gl, 'terrain-far', TERRAIN_VS, farTerrain(TERRAIN_FS));
+    this.programFarMarked = EDITS_ON ? program(gl, 'terrain-far-marked', TERRAIN_VS, markedSkyRend(markedGust(markedTerrain(farTerrain(TERRAIN_FS))))) : null;
     const grid = new Float32Array((GRID + 1) * (GRID + 1) * 2);
     for (let j = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) grid.set([i, j], (j * (GRID + 1) + i) * 2);
     const idx = [];
@@ -80,7 +85,15 @@ export class Ground {
       { loc: 0, data: grid, size: 2 },
       { loc: 1, data: this.nodes, size: 4, divisor: 1, dynamic: true },
     ], new Uint16Array(idx));
+    this.nodesFar = new Float32Array(MAX_NODES * 4);
+    this.meshFar = mesh(gl, [
+      { loc: 0, data: grid, size: 2 },
+      { loc: 1, data: this.nodesFar, size: 4, divisor: 1, dynamic: true },
+    ], new Uint16Array(idx));
     this.count = 0;
+    this.countHome = 0;      // patches wholly about home, in `nodes`
+    this.countFar = 0;       // patches that reach the far lands, in `nodesFar`
+    this.farFirst = false;   // the nearest patch is one of the far lands'
     this.found = [];      // this frame's patches, each [x, z, size, level, distance]
     this.spare = [];      // the same records, kept to be filled again
     this.used = 0;
@@ -97,14 +110,18 @@ export class Ground {
     // Nearest first, so the depth test can spare the hidden ground behind.
     this.found.sort(nearer);
     this.count = Math.min(this.found.length, MAX_NODES);
+    this.countHome = this.countFar = 0;
     for (let k = 0; k < this.count; k++) {
       const n = this.found[k];
-      this.nodes[k * 4] = n[0];
-      this.nodes[k * 4 + 1] = n[1];
-      this.nodes[k * 4 + 2] = n[2];
-      this.nodes[k * 4 + 3] = n[3];
+      const into = n[5] ? this.nodesFar : this.nodes, at = (n[5] ? this.countFar++ : this.countHome++) * 4;
+      into[at] = n[0];
+      into[at + 1] = n[1];
+      into[at + 2] = n[2];
+      into[at + 3] = n[3];
     }
-    this.mesh.update(1, this.nodes.subarray(0, this.count * 4));
+    this.farFirst = this.count > 0 && this.found[0][5] === 1;
+    if (this.countHome) this.mesh.update(1, this.nodes.subarray(0, this.countHome * 4));
+    if (this.countFar) this.meshFar.update(1, this.nodesFar.subarray(0, this.countFar * 4));
   }
 
   visit(x, z, level, cam, planes) {
@@ -113,7 +130,8 @@ export class Ground {
     const dz = Math.max(z - cam[2], 0, cam[2] - z - size);
     const d = Math.hypot(dx, dz);
     if (d > 58000) return;
-    if (!boxVisible(planes, x - cam[0], -320 - cam[1], z - cam[2], x + size - cam[0], ceilingOver(x, z, size) - cam[1], z + size - cam[2])) return;
+    const lid = ceilingOver(x, z, size);
+    if (!boxVisible(planes, x - cam[0], -320 - cam[1], z - cam[2], x + size - cam[0], lid - cam[1], z + size - cam[2])) return;
     // Round the carved trench the ground is meshed down to half a metre.
     const finer = level > 0 || (level > -2 && this.carved && nearCut(x, z, size));
     if (finer && d <= LEAF * REACH * 2 ** (level - 1)) {
@@ -123,29 +141,44 @@ export class Ground {
       this.visit(x, z + h, level - 1, cam, planes);
       this.visit(x + h, z + h, level - 1, cam, planes);
     } else {
-      const n = this.spare[this.used] ||= [0, 0, 0, 0, 0];
+      const n = this.spare[this.used] ||= [0, 0, 0, 0, 0, 0];
       n[0] = x; n[1] = z; n[2] = size; n[3] = level; n[4] = d;
+      n[5] = lid > HOME_CEILING ? 1 : 0;      // it reaches past home (src/world/provinces.js)
       this.found[this.used++] = n;
     }
   }
 
   draw(frame) {
     const mine = { uGroveGap: this.groveGap, uRange0: LEAF * REACH, uSwardMean: this.detail.swardMean };
-    if (this.programMarked && !this.markedDrawn) {
-      // The marked shader's first draw, in the first frame (src/world/edits.js): the ground as it
-      // is about to be drawn, with every fragment failing its depth test.
+    const some = this.countHome ? this.mesh : this.meshFar, many = this.countHome || this.countFar;
+    if (!this.firstDrawn && many) {
+      // The first draws of the shaders the first frame may not come to, in that frame
+      // (src/world/edits.js): the ground as it is about to be drawn, with every fragment failing
+      // its depth test. The marked ones wait for a first cut, the far lands' for a first sight.
       const { gl } = this, func = gl.getParameter(gl.DEPTH_FUNC);
-      this.markedDrawn = true;
+      this.firstDrawn = true;
       gl.depthFunc(gl.NEVER);
-      this.programMarked.use(frame, mine, shock.uniforms, skyRend.uniforms);
-      firstDraw(gl, () => this.mesh.draw(this.count));
+      for (const prog of [this.programMarked, this.programFarMarked]) {
+        if (!prog) continue;
+        prog.use(frame, mine, shock.uniforms, skyRend.uniforms);
+        firstDraw(gl, () => some.draw(many));
+      }
+      this.programFar.use(frame, mine);
+      firstDraw(gl, () => some.draw(many));
       gl.depthFunc(func);
     }
     setCull(this.gl, true);
-    const prog = this.programMarked && (edits.count || shock.count || skyRend.active) ? this.programMarked : this.program;
-    if (prog === this.programMarked) prog.use(frame, mine, shock.uniforms, skyRend.uniforms);
-    else prog.use(frame, mine);
-    this.mesh.draw(this.count);
+    const marked = !!this.programMarked && !!(edits.count || shock.count || skyRend.active);
+    const pass = (prog, mesh, count) => {
+      if (!count) return;
+      if (marked) prog.use(frame, mine, shock.uniforms, skyRend.uniforms);
+      else prog.use(frame, mine);
+      mesh.draw(count);
+    };
+    // Nearest first, so the depth test can spare the hidden ground behind.
+    if (this.farFirst) pass(marked ? this.programFarMarked : this.programFar, this.meshFar, this.countFar);
+    pass(marked ? this.programMarked : this.program, this.mesh, this.countHome);
+    if (!this.farFirst) pass(marked ? this.programFarMarked : this.programFar, this.meshFar, this.countFar);
     setCull(this.gl, false);
   }
 }
