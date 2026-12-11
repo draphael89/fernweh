@@ -14,6 +14,8 @@ export const BATCH_WIDTH = 1024;          // texels across one planting batch
 
 // Records: A position and scale; B colour, and species + 1 + shelter from the wind (0..0.49
 // over the whole number); C turn, aspect, snow, random (grass: ground normal, random, flower).
+// A tree's snow is the fraction of that number: the whole twos above it count sevenths of how
+// far the canopy is shut over it (shutOver and snowOn below; fract() in shaders/impostors.js).
 export const PLANT_PASS_FS = `
 ${COMMON}
 ${CUT_GLSL}
@@ -66,7 +68,8 @@ void main() {
     if (species == 3) density = max(density, b.desert * 0.06 * step(steep, 0.18) * step(4.0, t.x));
     // Where the canopy shuts the wood is tall: fewer stems, further apart, their crowns high over
     // clear boles, with room to ride between them. (Palms and desert scrub keep their own ways.)
-    float shut = species < 2 ? smoothstep(0.42, 0.8, density) : 0.0;
+    // Blossom country keeps its low spreading orchards.
+    float shut = species < 2 ? smoothstep(0.42, 0.8, density) * (1.0 - 0.85 * b.blossom) : 0.0;
     if (r.z <= density && r.z > density * (1.0 - 0.4 * shut)) return;
     bool stray = false, boulder = false;
     if (r.z > density) {
@@ -164,7 +167,8 @@ void main() {
       // Mature trees spread out over the bank while young ones grow upward.
       aspect *= mix(0.89, 1.30, smoothstep(0.55, 1.20, scale));
     }
-    oA = vec4(wp.x, t.x - sink, wp.y, scale);
+    // (No tree outgrows a great oak: its bole would bar the way.)
+    oA = vec4(wp.x, t.x - sink, wp.y, boulder ? scale : min(scale, 2.25));
     oB = vec4(col, float(species) + 1.0 + shelter * 0.49);
     // Snow below one; how far the canopy is shut over this tree in the whole twos above it.
     oC = vec4(turn, aspect, min(snow, 0.98) + 2.0 * floor(shut * 7.0 + 0.5), r.x);
@@ -399,8 +403,11 @@ bool place(out Placed o) {
     // Smooth overlapping screen-door crossfade between adjacent tree rings (negative = complementary incoming side).
     float bin = max(uBlend, 1.0);
     float bout = max(uBlendOut > 0.5 ? uBlendOut : bin, 1.0);
-    float fadeIn = uInner > 1.0 ? smoothstep(uInner - bin * 0.5, uInner + bin * 0.5, distXZ + (jitter - 0.5) * bin * 0.25) : 1.0;
-    float fadeOut = 1.0 - smoothstep(uOuter - bout * 0.5, uOuter + bout * 0.5, distXZ + (jitter - 0.5) * bout * 0.25);
+    // Each tree crosses in under a third of the band, at its own place in it: at any moment few
+    // trees are half one ring and half the next, so the screen of dots is seldom there to see.
+    // (The impostors hand over by the same sums: shaders/impostors.js.)
+    float fadeIn = uInner > 1.0 ? smoothstep(uInner - bin * 0.15, uInner + bin * 0.15, distXZ + (jitter - 0.5) * bin * 0.7) : 1.0;
+    float fadeOut = 1.0 - smoothstep(uOuter - bout * 0.15, uOuter + bout * 0.15, distXZ + (jitter - 0.5) * bout * 0.7);
     float f = fadeIn * fadeOut;
     if (f < 0.015) return false;
     fade = fadeIn < fadeOut ? -f : f;
@@ -591,7 +598,9 @@ void main() {
     vec2 eye = uCamPos.xz, to = uBirdPos.xz - eye;
     float L = length(to);
     float along = L < 24.0 && uBirdShade < 0.5 ? clamp(dot(wp - eye, to) / max(L * L, 1e-4), 0.0, 0.85) : 0.0;
-    vFade *= smoothstep(0.25, 0.9, distance(wp, eye + to * along) - girth);
+    // There or gone, never between: a bole half dissolved is a ghost of one. Beside the eye it
+    // needs two strides of room; along the line to the traveller, only to be off it.
+    vFade *= step(mix(2.0, 0.35, smoothstep(0.0, 0.3, along)), distance(wp, eye + to * along) - girth);
   }
   if (uClear > 0.5 && soft) {
     float d = length(vRel);
@@ -950,9 +959,8 @@ void main() {
   if (vCulled > 0.5 && vCulled < 1.5) discard;
   float af = abs(vFade);
   if (af < 0.999) {
-    // The grain changes each frame, so the frames gathered over time settle into an even blend
-    // of the two rings and no fixed screen of dots stands in the picture.
-    float r = ign(gl_FragCoord.xy, uFrame);
+    // (The grain is fixed: a held picture must not change from one frame to the next.)
+    float r = ign(gl_FragCoord.xy, 0.0);
     if ((vFade < 0.0 ? 1.0 - r : r) > af) discard;
   }
   // Leaves give way at the lens: in a close wood the eye is often inside a crown, and a leaf

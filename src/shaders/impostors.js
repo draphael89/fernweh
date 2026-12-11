@@ -232,8 +232,10 @@ void main() {
   vec2 wp = aA.xz;
   float distXZ = distance(wp, uCamPos.xz);
   float jitter = fract(aC.w * 17.3);
-  float fadeIn = uInner > 1.0 ? smoothstep(uInner - uBlendIn * 0.5, uInner + uBlendIn * 0.5, distXZ + (jitter - 0.5) * uBlendIn * 0.25) : 1.0;
-  float fadeOut = 1.0 - smoothstep(uOuter - uBlendOut, uOuter, distXZ + (jitter - 0.5) * uBlendOut * 0.25);
+  // Each tree crosses in under a third of the band, at its own place in it (as the trees in the
+  // round do: TREE_PLACE in shaders/plants.js).
+  float fadeIn = uInner > 1.0 ? smoothstep(uInner - uBlendIn * 0.15, uInner + uBlendIn * 0.15, distXZ + (jitter - 0.5) * uBlendIn * 0.7) : 1.0;
+  float fadeOut = 1.0 - smoothstep(uOuter - uBlendOut * 0.65, uOuter - uBlendOut * 0.35, distXZ + (jitter - 0.5) * uBlendOut * 0.7);
   float f = fadeIn * fadeOut;
   if (f < 0.015 || aA.w <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   float fade = fadeIn < fadeOut ? -f : f;
@@ -298,7 +300,6 @@ ${SHARED_LIT}
 uniform sampler2DArray uImpAlbedo;
 uniform sampler2DArray uImpNormal;
 uniform float uSpecies;
-uniform float uFrame;
 in vec3 vRel;
 in vec3 vLocalPos;
 in vec3 vLocalView;
@@ -333,7 +334,7 @@ void main() {
   float fade = vMisc.z;
   float af = abs(fade);
   if (af < 0.999) {
-    float r = ign(gl_FragCoord.xy, uFrame);
+    float r = ign(gl_FragCoord.xy, 0.0);
     if ((fade < 0.0 ? 1.0 - r : r) > af) discard;
   }
 

@@ -318,7 +318,7 @@ function veteranPine(level) {
       branchCrown(b, p, r, r * 0.42, rng, near ? 11 : far ? 5 : 8);
       if (near) b.leafCrown(p, [r * 1.12, r * 0.45, r], 24, 0.73, tip, rng, MAT.NEEDLE);
     }
-    if (!far && level !== 'mid' && joint < 2.0) lowBoughs(b, from);
+    if (!far && level !== 'mid' && joint < 2.7) lowBoughs(b, from);
   }
   return b.data;
 }
