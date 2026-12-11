@@ -35,7 +35,7 @@ export function createHazards(S, help) {
 
     /**
      * A blow on its way: marked where it will fall for `warn` seconds, then land(h) is called.
-     * @param {{ kind: string, at: number[], radius: number, warn?: number, colour?: number[], aloft?: boolean, land: (h: any) => void }} h
+     * @param {{ kind: string, at: number[], radius: number, warn?: number, colour?: number[], aloft?: boolean, aimed?: boolean, storm?: number, land: (h: any) => void }} h
      *   at: [x, y, z] where it falls. radius: how far it will hurt, m. aloft: it falls on a point of the air.
      */
     warn(h) {
@@ -49,7 +49,7 @@ export function createHazards(S, help) {
         fx.ring(up, { from: r, to: r * 1.02, life: warn, width: clamp(r * 0.02, 0.3, 1), colour, power: 1.5 });
         fx.light([h.at[0], h.at[1] + Math.max(4, r * 0.3), h.at[2]], { colour, power: 7 + r * 0.5, reach: Math.max(40, r * 3.2), life: warn + 0.05, rise: warn });
       }
-      bus.emit('living:omen', { id: p.id, kind: p.kind, at: p.at, radius: p.radius, lands: p.lands });
+      bus.emit('living:omen', { id: p.id, kind: p.kind, at: p.at, radius: p.radius, lands: p.lands, aimed: !!p.aimed });
       return p;
     },
 
@@ -61,7 +61,7 @@ export function createHazards(S, help) {
         pending.splice(pending.indexOf(p), 1);
         landed++;
         p.land(p);
-        bus.emit('living:landed', { id: p.id, kind: p.kind, at: p.at, radius: p.radius, warned: time.now - p.born });
+        bus.emit('living:landed', { id: p.id, kind: p.kind, at: p.at, radius: p.radius, warned: time.now - p.born, aimed: !!p.aimed });
       }
     },
     /** Blows on their way: [{ id, kind, at, radius, warn, lands }]. */

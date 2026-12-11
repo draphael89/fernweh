@@ -31,6 +31,28 @@ export function createHelp(S) {
     land: (x, z) => terrain.height(x, z),
     /** Dry land. @param {number} x @param {number} z */
     dry: (x, z) => terrain.height(x, z) > 0.6,
+    /** Whether held ground lies within r of a place. @param {number} x @param {number} z @param {number} [r] */
+    held: (x, z, r = 0) => terrain.held(x, z, r).length > 0,
+    /**
+     * Held ground as the wildfire asks about it (src/life/fire.js, `held`): every cell of its map
+     * within `margin` of a guard. The guards about the map are asked for once each time the map moves.
+     * @param {any} fire @param {number} [margin]
+     */
+    heldFor(fire, margin = 12) {
+      let from = null, guards = [];
+      return (x, z) => {
+        if (fire.origin !== from) {
+          from = fire.origin;
+          guards = from ? terrain.held(from[0] + 768, from[1] + 768, 1100) : [];
+        }
+        for (const g of guards) {
+          const dx = g.b[0] - g.a[0], dz = g.b[1] - g.a[1], l = dx * dx + dz * dz;
+          const t = l ? clamp(((x - g.a[0]) * dx + (z - g.a[1]) * dz) / l) : 0;
+          if (Math.hypot(x - g.a[0] - dx * t, z - g.a[1] - dz * t) < g.r + margin) return true;
+        }
+        return false;
+      };
+    },
     /** Which way a place lies from the player, in words. @param {number} x @param {number} z */
     toward(x, z) {
       const f = player.feet(), a = Math.atan2(x - f[0], -(z - f[2]));

@@ -538,6 +538,35 @@ export class Life {
     return groups.size;
   }
 
+  // A fight breaks out nearby (Unbound's living track: src/unbound/living/animals.js): the herds
+  // that fear anything bolt from it as one, as they would from a wolf seen. The hunters are left
+  // to their own minds. Returns how many animals ran. Never called by the calm game.
+  fright(x, z, radius = 80) {
+    this.rebuild();
+    const herds = new Set();
+    this.near(x, z, radius, (o) => {
+      if (!o.alive || o === this.player || o.guest || !o.group || !o.S.fears.length || o.S.realm === 'water') return;
+      herds.add(o.group);
+    });
+    let ran = 0;
+    for (const g of herds) {
+      const first = g.members.find((c) => c.alive);
+      if (!first) continue;
+      const startle = g.alarm?.ev ?? this.emit('startle', [first], { x, z });
+      g.alarm = { x, z, until: this.time + 10, ev: startle };
+      for (const c of g.members) {
+        if (!c.alive || c.state === 'defend') continue;
+        this.setState(c, 'flee');
+        c.fear = 1;
+        c.tx = x;
+        c.tz = z;
+        this.mark(c, startle);
+        ran++;
+      }
+    }
+    return ran;
+  }
+
   // ---------------------------------------------------------------- decisions
 
   think(c, dt) {

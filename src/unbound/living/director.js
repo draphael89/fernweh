@@ -15,8 +15,9 @@ export const PACE = {
 };
 
 /**
- * An act: { name, weight, can(): boolean, omen(): seconds, begin(): seconds, done?(): boolean,
- * end(): seconds, at?(): [x, z] } - what it does in each movement, and how long that movement is.
+ * An act: { name, weight, can(): boolean, omen(): seconds, begin(called): seconds, done?(): boolean,
+ * end(): seconds, at?(): [x, z], hurry?(), call?() } - what it does in each movement, and how long
+ * that movement is. call(): it is brought on at once, where the player is (K).
  * @param {any} S @param {any} hazards @param {any} voice @param {any[]} acts
  */
 export function createDirector(S, hazards, voice, acts) {
@@ -77,6 +78,22 @@ export function createDirector(S, hazards, voice, acts) {
     },
     /** The next thing shall be this one. @param {string} name */
     ask(name) { d.asked = name; },
+    /**
+     * The thing asked for begins here and now, whatever else was going on: an act that can be
+     * called (it has a call()) takes the stage at once, with no omen. Returns whether it did.
+     * @param {string} name
+     */
+    call(name) {
+      const a = acts.find((o) => o.name === name);
+      if (!a?.call || hazards.rules.still) return false;
+      hazards.rules.asked = true;
+      d.act = a;
+      d.last = a.name;
+      d.count++;
+      a.call();
+      enter('spectacle', a.begin(true));
+      return true;
+    },
 
     step(dt) {
       if (hazards.rules.still) return;

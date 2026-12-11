@@ -20,6 +20,8 @@ export class Fire {
     this.version = 0;
     this.scars = new Set();     // every burnt cell of the world, "i,j", kept for good
     this.scarCoords = new Map();
+    /** @type {((x: number, z: number) => boolean) | null} */
+    this.held = null;           // Unbound only: whether a place is held ground, which no fire takes
   }
 
   scarIJ(key) {
@@ -89,6 +91,8 @@ export class Fire {
   fuel(x, z) {
     const h = this.land.height(x, z);
     if (h < 1.5) return 0;
+    // Under Unbound, held ground does not burn (src/unbound/living/ sets `held`; without the flag it is never set).
+    if (this.held && this.held(x, z)) return 0;
     return Math.min(1, this.land.grass(x, z) * 0.85 + this.land.forest(x, z) * 0.9);
   }
 
