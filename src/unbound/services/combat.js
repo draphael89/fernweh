@@ -11,13 +11,14 @@ import { HUNTERS } from '../../life/sim.js';
 import { clamp } from '../../core/math.js';
 
 // Health of the living world's animals, full grown. The life sim keeps each one's as 0 to 1.
-export const NATIVE_HP = { hare: 12, deer: 55, aurochs: 240, wolf: 60, bear: 170, eagle: 45, raven: 10, flamingo: 20, fish: 6, dolphin: 80, serpent: 400 };
+export const NATIVE_HP = { hare: 12, deer: 55, aurochs: 240, wolf: 70, bear: 400, eagle: 80, raven: 10, flamingo: 20, fish: 6, dolphin: 80, serpent: 400 };
 const NEAR = 460, FAR = 620;        // animals are adapted within NEAR of the player, and let go past FAR
 const GRAVITY = 24;
 // A body struck while it is off the ground takes this much more: what was launched is there to be hit again.
 export const JUGGLE = 1.4;
+const BIG = 150;                 // health: what has this much is big enough that its death stops the world a moment
 // A thrown body that meets another hurts both, and one that comes down from high is hurt by the ground.
-const THROWN = { fast: 7, perSpeed: 1.1, most: 26, give: 0.55, fallFrom: 2.2, perMetre: 3.2, fallMost: 40 };
+const THROWN = { fast: 7, perSpeed: 1.1, most: 18, give: 0.55, fallFrom: 2.2, perMetre: 2, fallMost: 24 };
 
 /**
  * @typedef {object} Hit
@@ -229,7 +230,8 @@ export function createCombat({ game, time, bus, fx, audio }) {
       fx.hit(told.at, { heavy: !!hit.heavy, killed, amount: told.dealt, kind: hit.kind });
       audio.hit(told.at, { heavy: !!hit.heavy, killed, kind: hit.kind });
     }
-    if (hit.heavy || (killed && target.team !== 'grazer')) time.hitstop(hit.heavy ? 9 : 5);
+    // The world is held still for the heaviest only: a heavy blow, or the death of something big.
+    if (hit.heavy || (killed && target.maxHp >= BIG)) time.hitstop(hit.heavy ? 9 : 5);
     target.onHit?.(hit, told);
     bus.emit('hit', told);
     if (killed) {

@@ -27,6 +27,8 @@ export function createFoes(S) {
   const fled = new Map();
   /** @type {Set<number>} */
   const sent = new Set();
+  const PACK = 45;    // m: wolves this near one that is struck are its pack
+  const WATCH = 28;   // m: nearer than this, what walks and is not a foe is not left to the calm game's mind
   let peaceUntil = 0, turnAt = 0, packMost = 0, packBroke = 0;
   bus.on('respawn', () => { peaceUntil = time.now + PEACE; for (const [id, foe] of foes) release(life.byId.get(id), foe); });
 
@@ -36,13 +38,14 @@ export function createFoes(S) {
   };
   const reachable = () => player.alive && player.form !== 'dolphin' && time.now >= peaceUntil;
   function make(c, sp) {
-    const foe = { id: c.id, phase: 'chase', t: 0, sp, side: c.id % 2 ? 1 : -1, move: '', n: 0, lands: 0, went: -9, rest: 0, chargeAt: time.now + 1.5, dir: 0, v: [0, 0, 0], struck: false, firmUntil: 0, alpha: (c.size ?? 1) >= 1.2 };
+    const foe = { id: c.id, phase: 'chase', t: 0, sp, side: c.id % 2 ? 1 : -1, move: '', n: 0, lands: 0, went: -9, rest: 0, chargeAt: time.now + 1.5, dir: 0, v: [0, 0, 0], struck: false, firmUntil: 0, least: c.health, low: false, alpha: (c.size ?? 1) >= 1.2 };
     const cc = combat.adopt(c), F = FOES[sp];
     // Its poise: a light blow does not stagger it, and one that does leaves it firm for a while after.
+    // An eagle on the wing is hard to catch: it takes a share of a blow until its stoop is spent.
     if (cc) cc.block = (hit) => {
-      const now = time.now, firm = F.heavy ? { firm: true } : { steady: true };
-      if (now < foe.firmUntil) return firm;
-      if ((hit.stagger ?? 0) < F.poise) return { steady: true };
+      const now = time.now, scale = sp === 'eagle' && foe.phase !== 'recover' ? F.wheel : 1;
+      if (now < foe.firmUntil) return F.heavy ? { firm: true, scale } : { steady: true, scale };
+      if ((hit.stagger ?? 0) < F.poise || scale < 1) return { steady: true, scale };
       foe.firmUntil = now + hit.stagger + F.firm;
       return null;
     };
@@ -60,12 +63,27 @@ export function createFoes(S) {
   function minded(sp) {
     return (_life, c) => {
       const F = FOES[sp], had = foes.get(c.id), bidden = sent.has(c.id);
-      if (!c.alive || (!had && (fled.get(c.id) ?? 0) > time.now)) return false;
+      if (!c.alive) return false;
       const gap = gapTo(c);
       // An eagle is a foe only when sent or struck; what walks comes for whoever it notices on the ground.
-      const wants = reachable() && gap < (had || bidden ? F.lose : F.notice) && (had || bidden || (sp !== 'eagle' && player.clear() < HIGH * 3));
-      if (!wants) { if (had) release(c, had); return false; }
-      if (!had) foes.set(c.id, make(c, sp));
+      const wants = (had || (fled.get(c.id) ?? 0) <= time.now) && reachable() && gap < (had || bidden ? F.lose : F.notice) && (had || bidden || (sp !== 'eagle' && player.clear() < HIGH * 3));
+      if (wants) { if (!had) foes.set(c.id, make(c, sp)); return true; }
+      if (had) release(c, had);
+      // Left to itself it thinks as the calm game's animal does, and that animal runs the player
+      // down with no warning at all (services/player.js makes it a wound). So an eagle that has
+      // chosen the bird is made a foe, and warns like one; and what walks, near a player it is
+      // not to fight (a bird over its head, one just risen), stands and watches.
+      if (!player.alive) return false;
+      if (sp === 'eagle') {
+        if (c.state !== 'stoop' || c.target !== 0 || !reachable()) return false;
+        sent.add(c.id);
+        foes.set(c.id, make(c, sp));
+        return true;
+      }
+      if (gap > WATCH) return false;
+      const f = player.feet();
+      life.setState(c, 'calm');
+      life.go(c, f[0], f[2], 0);
       return true;
     };
   }
@@ -86,7 +104,10 @@ export function createFoes(S) {
       life.away(c, f[0], f[2], c.S.run);
       return;
     }
-    if (!foes.has(c.id) && reachable()) foes.set(c.id, make(c, c.sp));
+    if (!reachable()) return;
+    if (!foes.has(c.id)) foes.set(c.id, make(c, c.sp));
+    // And a wolf's pack turns with it.
+    if (c.sp === 'wolf') life.near(c.x, c.z, PACK, (o) => { if (o.sp === 'wolf' && o.alive && !o.gone && !foes.has(o.id) && (fled.get(o.id) ?? 0) <= time.now) foes.set(o.id, make(o, 'wolf')); });
   });
   // A pack that has lost half its number, or its leader, breaks.
   bus.on('death', ({ target }) => {
@@ -145,7 +166,7 @@ export function createFoes(S) {
   // Spent after a blow (or knocked out of one): it gives ground, and is open to be hit.
   function spent(c, foe, F, rest, broken = false) {
     const cc = combat.of(c);
-    if (foe.phase === 'windup' || foe.phase === 'close' || foe.phase === 'leap') turnAt = time.now + rng.range(...F.turn ?? [0.4, 0.8]) * (broken ? 0.6 : 1);
+    if (foe.phase === 'windup' || foe.phase === 'close' || foe.phase === 'leap') turnAt = time.now + rng.range(...(F.turn ?? [0.4, 0.8])) * (broken ? 0.6 : 1);
     Object.assign(foe, { phase: 'recover', t: 0, rest });
     // Spent by a blow of its own it is open; knocked out of one it has only lost the blow.
     if (cc) cc.open = broken ? 1 : F.open ?? 1;
@@ -276,7 +297,7 @@ export function createFoes(S) {
       }
       const off = Math.abs(wrap(bearingTo(c.x, c.z, f[0], f[2]) - c.heading));
       c.speed = F.lunge;
-      strike(c, foe, !high && gapTo(c) < F.reach && off < F.arc, { amount: F.hit, knock: F.knock, lift: F.knock * 0.3, stagger: F.stagger, heavy: true });
+      strike(c, foe, !high && gapTo(c) < F.reach && off < F.arc, { amount: F.hit, knock: F.knock, lift: F.knock * 0.3, stagger: F.stagger });
       return spent(c, foe, F, F.recover);
     }
     if (foe.phase === 'rush') {
@@ -312,16 +333,27 @@ export function createFoes(S) {
     c.y += clamp(c.alt - c.y, -F.sink * dt, F.climb * dt);
     if (c.y < floor) c.y = floor;
   }
+  // Where the player will be when a stoop from `at` gets there, if they fly on as they are.
+  function meet(at, F) {
+    const m = player.middle();
+    if (player.form !== 'bird') return m;
+    const vel = V.scale(player.facing(), player.body().speed ?? 0);
+    let aim = m;
+    for (let i = 0; i < 2; i++) aim = V.mad(m, vel, Math.min(V.dist(aim, at) / F.stoop, F.time));
+    return aim;
+  }
   function eagle(c, foe, F, dt, ctx) {
     const { now } = ctx, m = player.middle(), me = player.combatant;
     const flat = Math.hypot(c.x - m[0], c.z - m[2]);
     if (foe.phase === 'chase') {
       // Round and over the player, waiting its turn.
       life.setState(c, 'calm');
+      // (Over one on the ground it comes lower and closer: in reach of a bolt.)
+      const low = player.clear() < HIGH, off = low ? F.offLow : F.off;
       const a = foe.side * now * 0.45 + foe.id * 2.1;
-      life.go(c, m[0] + Math.cos(a) * F.off, m[2] + Math.sin(a) * F.off, c.S.run);
-      rise(c, m[1] + F.above, F, dt);
-      if (foe.t > F.again && flat < F.off * 1.8 && c.y > m[1] + 8 && ctx.stooping < 1) {
+      life.go(c, m[0] + Math.cos(a) * off, m[2] + Math.sin(a) * off, c.S.run);
+      rise(c, m[1] + (low ? F.aboveLow : F.above), F, dt);
+      if (foe.t > F.again && flat < off * 1.8 && c.y > m[1] + 8 && ctx.stooping < 1) {
         ctx.stooping++;
         Object.assign(foe, { phase: 'windup', t: 0, move: 'stoop', lands: now + F.windup, went: now, struck: false });
         const at = [c.x, c.y, c.z];
@@ -340,17 +372,17 @@ export function createFoes(S) {
       rise(c, Math.max(c.y, m[1] + 6), F, dt);
       if ((time.ticks % 6) === 0) fx.particles('spark', 2, [c.x, c.y, c.z], { spread: 2, up: 0.4, size: 0.16, life: 0.3, colour: fx.HUES.blood, glow: 3.4, drag: 2, fall: 0 });
       if (foe.t < F.windup) return;
-      const lead = V.dist([c.x, c.y, c.z], m) / F.stoop, b = player.body(), vel = player.form === 'bird' ? V.scale(player.facing(), (b.speed ?? 0) * lead * 0.6) : [0, 0, 0];
-      Object.assign(foe, { phase: 'stoop', t: 0, v: V.norm(V.sub(V.add(m, vel), [c.x, c.y, c.z])) });
+      Object.assign(foe, { phase: 'stoop', t: 0, v: V.norm(V.sub(meet([c.x, c.y, c.z], F), [c.x, c.y, c.z])) });
       life.setState(c, 'stoop');
       c.anim = 'attack';
       c.animT = 0;
       return;
     }
     if (foe.phase === 'stoop') {
-      // Down the line at the player, bending only a little: a roll or a hard turn and it goes by.
+      // Down the line to where the player is going, bending only a little: a bird that flies
+      // straight on is struck; a roll, or a hard turn made late, and it goes by.
       const at = [c.x, c.y, c.z], to = V.sub(m, at), far = V.len(to);
-      foe.v = V.norm(V.lerp(foe.v, V.norm(to), Math.min(1, F.turn * dt)));
+      foe.v = V.norm(V.lerp(foe.v, V.norm(V.sub(meet(at, F), at)), Math.min(1, F.bend * dt)));
       const lvl = Math.hypot(foe.v[0], foe.v[2]) || 1e-3;
       c.heading = Math.atan2(foe.v[0], -foe.v[2]);
       c.speed = F.stoop * lvl;
@@ -372,16 +404,20 @@ export function createFoes(S) {
       if (foe.t > F.time || (foe.t > 0.3 && V.dot(to, foe.v) < 0 && far > 9)) { strike(c, foe, false, {}); return away(c, foe, F); }
       return;
     }
-    // Gone past: slow, straight and low for a while. This is when to strike it.
+    // Gone past: slow, straight and low for a while. This is when to strike it. One that came
+    // down at something on the ground is all but down itself, and labours up from just beyond:
+    // in reach of hooves and bolts.
+    const slow = foe.low ? F.awayLow : F.away;
     life.setState(c, 'calm');
-    life.go(c, c.x + Math.sin(c.heading) * 80, c.z - Math.cos(c.heading) * 80, F.away);
-    c.speed = Math.min(c.speed, Math.max(F.away, c.speed - 60 * dt));
-    rise(c, c.y + 2, F, dt);
+    life.go(c, c.x + Math.sin(c.heading) * 80, c.z - Math.cos(c.heading) * 80, slow);
+    c.speed = Math.min(c.speed, Math.max(slow, c.speed - (foe.low ? 420 : 60) * dt));
+    rise(c, c.y + (foe.low ? 0 : 5 * dt), F, dt);
     if (foe.t >= foe.rest) { Object.assign(foe, { phase: 'chase', t: 0 }); const cc = combat.of(c); if (cc) cc.open = 1; }
   }
   function away(c, foe, F) {
     const cc = combat.of(c);
-    Object.assign(foe, { phase: 'recover', t: 0, rest: F.recover });
+    const low = player.clear() < HIGH;
+    Object.assign(foe, { phase: 'recover', t: 0, rest: low ? F.recoverLow : F.recover, low });
     if (cc) cc.open = F.open;
   }
 
@@ -428,6 +464,8 @@ export function createFoes(S) {
         continue;
       }
       ctx.gap = gapTo(c);
+      // A hunter in a fight does not mend (the living world mends its animals slowly).
+      if (c.health > foe.least) c.health = foe.least; else foe.least = c.health;
       foe.t += dt;
       c.target = 0;
       MIND[foe.sp](c, foe, F, dt, ctx);

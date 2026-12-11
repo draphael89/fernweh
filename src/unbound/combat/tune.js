@@ -1,6 +1,7 @@
 // Every number of a fight, in one place (docs/unbound/combat.md says how each was arrived at).
 // Lengths in metres, times in seconds, angles in radians, speeds in metres a second, damage in
-// health: the player has 100, a wolf of the living world 60, a bear 170, an eagle 45.
+// health: the player has 100, a wolf of the living world 70, a bear 400, an eagle 80
+// (services/combat.js NATIVE_HP). docs/unbound/combat.md has the fights these were tuned from.
 //
 // The numbers at the top of each body's row are its left-button attack, and those the
 // foundation's check reads by name (range, cool, ahead, radius). The moves under it are its others.
@@ -10,38 +11,38 @@ export const ATTACKS = {
   // the beak, and beyond that a stoop of the talons at the one foe nearest the line of flight,
   // below and ahead, so that a level pass flown by hand lands. The faster the bird, the harder.
   bird: {
-    name: 'Talons', cool: 0.36, range: 46, near: 16, half: 0.62, wide: 1.0, drop: 0.55, far: 0.7,
-    base: 20, perSpeed: 0.42, most: 62, knock: 7, lift: 3, stagger: 0.35,
+    name: 'Talons', cool: 0.45, range: 46, near: 16, half: 0.62, wide: 1.0, drop: 0.55, far: 0.7,
+    base: 23, perSpeed: 0.42, most: 62, knock: 7, lift: 3, stagger: 0.35,
     combo: [1, 1.15, 1.7], gap: 1.3, third: { lift: 9, knock: 10, stagger: 0.8 },
     // G in level flight: the wings beaten down at the ground, and a gale of it that throws a pack about.
     gale: { name: 'Gale', cool: 3, range: 38, half: 0.8, drop: 0.6, damage: 12, knock: 18, lift: 7, stagger: 1.1 },
     // G in a dive: the stoop is armed, and goes off where the bird meets the ground or a foe.
     bomb: { name: 'Dive-bomb', cool: 2.2, pitch: -0.24, speed: 48, armed: 3.5, low: 11, near: 8, radius: 15, base: 22, perSpeed: 0.55, most: 78, fling: 9, lift: 15, bounce: { ticks: 10, up: 8, on: 15 } },
     // Y: a storm of feathers that find their own marks.
-    volley: { name: 'Feather storm', cool: 5.5, darts: 6, range: 85, half: 0.95, drop: 0.3, damage: 11, speed: 62, turn: 9, radius: 1.5, knock: 4, stagger: 0.3 },
+    volley: { name: 'Feather storm', cool: 5.5, darts: 6, range: 85, half: 0.95, drop: 0.3, damage: 8, speed: 62, turn: 9, radius: 1.5, knock: 4, stagger: 0.3 },
   },
   // On hooves. The forehooves brought down just ahead; the third of three is the whole horse.
   horse: {
-    name: 'Hooves', cool: 0.5, ahead: 2.6, radius: 4.6, damage: 34, knock: 12, lift: 5, stagger: 0.6,
+    name: 'Hooves', cool: 0.5, ahead: 2.6, radius: 4.6, damage: 27, knock: 12, lift: 5, stagger: 0.6,
     combo: [1, 1.1, 1.7], gap: 1.3, third: { radius: 6.8, lift: 12, knock: 14, stagger: 1.1, heavy: true },
     // G: the charge. For a few seconds it runs flat out whatever the reins say, is hard to hurt
     // and cannot be staggered, and whatever it meets is thrown aside.
-    charge: { name: 'Charge', cool: 5.5, time: 3.4, soak: 0.4, ahead: 2.0, radius: 3.6, base: 16, perSpeed: 1.0, most: 54, knock: 16, lift: 9, stagger: 1.0, again: 0.9 },
+    charge: { name: 'Charge', cool: 5.5, time: 3.4, soak: 0.4, ahead: 2.0, radius: 3.6, base: 12, perSpeed: 0.8, most: 40, knock: 16, lift: 9, stagger: 1.0, again: 0.9 },
     // At a gallop, with no key at all, what is ridden through is ridden down.
     trample: { speed: 13, ahead: 1.6, radius: 2.3, base: 6, perSpeed: 0.5, most: 26, knock: 9, lift: 4, stagger: 0.5, again: 1.1 },
     // Y: both hind hooves at whatever is behind. Wolves flank; this is for them.
-    kick: { name: 'Rear kick', cool: 2.2, behind: 2.6, radius: 4.4, damage: 46, knock: 24, lift: 10, stagger: 1.2 },
+    kick: { name: 'Rear kick', cool: 2.2, behind: 2.6, radius: 4.4, damage: 34, knock: 24, lift: 10, stagger: 1.2 },
   },
   // On foot. A bolt along the way the eye looks; every third is a lance that goes through all it meets.
   wizard: {
-    name: 'Bolt', cool: 0.34, range: 70, radius: 1.5, assist: 0.12, assistNear: 2.4, damage: 26, knock: 6, lift: 2, stagger: 0.3, speed: 125, turn: 2.2,
-    combo: [1, 1, 1.6], gap: 1.0, third: { pierce: true, knock: 10, stagger: 0.55 },
+    name: 'Bolt', cool: 0.5, range: 70, radius: 1.5, assist: 0.12, assistNear: 2.4, assistSky: 0.22, damage: 13, knock: 6, lift: 2, stagger: 0.3, speed: 125, turn: 2.2,
+    combo: [1, 1, 1.7], gap: 1.0, third: { pierce: true, knock: 10, stagger: 0.55 },
     // The button held: an orb gathers at the hand, and bursts where it lands.
-    orb: { name: 'Arc orb', hold: 0.3, full: 1.15, most: 2.6, speed: 52, radius: [5, 9.5], damage: [34, 80], fling: 11, lift: 11, cool: 0.45 },
+    orb: { name: 'Arc orb', hold: 0.3, full: 1.15, most: 2.6, speed: 52, radius: [5, 9.5], damage: [22, 54], fling: 11, lift: 11, cool: 0.45 },
     // G on the ground: a ring of force about the wizard that throws up whatever stands in it.
-    nova: { name: 'Shock nova', cool: 2.6, radius: 6.2, damage: 24, knock: 6, lift: 13, stagger: 0.9 },
+    nova: { name: 'Shock nova', cool: 2.6, radius: 6.2, damage: 18, knock: 6, lift: 13, stagger: 0.9 },
     // G in the air: the fall is made a blow. The farther fallen, the wider and the harder.
-    slam: { name: 'Meteor slam', least: 2.2, radius: 8, perMetre: 0.3, wide: 17, base: 34, perFall: 2.8, most: 125, fling: 13, lift: 10, spike: 1.7 },
+    slam: { name: 'Meteor slam', least: 2.2, radius: 8, perMetre: 0.3, wide: 17, base: 26, perFall: 2.2, most: 90, fling: 13, lift: 10, spike: 1.7 },
     // Y held: a ward. It takes most of a blow and all of a bolt; raised in the moment before a
     // blow lands it turns the blow on whoever struck it, and a bolt back at whoever threw it.
     ward: { name: 'Ward', most: 1.8, regain: 0.5, rest: 0.6, perfect: 0.24, soak: 0.25, bolt: 0.35, parry: 1.5, least: 0.25 },
@@ -50,7 +51,7 @@ export const ATTACKS = {
 
 // What carries from blow to blow and from body to body.
 export const FLOW = {
-  chain: { window: 2.8, per: 0.035, most: 0.35 },   // every hit in a run makes the next a little harder
+  chain: { window: 2.8, per: 0.035, most: 0.25 },   // every hit in a run makes the next a little harder
   shift: { window: 0.75, bonus: 1.5 },              // the first blow after changing body is half as hard again
   mend: { after: 7, rate: 2.5 },                    // health comes back slowly once nothing has hurt you a while
   won: 22,                                          // and some at once when a fight is won
@@ -81,9 +82,9 @@ export const FOES = {
     charge: { from: [15, 48], windup: 1.0, speed: 19, time: 1.8, reach: 1.1, hit: 32, knock: 17, lift: 6, stagger: 0.4, recover: 2.0, again: 9 },
   },
   eagle: {
-    notice: 320, lose: 560, windup: 0.9, recover: 2.0, reach: 4.4, hit: 16, knock: 15, stagger: 0.2,
+    notice: 320, lose: 560, windup: 0.9, recover: 2.0, recoverLow: 3.2, wheel: 0.4, reach: 4.4, hit: 18, knock: 15, stagger: 0.2,
     poise: 0.2, firm: 1.5, voice: 'cry', ring: 5, open: 1.5,
-    above: 38, off: 70, climb: 20, sink: 26, stoop: 72, turn: 1.15, time: 2.1, away: 34, again: 1.4, most: 3,
+    above: 38, off: 70, aboveLow: 24, offLow: 42, climb: 20, sink: 26, stoop: 72, bend: 1.15, time: 2.1, away: 34, awayLow: 3, again: 1.4, most: 3,
   },
 };
 export const TOKENS = 2;         // no more than this many wind up at once: the rest hold off and circle
@@ -123,6 +124,6 @@ export const DIRECTOR = {
     { say: 'Eagles, high and coming down.', eagle: 3 },
   ],
   // A bird that strikes what walks from out of its reach is answered: an eagle, so often, so many.
-  sky: { every: 7, most: 2, far: 130, above: 40, stay: 50 },
+  sky: { every: 20, most: 1, far: 130, above: 40, stay: 50 },
   grow: 0.08, growMost: 0.5,       // past the last wave, each round's foes have this much more health
 };

@@ -14,7 +14,7 @@
 //   wizard  attack  Bolt, every third a lance; held, the Arc orb
 //           heavy   Shock nova; in the air the Meteor slam
 //           special (held) Ward
-import { clamp, lerp, V } from '../../core/math.js';
+import { clamp, lerp, wrap, V } from '../../core/math.js';
 import { ATTACKS, FLOW } from './tune.js';
 
 const BUFFER = 0.22;      // a press this long before a move is ready is not lost
@@ -300,6 +300,16 @@ export function createKit(S, bolts, actor) {
     for (const { c } of combat.sphere(from, range, actor.who)) {
       const to = V.sub(combat.middle(c), aim.from), far = Math.max(V.len(to), 1e-3);
       const off = Math.acos(clamp(V.dot(to, aim.dir) / far, -1, 1)) - Math.atan2(Math.max(c.radius, c.height * 0.5), far) - (A.assist + A.assistNear / far);
+      if (off < least) { least = off; seen = c; }
+    }
+    if (seen) return seen;
+    // Nothing on the line: what is in the sky over it is found too. Nobody should have to tilt
+    // the eye at an eagle to throw at it.
+    const yaw = Math.atan2(aim.dir[0], -aim.dir[2]);
+    for (const { c } of combat.sphere(from, range, actor.who)) {
+      const m = combat.middle(c);
+      if (m[1] - from[1] < 4) continue;
+      const off = Math.abs(wrap(Math.atan2(m[0] - from[0], -(m[2] - from[2])) - yaw)) - A.assistSky;
       if (off < least) { least = off; seen = c; }
     }
     return seen;
