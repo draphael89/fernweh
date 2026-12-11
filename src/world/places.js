@@ -134,18 +134,25 @@ function settleAgain(p, made, info, real, at, seed, spawn) {
   return settleCell(p, real, at, seed, spawn, past);
 }
 
-// Lays a batch of squares at once (one readback, and one more for each square that settles
-// past home). keys: [[i, j]]. Returns the places made.
+// The squares settled on the first land (`info`), and those of them that settled past home
+// settled again on the land as it is, which `askAgain(points, then)` is asked for once.
+function settle(plans, points, info, seed, spawn, askAgain, onDone) {
+  const made = plans.map((p) => settleCell(p, info, p.at, seed, spawn));
+  const far = plans.filter((p, n) => made[n] && past(made[n].x, made[n].z));
+  if (!far.length) { onDone(made.filter(Boolean)); return; }
+  askAgain(far.flatMap((p) => spotsOf(p, points)), (real) => {
+    far.forEach((p, m) => { const n = plans.indexOf(p); made[n] = settleAgain(p, made[n], info, real, m * TRIES * 3, seed, spawn); });
+    onDone(made.filter(Boolean));
+  });
+}
+
+// Lays a batch of squares at once (one readback, and one more if any settle past home).
+// keys: [[i, j]]. Returns the places made.
 export function layCells(land, seed, spawn, keys) {
   const { plans, points } = planCells(seed, keys);
   if (!points.length) return [];
-  const info = land.query(points, 8, false, true);
-  const out = [];
-  for (const p of plans) {
-    let made = settleCell(p, info, p.at, seed, spawn);
-    if (made && past(made.x, made.z)) made = settleAgain(p, made, info, land.query(spotsOf(p, points), 8), 0, seed, spawn);
-    if (made) out.push(made);
-  }
+  let out = [];
+  settle(plans, points, land.query(points, 8, false, true), seed, spawn, (again, then) => then(land.query(again, 8)), (made) => { out = made; });
   return out;
 }
 
@@ -154,15 +161,7 @@ export function layCellsAsync(land, seed, spawn, keys, onDone) {
   if (!land.queryAsync) { onDone(layCells(land, seed, spawn, keys)); return; }
   const { plans, points } = planCells(seed, keys);
   if (!points.length) { onDone([]); return; }
-  land.queryAsync(points, 8, (info) => {
-    const made = plans.map((p) => settleCell(p, info, p.at, seed, spawn));
-    const far = plans.filter((p, n) => made[n] && past(made[n].x, made[n].z));
-    if (!far.length) { onDone(made.filter(Boolean)); return; }
-    land.queryAsync(far.flatMap((p) => spotsOf(p, points)), 8, (real) => {
-      far.forEach((p, m) => { const n = plans.indexOf(p); made[n] = settleAgain(p, made[n], info, real, m * TRIES * 3, seed, spawn); });
-      onDone(made.filter(Boolean));
-    });
-  }, false, true);
+  land.queryAsync(points, 8, (info) => settle(plans, points, info, seed, spawn, (again, then) => land.queryAsync(again, 8, then), onDone), false, true);
 }
 
 // The first few minutes are arranged: a light just ahead that leads to the arch, a plume in

@@ -260,7 +260,10 @@ world and the hour itself) · `?server=wss://…` another relay than the usual o
   settles past the rim on ground that has since moved is settled again on the ground as it is.
   The ground is drawn the same way: patches that lie wholly about home by the shader they always
   had, and patches that reach past it by a twin with the far lands' rock, snow line and lava
-  spliced in.
+  spliced in. The twin has a vertex shader of its own, which says at each corner which high
+  country stands there (asked at every pixel it doubled a far frame), and from a few kilometres
+  off its rock takes broader tones than home's mottle, which reads as a halftone on a face
+  five kilometres high.
 - A physically based atmosphere, volumetric clouds you can fly through, a sea with
   reflections, valley mist, stars, moon and aurora.
 - The reef, twilight water and midnight trench share their terrain with the swimming simulation.
