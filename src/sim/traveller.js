@@ -460,14 +460,16 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   /** @param {{ tag: 'human', appear: number }} state @param {number} dt @param {any} cmd @param {boolean} held @param {Vec2} look @param {boolean} locked @param {any[]} blockers */
   function stepGround(state, dt, cmd, held, look, locked, blockers) {
     // Look around: the pointer or a stick turns the eyes; without either, A and D do.
-    const strafe = locked || cmd.lookX ? cmd.x : 0;
-    const turnedByHand = Math.abs(look[0]) + Math.abs(look[1]) > 0.5 || cmd.lookX || cmd.lookY || (!locked && Math.abs(cmd.x) > 0.1);
+    // (cmd.agile: a mode whose mouse turns the eyes whether or not the pointer is held, so A and D
+    // are always the rein. Unbound sends it, src/unbound/controls; nothing else does.)
+    const strafe = locked || cmd.lookX || cmd.agile ? cmd.x : 0;
+    const turnedByHand = Math.abs(look[0]) + Math.abs(look[1]) > 0.5 || cmd.lookX || cmd.lookY || (!locked && !cmd.agile && Math.abs(cmd.x) > 0.1);
     t.looked = turnedByHand ? 0 : t.looked + dt;
     let within = 0;
     /** @type {number | null} */
     let path = null; // how far into the carved cut, and which way it runs
     if (!held) {
-      t.look.yaw += look[0] * 0.0024 + (cmd.lookX || 0) * dt * 2.6 + (locked || cmd.lookX ? 0 : cmd.x * dt * 1.9);
+      t.look.yaw += look[0] * 0.0024 + (cmd.lookX || 0) * dt * 2.6 + (locked || cmd.lookX || cmd.agile ? 0 : cmd.x * dt * 1.9);
       t.look.pitch = clamp(t.look.pitch - look[1] * 0.002 - (cmd.lookY || 0) * dt * 1.8, -1.2, 1.05);
       // In the carved cut, left alone, the horse keeps to the curve and the eyes go with
       // it; and while the curve comes round near the notch across the water, the eyes
@@ -488,7 +490,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
       }
     }
     state.appear = Math.min(1, state.appear + dt / 0.75);
-    const legs = held ? {} : { x: strafe, y: cmd.y, run: cmd.run, jump: cmd.jump, lift: cmd.flap, crouch: cmd.crouch, sing: cmd.sing };
+    const legs = held ? {} : { x: strafe, y: cmd.y, run: cmd.run, jump: cmd.jump, lift: cmd.flap, crouch: cmd.crouch, sing: cmd.sing, agile: cmd.agile };
     walker.update(dt, legs, path === null ? t.look.yaw : t.look.yaw + turnTo(t.look.yaw, path) * smoothstep(0.05, 0.6, within), blockers);
     for (const [name, data] of /** @type {Array<[string, any]>} */ (walker.drain())) t.events.push([name, data]);
     const w = walker.state;

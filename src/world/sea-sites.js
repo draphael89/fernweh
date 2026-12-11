@@ -2,6 +2,7 @@
 // its swim collision shape, so the opening the dolphin sees is the one it swims through.
 import { createRng, hashInts } from '../core/rng.js';
 import { ventCurrent } from './vent-current.js';
+import { FAR_FROM } from './provinces.js';
 
 const CELL = 285;
 const KINDS = {
@@ -216,14 +217,27 @@ export function siteForCell(seed, i, j, land) {
   return site;
 }
 
+// A cell on the rim of home reads a patch of bed that reaches into the far lands
+// (src/world/provinces.js). Its site is laid on the bed as it was before they rose, so that
+// every site about home is the site it always was; one that would stand past the rim is laid
+// on the bed as it is, and kept if it stands past the rim there too.
+const RIM = 190;
 function buildSite(seed, i, j, land) {
+  if (!land.readBedPatch || Math.abs(Math.hypot(i * CELL, j * CELL) - FAR_FROM) > RIM) return buildOn(seed, i, j, land, false);
+  const was = buildOn(seed, i, j, land, true);
+  if (!was || Math.hypot(was.x, was.z) <= FAR_FROM) return was;
+  const now = buildOn(seed, i, j, land, false);
+  return now && Math.hypot(now.x, now.z) > FAR_FROM ? now : null;
+}
+
+function buildOn(seed, i, j, land, first) {
   if (i === 0 && j === -1) return null;
   const home = i === 0 && j === 0;
   const rng = createRng(hashInts(seed, i, j, 43091));
   let x = home ? 0 : (i + rng.range(-0.26, 0.26)) * CELL;
   let z = home ? 0 : (j + rng.range(-0.26, 0.26)) * CELL;
   // Laid on the bed as it was made, so that nothing cast elsewhere moves a site (src/world/guarded.js).
-  const bed = !home && land.readBedPatch ? land.readBedPatch(i * CELL, j * CELL, true) : (xx, zz) => land.heightAt(xx, zz);
+  const bed = !home && land.readBedPatch ? land.readBedPatch(i * CELL, j * CELL, true, first) : (xx, zz) => land.heightAt(xx, zz);
   let floor = bed(x, z);
   if (floor > -13) return null;
   // Keep each formation and name stable as the distant coarse bed gives way to the fine probe.

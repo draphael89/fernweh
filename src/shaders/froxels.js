@@ -5,6 +5,7 @@ import { COMMON } from './common.js';
 import { BIOME_GLSL } from './biome.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from './atmosphere.js';
 import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL } from './world.js';
+import { FAR_FROM, LAND_CEILING, HOME_CEILING } from '../world/provinces.js';
 
 export const FROXEL_XY = 32;
 export const FROXEL_Z = 32;
@@ -105,7 +106,8 @@ void main() {
     float vis = 1.0;
     float ground = 0.0;
     bool inClip4 = false;
-    if (wp.y < 2900.0) {
+    // Under the highest ground there can be here: far higher past home (src/world/provinces.js).
+    if (wp.y < (dot(wp.xz, wp.xz) > ${FAR_FROM}.0 * ${FAR_FROM}.0 ? ${LAND_CEILING}.0 : ${HOME_CEILING}.0)) {
       vec2 c4 = (wp.xz - uClip[4].xy) * uClip[4].z;
       if (clipEdge(c4) <= 0.48) {
         inClip4 = true;

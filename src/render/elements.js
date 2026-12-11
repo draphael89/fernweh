@@ -175,7 +175,8 @@ void main() {
 }`;
 
 const MAX_FLAMES = 420;
-const BOLT_VERTS = 6 * 620;
+const CALM_BOLT_VERTS = 6 * 620;      // what the calm game's bolts are drawn within, as they always were
+const BOLT_VERTS = 6 * 1400;          // room for a bolt that asks to be broken finely (Unbound's storms)
 
 export class Elements {
   constructor(gl) {
@@ -211,8 +212,9 @@ export class Elements {
 
   buildBolts(cam, bolts, ground) {
     let v = 0;
+    const room = bolts.some((b) => b.fine) ? BOLT_VERTS : CALM_BOLT_VERTS;
     const ribbon = (a, b, wa, wb, glow) => {
-      if (v + 6 > BOLT_VERTS) return;
+      if (v + 6 > room) return;
       const ra = V.sub(a, cam), rb = V.sub(b, cam);
       const across = V.norm(V.cross(V.sub(rb, ra), ra));
       const dist = V.len(ra);
@@ -235,12 +237,18 @@ export class Elements {
     };
     for (const bolt of bolts) {
       const rng = createRng(bolt.seed);
-      const glow = Math.max(0, 1 - bolt.age / 0.5) * (Math.sin(bolt.age * 70) > -0.4 ? 1 : 0.2);
+      // A bolt may say how long it burns, how bright, where it ends and where in the cloud it
+      // began (Unbound's storms do: src/unbound/living/storm.js). One that says nothing is the
+      // bolt it always was.
+      const glow = Math.max(0, 1 - bolt.age / (bolt.life ?? 0.5)) * (Math.sin(bolt.age * 70) > -0.4 ? 1 : 0.2) * (bolt.power ?? 1);
       if (glow <= 0.01) continue;
-      const base = Math.max(ground(bolt.x, bolt.z), 0);
-      const top = [bolt.x + rng.range(-240, 240), 1650, bolt.z + rng.range(-240, 240)];
-      const main = jagged(rng, top, [bolt.x, base, bolt.z], 6, 0.17, [top]);
-      for (let i = 1; i < main.length; i++) ribbon(main[i - 1], main[i], 2.7, 2.7, glow);
+      const base = bolt.y ?? Math.max(ground(bolt.x, bolt.z), 0);
+      const drawn = [bolt.x + rng.range(-240, 240), 1650, bolt.z + rng.range(-240, 240)];
+      const top = bolt.top ?? drawn;
+      const wide = bolt.wide ?? 2.7;
+      // (and how finely it is broken: one that falls beside the eye is seen a few metres at a time)
+      const main = jagged(rng, top, [bolt.x, base, bolt.z], 6 + (bolt.fine ?? 0), 0.17, [top]);
+      for (let i = 1; i < main.length; i++) ribbon(main[i - 1], main[i], wide, wide, glow);
       // A few forks that reach out and die.
       for (let f = 0; f < 6; f++) {
         const i = 4 + rng.int(main.length - 14);

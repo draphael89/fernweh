@@ -2,7 +2,7 @@
 // One closed-form wave function runs in both script (bird air, camera shake, wind audio) and
 // the marked sandbox shaders (grass, trees, meadow, water cat's paws) via src/world/gust.js,
 // so the gust seen sweeping the grass and rippling the water is the same front that hits the eye.
-import { EDITS_ON } from './edits.js';
+import { EDITS_ON, moved } from './edits.js';
 
 export const SHOCK = {
   max: 8,         // concurrent active shock fronts
@@ -130,9 +130,13 @@ float shockAt(vec2 p, float t) {
 `;
 
 // Inject shockAt() into a shader that already includes GUST_GLSL (used only for marked ?sandbox programs).
+// gustAt() is src/world/gust.js's, another hand's to change (docs/unbound.md, "Lines a splice
+// hangs on"): it is found by its name and its last line, `return <the gust>;`, whatever that
+// returns and whatever follows it, and the shock is added to what it returns.
 export function markedGust(src) {
-  const from = '  return most;\n}\nfloat shelterAt(';
-  if (src.split(from).length !== 2) throw new Error('shock: gustAt() is not where it was');
-  return src.replace('float gustAt(vec2 p, float t) {', `${SHOCK_GLSL}float gustAt(vec2 p, float t) {`)
-    .replace(from, '  return max(most, shockAt(p, t));\n}\nfloat shelterAt(');
+  const whole = /\nfloat gustAt\(vec2 p, float t\) \{\n((?:[^\n]*\n)*?)  return ([^\n]*);\n\}/g;
+  const found = [...src.matchAll(whole)];
+  if (found.length !== 1) throw moved('shock', 'gustAt()', 'src/world/gust.js');
+  const [all, body, gust] = found[0];
+  return src.replace(all, () => `\n${SHOCK_GLSL}float gustAt(vec2 p, float t) {\n${body}  return max(${gust}, shockAt(p, t));\n}`);
 }

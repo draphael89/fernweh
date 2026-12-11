@@ -197,6 +197,9 @@ const POSTURE = {
   hurt: { drop: 0.18, pitch: -0.06, n1: -0.34, n2: -0.16, n3: 0, n4: -0.02, head: -0.16, jaw: -0.06, ears: -0.75, tail: 0.18, tail2: 0.05 },
   jump: { drop: 0, pitch: 0, n1: -0.20, n2: -0.08, n3: -0.02, n4: 0.02, head: 0.08, jaw: 0, ears: 0.1, tail: -0.22, tail2: -0.06 },
   swim: { drop: 0.02, pitch: 0.10, n1: -0.02, n2: 0.05, n3: 0.02, n4: -0.08, head: 0.36, jaw: -0.05, ears: -0.1, tail: -0.25, tail2: -0.1 },
+  // Struck down (Unbound: the mount is held in 'down' by src/unbound/services/player.js and by nothing else):
+  // sunk on folded legs, the head hung to the ground.
+  down: { drop: 0.56, pitch: -0.16, n1: -0.62, n2: -0.5, n3: -0.3, n4: -0.06, head: 0.3, jaw: -0.07, ears: -0.9, tail: 0.3, tail2: 0.1 },
 };
 // Where the feet stand in held shapes, forward of their rest places.
 const STANCE = {

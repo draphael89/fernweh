@@ -42,7 +42,7 @@ const MANY = `No more than ${BLADE.scars} cuts can wait. Let time go`;
 // free(): whether the blade may be out at this moment. drop(): lets go unread whatever the mouse
 // has moved. say(line) and toast(text) are the game's own two ways of speaking. feel(name, data)
 // and sound(name, data) are the game's eye and ear. calm: no frame of ink and no glare.
-export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toast, feel = () => {}, sound = () => {}, startle = () => {}, pushBird = () => {}, time = () => 0, wind = () => [0, 0], calm = false }) {
+export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toast, feel = () => {}, sound = () => {}, startle = () => {}, pushBird = () => {}, time = () => 0, wind = () => [0, 0], calm = false, greet = true }) {
   // Made now, so that no shader is built in the frame of the first stroke or the first break.
   setGustExtra(shockAt);
   land.setSurfaceHook?.((x, z, h) => seaRendSurfaceAt(x, z, time(), h));
@@ -78,7 +78,8 @@ export function createSandbox({ gl, canvas, land, renderer, free, drop, say, toa
   let inkAt = -9;
   let glare = 0;
   let after = 0;             // the glare that follows the frame of ink
-  let greeted = false;
+  // Unbound says its own keys (and lists the blade's on its card), so it asks for no greeting.
+  let greeted = !greet;
 
   const locked = () => document.pointerLockElement === canvas;
   const out = () => holders.size > 0 && !breaking && free();

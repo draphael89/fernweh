@@ -6,7 +6,7 @@
 // surfaceAt, judges) and in the marked ?sandbox composite shader (SEA_REND_GLSL). Temporary sea
 // rends are never saved and never count against EDITS_MAX.
 import { clamp, smoothstep } from '../core/math.js';
-import { EDITS_ON, edits } from './edits.js';
+import { EDITS_ON, edits, moved } from './edits.js';
 
 export const SEA_REND = {
   max: 8,             // concurrent temporary sea rends
@@ -574,11 +574,24 @@ float seaRendRay(vec3 ro, vec3 rd, float twPlane, float tScene, out vec4 outHit)
 
 // Inject sea-rend raymarching, sloped foaming water walls, exposed wet seabed sheen, coastal bore,
 // and dry inland pit suppression into COMPOSITE_FS (used ONLY for marked ?sandbox program).
+//
+// COMPOSITE_FS is src/shaders/composite.js's, another hand's to change (docs/unbound.md, "Lines a
+// splice hangs on"), so each line is held by as little as will find it: a line that is added
+// after by how it begins, and the foam's line by its shape, with what its owner wrote there
+// carried over. Only where the text itself is the meaning is it held whole.
 export function markedSeaRend(src) {
+  const FILE = 'src/shaders/composite.js';
   const swap = (s, from, to, what) => {
-    if (s.split(from).length !== 2) throw new Error(`sea-rend: ${what} is not where it was`);
+    if (s.split(from).length !== 2) throw moved('sea-rend', what, FILE);
     return s.replace(from, () => to);
   };
+  // One line found by its shape (it must be there once), and what is made of it.
+  const reline = (s, line, make, what) => {
+    const found = [...s.matchAll(new RegExp(line.source, 'g'))];
+    if (found.length !== 1) throw moved('sea-rend', what, FILE);
+    return s.replace(found[0][0], () => make(found[0]));
+  };
+  const after = (s, line, add, what) => reline(s, line, (m) => m[0] + add, what);
   // 1. Declare SEA_REND_GLSL right before water().
   src = swap(src, 'vec3 water(vec3 rd, float tw, float tScene, float jitter) {', `${SEA_REND_GLSL}
 vec3 water(vec3 rd, float tw, float tScene, float jitter) {`, 'water() header');
@@ -590,8 +603,7 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {`, 'water() header');
   vec4 srHere = seaRendAt(p.xz, uTime, srLand0.x);
   p.y = srHere.w > 0.5 && srHere.y < 0.5 ? srHere.x : 0.0;`, 'water() p.y');
 
-  src = swap(src, `  vec3 n = waveNormal(p.xz, footprint, rough0, roughness, crestFoam);`, `  vec3 n = waveNormal(p.xz, footprint, rough0, roughness, crestFoam);
-  if (srHere.w > 0.5 && srHere.y < 0.5 && tw < 16000.0) {
+  src = after(src, /\n  vec3 n = waveNormal\([^\n]*\);\n/, `  if (srHere.w > 0.5 && srHere.y < 0.5 && tw < 16000.0) {
     float eps = max(2.2, footprint * 1.4);
     float lhX = terrainAt(p.xz + vec2(eps, 0.0), finestLod(p.xz)).x;
     float lhZ = terrainAt(p.xz + vec2(0.0, eps), finestLod(p.xz)).x;
@@ -603,44 +615,38 @@ vec3 water(vec3 rd, float tw, float tScene, float jitter) {`, 'water() header');
     vec3 slopeN = normalize(vec3((y0 - yx) / eps, 1.0, (y0 - yz) / eps));
     n = normalize(mix(n, slopeN, clamp(length(slopeN.xz) * 1.65, 0.0, 0.92)));
     roughness = clamp(roughness + srHere.z * 0.25, 0.04, 0.65);
-  }`, 'water() slope normal');
+  }
+`, 'water() slope normal');
 
-  src = swap(src, `  body += vec3(0.012, 0.115, 0.095) * sunLight(0.0) * 0.19 * through * clamp(length(n.xz) * 9.0, 0.0, 1.0) * shadow;`, `  body += vec3(0.012, 0.115, 0.095) * sunLight(0.0) * 0.19 * through * clamp(length(n.xz) * 9.0, 0.0, 1.0) * shadow;
-  if (srHere.w > 0.5 && p.y > 0.3) {
+  // After the line that adds the sun coming through the backs of the waves to `body`.
+  src = after(src, /\n  body \+= [^\n]* \* through \* [^\n]*;\n/, `  if (srHere.w > 0.5 && p.y > 0.3) {
     // Rich translucent sunlit aquamarine/turquoise through towering parted sea walls & wave crests.
     float wallHFrac = smoothstep(0.3, 12.0, p.y);
     float wallGlow = wallHFrac * (0.42 + 0.58 * through);
     vec3 aquaWall = vec3(0.018, 0.165, 0.195) * (0.7 + 0.5 * wallHFrac);
     body = mix(body, aquaWall * lightIn * 1.15, wallHFrac * 0.62);
     body += vec3(0.025, 0.24, 0.26) * sunLight(p.y) * wallGlow * 0.42 * shadow;
-  }`, 'water() wall glow');
+  }
+`, 'water() wall glow');
 
-  src = swap(src, `  foam = clamp(foam + whitecap * 0.78 + wake * 1.35 + impact.z, 0.0, 1.0);`, `  float srLace = srHere.z > 0.01 ? smoothstep(-0.28, 0.48, gnoise(p.xz * 0.12 + vec2(uTime * 1.1, -uTime * 0.7)) * 0.65 + gnoise(p.xz * 0.38 - vec2(uTime * 1.8, uTime * 1.3)) * 0.45 + srHere.z * 0.55) : 0.0;
-  foam = clamp(foam + whitecap * 0.78 + wake * 1.35 + impact.z + srHere.z * srLace * 0.85, 0.0, 1.0);`, 'water() foam');
+  // The line that sums the foam, with the rend's lace added to whatever its owner sums there.
+  src = reline(src, /\n  foam = clamp\(foam \+ ([^\n]*), 0\.0, 1\.0\);\n/, (m) => `
+  float srLace = srHere.z > 0.01 ? smoothstep(-0.28, 0.48, gnoise(p.xz * 0.12 + vec2(uTime * 1.1, -uTime * 0.7)) * 0.65 + gnoise(p.xz * 0.38 - vec2(uTime * 1.8, uTime * 1.3)) * 0.45 + srHere.z * 0.55) : 0.0;
+  foam = clamp(foam + ${m[1]} + srHere.z * srLace * 0.85, 0.0, 1.0);
+`, 'water() foam');
 
   // 3. Call seaRendRay() in main() right after crossingHit(), and give newly exposed wet seabed a subtle dark sheen.
-  src = swap(src, `  tw = crossingHit(uCamPos,rd,tw);
-  vec3 col;
-  float dist;
-  if (tw < tScene && tw < 140000.0) {
-    col = water(rd, tw, tScene, jitter);
-    dist = tw;
-  } else if (tScene < 150000.0) {
-    col = texture(uColor, suv).rgb;`, `  tw = crossingHit(uCamPos,rd,tw);
-  vec4 srHit;
+  src = after(src, /\n  tw = crossingHit\([^\n]*\);\n/, `  vec4 srHit;
   tw = seaRendRay(uCamPos, rd, tw, tScene, srHit);
-  vec3 col;
-  float dist;
-  if (tw < tScene && tw < 140000.0) {
-    col = water(rd, tw, tScene, jitter);
-    dist = tw;
-  } else if (tScene < 150000.0) {
+`, 'main() seaRendRay');
+  src = swap(src, `  } else if (tScene < 150000.0) {
+    col = texture(uColor, suv).rgb;`, `  } else if (tScene < 150000.0) {
     col = texture(uColor, suv).rgb;
     if (srHit.y > 0.5) {
       // Newly exposed seabed in a parted trench: darkened wet sand/rock sheen with faint glistening rim.
       vec3 wetP = uCamPos + rd * tScene;
       if (wetP.y < 0.2) col *= mix(vec3(0.68, 0.72, 0.75), vec3(1.0), smoothstep(-3.0, 0.2, wetP.y));
-    }`, 'main() seaRendRay');
+    }`, 'main() wet seabed');
 
   return src;
 }

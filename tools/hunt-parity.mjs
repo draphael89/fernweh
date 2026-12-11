@@ -2,6 +2,8 @@
 // land, by day and night, with a visit by the eye, played in two trees and compared.
 //   node tools/hunt-parity.mjs --base DIR [--query "hunt=a"]   (a query makes the second differ: the control)
 //   node tools/hunt-parity.mjs --base DIR --both "hunt=a"      (the same query on both sides: is the hunt unchanged)
+//   node tools/hunt-parity.mjs --base DIR --sim                (the world's picture was meant to change: compare what the game
+//                                                               does and leave out the picture and the counts of what was drawn)
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +15,7 @@ const here = resolve(join(dirname(fileURLToPath(import.meta.url)), '..'));
 const base = resolve(arg('--base', ''));
 const query = arg('--query', '');
 const both = arg('--both', '');
+const sim = process.argv.includes('--sim');
 const LEGS = [
   ['wake over the bay', "(F.setMode('fly'), F.step(60))"],
   ['beat and turn', "(F.input.hold('flap'), F.step(240), F.input.hold('right'), F.step(90), F.input.releaseAll())"],
@@ -37,7 +40,9 @@ async function trip(root, extra) {
       for (const [name, leg] of LEGS) {
         await evaluate(`(() => { const F = __fernweh; ${leg}; return true; })()`);
         const state = await evaluate(`(() => { const D = __fernweh.debug, L = D.living.life;
-          return JSON.stringify([__fernweh.info(), D.traveller.body(), L.time, L.nextEvent, L.nextId, L.creatures.map((c) => [c.id, c.sp, c.x, c.y, c.z, c.heading, c.hunger, c.state]), D.mystery.phase, D.mystery.attention, D.flow.value]); })()`);
+          const info = __fernweh.info();
+          if (${sim}) for (const drawn of ['nodes', 'trees', 'grass']) delete info[drawn];
+          return JSON.stringify([info, D.traveller.body(), L.time, L.nextEvent, L.nextId, L.creatures.map((c) => [c.id, c.sp, c.x, c.y, c.z, c.heading, c.hunger, c.state]), D.mystery.phase, D.mystery.attention, D.flow.value]); })()`);
         const frame = await evaluate('__fernweh.capture(4)');
         const h = (s) => createHash('sha1').update(s).digest('hex').slice(0, 10);
         out.push({ name, state: h(state), frame: h(frame) });
@@ -51,9 +56,9 @@ async function trip(root, extra) {
 const a = await trip(base, both), b = await trip(here, [both, query].filter(Boolean).join('&'));
 let same = 0;
 a.forEach((x, i) => {
-  const y = b[i] || {}, ok = x.state === y.state && x.frame === y.frame;
+  const y = b[i] || {}, ok = x.state === y.state && (sim || x.frame === y.frame);
   if (ok) same++;
   console.log(`${ok ? 'same  ' : 'DIFFER'}  ${x.name.padEnd(34)} state ${x.state} ${y.state}  frame ${x.frame} ${y.frame}`);
 });
-console.log(`${same}/${a.length} legs identical${both ? ` (both with ${both})` : ''}${query ? ` (control, with ${query}: must differ)` : ''}`);
+console.log(`${same}/${a.length} legs identical${sim ? ' in what the game does (pictures and draw counts left out)' : ''}${both ? ` (both with ${both})` : ''}${query ? ` (control, with ${query}: must differ)` : ''}`);
 process.exitCode = (same === a.length) === !query ? 0 : 1;

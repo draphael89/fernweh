@@ -572,7 +572,9 @@ void main() {
   col = col * froxelTrans + froxelScatter;
   col += rainbow(rd) * smoothstep(250.0, 1800.0, dist);
   // Melt the far edge of the world cleanly inside clipmap level 6's worst-case reach (58.98 km).
-  float far = smoothstep(38000.0, 57500.0, dist);
+  // Ground that stands high over the sea is seen from farther: the far lands' summits keep their
+  // edge until 49 km, where a hill's has long gone.
+  float far = smoothstep(mix(38000.0, 49000.0, smoothstep(1900.0, 4300.0, uCamPos.y + rd.y * dist)), 57500.0, dist);
   if (far > 0.0) col = mix(col, skyColor(normalize(vec3(rd.x, 0.004, rd.z)), false), far);
   oColor = vec4(col, 1.0);
   oDist = dist == tScene && tSigned < 0.0 ? tSigned : dist;

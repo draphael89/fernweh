@@ -14,7 +14,7 @@ try {
       const census = (x, z) => {
         game.teleport({ x, z, y: 250, yaw: 0 });
         game.capture(3);
-        const counts = Array.from({ length: 7 }, () => 0);
+        const counts = Array(${SPECIES.length}).fill(0);
         let empty = 0, dense = 0, plantedTiles = 0, upright = 0, leeward = 0, veteran;
         for (const tile of plants.rings[0].cache.values()) {
           if (!tile.data || Math.hypot(tile.x + tile.size / 2 - x, tile.z + tile.size / 2 - z) > 315) continue;
@@ -49,14 +49,18 @@ try {
     })()`);
     console.log(JSON.stringify(places, null, 2));
     const { coast, blossom, steppe } = places;
+    for (const { counts } of [coast, blossom, steppe]) {
+      assert.ok(counts.length === SPECIES.length && counts.every(Number.isInteger), 'each species has a valid count');
+    }
     assert.ok(coast.upright > 0 && coast.leeward > 0 && coast.counts[5] > 0, 'exposed and sheltered pine silhouettes');
     assert.equal(coast.fell, true, 'a veteran trunk blocks the rider and can fall');
+    assert.ok(coast.counts[7] > 0 && coast.counts[8] > 0, 'the coast has both oak and birch stands');
     assert.ok(blossom.counts[6] > 20 && blossom.counts[6] > coast.counts[6], 'flowering stands have their own crowns');
     assert.ok(steppe.counts[1] > 20 && steppe.counts[6] === 0, 'dry broadleaf country retains autumn canopies');
     for (const [name, place] of [['blossom', blossom], ['steppe', steppe]]) {
       assert.ok(place.empty > 1 && place.dense > 1, name + ' has both stands and open rideable ground');
     }
-    for (const species of [5,6]) {
+    for (const species of [5, 6, 7, 8]) {
       const levels = SPECIES[species];
       const triangles = detail => levels[detail]().length / (3 * FLOATS);
       assert.ok(triangles('far') <= 60 && triangles('mid') < triangles('close') && triangles('close') < triangles('near'), 'regional silhouette LODs');

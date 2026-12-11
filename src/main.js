@@ -44,6 +44,7 @@ import { createAudio } from './audio/audio.js';
 import { createCalls } from './world/calls.js';
 import { createSleeper } from './world/sleeper.js';
 import { protectLandmarks } from './world/guarded.js';
+import { UNBOUND } from './world/edits.js';
 import { SleeperView } from './render/sleeper.js';
 import { Signs } from './render/signs.js';
 import { createFlow } from './sim/flow.js';
@@ -70,6 +71,9 @@ const inHand = !!globalThis.matchMedia?.('(hover: none) and (pointer: coarse)').
 // Where the traveller was when the page before this one was taken away, in this same tab: by a lost
 // picture, or by a phone clearing a hidden page out of its memory (docs/mobile.md). Read once.
 const LEFT = 'fernweh:left';
+// Set by a title button that must open the page again under another address (Unbound, or back
+// from it): the page that opens begins at once, as the button meant. Read once.
+const BEGIN = 'fernweh:begin';
 function pickUp(seed) {
   const left = readJson(LEFT, null, { session: true });
   removeKey(LEFT, { session: true });
@@ -78,6 +82,11 @@ function pickUp(seed) {
 
 async function boot() {
   const stepped = params.get('paused') === '1';
+  // Was this page opened by a title button of the other address (reopen, below)? The word is
+  // taken now and never left behind: a page that fails to wake, or is left before it has, must
+  // not make the next one opened in this tab begin without its title.
+  const reopened = !!readJson(BEGIN, 0, { session: true });
+  removeKey(BEGIN, { session: true });
   // An invitation (?room=) names a companion's world: which one to wake in, and its hour.
   const coop = createCoop({ params, say: (text) => ui.toast(text) });
   if (params.has('room')) ui.loading('Looking for your companion', 0.14);
@@ -169,7 +178,10 @@ async function boot() {
     onDanger: (by) => danger(by),
     onMoment: (text) => { if (mode === 'fly' && !sheet && traveller.form !== 'dolphin') ui.toast(text); },
   });
-  const talesKey = `fernweh:${seed}:tales`;
+  // A spell can change both the coast on the chart and the scars left by fire.
+  // Keep those records with Unbound's edits, leaving Take wing's existing keys intact.
+  const worldKey = UNBOUND ? `fernweh:unbound:${seed}` : `fernweh:${seed}`;
+  const talesKey = `${worldKey}:tales`;
   if (!stepped) {
     const savedTales = readJson(talesKey, []);
     if (Array.isArray(savedTales)) living.stories.push(...savedTales);
@@ -245,12 +257,20 @@ async function boot() {
       renderer.solids.push(other);
     }
   }
-  if (params.has('hunt') && !coop.active) await loadHunt();
+  // Unbound (?unbound=1, docs/unbound.md) has the traveller's one extension, so the hunt is not
+  // loaded beside it.
+  if (params.has('hunt') && !coop.active && !UNBOUND) await loadHunt();
+  // Unbound: the mode that holds the god powers and the fighting (src/unbound/index.js), made
+  // below once everything it is handed exists. Without ?unbound=1 none of it is fetched and
+  // this stays null. Everything it does to the game it does through the few calls on this one
+  // name; docs/unbound.md lists them.
+  let unbound = null;
   // ?sandbox: the blade that cuts the land (src/spell/sandbox.js). Without the flag none of it is
   // fetched. A companion's land is not this page's to cut: the list of edits is one page's own.
-  const spells = params.has('sandbox') && !coop.active ? (await import('./spell/sandbox.js')).createSandbox({
-    gl, canvas, land, renderer, calm,
-    free: () => mode === 'fly' && !sheet && !traveller.caught && traveller.form === 'bird' && !coop.company,
+  // Unbound has the blade too, and on hooves and on foot as well as on the wing.
+  const spells = (params.has('sandbox') || UNBOUND) && !coop.active ? (await import('./spell/sandbox.js')).createSandbox({
+    gl, canvas, land, renderer, calm, greet: !UNBOUND,
+    free: () => mode === 'fly' && !sheet && !traveller.caught && (traveller.form === 'bird' || (UNBOUND && traveller.form === 'human')) && !coop.company && !unbound?.busy(),
     drop: () => input.takeLook(), say: (line) => say(line), toast: (text) => ui.toast(text),
     feel: (name, data) => juice.event(name, data), sound: (name, data) => audio.event(name, data),
     startle: (x, z, r) => living.life.quake(x, z, r),
@@ -303,7 +323,7 @@ async function boot() {
 
   // What the journal remembers about this flight.
   const log = { flown: 0, walked: 0, swum: 0, deepest: 0, track: [], lands: [], trackTimer: 0 };
-  const survey = createSurvey(living.habitat, stepped ? null : `fernweh:${seed}:coast`);
+  const survey = createSurvey(living.habitat, stepped ? null : `${worldKey}:coast`);
   const region = { biome: null, name: '', candidate: null, held: 0, timer: 0 };
   const gates = { count: 0, since: 99 };
   const sea = createSeaExploration({
@@ -500,6 +520,7 @@ async function boot() {
       return;
     }
     if (hunt?.frozen(dt)) return;
+    if (unbound?.frozen(dt)) return;
     simTime += dt;
     while (crossings.length && simTime - crossings[0].time > 7) crossings.shift();
     fade = Math.min(1, fade + dt / 2.6);
@@ -519,6 +540,7 @@ async function boot() {
     drifting = drift;
     if (drift) cmd = { ...flight.autopilot(simTime), hurry: cmd.hurry, transform: cmd.transform };
     if (hunt && mode === 'fly' && traveller.form !== 'dolphin') cmd = hunt.input(cmd, dt);
+    if (unbound && mode === 'fly') cmd = unbound.input(cmd, dt, look);
 
     const was = traveller.body();
     const previous = [...was.pos];
@@ -602,15 +624,20 @@ async function boot() {
     });
 
     if (mode === 'photo') photo.repose();
-    else traveller.aim(dt, {
-      title: mode === 'title', sunYaw: Math.atan2(sky.sun[0], -sky.sun[2]),
-      solids: swimming ? [] : wonders.obstacles(camera.pos), focus: human ? mystery.focus(me) : null,
-      foe: hunt?.foe() ?? null,
-      arch: revealEnabled && !hunt && me.form === 'bird' && !traveller.landing && !traveller.launch &&
-        mode === 'fly' && canvas.width >= canvas.height && !drifting &&
-        !cmd.dive && Math.max(Math.abs(cmd.x), Math.abs(cmd.y)) < 0.42 && !cmd.lookX && !cmd.lookY
-        ? homeArch?.pos : null,
-    });
+    else {
+      const aim = {
+        title: mode === 'title', sunYaw: Math.atan2(sky.sun[0], -sky.sun[2]),
+        solids: swimming ? [] : wonders.obstacles(camera.pos), focus: human ? mystery.focus(me) : null,
+        foe: hunt?.foe() ?? null,
+        arch: revealEnabled && !hunt && !unbound && me.form === 'bird' && !traveller.landing && !traveller.launch &&
+          mode === 'fly' && canvas.width >= canvas.height && !drifting &&
+          !cmd.dive && Math.max(Math.abs(cmd.x), Math.abs(cmd.y)) < 0.42 && !cmd.lookX && !cmd.lookY
+          ? homeArch?.pos : null,
+      };
+      // Unbound may say what the eye should keep in the picture (a foe, softly: never a lock).
+      unbound?.aim(aim, dt);
+      traveller.aim(dt, aim);
+    }
     flash = Math.max(0, flash - dt * 0.9);
     for (const [name, data] of [...flight.drain(), ...wonders.drain()]) events.handle(name, data);
     for (const [name, data] of traveller.drain()) events.travel(name, data);
@@ -659,6 +686,11 @@ async function boot() {
       const line = hunt.prompt(traveller.body());
       if (line) say(line);
     }
+    if (unbound && mode === 'fly') {
+      unbound.after(dt);
+      const line = unbound.prompt();
+      if (line) say(line);
+    }
     const marked = spells?.each();
     if (marked) say(marked);
   }
@@ -682,6 +714,7 @@ async function boot() {
     const walking = traveller.form === 'human';
     // Photographs hold still: no kick or shake in them.
     const eye = mode === 'photo' ? camera.sample(alpha) : juice.apply(camera.sample(alpha));
+    if (unbound && mode === 'fly') unbound.eye(eye, alpha, dt);
     // A picture taller than it is wide would see the land through a slit. It keeps the width of view
     // a square one has, and sees more above and below instead.
     const tall = canvas.height / canvas.width;
@@ -745,6 +778,7 @@ async function boot() {
       sleeper: submerged ? null : { skeleton: sleeper.skeleton(), state: sleeper.state, enabled: sleeper.enabled },
     };
     if (!submerged) hunt?.view(picture, alpha);
+    unbound?.view(picture, alpha, dt);
     if (!shown) coop.view(picture, { submerged, wind: living.life.wind });
     renderer.render(picture);
     if (immediate || loop.paused || stepped) return;
@@ -806,7 +840,10 @@ async function boot() {
     // What to give up and when to take it back is decided in core/pace.js, where it can be
     // judged without a page. Here the window is measured and the answer applied.
     const { quality: scale, grassTarget, ...kept } = decide({ ...pace, quality, grassTarget: plants.grassTarget }, {
-      typical: sorted[40], late: sorted[Math.floor(sorted.length * 0.95)], grass: plants.stats.grass,
+      typical: sorted[40], late: sorted[Math.floor(sorted.length * 0.95)],
+      // A far tussock is a fifth of a blade to the pacer: high over a meadow no blade is drawn,
+      // and without them it would take the picture's resolution before any of the grass.
+      grass: plants.stats.grass + 0.2 * plants.stats.tussocks,
     });
     Object.assign(pace, kept);
     plants.grassTarget = grassTarget;
@@ -818,7 +855,11 @@ async function boot() {
   }
 
   // The picture can be gone a frame or two before the page is told so (webglcontextlost, below).
-  const loop = createLoop({ update, draw, probe, halted: () => gl.isContextLost(), rate: spells && (() => spells.rate()) });
+  // Both are asked every frame: each keeps a clock of its own by being asked.
+  const loop = createLoop({
+    update, draw, probe, halted: () => gl.isContextLost(),
+    rate: (spells || UNBOUND) && (() => { const held = spells ? spells.rate() : 1, slowed = unbound ? unbound.rate() : 1; return held * slowed; }),
+  });
 
   function lockPointer() {
     try {
@@ -862,6 +903,17 @@ async function boot() {
     renderer.resetHistory();
     if (!input.touch) lockPointer();
     else if (innerHeight > innerWidth) ui.toast('Turn it on its side for a wider sky');
+    unbound?.begin();
+  }
+
+  // A title button that belongs to the other address: the page is opened again under it, every
+  // other word of the address kept (?seed and the rest), and begins at once when it has loaded.
+  function reopen(godly) {
+    const next = new URLSearchParams(location.search);
+    if (godly) next.set('unbound', '1');
+    else next.delete('unbound');
+    writeJson(BEGIN, 1, { session: true });
+    location.search = next.toString();
   }
 
   // Puts the bird somewhere at once, with the land, the creatures and the eye already there.
@@ -891,8 +943,8 @@ async function boot() {
 
   // L: opens this world to one companion, and puts the way in on the clipboard.
   async function invite() {
-    if (hunt) {
-      ui.toast('A hunt is for one traveller');
+    if (hunt || unbound) {
+      ui.toast(hunt ? 'A hunt is for one traveller' : 'Unbound is for one traveller');
       return { ok: false };
     }
     try {
@@ -1021,7 +1073,12 @@ async function boot() {
     if (sheet === 'menu') openSheet(null);
     input.key(code);
   });
-  ui.onBegin(() => begin());
+  // "Take wing" is always the calm journey, and "Unbound" always the other: whichever of them
+  // this page is not opens the page again as itself. A companion's world has no Unbound.
+  ui.onBegin(() => (UNBOUND ? reopen(false) : begin()));
+  ui.onUnbound(() => (UNBOUND ? begin() : reopen(true)));
+  // Unbound has no verbs for thumbs yet (docs/unbound.md): where there are no keys it is not offered.
+  ui.offerUnbound(!params.has('room') && !inHand);
   canvas.addEventListener('click', () => {
     if (mode !== 'fly' || sheet) return;
     sound();
@@ -1116,10 +1173,26 @@ async function boot() {
     renderer.resetHistory();
   }
 
+  if (UNBOUND && !coop.active) {
+    // Everything the game is made of, handed over whole (services.game), so that nothing a
+    // track of Unbound comes to need is a reason to change this file.
+    unbound = await (await import('./unbound/index.js')).createUnbound({
+      params, seed, stepped, calm, inHand, gl, canvas, renderer, land, clock, flight, camera, input, touch, audio, effects,
+      plants, wonders, wonderView, creatureView, bird, horse, traveller, living, mystery, sleeper, calls, signs, flow,
+      juice, coop, spells, ui, loop, events, photo, sea, survey, log, region, spawn, homeArch,
+      getMode: () => mode, getSheet: () => sheet, getQuality: () => quality, simTime: () => simTime,
+      say, toast: (text) => ui.toast(text), recordTale, witness, danger,
+      happened: (name, data) => happened.push([name, data]),
+      addFlash: (amount) => { flash = Math.max(flash, amount); },
+      setFade: (to) => { fade = clamp(to, 0, 1); },
+      goTo, stand, begin, openSheet, wakeElsewhere, solidsAround, standing, lockPointer,
+    });
+  }
+
   window.__fernweh = createHarness({
     gl, canvas, seed, loop, probe, land, renderer, flight, clock, wonders, ui, plants,
     living, traveller, mystery, input, pace,
-    debug: { glassGarden, abyssalEye, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects, input, touch, coop, spells },
+    debug: { glassGarden, abyssalEye, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, survey, traveller, mystery, calls, signs, flow, juice, effects, input, touch, coop, spells, unbound },
     getMode: () => mode,
     setModeRaw: (next) => { mode = next; },
     getQuality: () => quality,
@@ -1148,6 +1221,14 @@ async function boot() {
   loop.start();
   ui.ready();
   if (coop.note) setTimeout(() => ui.toast(coop.note), 900);
+  // Opened again by a title button (reopen, above): it begins as the button meant. Nobody has
+  // touched this page yet, so its sound waits for the first touch.
+  if (!stepped && reopened) {
+    if (mode === 'title') {
+      begin();
+      for (const kind of ['pointerdown', 'keydown']) addEventListener(kind, sound, { once: true, capture: true });
+    }
+  }
   window.__fernweh.ready = true;
 }
 

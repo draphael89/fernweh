@@ -8,7 +8,7 @@ import { program } from '../gl/gl.js';
 import { Q, TAU, clamp } from '../core/math.js';
 import { COMMON } from '../shaders/common.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
-import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL } from '../shaders/world.js';
+import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL, LIT_AT } from '../shaders/world.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
 
 const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -192,7 +192,7 @@ void main() {
     metal = 0.04 + thread * 0.38;
     glow += (0.16 * line + 0.42 * star) * (0.7 + uSing);
   }
-  vec3 col = litSurface(albedo * (1.0 - metal * 0.44), nn, wp.y, shadow, ao);
+  ${LIT_AT('wp')}vec3 col = litSurface(albedo * (1.0 - metal * 0.44), nn, wp.y, shadow, ao);
   vec3 sun = sunLight(wp.y) * shadow;
   vec3 sky = skyLight(vec3(0.0, 1.0, 0.0));
   float behind = max(-dot(nn, uSunDir), 0.0);
@@ -431,6 +431,61 @@ export class Wanderer {
         a.shin = [-0.7, -0.35];
         a.arm = [[-0.6, 0.4, 0.5], [-0.9 * hit - 0.3, 0, -0.9 * hit - 0.1]];
         a.fore = [-1.6, -0.5];
+        break;
+      }
+      // ---- the wizard that fights (Unbound; src/sim/wanderer.js sets these four and nothing else does)
+      case 'dodge': {
+        // A roll over one shoulder: tucked small, once right round, and up out of it.
+        const k = sstep(0, 0.3, t), tuck = Math.sin(Math.PI * clamp(t / 0.34));
+        a.pelvis = [TAU * k, 0, 0.25 * tuck];
+        a.drop = -0.62 * tuck;
+        a.chest = [0.75 * tuck, 0, 0];
+        a.head = [0.7 * tuck, 0, 0];
+        a.thigh = [0.3 + 1.75 * tuck, 0.3 + 1.6 * tuck];
+        a.shin = [-0.5 - 1.7 * tuck, -0.5 - 1.6 * tuck];
+        a.arm = [[-0.9 * tuck, 0, 0.25], [-0.9 * tuck, 0, -0.25]];
+        a.fore = [-1.9 * tuck - 0.3, -1.9 * tuck - 0.3];
+        break;
+      }
+      case 'glide': {
+        // Laid out on the air, arms wide, the robes taking the wind.
+        const sway = Math.sin(t * 2.3);
+        a.pelvis = [1.02 + 0.04 * sway, 0, lean * 0.5 + 0.05 * Math.sin(t * 1.6)];
+        a.drop = -0.2;
+        a.chest = [-0.22, 0, 0];
+        a.head = [-0.72, 0, 0];
+        a.arm = [[-0.18, -0.25, 1.42 + 0.06 * sway], [-0.18, 0.25, -1.42 + 0.06 * sway]];
+        a.fore = [-0.16, -0.16];
+        a.thigh = [-0.16 + 0.05 * sway, -0.05 - 0.05 * sway];
+        a.shin = [-0.32, -0.5];
+        a.spread = [0.1, 0.1];
+        break;
+      }
+      case 'landed': {
+        // Come down from a height: on one knee, a hand to the ground, and up again.
+        const k = Math.exp(-t * 3.2);
+        a.drop = -0.4 * k - 0.04;
+        a.pelvis = [0.3 * k, 0, 0];
+        a.chest = [0.42 * k, 0, 0];
+        a.head = [-0.3 * k, 0, 0];
+        a.thigh = [1.45 * k + 0.05, 0.2 * k - 0.05];
+        a.shin = [-1.75 * k - 0.1, -1.6 * k - 0.05];
+        a.arm = [[-0.7 * k, 0, 0.3], [-0.2 * k, 0, -0.75 * k - 0.12]];
+        a.fore = [-0.5 - 0.5 * k, -0.3];
+        break;
+      }
+      case 'down': {
+        // Struck down: the knees go, and it lies where it fell.
+        const k = sstep(0, 0.5, t), lie = sstep(0.18, 0.7, t);
+        a.pelvis = [-1.5 * lie + 0.25 * k * (1 - lie), 0, 0.14 * lie];
+        a.drop = -0.5 * k - 0.36 * lie;
+        a.chest = [0.3 * k * (1 - lie) - 0.05 * lie, 0.2 * lie, 0];
+        a.head = [0.5 * k * (1 - lie) - 0.2 * lie, 0.5 * lie, 0];
+        a.thigh = [1.1 * k * (1 - lie) + 0.12 * lie, 0.8 * k * (1 - lie) + 0.42 * lie];
+        a.shin = [-1.9 * k * (1 - lie) - 0.15 * lie, -1.5 * k * (1 - lie) - 0.75 * lie];
+        a.arm = [[-0.4 * k - 1.2 * lie, 0, 0.3 + 0.95 * lie], [-0.2 * k - 0.3 * lie, 0, -0.3 - 0.75 * lie]];
+        a.fore = [-0.6 * k + 0.25 * lie, -0.9 * k + 0.4 * lie];
+        a.spread = [0.18 * lie, 0.1 * lie];
         break;
       }
       default: {

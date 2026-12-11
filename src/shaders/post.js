@@ -1,6 +1,7 @@
 // From scene light to the screen: depth-aware TAA, Karis soft-knee bloom, temporal eye adaptation,
 // shafts of light, FidelityFX CAS and the final AgX grade.
 import { COMMON } from './common.js';
+import { UNBOUND } from '../world/edits.js';
 
 export const TAA_FS = `
 ${COMMON}
@@ -243,7 +244,7 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-export const FINAL_FS = `
+const FINAL_MADE = `
 ${COMMON}
 uniform sampler2D uColor;
 uniform sampler2D uBloom;
@@ -389,3 +390,52 @@ void main() {
   out_ += grain * (1.4 / 255.0 + 0.012 * (1.0 - l) * l);
   oColor = vec4(out_, 1.0);
 }`;
+
+// Under ?unbound=1 the last pass can also be bent by rings going out from points on the picture
+// (a blast's shock front) and struck into a frame of two tones (an impact frame): docs/unbound.md.
+// The renderer sends both with the picture (view.distort, view.impact). They are lines added to
+// the game's own last pass, so without the flag it is the very shader it always was; a line that
+// has moved is said at once.
+export const SHOCK_RINGS = 4;
+function unboundFinal(fs) {
+  const put = (from, to, what) => {
+    if (fs.split(from).length !== 2) throw new Error(`unbound: the last pass's ${what} is not where it was`);
+    fs = fs.replace(from, () => to);
+  };
+  put('uniform vec2 uResolution;\n', `uniform vec2 uResolution;
+uniform vec4 uShockRing[${SHOCK_RINGS}];   // a ring on the picture: its middle (uv), its radius and its width, in picture heights
+uniform vec4 uShockPush;      // how hard each ring pushes the picture out, in picture heights
+uniform vec4 uImpact;         // amount 0..1, where dark turns to light 0..1, 1 to turn it inside out, unused
+uniform vec3 uImpactInk;      // the dark tone of an impact frame
+uniform vec3 uImpactPaper;    // and the light one
+`, 'uniforms');
+  put('  vec2 from = uv - at;\n', `  float shockEdge = 0.0;
+  for (int i = 0; i < ${SHOCK_RINGS}; i++) {
+    float push = uShockPush[i];
+    if (push == 0.0) continue;
+    vec4 ring = uShockRing[i];
+    vec2 shape = vec2(uResolution.x / uResolution.y, 1.0);
+    vec2 c = (uv - ring.xy) * shape;
+    float r = length(c), d = (r - ring.z) / max(ring.w, 1e-4);
+    float lip = exp(-d * d);
+    // It never reaches for what is off the picture: the push dies away toward the picture's
+    // edge over four times its own length, so it is never more than three eighths of the way
+    // to the edge and the picture beside the edge is stretched by no more than 1.6.
+    float room = min(min(uv.x, 1.0 - uv.x) * shape.x, min(uv.y, 1.0 - uv.y));
+    float by = push * lip * smoothstep(0.0, 4.0 * abs(push * lip) + 1e-5, room);
+    uv -= c / max(r, 1e-4) * by / shape;
+    shockEdge += abs(by);
+  }
+  vec2 from = uv - at;
+`, 'bend');
+  put('  out_ = mix(out_, vec3(1.0, 0.96, 0.88), uFlash);\n', `  out_ += vec3(0.9, 0.95, 1.0) * min(shockEdge * 3.0, 0.22);
+  if (uImpact.x > 0.001) {
+    float tone = step(uImpact.y, dot(out_, vec3(0.2126, 0.7152, 0.0722)));
+    if (uImpact.z > 0.5) tone = 1.0 - tone;
+    out_ = mix(out_, mix(uImpactInk, uImpactPaper, tone), uImpact.x);
+  }
+  out_ = mix(out_, vec3(1.0, 0.96, 0.88), uFlash);
+`, 'flash');
+  return fs;
+}
+export const FINAL_FS = UNBOUND ? unboundFinal(FINAL_MADE) : FINAL_MADE;

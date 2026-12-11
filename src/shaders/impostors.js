@@ -2,8 +2,9 @@
 import { COMMON } from './common.js';
 import { BIOME_GLSL } from './biome.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from './atmosphere.js';
-import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL } from './world.js';
+import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, LIT_ADD } from './world.js';
 import { CUTS_GLSL } from './plants.js';
+import { GUST_GLSL } from '../world/gust.js';
 
 export const IMP_GRID = 8;
 export const IMP_CELL = 128;
@@ -64,7 +65,8 @@ in vec2 vUv;
 layout(location = 0) out vec4 oAlbedo;   // sqrt(albedo_or_tint_factor), alpha
 layout(location = 1) out vec4 oNormal;   // local normal*0.5+0.5, material code
 void main() {
-  int mat = int(vExtra.y + 0.5);
+  // (Low boughs carry 32 over their material; a tree far off wears them all.)
+  int mat = int(vExtra.y + 0.5) % 32;
   float vein = 0.0;
   float shade = clamp(0.32 + 0.68 * vExtra.x, 0.15, 1.15);
   vec3 n = normalize(vNormal);
@@ -107,7 +109,7 @@ void main() {
         : vec3(0.108, 0.086, 0.064);
     matCode = 0.05;
   } else if (mat == 13) {
-    col = vec3(0.30, 0.26, 0.20);
+    col = uSpecies == 8 ? vec3(0.60, 0.58, 0.52) : vec3(0.30, 0.26, 0.20);
     matCode = 0.05;
   } else if (mat == 6) {
     vec3 grain = texture(uCloudDetail, vPos / 2.1).rgb;
@@ -208,6 +210,8 @@ ${OCT_GLSL}
 export const IMPOSTOR_VS = `
 ${SHARED_LIT}
 ${PROJECT_GLSL}
+${GUST_GLSL}
+uniform float uTime;
 uniform vec4 uBounds;       // local center xyz, radius w
 uniform float uInner;       // inner fade start (0 = no inner fade)
 uniform float uOuter;       // outer fade end
@@ -228,8 +232,10 @@ void main() {
   vec2 wp = aA.xz;
   float distXZ = distance(wp, uCamPos.xz);
   float jitter = fract(aC.w * 17.3);
-  float fadeIn = uInner > 1.0 ? smoothstep(uInner - uBlendIn * 0.5, uInner + uBlendIn * 0.5, distXZ + (jitter - 0.5) * uBlendIn * 0.25) : 1.0;
-  float fadeOut = 1.0 - smoothstep(uOuter - uBlendOut, uOuter, distXZ + (jitter - 0.5) * uBlendOut * 0.25);
+  // Each tree crosses in under a third of the band, at its own place in it (as the trees in the
+  // round do: TREE_PLACE in shaders/plants.js).
+  float fadeIn = uInner > 1.0 ? smoothstep(uInner - uBlendIn * 0.15, uInner + uBlendIn * 0.15, distXZ + (jitter - 0.5) * uBlendIn * 0.7) : 1.0;
+  float fadeOut = 1.0 - smoothstep(uOuter - uBlendOut * 0.65, uOuter - uBlendOut * 0.35, distXZ + (jitter - 0.5) * uBlendOut * 0.7);
   float f = fadeIn * fadeOut;
   if (f < 0.015 || aA.w <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   float fade = fadeIn < fadeOut ? -f : f;
@@ -261,6 +267,19 @@ void main() {
   vec2 wXZ = spin * (pNorm.xz * uBounds.w * scale * aspect);
   vec3 worldOff = vec3(wXZ.x, pNorm.y * uBounds.w * scale, wXZ.y);
   vec3 world = worldCenter + worldOff;
+  // The wind leans and rocks the far wood as it does the near (the same sums as the trees in the
+  // round), and a gust front shows its pale side crossing the canopy.
+  float gust = 0.0;
+  if (distXZ < 2600.0 && species != 4) {
+    float lee = clamp(fract(aB.w) * 2.04, 0.0, 1.0);
+    gust = gustAt(wp, uTime) * (1.0 - lee);
+    float calm = 1.0 - 0.75 * lee;
+    float phase = uTime * (1.35 + uStorm * 0.9) + wp.x * 0.047 + wp.y * 0.031 + aC.w * 2.1;
+    float sway = (sin(phase) + 0.45 * sin(uTime * 2.8 + aC.w * 17.0)) * (1.0 + uStorm * 2.4) * calm;
+    float push = gust * (2.5 + 1.1 * sin(uTime * 3.1 + aC.w * 23.0)) + uStorm * 1.2;
+    float rise = max(world.y - aA.y, 0.0);
+    world.xz += BREEZE * (sway * 0.6 + 0.4 * calm + push) * rise * rise * (species == 2 ? 0.0042 : species == 3 ? 0.004 : 0.0019);
+  }
 
   vec2 sh = shadeAt(wp);
   float sunVis = horizonLight(worldCenter.y + uBounds.w * scale * 0.35, aA.y, sh.r) * cloudShadow(worldCenter);
@@ -269,7 +288,9 @@ void main() {
   vLocalPos = pNorm;
   vLocalView = localView;
   vColor = aB.rgb * (0.92 + 0.16 * fract(aC.w * 31.7));
-  vLight = vec3(sunVis, sh.g, aC.z);
+  vColor = mix(vColor, vColor * vec3(1.5, 1.52, 1.45) + vec3(0.028, 0.04, 0.018), smoothstep(0.1, 0.8, gust) * 0.34);
+  // The record's third number holds snow below one (and, in twos above, how shut the canopy is).
+  vLight = vec3(sunVis, sh.g, fract(aC.z));
   vMisc = vec4(ct, st, fade, burnt);
   gl_Position = project(vRel);
 }`;
@@ -366,13 +387,17 @@ void main() {
   float wrap = clamp((dot(n, uSunDir) + 0.45) / 1.45, 0.0, 1.0);
   float moon = clamp((dot(n, uMoonDir) + 0.4) / 1.4, 0.0, 1.0);
   vec3 col = albedo * (sun * wrap + uMoonLight * moon + skyLight(n) * vLight.y) / PI;
-  col += albedo * vec3(0.75, 1.0, 0.5) * skyLight(vec3(0.0, 1.0, 0.0)) * vLight.y * thin * 0.075;
+  ${LIT_ADD('col', 'albedo', 'wp', 'n')}col += albedo * vec3(0.75, 1.0, 0.5) * skyLight(vec3(0.0, 1.0, 0.0)) * vLight.y * thin * 0.075;
   if (thin > 0.05) {
     float into = max(dot(view, uSunDir), 0.0);
     float through = pow(into, 4.0) * 0.25 + max(-dot(n, uSunDir), 0.0) * 0.08 + 0.012;
+    // Golden hour, as for the trees in the round.
+    float low = (1.0 - smoothstep(0.06, 0.42, uSunDir.y)) * smoothstep(-0.05, 0.05, uSunDir.y);
+    through += (into * into * 0.2 + max(-dot(n, uSunDir), 0.0) * 0.07) * low;
     float greenness = clamp((albedo.g - max(albedo.r, albedo.b)) * 4.5 + 0.35, 0.0, 1.0);
     vec3 sssTint = mix(vec3(1.45, 1.16, 1.04), vec3(1.75, 1.55, 0.42), greenness);
     col += albedo * sssTint * sun * through * thin * 0.85;
+    col += albedo * vec3(1.7, 1.3, 0.6) * sun * pow(1.0 - abs(dot(n, view)), 2.0) * (0.25 + 0.75 * into) * low * 0.09 * thin;
   }
   col += albedo * vec3(0.62, 0.6, 0.3) * sunLight(wp.y) * max(0.55 - n.y * 0.55, 0.0) * max(uSunDir.y, 0.0) * 0.045 * vLight.y;
   oColor = vec4(col, 1.0);

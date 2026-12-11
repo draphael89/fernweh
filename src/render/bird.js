@@ -3,7 +3,7 @@
 import { program } from '../gl/gl.js';
 import { COMMON } from '../shaders/common.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
-import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL } from '../shaders/world.js';
+import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL, LIT_AT } from '../shaders/world.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
 import { HeroMesh, SKIN_GLSL, fetchHero } from './hero-mesh.js';
 import { makeRig, poseBird, wingTip, wrapAngle } from './bird-pose.js';
@@ -169,7 +169,7 @@ void main() {
   albedo *= mix(1.0, 0.78, uWet);
   float day = step(-0.04, uSunDir.y);
   vec3 sun = sunLight(wp.y) * mix(1.0, shadow, day) * day;
-  vec3 col = litPBR(albedo * mix(1.0, ao, 0.30), n, view, wp.y, shadow, ao, mix(0.76, 0.34, uWet), 0.0);
+  ${LIT_AT('wp')}vec3 col = litPBR(albedo * mix(1.0, ao, 0.30), n, view, wp.y, shadow, ao, mix(0.76, 0.34, uWet), 0.0);
   // Pale undersides over open country pick up the whole sky round the horizon, not only the ground.
   col += albedo * skyLight(vec3(0.0, 1.0, 0.0)) * (0.30 * max(-n.y, 0.0) / PI) * ao;
   float ndl = dot(n, uSunDir);
@@ -254,6 +254,7 @@ export class Bird {
     const agility = 0.5 + 21 / Math.max(slow.speed, 32);
     return {
       time: slow.time, phase: pose.flapPhase, amp: pose.flapAmp, tuck: pose.tuck, sprint: pose.sprint || 0,
+      brake: pose.brake || 0,
       roll, trim: slow.trim, pitch: pose.pitch, speed: slow.speed, agl: slow.agl,
       rollRate: rates.roll, pitchRate: rates.pitch, yawRate: slow.trim * agility * 0.96,
       down: Q.rotate([-pose.quat[0], -pose.quat[1], -pose.quat[2], pose.quat[3]], [0, -1, 0]),

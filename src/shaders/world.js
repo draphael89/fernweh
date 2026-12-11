@@ -1,5 +1,11 @@
 // Reading the land, and the light that falls on everything standing on it.
 import { SNOW_LINE, glslFloat as f } from '../world/biomes.js';
+import { LIGHTS_GLSL, LIT_SURFACE, LIT_PBR } from './world-lights.js';
+
+// World lights (./world-lights.js, docs/unbound.md) are spliced into litSurface() and litPBR()
+// below. Without ?unbound=1 each of those strings is empty and this file's shaders are, to the
+// byte, the ones they always were. The two statements a surface shader uses are passed on here.
+export { LIT_AT, LIT_ADD } from './world-lights.js';
 
 export const WORLD_GLSL = `
 uniform sampler2D uScorch;        // r: burnt ground, g: burning now
@@ -272,12 +278,12 @@ float cloudShadow(vec3 wp) {
   float c = coverageAt(wp.xz + key.xz * rise / max(key.y, 0.14));
   return 1.0 - 0.72 * smoothstep(0.05, 0.62, c);
 }
-// shadow applies to whichever body is the key light; the shadow map follows it.
+${LIGHTS_GLSL}// shadow applies to whichever body is the key light; the shadow map follows it.
 vec3 litSurface(vec3 albedo, vec3 n, float y, float shadow, float ao) {
   float day = step(-0.04, uSunDir.y);
   vec3 sun = sunLight(y) * max(dot(n, uSunDir), 0.0) * mix(1.0, shadow, day);
   vec3 moon = uMoonLight * max(dot(n, uMoonDir), 0.0) * mix(shadow, 1.0, day);
-  return albedo * (sun + moon + skyLight(n) * ao) / PI;
+  return albedo * (sun + moon + skyLight(n) * ao${LIT_SURFACE}) / PI;
 }
 
 uniform samplerCube uEnvPMREM;
@@ -320,7 +326,7 @@ vec3 litPBR(vec3 albedo, vec3 n, vec3 view, float y, float shadow, float ao, flo
     float mspec = ggxD(max(dot(n, Hm), 0.0), a2) * smithV(ndv, mndl, r) * 0.04;
     direct += (albedo * (1.0 - metallic) / PI + vec3(mspec)) * uMoonLight * mndl * mix(shadow, 1.0, day);
   }
-  vec3 kS = fresnelSchlickRough(ndv, F0, r);
+${LIT_PBR}  vec3 kS = fresnelSchlickRough(ndv, F0, r);
   vec3 kD = (1.0 - kS) * (1.0 - metallic);
   vec3 diffIBL = kD * albedo * (skyLight(n) / PI) * ao;
   vec3 R = reflect(view, n);
