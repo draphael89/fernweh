@@ -305,8 +305,8 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
     hang(seconds = 8) {
       return {
         name: 'hang', phase: 'hang', t: 0, at: [...m.pos], yaw: m.yaw,
-        step(dt) {
-          unlook();
+        step(dt, T) {
+          look(T.pos, 0.6);
           hover(dt, this.at, this.yaw, { most: 6, clear: D.low });
           return (this.t += dt) > seconds;
         },
