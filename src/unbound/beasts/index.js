@@ -14,6 +14,7 @@
 import { Dragon } from '../../render/dragon.js';
 import { makeDragon, poseDragon, dragonMouth, dragonHurtboxes, dragonBreath } from '../../render/dragon-pose.js';
 import { createDragonMind, DRAGON } from './dragon-mind.js';
+import { cry, CRIES } from './voice.js';
 import { clamp, wrap, bearingTo, V, Q } from '../../core/math.js';
 
 const TICK = 1 / 120;
@@ -348,7 +349,18 @@ export async function create(S) {
     fx.ring(on, { from: r, to: Math.max(r * 0.12, 0.6), life, width: clamp(r * 0.09, 0.5, 2.2), colour, power: 3.4 });
     fx.ring(on, { from: r, to: r * 1.03, life, width: clamp(r * 0.04, 0.25, 1), colour: fx.HUES.ember, power: 2.4 });
   }
-  const voice = (name, size = 1, range = 2600) => audio.at(name, m.pos, { size, sp: 'bear' }, range);
+  // Its own voice (./voice.js), from its mouth, through the door the game keeps for voices made
+  // elsewhere. What was asked for is written down whether or not sound is running (a page
+  // stepped by hand has none), so that when it cries, and for how long, can be judged without ears.
+  const chance = S.rng('beasts:voice');
+  /** @type {{ name: string, tick: number, distance: number, seconds: number, heard: boolean }[]} */
+  const cries = [];
+  function utter(name, how = {}) {
+    const from = audio.heardFrom(mouth.pos), all = { ...CRIES[name], ...how };
+    const v = from.distance < 4000 ? S.game.audio.voice?.((k) => cry({ ...k, chance }, k.ctx.currentTime + 0.02, { ...all, ...from })) ?? null : null;
+    cries.push({ name, tick: time.ticks, distance: from.distance, seconds: all.seconds, heard: !!v });
+    if (cries.length > 48) cries.shift();
+  }
   // Its weight come down on the ground: dust at its feet, and from a hard landing a front of it
   // running out along the ground, clods thrown, and the thud of it heard from where it fell.
   function dust(at, strength, bare = false) {
@@ -356,7 +368,8 @@ export async function create(S) {
     fx.particles('dust', 60 * strength, [at[0], at[1] + 0.6, at[2]], { spread: 16 + 10 * strength, up: 3, size: 2.8, vary: 0.8, life: 2.6, colour: fx.HUES.dust, alpha: 0.5, grow: 2.4, drag: 1.1, fall: 0.2, radius: 9, flat: true });
     if (strength >= 0.6 && !bare) {
       fx.wave(at, { reach: 30 + 26 * strength, power: 0.5 + 0.5 * strength, kind: wet ? 'water' : 'dust' });
-      if (!wet) fx.debris(at, { n: Math.round(14 * strength), speed: 9 + 8 * strength, size: 0.5 + 0.3 * strength, kind: 'earth', up: 0.6, radius: 7, life: 6 });
+      // Clods of turf, not boulders: it is a meadow it lands on.
+      if (!wet) fx.debris(at, { n: Math.round(12 * strength), speed: 8 + 7 * strength, size: 0.2 + 0.1 * strength, kind: 'earth', up: 0.6, radius: 7, life: 5 });
     }
     audio.thud(at, { size: 2.5 + 2.5 * strength, hard: 14 + 26 * strength });
     if (k > 0) fx.shake(0.9 * strength * k, { tight: strength < 0.7 });
@@ -376,7 +389,7 @@ export async function create(S) {
   // Its end, as it is seen and heard: the cry, the marked ground, the crash.
   function ends(name, e, under) {
     if (name === 'dying') {
-      voice('cry', 1, 3000);
+      utter('pain', { size: 1.2, seconds: 1.6 });
       audio.at('serpent', m.pos, { size: 1 }, 3000);
       fx.shockwave(m.pos, { reach: 260, life: 1, strength: 1 });
       // Out of the air it will break the ground it falls on, and that ground is marked. Dying on the ground, nothing falls.
@@ -425,15 +438,15 @@ export async function create(S) {
       warned(e.attack, e.warn, { at: e.at ?? null, line: e.line ?? null });
       const hot = e.attack === 'breath' || e.attack === 'strafe';
       fx.light(mouth.pos, { colour: hot ? fx.HUES.ember : fx.HUES.blood, power: 16, reach: 70, life: e.warn + 0.1, rise: e.warn * 0.8 });
-      if (e.attack === 'tail') { ringAt(e.at, e.radius, e.warn); voice('growl', 1, 700); }
-      else if (e.attack === 'bite') voice('growl', 0.9, 700);
+      if (e.attack === 'tail') { ringAt(e.at, e.radius, e.warn); utter('growl'); }
+      else if (e.attack === 'bite') utter('growl', { seconds: 0.7 });
       else if (e.attack === 'swoop') {
-        voice('cry', 1, 2000);
+        utter('roar', { pitch: 1.2, seconds: 1.1 });
         fx.ring(m.pos, { from: 4, to: 46, life: 0.5, width: 2, colour: fx.HUES.blood, power: 2.6, lie: 'wheel', yaw: m.yaw });
-      } else if (e.attack === 'breath') { audio.charge(); voice('growl', 0.7, 900); }
+      } else if (e.attack === 'breath') utter('fire', { seconds: e.warn });   // the cry before the fire: it is part of the warning, and ends as the fire comes
       else if (e.attack === 'strafe') {
         // The line it will burn, laid on the ground before it comes.
-        voice('roar', 0.8, 2000);
+        utter('fire', { size: 1.2, seconds: e.warn });
         const { from, to } = e.line, long = Math.hypot(to[0] - from[0], to[1] - from[1]), n = Math.ceil(long / 16);
         for (let i = 0; i <= n; i++) {
           const x = from[0] + (to[0] - from[0]) * (i / n), z = from[1] + (to[1] - from[1]) * (i / n);
@@ -444,7 +457,7 @@ export async function create(S) {
       if (e.follow) following = { until: time.now + e.warn, next: 0, r: e.radius };
       else ringAt(e.at, e.radius, e.warn, e.attack === 'breath' ? fx.HUES.ember : fx.HUES.blood);
     } else if (name === 'roar') {
-      voice('roar', e.strength);
+      utter('roar', { size: e.strength });
       audio.at('serpent', m.pos, { size: e.strength }, 2600);
       fx.shockwave(mouth.pos, { reach: 170 * e.strength, life: 0.8, strength: 0.6 * e.strength });
       const k = near(m.pos, 60, 700);
@@ -452,12 +465,12 @@ export async function create(S) {
     } else if (name === 'arrive') S.say(`${D.name} has come for you`, 3.5);
     else if (name === 'provoked') { if (e.why === 'seen') S.say(`${D.name} has seen you`, 3.5); }
     else if (name === 'leaves') S.say(`${D.name} turns for home`, 3.5);
-    else if (name === 'enraged') { voice('roar', 1); fx.shockwave(mouth.pos, { reach: 220, life: 0.9, strength: 0.9 }); }
+    else if (name === 'enraged') { utter('roar', { size: 1.5, seconds: 2.2 }); fx.shockwave(mouth.pos, { reach: 220, life: 0.9, strength: 0.9 }); }
     else if (name === 'touch') dust(e.at, e.soft ? 0.45 : 1);
     else if (name === 'takeoff') dust(e.at, e.soft ? 0.35 : 0.7);
     else if (name === 'staggered') {
       // It will come down where it hangs: the ground under it is marked while it falls.
-      voice('cry', 1, 2000);
+      utter('pain');
       warned('slam', D.slam.warn, { at: under });
       ringAt(under, D.slam.radius, 1.2, fx.HUES.gold);
     } else if (name === 'slam') {
@@ -468,7 +481,7 @@ export async function create(S) {
       swung('slam');
       if (!terrain.wet(e.at[0], e.at[2])) fx.column(e.at, { radius: D.slam.radius * 0.8, height: 22, life: 5, kind: 'dust', rise: 7, cap: 0.05, thick: 0.4 });
       fx.shockwave(e.at, { reach: 120, life: 0.7, strength: 0.8 });
-    } else if (name === 'rights') voice('roar', 0.7);
+    } else if (name === 'rights') utter('roar', { size: 0.7, seconds: 1.1 });
     else ends(name, e, under);
     bus.emit(`beasts:${name === 'windup' ? 'act' : name}`, { ...e, tick: time.ticks });
   }
@@ -556,7 +569,7 @@ export async function create(S) {
     }
     peaceUntil = 0;
     mind.provoke('called');
-    voice('roar', 0.8, 4000);
+    utter('roar', { size: 0.9 });
     S.say(`${D.name} is called`, 3);
     return true;
   }
@@ -607,7 +620,7 @@ export async function create(S) {
     input(cmd) {
       if (keys.tapped('summon')) call();
       if (keys.tapped('banish')) {
-        if (mind.dismiss('sent', true)) voice('growl', 0.8, 1200);
+        if (mind.dismiss('sent', true)) utter('growl');
         else if (pool.alive) S.say(`${D.name} keeps to its summit until it is called`, 3);
       }
       return cmd;
@@ -660,6 +673,8 @@ export async function create(S) {
       get poise() { return poise / poiseFull; },
       get parts() { return parts.map((p) => ({ id: p.c.id, group: p.group, at: [p.at[0], p.at[1] + p.r, p.at[2]], r: p.r })); },
       get mouth() { return { pos: [...mouth.pos], dir: [...mouth.dir] }; },
+      /** Every cry of its own asked for lately: which, at what tick, how far from the ear, how long. */
+      get cries() { return cries.map((c) => ({ ...c })); },
       /** What it is and what it is doing, in one read. */
       get state() {
         const g = terrain.height(m.pos[0], m.pos[2]);

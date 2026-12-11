@@ -8,6 +8,8 @@
 // with the keys, and what the dragon does to the player is its own. Times are simulation ticks
 // (120 to a second), never the wall clock. Each claim stands beside a control that must come out
 // the other way.
+import { measure, FLAT_MOST } from './beasts/voice.mjs';
+
 const r1 = (v) => Math.round(v * 10) / 10, r2 = (v) => Math.round(v * 100) / 100;
 const WARNING = 0.5;      // s: the owner's rule for this beast. Nothing of it hurts sooner after its warning.
 
@@ -126,7 +128,7 @@ export default async (kit) => {
     }
     await step(140);
     const hurt = w ? (await told('hurt', w.tick)).find((e) => e.of === name) ?? null : null;
-    gaps[name] = { warn: w?.warn ?? null, open: w && o ? o.tick - w.tick : null, hurt: w && hurt ? hurt.tick - w.tick : null, dealt: hurt?.dealt ?? 0 };
+    gaps[name] = { warn: w?.warn ?? null, at: w?.tick ?? null, open: w && o ? o.tick - w.tick : null, hurt: w && hurt ? hurt.tick - w.tick : null, dealt: hurt?.dealt ?? 0 };
     await rest();
     return gaps[name];
   }
@@ -158,6 +160,23 @@ export default async (kit) => {
       w ? `X ${r2((press - w.tick) / 120)} s after the warning, ${dodged ? `safe ${r2(dodged.safe)} s` : 'no dodge made'}; the bite opened ${opened ? r2((opened.tick - w.tick) / 120) : '?'} s after it; health ${Math.round(before.hp)} to ${Math.round(after.hp)}, moved ${r1(Math.hypot(after.x - before.x, after.z - before.z))} m` : 'no bite came');
     control('the same bite waited for with no key is not escaped', gaps.bite.dealt > 0, `${r1(gaps.bite.dealt)} taken`);
     await rest();
+  }
+  // Its voice: the cry before the fire is part of the warning. It is its own (src/unbound/beasts/voice.js),
+  // asked for at the tick the breath is warned of and over as the fire comes; and what it puts
+  // out is written by the game's own sound into a file's worth of numbers and measured, since
+  // a page stepped by hand makes no sound to listen to.
+  {
+    const cries = await evaluate(`${B}.cries`), g = gaps.breath;
+    const before = cries.find((c) => c.name === 'fire' && c.tick === g.at) ?? null;
+    claim('its own cry goes up at the warning of its breath, and is over as the fire comes', !!before && g.open !== null && before.seconds * 120 <= g.open + 12 && before.seconds >= WARNING,
+      before ? `asked for at the tick of the warning, ${r2(before.seconds)} s long, from ${Math.round(before.distance)} m; the fire could first hurt ${r2(g.open / 120)} s after` : `none at tick ${g.at}: ${cries.map((c) => `${c.name}@${c.tick}`).join(' ')}`);
+    const FAR = 60, fire = await measure(evaluate, 'fire', { how: { distance: FAR } }), roar = await measure(evaluate, 'roar', { how: { distance: FAR } }), none = await measure(evaluate, '');
+    const mid = (m) => (m.bands ? m.bands[1] + m.bands[2] : 0), pc = (v) => `${Math.round(v * 100)}%`;
+    claim(`written out by the game's sound from ${FAR} m, that cry is heard, late by the distance, not flattened, with its weight where a small speaker has it`,
+      fire.made && fire.onset !== null && Math.abs(fire.onset - FAR / 343) < 0.03 && fire.peak > 0.2 && fire.peak < 1 && fire.bareFlatRun <= FLAT_MOST && mid(fire) >= 0.6,
+      `first heard ${r2(fire.onset ?? -1)} s after it is made (${r2(FAR / 343)} s is the distance), peak ${r2(fire.peak)}, ${fire.bareFlatRun} samples at its top (a flattened wave holds more than ${FLAT_MOST}); under 60 Hz ${pc(fire.bands?.[0] ?? 0)}, 60 to 300 ${pc(fire.bands?.[1] ?? 0)}, 300 to 2000 ${pc(fire.bands?.[2] ?? 0)}, over ${pc(fire.bands?.[3] ?? 0)}`);
+    claim('the breath drawn in rises through it to the moment of the fire: its top end grows many times over from its first third to its last', fire.rise >= 8, `${r1(fire.rise)} times as much of it over 1500 Hz at its end as at its start`);
+    control('its plain roar does not rise so, and with nothing asked for nothing is heard', roar.made && roar.rise < 4 && none.onset === null && none.peak < 0.001, `the roar ${r1(roar.rise)} times; a take with nothing asked: peak ${none.peak}`);
   }
   claim('the bite, the tail and the breath each hurt a wizard who stands and waits for them', gaps.bite.dealt > 0 && gaps.tail.dealt > 0 && gaps.breath.dealt > 0, `bite ${r1(gaps.bite.dealt)} (it says ${D.bite.damage}), tail ${r1(gaps.tail.dealt)} (${D.tail.damage}), a tick of fire ${r1(gaps.breath.dealt)} (${D.fire.dps * D.fire.every})`);
 
