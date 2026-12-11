@@ -308,6 +308,18 @@ export function farOnly(fs, asks) {
 }
 
 /**
+ * The vertex shader of the ground that reaches past home (shaders/terrain.js TERRAIN_VS): it
+ * also says which high country each vertex stands in. The countries are kilometres across, so
+ * a pixel takes its own from the corners of its cell; asked at every pixel, that one question
+ * cost as much as all the rest of a far pixel's shading.
+ * @param {string} vs
+ */
+export function farTerrainVs(vs) {
+  const src = swap(vs, '\nout vec3 vWorld;\n', `\n${PROVINCE_GLSL}\nout vec3 vWorld;\nout vec3 vProv;\n`, "the ground's vertex outputs");
+  return swap(src, '  vWorld = vec3(wp.x, h, wp.y);\n', '  vWorld = vec3(wp.x, h, wp.y);\n  vProv = provinceAt(wp);\n', "the ground's vertex");
+}
+
+/**
  * The ground's shader (shaders/terrain.js TERRAIN_FS) taught the far lands' ground: how much
  * of a giant stands at a place and what part of a volcano, their bare rock and basalt, the
  * snow line they carry and the lava's own light. Ground that lies wholly about home is drawn by
@@ -315,7 +327,7 @@ export function farOnly(fs, asks) {
  * @param {string} fs
  */
 export function farTerrain(fs) {
-  let src = swap(fs, '\nvoid main() {', `\n${PROVINCE_GLSL}\nvoid main() {`, 'the ground\'s main()');
+  let src = swap(fs, '\nvoid main() {', `\n${PROVINCE_GLSL}\nin vec3 vProv;\nvoid main() {`, 'the ground\'s main()');
   src = swap(src, `  Biome b = biomeAt(clim);
 `, `  Biome b = biomeAt(clim);
   // The far lands' own ground (src/world/provinces.js): how much of a giant stands here, and
@@ -324,7 +336,8 @@ export function farTerrain(fs) {
   vec3 cone = vec3(0.0);
   float farK = farLands(p);
   if (farK > 0.0) {
-    vec3 prov = provinceAt(p) * farK;
+    // Which high country this is comes from the patch's corners (farTerrainVs).
+    vec3 prov = vProv * farK;
     float breach;
     vec4 vent = volcanoAt(p, breach);
     if (vent.z > 0.0) {
@@ -342,6 +355,13 @@ export function farTerrain(fs) {
   float volcanic = smoothstep(0.2, 0.46, cone.x + n1 * 0.04);
   slant += giant * smoothstep(1500.0, 3100.0, h) * 0.15 + max(volcanic, lava) * 0.34;
 `, 'the slant of the ground');
+  src = swap(src, `    float mottle = gnoise(p / 131.0 + vec2(h / 90.0, 2.0)) + n2 * 0.55;
+`, `    float mottle = gnoise(p / 131.0 + vec2(h / 90.0, 2.0)) + n2 * 0.55;
+    // A face of the far lands is seen whole from many kilometres off, where this mottle is dots
+    // a few pixels apart: a halftone laid on the mountain. From there the rock takes broader
+    // tones instead.
+    if (farK > 0.0) mottle = mix(mottle, gnoise(p / 470.0 + vec2(h / 520.0, 7.0)) * 1.1 + gnoise(p / 1500.0 + 3.0) * 0.6, min(farK * 30.0, 1.0) * smoothstep(2500.0, 7000.0, dist));
+`, "the rock's mottle");
   src = swap(src, `    faceBump = mix(vec3(-gz.x, -gz.y, 0.0), vec3(0.0, -gx.y, -gx.x), wx) * cliff;
 `, `    faceBump = mix(vec3(-gz.x, -gz.y, 0.0), vec3(0.0, -gx.y, -gx.x), wx) * cliff;
   }

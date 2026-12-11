@@ -4,7 +4,7 @@ import { TERRAIN_VS, TERRAIN_FS } from '../shaders/terrain.js';
 import { DETAIL_BAKE_FS } from '../shaders/detail.js';
 import { boxVisible } from '../core/math.js';
 import { nearCut } from '../world/carving.js';
-import { ceilingOver, farTerrain, HOME_CEILING } from '../world/provinces.js';
+import { ceilingOver, farTerrain, farTerrainVs, HOME_CEILING } from '../world/provinces.js';
 import { EDITS_ON, edits, markedTerrain, firstDraw } from '../world/edits.js';
 import { shock, markedGust } from '../world/shock.js';
 import { skyRend, markedSkyRend } from '../world/sky-rend.js';
@@ -69,8 +69,8 @@ export class Ground {
     // The far lands' ground is the same shader taught their rock, snow and lava
     // (src/world/provinces.js). Only patches that reach past home are drawn with it: the rest are
     // drawn by the shader they always were, at the cost they always had.
-    this.programFar = program(gl, 'terrain-far', TERRAIN_VS, farTerrain(TERRAIN_FS));
-    this.programFarMarked = EDITS_ON ? program(gl, 'terrain-far-marked', TERRAIN_VS, markedSkyRend(markedGust(markedTerrain(farTerrain(TERRAIN_FS))))) : null;
+    this.programFar = program(gl, 'terrain-far', farTerrainVs(TERRAIN_VS), farTerrain(TERRAIN_FS));
+    this.programFarMarked = EDITS_ON ? program(gl, 'terrain-far-marked', farTerrainVs(TERRAIN_VS), markedSkyRend(markedGust(markedTerrain(farTerrain(TERRAIN_FS))))) : null;
     const grid = new Float32Array((GRID + 1) * (GRID + 1) * 2);
     for (let j = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) grid.set([i, j], (j * (GRID + 1) + i) * 2);
     const idx = [];
