@@ -147,7 +147,7 @@ export class Vegetation {
       hand(this.grove.roots.mesh, this.grove.roots.record, 1, this.grove.centre, 250, true);
       hand(SPECIES[4].near(), this.grove.ford.records, this.grove.ford.count, this.grove.ford.centre, 620, true);
     }
-    this.stats = { trees: 0, grass: 0, clutter: 0 };
+    this.stats = { trees: 0, grass: 0, clutter: 0, tussocks: 0 };
     this.grassReach = this.grassTarget = 1;
     // Planted ground is kept. Where the land changes it is planted again, once the heights
     // the planting reads have been made again (src/world/edits.js).
@@ -753,7 +753,7 @@ export class Vegetation {
       gl.bindFramebuffer(gl.FRAMEBUFFER, was);
       gl.viewport(vp[0], vp[1], vp[2], vp[3]);
     }
-    this.stats.trees = this.stats.grass = this.stats.clutter = 0;
+    this.stats.trees = this.stats.grass = this.stats.clutter = this.stats.tussocks = 0;
     const shockOn = EDITS_ON && (shock.count > 0 || skyRend.active);
     const pGrass = shockOn ? this.grassShock : this.grass;
     const pGrassCoarse = shockOn ? this.grassCoarseShock : this.grassCoarse;
@@ -818,8 +818,11 @@ export class Vegetation {
             uOuter: ring.outer, uInner: ring.inner, uSoft: 0.7, uFine: ring.fine ? 1 : 0, uClear: 0,
             uGrassDensity: ring.fine ? 1 : this.grassReach,
           });
-          // The far tussocks are cheap; the count the pacer reads stays the blades near at hand.
-          if (!ring.far) this.stats.grass += v.count;
+          // The far tussocks are counted apart from the blades near at hand: each is cheap, but
+          // high over a meadow they are all the grass there is, and the pacer must see them to
+          // thin them (src/main.js weighs them into what it tells core/pace.js).
+          if (ring.far) this.stats.tussocks += v.count;
+          else this.stats.grass += v.count;
         } else if (ring.under) {
           use(pNear, CLEAR, { uOuter: ring.outer, uInner: 0, uSoft: 0.55, uGroup: 2, uBlend: 0, uBlendOut: 0, uPixelLit: 1 });
           this.stats.clutter += v.count;
