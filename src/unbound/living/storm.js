@@ -183,9 +183,10 @@ export function createStorms(S, help, hazards, voice) {
   // A bolt comes to ground.
   function strike(cell, p) {
     const at = p.at, d = help.far(at[0], at[2]), dry = !p.aloft && help.dry(at[0], at[2]);
-    // The game keeps one map of what burns, a mile and a half across, and a bolt outside it would
-    // leave no mark. One that falls near the player is given its mark: the map goes to it, and
-    // fires far off behind the rain go out, leaving their black ground.
+    // The game keeps one map of what burns, a mile and a half across, and a bolt outside it can
+    // set nothing alight (its black mark it leaves all the same: the blast's scorch is a scar
+    // of track 4's, which asks no map). One that falls near the player is given its fire: the
+    // map goes to it, and fires far off behind the rain go out, leaving their black ground.
     const fire = game.living.fire;
     if (dry && d < STORM.bolt.near && fire.origin && fire.index(at[0], at[2]) < 0) fire.recentre(at[0], at[2]);
     const told = blast({
@@ -201,12 +202,28 @@ export function createStorms(S, help, hazards, voice) {
     if (burning) lit++;
     show(cell, at, d, 1);
     if (dry && d < 2600) {
-      // What it leaves standing over the place: smoke, and flames where the ground caught.
-      fx.column?.([at[0], at[1] + 0.5, at[2]], { radius: 5, height: 70, life: 12, kind: 'smoke', rise: 9, cap: 0.1 });
-      if (burning) fx.fire?.([at[0], at[1] + 0.3, at[2]], { radius: 5, life: 9, power: 0.8 });
+      // What it leaves standing over the place, by track 4: flames under their own smoke where
+      // the ground caught, and smoke alone where it did not.
+      const foot = [at[0], at[1] + 0.3, at[2]];
+      if (burning) fx.fire?.(foot, { radius: 5, life: 9, power: 0.8 });
+      else fx.column?.(foot, { radius: 5, height: 70, life: 12, kind: 'smoke', rise: 9, cap: 0.1 });
     }
     bus.emit('living:bolt', { at, storm: cell.id, hits: told.hits.length, killed: told.killed, felled: told.felled, lit: burning, aimed: !!p.aimed });
     return told;
+  }
+
+  // Thunder, in track 4's voice: late by its distance, and told to the log (S.audio.log). That
+  // voice sounds four at once and no more, and a storm far off would keep all four rolling; so a
+  // bolt that is only seen to fall beyond the land is heard no oftener than once in seven
+  // seconds, and one that falls near enough to matter and finds no voice free is heard in the
+  // living world's own.
+  let rolled = -1e9;
+  function thunder(at, d, power) {
+    const far = d > 2600;
+    if (far && time.now - rolled < 7) return;
+    if (far) rolled = time.now;
+    const rolling = audio.thunder ? audio.thunder(at, { power: 1.2 * power }) : null;
+    if (!rolling && !far) help.after(Math.min(d / 340, 6), () => audio.at('thunder', at, { size: clamp(1.1 - d / 2600, 0.4, 1) }));
   }
 
   // What a bolt looks and sounds like, wherever it falls.
@@ -217,14 +234,14 @@ export function createStorms(S, help, hazards, voice) {
     cell.flashAt = [top[0], top[1] + cell.tall * 0.2, top[2]];
     cell.flash = 1;
     weather.flash = Math.max(weather.flash, clamp(1.1 - d / 1100, 0, 1));
-    if (fx.arc) {
-      // Track 4's bolt, which brings its own light and thunder.
-      fx.arc(top, at, { power: 1.5 * power, life: 0.8, colour: ARC });
-    } else {
-      weather.bolts.push({ x: at[0], z: at[2], y: at[1], age: 0, seed, top, life: 0.8, power: 1.7 * power, wide: 0.9, fine: d < 700 ? 2 : 0 });
-      if (d < 2600) fx.light([at[0], at[1] + 30, at[2]], { colour: ARC, power: 130 * power, reach: 620, life: 0.55 });
-      help.after(Math.min(d / 340, 6), () => audio.at('thunder', at, { size: clamp(1.1 - d / 2600, 0.4, 1) }));
-    }
+    // The storm's own bolt: a fine line, broken finely where it falls close, and broader the
+    // farther off it is, to be seen from there. (Track 4's arc was tried in its place on
+    // 2026-12-11. A mile off it is the stronger, a broad bright band; from a hundred metres the
+    // band is three metres wide and shows the joints of its ribbon. So the storm keeps its own,
+    // and takes from track 4 the thunder, the fire, the smoke and the scar.)
+    weather.bolts.push({ x: at[0], z: at[2], y: at[1], age: 0, seed, top, life: 0.8, power: 1.7 * power, wide: clamp(d / 520, 0.9, 2.7), fine: d < 700 ? 2 : 0 });
+    if (d < 2600) fx.light([at[0], at[1] + 30, at[2]], { colour: ARC, power: 130 * power, reach: 620, life: 0.55 });
+    thunder(at, d, power);
     if (d < 2600) {
       const up = [at[0], at[1] + 1.2, at[2]];
       fx.particles('spark', 70, up, { spread: 17, up: 15, size: 0.2, vary: 0.9, life: 0.9, colour: fx.HUES.white, glow: 4.2, drag: 1.1, fall: 13 });

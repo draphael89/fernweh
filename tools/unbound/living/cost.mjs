@@ -11,7 +11,9 @@
 // is held still while it is measured so that no bolt falls in one arm and not the other, and
 // the frames of a round go in pairs, one of each arm, which first by lot. The two controls say what the numbers are
 // worth: the same arm against itself (the floor: nothing under it is seen), and 1.5 ms of work
-// added to the veil's own draw (which must be seen as about 1.5 ms).
+// added to the veil's own draw (which must be seen as about 1.5 ms). Beside the milliseconds each
+// scene says what the march did (rays, readings of the noise), which is counted and so is the
+// same on a busy machine as on a quiet one: tools/unbound/living.mjs holds the veil to that.
 import { startServer } from '../../serve.mjs';
 import { withPage } from '../../browser.mjs';
 
@@ -124,9 +126,11 @@ try {
       }
       const m = await measure(stand, 'on', 'off'), added = (m.a - m.b) / times;
       const where = await evaluate(`(() => { const b = ${S}.player.feet(); return ${L}.storms.cells.map((c) => (c.quiet ? 'horizon' : 'called') + ' ' + Math.round(Math.hypot(c.x - b[0], c.z - b[2])) + ' m off, reach ' + Math.round(c.r)).join('; '); })()`);
+      // And what the march did for it, counted and not timed: the same on any machine.
+      const asked = await evaluate(`(() => { ${stand}; __fernweh.step(6); const sm = ${L}.skymass; sm.counting = true; __fernweh.frame(); const a = sm.asked; sm.counting = false; __fernweh.frame(); return a; })()`);
       const ok = added <= bar;
       if (!ok && times === 1 && !part) fail++;
-      console.log(`${ok ? 'ok  ' : 'OVER'}  ${name.padEnd(48)} with ${m.a.toFixed(2)}  without ${m.b.toFixed(2)}  the veil +${added.toFixed(2)} ms (bar ${bar})  masses drawn ${m.drawn}${where ? `  [${where}]` : ''}`);
+      console.log(`${ok ? 'ok  ' : 'OVER'}  ${name.padEnd(48)} the veil ${added < 0 ? '' : '+'}${added.toFixed(2)} ms (bar ${bar})  [with ${m.a.toFixed(2)}, without ${m.b.toFixed(2)}]  its march: ${Math.round(asked.rays / 1000)}k rays, ${(asked.noise / 1e6).toFixed(2)}M readings of the noise  masses drawn ${m.drawn}${where ? `  [${where}]` : ''}`);
     }
     const bad = logs.filter((l) => /^(exception|error)/.test(l) && !/WebSocket|ERR_CONNECTION_REFUSED/.test(l));
     if (bad.length) { fail++; console.log('page reported:\n  ' + [...new Set(bad)].slice(0, 6).join('\n  ')); }
