@@ -17,6 +17,7 @@ export const SUNDER = {
   whole: [['grow', 1]],
   near: 300,
   warn: 1.15,          // s from the key to the ground opening: nothing is hurt before
+  blow: 1.15,          // s from the key to its great blow: the ground opens at once
   gap: 0.27,           // s between one reach of the cracks and the next
   steps: [0.16, 0.3, 0.46, 0.63, 0.81, 1],    // how much of it is open at each
   cool: 14,

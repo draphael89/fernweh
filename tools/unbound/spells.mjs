@@ -61,6 +61,34 @@ export default async (kit) => {
     await put(); await step(12); await put(); await step(2);
     return put;
   };
+  // The bird put low over the ground `back` metres from a place, `up` above the ground it is
+  // over (not the ground of the place, which may be a pit by now), looking at the place.
+  const lowAt = async (at, y, back = 520, up = 60, dir = 5.0) => {
+    const from = { x: at.x - Math.sin(dir) * back, z: at.z + Math.cos(dir) * back };
+    const high = Math.max(await ground(from.x, from.z), 0) + up;
+    const put = () => evaluate(`(__fernweh.teleport({ x: ${from.x}, y: ${high}, z: ${from.z}, yaw: ${dir}, pitch: ${Math.atan2(y - high, back)}, speed: 16 }), true)`);
+    await put(); await step(12); await put(); await step(2);
+    return put;
+  };
+  // Where to stand to cast at a place from the ground: `far` metres from it, on the side from
+  // which the most of the way there can be seen (the higher ground, nothing standing between).
+  const vantage = async (place, far) => {
+    const N = 16, M = 12, pts = [[place.x, place.z]];
+    for (let i = 0; i < N; i++) for (let j = 1; j <= M; j++) { const a = i * Math.PI * 2 / N, d = far * j / M; pts.push([place.x + Math.sin(a) * d, place.z - Math.cos(a) * d]); }
+    const h = await query(pts), y0 = h[0];
+    let best = null;
+    for (let i = 0; i < N; i++) {
+      const row = h.slice(1 + i * M, 1 + (i + 1) * M), eye = row[M - 1] + 3;
+      if (row[M - 1] < 4) continue;
+      // How far the ground between stands over the straight line from the eye to the place.
+      let over = -Infinity;
+      for (let j = 0; j < M - 1; j++) over = Math.max(over, row[j] - (y0 + (eye - y0) * (j + 1) / M));
+      const score = (eye - y0) - 4 * Math.max(over, 0);
+      if (!best || score > best.score) best = { score, a: i * Math.PI * 2 / N, x: pts[1 + i * M + M - 1][0], z: pts[1 + i * M + M - 1][1] };
+    }
+    // Forward is (sin h, -cos h): standing at place + (sin a, -cos a) * far, the place is behind a.
+    return { x: best.x, z: best.z, heading: best.a + Math.PI };
+  };
   const picture = async (name, put) => { if (put) await put(); for (let i = 0; i < 6; i++) await step(1); await kit.shot(name); };
   // The planner's own copy of a shape, laid over heights taken before it was cut.
   const twin = (edit, pts, before) => evaluate(`import('/src/world/edits.js').then((m) => { const e = ${JSON.stringify(edit)}; return ${JSON.stringify(pts)}.map((p, i) => ${JSON.stringify(before)}[i] + m.shiftOf(e, p[0], p[1], 4)[0]); })`);
@@ -84,7 +112,7 @@ export default async (kit) => {
     let put = null;
     if (body === 'bird') put = await wingAt(place);
     else {
-      await kit.stand({ x: place.x + 0.26 * N.near, z: place.z - 0.97 * N.near, heading: 3.4 }); await step(20);
+      await kit.stand(await vantage(place, N.near + 30)); await step(20);
       await tap(body === 'horse' ? 'Digit2' : 'Digit3'); await step(60);
     }
     const me0 = await kit.me();
@@ -105,9 +133,12 @@ export default async (kit) => {
     claim('and the bar says which is being cast', slots.find((s) => s.spell === id)?.state === 'casting', slots.map((s) => `${s.name} ${s.state}`).join(', '));
     await picture(`${id}-1-warning`, put);
     // Pictures as it happens, from where it was cast.
-    const blow = Math.round(a.lands * 120);
+    // (`blow`: when its great blow falls, in seconds from the key; the first hurt is at `warn`.)
+    const first = Math.round(N.warn * 120), blow = Math.round(N.blow * 120);
     let at = Math.round(a.t * 120);
-    for (const [name, when] of [['2-blow', blow + 4], ['3-after-1s', blow + 130], ['4-after-4s', blow + 480]]) {
+    const whens = [['2-blow', blow + 5], ['3-after-1s', blow + 130], ['4-after-4s', blow + 480]];
+    if (blow - first > 100) whens.unshift(['1b-first', first + 5], ['1c-coming', Math.round((first + blow) / 2)]);
+    for (const [name, when] of whens) {
       while (at < when - 6) { const k = Math.min(20, when - 6 - at); await step(k); at += k; }
       await picture(`${id}-${name}`, put); at += 6;
     }
@@ -127,7 +158,7 @@ export default async (kit) => {
     claim('and the bar says it must gather again', slots.find((s) => s.spell === id)?.state === 'cooling', slots.map((s) => `${s.name} ${s.state}`).join(', '));
     await picture(`${id}-5-after`, body === 'bird' ? put : null);
     await picture(`${id}-6-from-above`, await wingAt({ x: mid[0], z: mid[1] }, 330, 420, 2.2));
-    await picture(`${id}-7-from-low`, await wingAt({ x: mid[0], z: mid[1] }, 520, 60, 5.0));
+    await picture(`${id}-7-from-low`, await lowAt({ x: mid[0], z: mid[1] }, told.at[1], N.radius * 0.9 + 160, 55, 5.0));
     kept[id] = { mid, pts, after };
     await evaluate(`${S}.player.heal(1e6), true`);
   }

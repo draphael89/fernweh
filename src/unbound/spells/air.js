@@ -50,8 +50,8 @@ export function createAir() {
      * Rock still hot where an edit was cut: `edit()` gives the edit as it now stands (it may
      * still be changing), and the glow goes out over `life` seconds.
      */
-    heat: (edit, { glow = 1, life = 40, reach = 400, own = 1, wait = 0 } = {}) => {
-      const h = add(heats, { edit, glow, life, reach, own, wait });
+    heat: (edit, { glow = 1, life = 40, reach = 400, own = 1, to = own, flow = 0, wait = 0 } = {}) => {
+      const h = add(heats, { edit, glow, life, reach, own, to, flow, wait });
       while (heats.length > MOST.heats) heats.shift();
       return h;
     },
@@ -126,7 +126,7 @@ export function createAir() {
         const o = heats[i], e = o.edit();
         if (o.age < 0 || !e) continue;
         const k = clamp(o.age / o.life), [A, B] = rowsOf(e), C = metaOf(e);
-        sc.heats.push({ rows: [A, B, C], kind: C[0], glow: o.glow * Math.pow(1 - k, 1.6), reach: o.reach, own: o.own });
+        sc.heats.push({ rows: [A, B, C], kind: C[0], glow: o.glow * Math.pow(1 - k, 1.6), reach: o.reach, own: o.flow > 0 ? lerp(o.own, o.to, clamp(o.age / o.flow)) : o.own });
       }
       for (const o of hushes) {
         const up = o.rise > 0 ? clamp(o.age / o.rise) : 1, down = o.fall > 0 ? clamp((o.life - o.age) / o.fall) : 1;

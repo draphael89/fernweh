@@ -18,6 +18,7 @@ export const STARFALL = {
   whole: [['shown', 'n'], ['main', 1]],   // what its edit holds when all of it is in the land
   near: 260,           // m: it never falls nearer its caster than this, however low the eye looks
   warn: 1.3,           // s from the key to the first of the lesser stars: nothing is hurt before
+  blow: 1.3 + 0.24 * 7 + 0.95,   // s from the key to the great one (warn + gap * (n - 1) + beat)
   gap: 0.24,           // s between them
   beat: 0.95,          // s of quiet after the last of them, before the great one
   cool: 12,            // s before it may be cast again

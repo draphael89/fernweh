@@ -11,17 +11,18 @@ others. The contract is `docs/unbound.md`; this page says only what that page do
 | `5` | Starfall | The day dims and a star stands over the place. Eight lesser stars fall round it, each with its own crater. A breath. Then the great one: a crater 300 m from lip to lip and 64 m deep with a peak in its middle, rays of thrown rock over burnt ground, a ball of fire that climbs into a column of smoke, fires round the rim, rock that glows for a minute | `impact` (5) |
 | `6` | Sunder | The ground glows from under and shakes, then opens: a pit, and seven cracks that race out 420 m in six reaches, wandering and forking, fire in them, dust at their tips, the ground between them broken into tilted plates. What stands over a crack as it opens is thrown | `sunder` (6) |
 | `7` | Maw | A black ball hangs 64 m over the place with the light bent round it. For 4.6 s it grows and drinks: beasts are dragged in from 300 m and lifted into it, trees go down, the land under it goes a bowlful at a time. It shuts. Then it bursts, and leaves half a sphere 230 m across taken out of the ground, the land about it wound into a spiral | `maw` (7) |
+| `8` | Pyre | The ground glows and shakes, then bursts, and a mountain comes up out of it: a cone 920 m across whose lip climbs 360 m in six seconds, fire in its throat, ash going up from it. As it climbs it throws thirteen burning rocks over the country round it, each a blast where it comes down. When it stands, fire runs over the low side of its lip and down its gullies for a minute and a half | `cone` (8) |
 
 Every cataclysm is cast at the ground the eye looks at, from any body, on the ground or on the
 wing (not as the dolphin, as Smite is not). One is cast at a time: a second key while one is
-still happening says `The land is still breaking`. Each gathers again for 12 to 16 s, and the
+still happening says `The land is still breaking`. Each gathers again for 12 to 20 s, and the
 spell bar at the foot of the picture shows that draining. A cataclysm is never dropped at its
-caster's feet: an eye that looks at ground nearer than the spell's `near` (240 to 300 m) casts it
+caster's feet: an eye that looks at ground nearer than the spell's `near` (260 to 600 m) casts it
 that far out the same way. The caster is not hurt by their own spell, but the ground they stand
 on may go.
 
-Each warns before it hurts (`warn` in its numbers, 1.0 to 1.3 s; the great blows come later
-still): a ring closing on the ground, the day dimmed, and its own sign (the star, the glow under
+Each warns before it hurts (`warn` in its numbers, 1.0 to 1.3 s; Starfall's great blow and the
+Maw's burst come later still, at `blow`): a ring closing on the ground, the day dimmed, and its own sign (the star, the glow under
 the ground, the ball). Then everything at once, once: the world held for 8 ticks and slowed, the
 frame struck, the shake, one sound. The lesser parts of a cataclysm do not hold the world again.
 
@@ -34,7 +35,7 @@ frame struck, the shake, one sound. The lesser parts of a cataclysm do not hold 
 | `air.js` | What is in the air and on the ground that is not the land, kept by age: fireballs, flashes, shells, streaks, bolts, columns, the funnel, the Maw, warnings, fronts, hot rock, the hush |
 | `view.js` | One veil, one pass, that draws all of `air.js`. Fire and smoke are walked through in 8 steps as billows cut from the cloud volume; a column in 14 |
 | `bar.js` | The spell bar (`hud.panel('spells', 'bottom')`, classes `ub-spells-*`) |
-| `starfall.js`, `sunder.js`, `maw.js` | One timetable each, and its numbers |
+| `starfall.js`, `sunder.js`, `maw.js`, `pyre.js` | One timetable each, and its numbers |
 | `src/world/edits.js` | Kinds 5 to 9: GLSL shape and its script twin for each, packing, bounds, save and load |
 | `src/world/cleave.js` | `planShape()`: weighs a shape against the sea and the held places |
 | `src/unbound/services/terrain.js` | `plan`, `cast`, `reshape`, `stands`, `editOf`, `settled`, `wetAt`, `FULL` |
@@ -50,7 +51,7 @@ picks it up from `check.SPELLS` with no change.
 | 5 | `impact` | `at, r, deep, rim, peak, turn, n, shown, main` | `shown` 1 to `n` (a lesser crater each), then `main` 1 |
 | 6 | `sunder` | `at, r, deep, arms, turn, heave, half, grow` | `grow` 0 to 1 |
 | 7 | `maw` | `at, r, deep, rim, turn, twist, arms, grow` | `grow` 0 to 1 |
-| 8 | `cone` | `at, r, high, throat, turn, gullies, pit, grow` | `grow` 0 to 1. Shape and twin are there; no spell casts it yet |
+| 8 | `cone` | `at, r, high, throat, turn, gullies, pit, grow` | `grow` 0 to 1 |
 | 9 | `scour` | `a, b, half, deep, turn, amp, pits` | Shape and twin are there; no spell casts it yet |
 
 All five are saved and loaded as the older kinds are. A page that goes away in the middle of a
@@ -60,7 +61,7 @@ as rock in the air is found landed.
 ## The 128 slots
 
 **One slot to a cast, whatever it is made of.** A Starfall is nine changes to the land and one
-edit; a Sunder six and one; a Maw five and one. The edit is cast once with what of it is there
+edit; a Sunder six and one; a Maw five and one; a Pyre nine and one. The edit is cast once with what of it is there
 at the outset and brought on in the same slot (`terrain.reshape()`), so a world holds 128
 cataclysms and no fewer, shared with the blade and everything else. Nothing of this track cuts
 the land unasked: no slot is spent without a key. With a cooldown of 12 s at the least, one
@@ -114,8 +115,10 @@ keys themselves on seed 42, for every cataclysm in `check.SPELLS`:
 
 ## What is not there
 
-- **Pyre and Tempest** (the volcano, the tornado). Their land shapes (`cone`, `scour`), script
-  twins, heat, funnel and lightning are in the files and are not cast by anything.
+- **Tempest** (the tornado and its lightning). Its land shape (`scour`), script twin, funnel
+  and bolts are in the files and are not cast by anything. `9` and `0` do nothing.
+- Pyre rises only from land. Its shape could stand in a shallow sea (the planner allows it), but
+  every cataclysm refuses a look at the water, and nothing here has been tried there.
 - Trees are felled only where the game keeps trunks (near the player): a cataclysm cast a
   kilometre off clears the ground it cuts but does not lay the forest round it flat.
 - The Maw does not swallow rock that other spells have thrown, and does not drag the player.

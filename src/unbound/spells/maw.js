@@ -18,6 +18,7 @@ export const MAW = {
   whole: [['grow', 1]],
   near: 260,
   warn: 1.0,           // s from the key to its first bite: nothing is hurt before (what is dragged is not hurt by the dragging)
+  blow: 1.0 + 4.6 + 0.45,   // s from the key to the burst (warn + drink + hold)
   drink: 4.6,          // s it drinks for
   hold: 0.45,          // s it is shut before it bursts
   steps: [0.2, 0.4, 0.6, 0.8],   // how much of the bowl is gone at each bite of the land; the burst takes the rest
