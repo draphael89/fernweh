@@ -45,7 +45,7 @@ export default async (kit) => {
       S.bus.on('death', (e) => note('death', { id: idOf(e.target), sp: e.target.native?.sp ?? e.target.kind, mine: e.hit?.by === S.player.combatant, kind: e.hit?.kind }));
       S.bus.on('hit', (e) => note('hit', { target: idOf(e.target), mine: e.hit.by === S.player.combatant, dealt: e.dealt, killed: e.killed, kind: e.hit.kind, move: e.hit.name, air: e.air, heavy: !!e.hit.heavy, open: e.target.open ?? 1 }));
       S.bus.on('attack', (e) => note('attack', { form: e.form, move: e.move, shifted: e.shifted }));
-      for (const n of ['fallen', 'respawn', 'shift', 'controls:dodge', 'combat:omen', 'combat:fight', 'combat:calm', 'combat:broke', 'combat:broken', 'combat:slipped', 'combat:sky', 'combat:tell']) S.bus.on(n, (e) => note(n, { cast: e?.cast, lands: e?.lands, won: e?.won, total: e?.total }));
+      for (const n of ['fallen', 'respawn', 'shift', 'controls:dodge', 'combat:omen', 'combat:fight', 'combat:calm', 'combat:broke', 'combat:broken', 'combat:slipped', 'combat:sky', 'combat:tell']) S.bus.on(n, (e) => note(n, { cast: e?.cast, lands: e?.lands, won: e?.won, total: e?.total, form: e?.form, safe: e?.safe }));
       S.bus.on('combat:move', (e) => note(e.actor.player ? 'move' : 'rmove', { move: e.move, phase: e.phase }));
       const hs = S.time.hitstop; window.__frozen = 0; S.time.hitstop = (n) => { __frozen++; return hs.call(S.time, n); };
       return true; })()`);
@@ -382,6 +382,29 @@ export default async (kit) => {
   const firstOf = async (name, since, where = 'true') => (await told(name, since, where))[0] ?? null;
   // Stepped until something is told (or the ticks run out).
   const until = async (name, since, most, where = 'true', by = 4) => { let e = null; for (let i = 0; i < most && !e; i += by) { await step(by); e = await firstOf(name, since, where); } return e; };
+  const wrap = (a) => ((((a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
+  const lim = (v, a, b) => Math.min(b, Math.max(a, v));
+  // The eyes turned with the mouse, as a hand that cannot hold the pointer turns them: the left
+  // button down, drawn across, let go (0.004 rad a pixel across and 0.003 up, src/main.js). It is
+  // also a press of the attack.
+  const drag = async (rad, up = 0) => {
+    const dx = Math.round(lim(rad / 0.004, -260, 260)), dy = Math.round(lim(-up / 0.003, -160, 160)), x0 = 640 - Math.round(dx / 2), y0 = 300 - Math.round(dy / 2), n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 90));
+    if (!dx && !dy) return;
+    await mouse('mouseMoved', x0, y0);
+    await mouse('mousePressed', x0, y0, 'left', 1);
+    for (let i = 1; i <= n; i++) await mouse('mouseMoved', Math.round(x0 + (dx * i) / n), Math.round(y0 + (dy * i) / n), 'left', 1);
+    await mouse('mouseReleased', x0 + dx, y0 + dy, 'left', 0);
+  };
+  // How far a thing is off the middle of the picture, across and up, as the eye judges it.
+  const sight = (id) => evaluate(`(() => { const S = ${S}, a = S.player.aim(10), c = S.combat.of(S.life.byId.get(${id})) ?? S.life.byId.get(${id}), m = S.combat.middle(c);
+    const t = [m[0] - a.from[0], m[1] - a.from[1], m[2] - a.from[2]], far = Math.hypot(t[0], t[1], t[2]), w = (x) => Math.atan2(Math.sin(x), Math.cos(x));
+    return { yaw: w(Math.atan2(t[0], -t[2]) - Math.atan2(a.dir[0], -a.dir[2])), up: Math.asin(t[1] / far) - Math.asin(Math.max(-1, Math.min(1, a.dir[1]))), far }; })()`);
+  // The eyes brought onto a thing with the mouse, and the picture let come round after them.
+  const aimAt = async (id, tries = 3) => {
+    let off = await sight(id);
+    for (let i = 0; i < tries && (Math.abs(off.yaw) > 0.04 || Math.abs(off.up) > 0.06); i++) { await drag(off.yaw, off.up); await step(36); off = await sight(id); }
+    return off;
+  };
 
   // ------------------------------------------------------------------------------------------
   if (want('wolves')) {
@@ -446,21 +469,48 @@ export default async (kit) => {
     claim('a bear beside a horse that only stands: a swipe, a swipe, and then both paws, each warned a second or more', order.slice(0, 3).join(' ') === 'swipe swipe slam' && bw.hurt.length === 3 && bw.unwarned === 0 && bw.least >= 0.95, `${order.slice(0, 3).join(', ')}: ${bw.hurt.map((h) => Math.round(h.dealt)).join(', ')} taken, warned ${bw.gaps.map(r1).join(', ')} s before`);
     kit.control('and each takes what the bear\'s numbers say', Math.abs(bw.hurt[0]?.dealt - F.hit) < 0.5 && Math.abs(bw.hurt[2]?.dealt - F.slam.hit) < 0.5, `${F.hit} and ${F.slam.hit} asked`);
 
-    // Spent after a blow of its own, it is open.
-    await ground(3);
-    t0 = await ticks();
-    const b2 = await put('bear', 9);
-    await step(2);
+    // The dodge (X) in the moment the paw comes down: the blow is dealt and finds nothing, for as
+    // long as the dodge's own safe time lasts. And the bear, spent by its blow, is open.
+    const slip = async (digit) => {
+      await ground(digit);
+      const t = await ticks();
+      const id = await put('bear', 7);
+      let w = null, s1 = null;
+      for (let i = 0; i < 1500 && !w; i += 2) { await step(2); w = await firstOf('windup', t, `e.id === ${id}`); }
+      // Pressed with the blow six hundredths of a second off: the body has hardly moved.
+      for (let i = 0; i < 400 && w && (await evaluate(`${S}.time.now`)) < w.lands - 0.06; i++) await step(1);
+      await tap('KeyX');
+      for (let i = 0; i < 200 && !s1; i++) { await step(1); s1 = await firstOf('strike', t, `e.id === ${id}`); }
+      const slipped = (await told('combat:slipped', t)).length, dodges = await told('controls:dodge', t), took = (await warned(t)).taken, t1 = (await ticks()) + 1;
+      return { id, t, t1, w, s1, slipped, dodges, took };
+    };
+    const second = async (r) => {
+      // The same bear's next blow, and no key pressed.
+      let s2 = null;
+      for (let i = 0; i < 2400 && !s2; i += 2) { await step(2); s2 = await firstOf('strike', r.t1, `e.id === ${r.id}`); }
+      await step(20);
+      return { s2, w: await warned(r.t1) };
+    };
+    const told2 = (r, n) => `1 ${n} paid for (safe ${r.dodges[0]?.safe} s); the blow landed: ${r.s1?.lands}, turned by the dodge: ${r.slipped}, ${Math.round(r.took)} taken`;
+
+    const wz = await slip(3);
+    // The wizard has rolled back up the slope from it, to where a swell of the ground stands
+    // between its hand and the bear's middle: the bolt is sent at what can be seen of the bear.
+    const before = (await seen(wz.id)).hp;
+    const over = () => evaluate(`(() => { const S = ${S}, a = S.player.middle(), m = S.combat.middle(S.combat.of(S.life.byId.get(${wz.id}))); let least = 99;
+      for (let i = 1; i < 12; i++) { const k = i / 12; least = Math.min(least, a[1] + (m[1] - a[1]) * k - S.terrain.height(a[0] + (m[0] - a[0]) * k, a[2] + (m[2] - a[2]) * k)); } return least; })()`);
+    await step(50);
+    const sighted = await sight(wz.id), clear = await over();
     await click();
-    await until('hit', t0, 200, `e.mine && e.target === ${b2}`, 2);
-    const strike = await until('strike', t0, 900, 'true', 2);
-    const t1 = await ticks();
-    await step(30);
-    await click();
-    await until('hit', t1, 200, `e.mine && e.target === ${b2}`, 2);
+    const open2 = await until('hit', wz.t1, 200, `e.mine && e.target === ${wz.id}`, 2);
     await kit.shot('combat-bear-open');
-    const fresh = (await mine(t0, `e.target === ${b2}`))[0], open2 = (await mine(t1, `e.target === ${b2}`))[0];
-    claim('a bolt at a bear that has just struck takes half as much again as a bolt at one that has not', !!strike && !!fresh && !!open2 && open2.dealt > fresh.dealt * 1.35 && open2.open > 1, `${Math.round(fresh?.dealt)} before its blow, ${Math.round(open2?.dealt)} just after`);
+    const wz2 = await second(wz), bolt = await check('c.ATTACKS.wizard.damage');
+    claim('X as the bear\'s paw comes down on the wizard: the blow is dealt while the roll is still safe, and finds nothing', wz.dodges.length === 1 && wz.dodges[0].form === 'wizard' && wz.s1 && !wz.s1.lands && wz.slipped === 1 && wz.took === 0, told2(wz, 'roll'));
+    kit.control('the same bear\'s next blow, and the wizard only stands: it lands', !!wz2.s2?.lands && wz2.w.hurt.length >= 1 && wz2.w.unwarned === 0, `the blow landed: ${wz2.s2?.lands}, ${Math.round(wz2.w.taken)} taken`);
+    claim('a bolt at the bear, spent by the blow it has just struck, takes half as much again as a bolt does', !!open2 && open2.open > 1 && open2.dealt > bolt * 1.35, `${Math.round(open2?.dealt)} dealt (a bolt is ${bolt}); thrown from ${r1(sighted.far)} m, ${r1(sighted.yaw)} across and ${r1(sighted.up)} up off the middle of the picture, the straight line to its middle ${r1(clear)} m clear of the ground`);
+    const hs = await slip(2), hs2 = await second(hs);
+    claim('X as the paw comes down on the horse: it springs, and the blow finds nothing', hs.dodges.length === 1 && hs.dodges[0].form === 'horse' && hs.s1 && !hs.s1.lands && hs.slipped === 1 && hs.took === 0, told2(hs, 'spring'));
+    kit.control('the same bear\'s next blow, and the horse only stands: it lands', !!hs2.s2?.lands && hs2.w.hurt.length >= 1, `the blow landed: ${hs2.s2?.lands}, ${Math.round(hs2.w.taken)} taken`);
 
     // The charge, from a way off.
     const charged = async (aside) => {
@@ -550,18 +600,7 @@ export default async (kit) => {
   // hooves the keys ask a way relative to the eyes, which come round behind the run; on the wing
   // A and D bank and W and S pitch. It reads where things are, as eyes do, and touches nothing
   // but the keys and the mouse.
-  const wrap = (a) => ((((a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
-  const lim = (v, a, b) => Math.min(b, Math.max(a, v));
   const bot = { held: new Set(), out: false };
-  // The eyes turned by `rad` with the mouse: the left button down, drawn across, let go (0.004 rad a pixel, src/main.js).
-  const drag = async (rad) => {
-    const dx = Math.round(lim(rad / 0.004, -260, 260)), x0 = 640 - Math.round(dx / 2), n = Math.max(1, Math.ceil(Math.abs(dx) / 90));
-    if (!dx) return;
-    await mouse('mouseMoved', x0, 300);
-    await mouse('mousePressed', x0, 300, 'left', 1);
-    for (let i = 1; i <= n; i++) await mouse('mouseMoved', Math.round(x0 + (dx * i) / n), 300, 'left', 1);
-    await mouse('mouseReleased', x0 + dx, 300, 'left', 0);
-  };
   const hands = async (want) => {
     for (const k of [...bot.held]) if (!want.has(k)) { await kit.key(k, false); bot.held.delete(k); }
     for (const k of want) if (!bot.held.has(k)) { await kit.key(k, true); bot.held.add(k); }

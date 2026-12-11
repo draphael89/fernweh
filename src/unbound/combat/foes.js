@@ -160,6 +160,9 @@ export function createFoes(S) {
     else audio.swing();
     foe.struck = true;
     bus.emit('strike', { c, foe, lands: !!lands && !res?.blocked, move: foe.move, parried: !!res?.parried });
+    // A blow that would have landed, and came in the safe moment of a dodge (the bird's roll, a
+    // roll or a spring on the ground): the dodge turned it to nothing, and that is said.
+    if (res?.blocked && me.alive) bus.emit('combat:slipped', { c, foe });
     return res;
   }
 
@@ -397,8 +400,7 @@ export function createFoes(S) {
       if (near < F.reach) {
         // A body in the safe moment of its dodge (the bird's roll, a roll or a spring on the
         // ground) is not there to be struck: the blow is dealt, and the dodge turns it to nothing.
-        const res = strike(c, foe, true, { amount: F.hit, knock: F.knock, lift: 2, stagger: F.stagger, from: at });
-        if (res?.blocked && player.alive) bus.emit('combat:slipped', { c, foe });
+        strike(c, foe, true, { amount: F.hit, knock: F.knock, lift: 2, stagger: F.stagger, from: at });
         return away(c, foe, F);
       }
       if (foe.t > F.time || (foe.t > 0.3 && V.dot(to, foe.v) < 0 && far > 9)) { strike(c, foe, false, {}); return away(c, foe, F); }

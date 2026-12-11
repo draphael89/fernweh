@@ -317,10 +317,21 @@ export function createKit(S, bolts, actor) {
     return seen;
   }
 
+  // Where on a thing a bolt is sent: its middle, or higher on it when a swell of the ground
+  // stands between the hand and its middle. What can be seen of it is what is thrown at: a bear
+  // in plain view down a slope is not missed because the turf hides its belly.
+  function mark(from, c) {
+    const over = (to) => { let least = Infinity; for (let i = 1; i <= 8; i++) { const p = V.lerp(from, to, i / 9); least = Math.min(least, p[1] - ground(p[0], p[2])); } return least; };
+    const m = combat.middle(c);
+    if (over(m) > 0.5) return m;
+    const top = [m[0], m[1] + c.height * 0.42, m[2]];
+    return over(top) > over(m) ? top : m;
+  }
+
   function bolt() {
     const A = T.wizard, s = stage(A, 'wizard'), third = s === A.combo.length - 1, rec = begin(third ? 'Lance' : A.name);
     const from = hand(), aim = actor.aim(A.range * 2), seen = meant(from, aim, A.range);
-    const to = seen ? combat.middle(seen) : aim.at, dir = V.norm(V.sub(to, from));
+    const to = seen ? mark(from, seen) : aim.at, dir = V.norm(V.sub(to, from));
     bolts.spawn({
       by: actor.c, who: actor.who, from, dir, speed: A.speed * swift(), life: A.range / (A.speed * swift()), radius: A.radius,
       homing: seen ? { c: seen, turn: A.turn * homes() } : null, pierce: third, hue: third ? fx.HUES.white : hue(), size: third ? 1.6 : 1, light: third ? 9 : 6,
