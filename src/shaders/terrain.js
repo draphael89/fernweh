@@ -239,10 +239,10 @@ void main() {
     float streak = gnoise(vec2((p.x + p.y) / 13.0, h / 120.0)) * gnoise(vec2((p.x - p.y) / 31.0, h / 70.0 + 3.0));
     float massif = gnoise(p / 2300.0 + 12.0);
     float mottle = gnoise(p / 131.0 + vec2(h / 90.0, 2.0)) + n2 * 0.55;
-    rock = mix(vec3(0.128, 0.114, 0.100), vec3(0.315, 0.274, 0.222), smoothstep(-0.8, 0.85, mottle + strata * 0.24 + seam * 0.16));
+    rock = mix(vec3(0.190, 0.168, 0.142), vec3(0.385, 0.338, 0.276), smoothstep(-0.8, 0.85, mottle + strata * 0.24 + seam * 0.16));
     rock = mix(rock, rock * vec3(1.40, 1.10, 0.80), smoothstep(0.02, 0.42, massif + strata * 0.12));
-    rock = mix(rock, rock * vec3(0.76, 0.82, 0.92), smoothstep(0.1, 0.45, -massif));
-    rock *= 1.0 - 0.4 * smoothstep(0.0, 0.35, streak) * smoothstep(0.25, 0.55, steep);
+    rock = mix(rock, rock * vec3(0.88, 0.90, 0.93), smoothstep(0.1, 0.45, -massif));
+    rock *= 1.0 - 0.24 * smoothstep(0.0, 0.35, streak) * smoothstep(0.25, 0.55, steep);
     if (b.desert > 0.001) {
       float band = (h + 17.0 * gnoise(p / 430.0)) / 41.0;
       float k1 = gnoise(vec2(band, 3.1)), k2 = gnoise(vec2(band * 2.7, 8.4));
@@ -256,9 +256,11 @@ void main() {
     rock *= 1.0 + d8.x * 0.16 * near;
     // Ribs, ledges and joints: crevices dark, shoulders pale, warm and cool by turns.
     float far_ = smoothstep(260.0, 1500.0, dist);
-    rock *= mix(1.0, 0.42 + 1.22 * crag, rockKeep * (1.0 - 0.45 * far_));
-    rock = mix(rock, rock * mix(vec3(0.84, 0.93, 1.08), vec3(1.24, 1.05, 0.82), smoothstep(0.28, 0.72, broad.w)), rockKeep);
-    rockBump = (broadTilt * 1.9 + fineTilt * 1.25 * (1.0 - smoothstep(180.0, 650.0, dist))) * rockKeep;
+    // Crevices a shade darker and shoulders a shade paler, about the same mean: the faces read
+    // as lit stone with joints in it, not as a dark field of noise.
+    rock *= mix(1.0, 0.60 + 0.84 * crag, rockKeep * (1.0 - 0.45 * far_));
+    rock = mix(rock, rock * mix(vec3(0.92, 0.96, 1.03), vec3(1.20, 1.05, 0.86), smoothstep(0.28, 0.72, broad.w)), rockKeep);
+    rockBump = (broadTilt * 1.45 + fineTilt * 0.9 * (1.0 - smoothstep(180.0, 650.0, dist))) * rockKeep;
     rockBump -= face * dot(rockBump, face);
   }
   float far_ = smoothstep(260.0, 1500.0, dist);
@@ -273,7 +275,7 @@ void main() {
     vec3 bx = noised(vec2(p.y / 8.5 + 3.0, h / 6.0)) * fineKeep, bz = noised(vec2(p.x / 8.5 + 9.0, h / 6.0)) * fineKeep;
     vec3 cx = noised(vec2(p.y / 113.0, h / 83.0 + 5.0)), cz = noised(vec2(p.x / 113.0 + 3.0, h / 83.0 + 5.0));
     float tone = mix(az.x + bz.x * 0.7 + cz.x * 0.8, ax.x + bx.x * 0.7 + cx.x * 0.8, wx);
-    rock *= 1.0 + tone * 0.22 * cliff;
+    rock *= 1.0 + tone * 0.16 * cliff;
     vec2 gz = az.yz * 0.22 + bz.yz * 0.13 + cz.yz * 0.2, gx = ax.yz * 0.22 + bx.yz * 0.13 + cx.yz * 0.2;
     faceBump = mix(vec3(-gz.x, -gz.y, 0.0), vec3(0.0, -gx.y, -gx.x), wx) * cliff;
   }
@@ -304,6 +306,9 @@ void main() {
     meadow = mix(meadow, meadow * vec3(0.66, 0.9, 0.8), smoothstep(0.44, 0.2, g3.w * 0.6 + g1.w * 0.4) * 0.8 * swardKeep);
     swardTilt = vec3(g1.x * 0.44 * closeKeep + g2.x * 0.42 * swardKeep, 0.0, g1.y * 0.44 * closeKeep + g2.y * 0.42 * swardKeep) * lush;
   }
+  // Where blades stand, the ground between them lies in their shade: thatch, darker and greener,
+  // so the grass rises out of depth and does not stand on paint. It goes as the blades go.
+  meadow = mix(meadow, meadow * vec3(0.52, 0.64, 0.47), (1.0 - smoothstep(7.0, 30.0, dist)) * 0.7 * (1.0 - b.desert) * (1.0 - b.frost * 0.7) * (1.0 - buried));
   // From across the valley the hay catches light in long pale stands. Preserve their
   // gradual boundaries at the distance where individual tufts have disappeared.
   meadow *= 1.0 + (stand - 0.5) * (0.12 + 0.15 * smoothstep(22.0, 104.0, dist)) * (1.0 - b.desert);
@@ -312,8 +317,8 @@ void main() {
   meadow = mix(meadow, vec3(0.135, 0.115, 0.068), alpine * 0.8);
   // Turf and moss caught on whatever ledges the rock offers.
   vec3 shoulder = normalize(n - rockBump * 1.2);
-  float ledges = smoothstep(0.6, 0.86, shoulder.y + (fine.w - 0.5) * 0.35) * (1.0 - smoothstep(0.52, 0.72, steep)) * (1.0 - alpine) * (1.0 - b.desert) * (1.0 - b.frost) * smoothstep(3.0, 9.0, h) * rockKeep;
-  rock = mix(rock, mix(meadow * 0.66, vec3(0.034, 0.068, 0.014), fine.w) * (0.55 + 0.75 * fine.z), ledges * (0.84 - 0.44 * far_));
+  float ledges = smoothstep(0.5, 0.8, shoulder.y + (fine.w - 0.5) * 0.4) * (1.0 - smoothstep(0.56, 0.8, steep)) * (1.0 - alpine) * (1.0 - b.desert) * (1.0 - b.frost) * smoothstep(3.0, 9.0, h) * rockKeep;
+  rock = mix(rock, mix(meadow * 0.74, vec3(0.040, 0.082, 0.016), fine.w) * (0.6 + 0.7 * fine.z), ledges * (0.9 - 0.4 * far_));
   vec3 albedo = mix(rock, meadow, soil);
   // Loose gravel gathers in the gullies.
   float scree = smoothstep(0.12, 0.55, -ridge) * smoothstep(0.1, 0.3, steep) * (1.0 - b.karst);
@@ -327,13 +332,14 @@ void main() {
     // Near the feet the blooms themselves are planted, so the earth only carries a fine dusting.
     // From farther off the blooms lie in flecked drifts; an even wash of their colour reads as a
     // pane of tinted glass laid on the hill.
-    float drifts = 0.42;
+    // Far off they gather in drifts some tens of metres across, thick at the heart of a patch.
+    float drifts = smoothstep(-0.2, 0.5, gnoise(p / 27.0 + 5.0) + gnoise(p / 8.3 + 1.0) * 0.55) * (1.5 + 2.2 * flowers);
     if (dist < 520.0) {
       float clump = smoothstep(0.0, 0.62, gnoise(p / 3.7) + gnoise(p / 11.0 + 3.0) * 0.75);
       float fleck = smoothstep(0.1, 0.5, gnoise(p / 0.85) + gnoise(p / 2.1) * 0.4);
       drifts = mix(clump * (0.25 + 3.4 * fleck), drifts, smoothstep(150.0, 520.0, dist));
     }
-    float speck = mix(smoothstep(0.3, 0.62, gnoise(p * 5.3) + gnoise(p * 1.4) * 0.35) * 0.5, 0.085 * drifts, smoothstep(7.0, 40.0, dist));
+    float speck = mix(smoothstep(0.3, 0.62, gnoise(p * 5.3) + gnoise(p * 1.4) * 0.35) * 0.5, mix(0.085, 0.2, smoothstep(40.0, 300.0, dist)) * drifts, smoothstep(7.0, 40.0, dist));
     albedo = mix(albedo, flowerColor(p, b), flowers * speck * 0.65 * (1.0 - smoothstep(900.0, 2600.0, dist) * 0.6));
   }
 
@@ -390,6 +396,9 @@ void main() {
       float cl = gnoise(p / 71.0);
       vec3 conifer = vec3(0.022, 0.056, 0.024), broadleaf = vec3(0.054, 0.112, 0.020);
       float pineShare = coniferShare(p, h, clim, b);
+      // The cast of each stand, as the planting pass gives it to the trees themselves.
+      float tinge = gnoise(p / 230.0 + 91.0);
+      broadleaf *= mix(mix(vec3(1.0), vec3(0.74, 0.9, 0.98), smoothstep(0.08, 0.55, tinge)), vec3(1.24, 1.07, 0.66), smoothstep(0.08, 0.55, -tinge) * (1.0 - b.steppe));
       vec3 canopy = mix(broadleaf, conifer, clamp(pineShare + cl * 0.22, 0.0, 1.0));
       canopy = mix(canopy, mix(vec3(0.32, 0.095, 0.015), vec3(0.46, 0.25, 0.025), smoothstep(-0.25, 0.25, cl)), b.steppe);
       canopy = mix(canopy, vec3(0.58, 0.25, 0.33), b.blossom * smoothstep(-0.35, 0.05, cl));
@@ -549,7 +558,10 @@ void main() {
   }
 
   // Backlit grass burns gold when you look into a low sun.
-  float rim = pow(max(dot(view, uSunDir), 0.0), 5.0) * soil * (1.0 - snow) * (1.0 - b.desert) * (1.0 - beach) * (1.0 - scorch.x) * (1.0 - groveShade * 0.7);
+  // At golden hour the glow spreads across half the sky, as it does through the blades and crowns.
+  float lowSun = (1.0 - smoothstep(0.06, 0.42, uSunDir.y)) * smoothstep(-0.05, 0.05, uSunDir.y);
+  float into = max(dot(view, uSunDir), 0.0);
+  float rim = (pow(into, 5.0) + into * into * 0.6 * lowSun) * soil * (1.0 - snow) * (1.0 - b.desert) * (1.0 - beach) * (1.0 - scorch.x) * (1.0 - groveShade * 0.7);
   col += albedo * vec3(1.55, 1.18, 0.46) * sunCol * rim * shadow * 0.27;
   // Sun-grazed ridge shoulders catch warm atmospheric rim light, separating distant mountain layers.
   float crest = smoothstep(0.04, 0.58, ridge) * (1.0 - smoothstep(180.0, 5400.0, dist) * 0.35) * smoothstep(20.0, 180.0, dist);
