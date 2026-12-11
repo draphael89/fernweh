@@ -191,10 +191,10 @@ export default async (kit) => {
     const yU = await evaluate(`Math.max(__fernweh.debug.land.heightAt(${under.x}, ${under.z}), 0)`);
     const up = await asked({ x: under.x, y: yU + 45, z: under.z, yaw: Math.atan2(under.cx - under.x, -(under.cz - under.z)), pitch: 0.3, speed: 20 });
     const per = (a) => a.noise / a.px;
-    // The bars: half again over what it asks today (7 to a pixel from the side and 11 from under
-    // it at 1600 by 900). At half size and before its march was thinned (2026-12-11) it asked 14
-    // and 23, and at full size before that four times as many rays.
-    const BAR = { aside: 11, under: 16 };
+    // The bars: half again over what it asks here today (4.6 to a pixel from the side and 9.9
+    // from under it). At half size and before its march was thinned (2026-12-11) it asked some
+    // three times that, and at full size before that four times as many rays again.
+    const BAR = { aside: 8, under: 15 };
     control('with the storm in the picture its veil is drawn, and counted twice in one place it asks the same', seenA.shown >= 1 && seenA.rays > 1000 && seenA.noise > 0 && Math.abs(seenA.noise - seenB.noise) < seenA.noise * 0.2, `${seenA.shown} masses, ${Math.round(seenA.rays / 1000)}k rays, ${r1(seenA.noise / 1e6)}M and ${r1(seenB.noise / 1e6)}M readings of the noise`);
     claim('with no storm in the picture the veil is not drawn at all: no mass, no ray', down.shown === 0 && down.rays === 0 && down.noise === 0, `${down.shown} masses, ${down.rays} rays, ${down.noise} readings`);
     claim(`a storm seen whole from two reaches off asks no more than ${BAR.aside} readings of the noise to a pixel of the picture`, per(seenA) > 0 && per(seenA) <= BAR.aside, `${r1(per(seenA))} to a pixel (${r1(seenA.noise / 1e6)}M in ${Math.round(seenA.rays / 1000)}k rays, a picture of ${Math.round(seenA.px / 1000)}k pixels)`);

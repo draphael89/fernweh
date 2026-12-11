@@ -9,7 +9,8 @@ Code: `src/unbound/living/`. Check: `tools/unbound/living.mjs` (`npm run check:u
 
 **Storms that travel.** A storm is a place, not a state of the whole sky: a cell with a middle, a
 reach and a way it is going, carried on the world's one wind (to the south-east). Far off it is a
-tower of cloud with fire inside it (`skymass.js`, a veil marched like the game's own clouds). As it
+tower of cloud with fire inside it (`skymass.js`, a veil marched at half size like the game's own
+clouds and joined to the picture by distance; see "What the cloud costs" below). As it
 comes over, the sky darkens and the rain comes by how deep under it the player stands
 (`src/world/weather.js`, `ruled`). Its bolts fall on the land under it: high ground and standing
 timber for choice, and now and then a player who stands out in the open or flies under it.
@@ -20,6 +21,18 @@ bird) and a rising light for 1.8 s, and a line and a sound when it is meant for 
 then lands through `S.blast()`: it hurts, throws, fells trees, blackens the ground, can set fire
 and sends every animal within 120 m running. It reaches 9 m. A wizard who runs is 12 to 13 m off
 by then and takes nothing; one who only walks is about 5 m off and still takes some 55 of the 85.
+
+**What a bolt is made of.** The line itself is the storm's own (`weather.bolts`, drawn by
+`src/render/elements.js`): fine, broken finely within 700 m, and 0.9 m wide near growing to 2.7 m
+from 1.4 km off so that it is seen from there. The rest is track 4's: thunder in `S.audio.thunder`
+(late by its distance, written to `S.audio.log`), the black mark (`S.fx.scorch` through the blast,
+a scar that needs no fire map), flames under their own smoke where the ground caught (`S.fx.fire`)
+and smoke alone where it did not (`S.fx.column`). Track 4's `S.fx.arc` was run in the bolt's place
+on 2026-12-11 and looked at from 110 m and 1.4 km: far off it is the stronger, a broad bright
+band; near, the band is some 3 m wide and shows the joints of its ribbon as dark notches. So the
+storm kept its own line. Track 4's thunder sounds four at once and no more, so bolts that are
+only seen to fall beyond the known land are heard once in 7 s at most, and a bolt within 2.6 km
+that finds no voice free is heard in the living world's own thunder instead.
 
 **Herds answer.** A blast frightens for itself (`S.blast` calls the life sim's `quake`). Added
 here: a blow landed in a fight sends the grazing herds within 80 m of it running as one
@@ -95,36 +108,81 @@ the room they always had).
 
 - Overhead, the storm is mostly the sky's own gloom and rain; its tower reads from outside it.
   Its thin edges, seen from below, are soft and a little grainy.
-- A bolt beside the eye is a thin white broken line and a white frame; it has no glow of its own
-  until track 4's `fx.arc` is in.
-- The game keeps one fire map 1.5 km across. A bolt within 400 m of the player moves it and so
-  always leaves black ground; fires far off then go out. Bolts farther than that, outside the
-  map, leave no mark.
+- A bolt beside the eye is a thin white broken line, a light on the ground and a white frame.
+  It has no broad glow about the line itself (track 4's arc has, but see above).
+- The game keeps one fire map 1.5 km across. A bolt within 400 m of the player moves it, so that
+  it can set fire; fires far off then go out. Bolts farther off and outside the map leave their
+  scar and their smoke but set nothing alight.
+- Whether a near bolt's thunder is heard was read from `S.audio.log` and not listened to: in a
+  stepped page the game's clock outruns the sound's, track 4's four voices fill, and `heard` is
+  false for some. In play the storm's bolts leave about three ringing at once.
 - `skymass.js` can also draw a column (ash, smoke); nothing raises one yet, so that half of its
   shader has never been in a picture.
 - The director has one act. The falling star, the burning mountain and the herds on the move
   that the first builder's files speak of are not built.
-- The cloud veil is dear, and nothing was done about it. Measured at 1600x900 in one headless
-  page on the build Mac, both arms alternately (12 rounds of 16 frames each, medians): with only
-  the horizon storm in the picture 13.6 ms a frame against 9.2 ms without the veil (4.4 ms, 32% of
-  the frame); looking away from it 0.8 ms; under a called storm looking into it 6.9 ms (54%); a
-  called storm filling the sky ahead from 3.6 km, 12.2 ms (61%). The horizon storm is there from
-  the first frame, so the first figure is paid from the start whenever the player looks north-west.
-  It is marched at full size, up to 84 steps a pixel with four light samples each
-  (`skymass.js`); half size, or fewer light samples far off, is the place to start.
+
+## What the cloud costs
+
+The bars (2026-12-11): no more than 1 ms added to a frame with only a horizon storm in view, no
+more than 3 ms under a called storm or with one filling the sky, nothing measurable with none in
+view. Measured by `node tools/unbound/living/cost.mjs` at 1600 by 900 in one headless page on the
+build Mac, the veil on and off frame by frame in turn, 6 rounds of 60 frames an arm, the mean of
+the middle half; the tool's own controls (the veil off against itself, and 1.5 ms of work added to
+its draw) say what the numbers are worth. Milliseconds added to a frame:
+
+| the eye | before | after | bar | the march, after |
+|---|---|---|---|---|
+| only the horizon storm, in view (3.2 km off) | 3.84 | 0.44 | 1 | 161k rays, 4.8M readings of the noise |
+| only the horizon storm, the eye turned from it | 0.42 | -0.12 | 0.2 | none: no pass |
+| under a called storm, looking up into it | 11.99 | 0.70 | 3 | 355k rays, 14.1M |
+| under a called storm, on foot | 5.02 | 0.48 | 3 | 112k rays, 3.4M |
+| a called storm filling the sky, from 3.6 km | 12.14 | 1.12 | 3 | 185k rays, 9.4M |
+| a called storm with the eye turned from it | -0.20 | 0.09 | 0.2 | none: no pass |
+
+(Controls: before, a floor of 0.09 ms and the 1.5 ms seen as 1.49; after, 0.12 and 1.36. The
+plain frame beside them was 6 to 13 ms. Other sessions were benching on the Mac throughout, with
+its load between 7 and 30; a run at load 30 read 0.71, 1.04, 0.70 and 0.94 for the four scenes
+with a storm in them, before the last saving.)
+
+How: a storm is held in three upright drums (its rain, its body, its crown); one with no drum in
+the picture is left out, and with none left there is no pass. The march goes into a picture of
+half the size and only inside the part of it the drums cover, then a join lays it over the whole
+one, each texel taking most from the neighbours that were marched as far as the scene lies there
+(so a ridge in front of a storm keeps its edge). A ray that meets no drum is done before anything
+is fetched. The thin outskirts of a storm's bounds are held empty and the drums drawn in to match;
+the empty air inside the bounds is crossed in strides as long as the cloud there falls short;
+rain is crossed in a score of strides and shaded by the cloud's shape alone; there are three
+strides toward the light and only the nearest reads the small heaps; steps lengthen as less shows
+through. The look was held to the same eleven views at the same ticks, old against new, by eye
+and by difference: the towers' lumps are a little softer than they were at full size, and the
+underside is no longer a flat plate (it rises toward its rim), which was asked for.
+
+The time is not in the track's check, because a time on this Mac cannot be made to hold. What the
+check holds instead is counted: `skymass.counting` draws one frame in which each ray writes how
+often it read the noise, and `tools/unbound/living.mjs` has rows for no pass at all with no storm
+in the picture and for no more than 8 readings to a pixel of the picture with a storm seen whole
+and 15 from under it (4.6 and 9.9 today; three times that before the march was thinned). The cost
+tool prints the same counts beside its milliseconds and takes `--times n` (the veil drawn n times
+a frame, for telling two shaders apart on a busy machine) and `--part march|join` (the join is
+under 0.2 ms; the rest is the march).
 
 ## Asked of others
 
 1. **Track 2 (combat), `src/unbound/services/combat.js`**: a kill holds the world for 5 ticks
    whoever dealt it (`if (hit.heavy || (killed && target.team !== 'grazer')) time.hitstop(...)`).
    A wolf killed by lightning a kilometre off freezes the player's game for those ticks. Ask: hold
-   only for kills by the player, or near the player.
-2. **Track 4 (fx)**: this track calls `S.fx.arc?.(from, to, { power, life, colour })`,
-   `S.fx.column?.(at, { radius, height, life, kind: 'smoke', rise, cap })` and
-   `S.fx.fire?.(at, { radius, life, power })`. None exists on this branch, so that path has never
-   run here: with `fx.arc` present the storm draws no bolt and plays no thunder of its own, and
-   expects the arc to bring both. Please check the first merge by eye. A ground mark that does not
-   need the fire map (a decal) would also fix the third weakness above.
+   only for kills by the player, or near the player. (The coordinator has this for the combat
+   merge; nothing here works around it.)
+2. **Track 4 (fx)**, after running its path (see "What a bolt is made of"):
+   - `S.fx.arc` from a cloud to the ground is some 3 m wide whatever its power (`motes.bolt`: the
+     width goes by the bolt's length and stops at 2.4 m), and from 110 m the joints of its ribbon
+     show as dark notches. A `width` passed through `arc()` to `motes.bolt()`, and joints that
+     meet, would let the storm use it.
+   - `S.audio.thunder` gives up when four are sounding. A storm's bolts every few seconds, each
+     ringing up to 10 s, fill that; this track rations its far thunder and falls back to its own
+     voice. A voice that let the nearest win would be better than either.
+   - `S.fx.fire` of radius 5 is right from 40 m; from a kilometre off its lit smoke reads as one
+     yellow flame 60 m tall.
 3. **Lead (foundation), `S.blast`**: `life.quake()` under a blast frightens wolves, bears and birds
    as well as herds, every one within 120 m, and `S.blast` skips scorch and fire only for water,
    not for rain. Both are fine for a bolt; said here in case a spell wants otherwise.
