@@ -8,7 +8,7 @@ contract is `docs/unbound.md`; this page says only what that page does not.
 One dragon, thirty metres from snout to tail, in the world from the first tick of `?unbound=1`.
 
 - **At peace** it keeps watch from a round of sky over the low country in view of the place you
-  wake (seed 42: 1.4 km off, 270 m up, in the first picture of the world), goes home to the
+  wake (seed 42: 1.5 km off, 270 m up, in the first picture of the world), goes home to the
   tallest free summit within 3.4 km to land and rest, breathes a little fire at the sky there,
   and comes out again. Its summit and its beat are found from the land, clear of held ground.
 - **It sees you** within 300 m and comes. **`O`** calls it from anywhere: if it is far it is put
@@ -19,55 +19,89 @@ One dragon, thirty metres from snout to tail, in the world from the first tick o
   tail and breathe, then lands spent for 3.6 s, which is when a horse can reach it; against a
   bird it stoops (it rears and folds for 1.3 s, then dives through where you will be) and
   breathes in the air. Below half its health it is enraged: shorter rests.
-- **It can be hurt by anything.** It is 62 capsules of `S.combat` (kind `dragon`, team
+- **It can be hurt by anything.** It is 66 capsules of `S.combat` (kind `dragon`, team
   `beast`) over one health, placed each tick on the posed bones, feet included. Nothing of this
-  track knows the bodies' attacks or any spell: they find it as they find a wolf. One blow,
-  however wide, lands once. Where it lands is worth: head 2, neck 1.3, body 1, leg 0.85, wing
-  0.75, tail 0.7 of the blow.
+  track knows the bodies' attacks or any spell: they find it as they find a wolf, and a
+  cataclysm on keys 5 to 8 wounds it through `S.blast` like anything else. One blow, however
+  wide, lands once. Where it lands is worth: head 2, neck 1.3, body 1, leg 0.85, wing 0.75,
+  tail 0.7 of the blow.
 - **Staggered.** Blows about the head (and any blow of 90 or more) fill its poise; full, it
   flinches, falls out of the air, and lies 5.5 s worth half as much again to every blow. The
   ground it will fall on is marked while it falls.
 - **Its death.** Out of the air it rears, goes limp, falls, and the ground takes it: a crater
-  (one edit, 30 m, not in the sea and not on held ground), a blast, and it lies where it fell.
-  Killed while it stands or lies on the ground it dies there, with no blast and no crater.
-  40 s later and 500 m away, another keeps the summit.
+  (one edit, 42 m in radius, 5.5 m deep, a 2.4 m rim; not in the sea and not on held ground),
+  a blast that hurts, and it is laid along the ground that is there. Killed while it stands or
+  lies on the ground it dies there, with no blast and no crater. 40 s later and 500 m away,
+  another keeps the summit.
 - **Its fire** burns through `S.blast` and the land's own fire: the ground blackens, trees
   fall, and more than 130 m from held ground the country catches. On held ground the fire
   still hurts who stands in it and the ground is left alone (sparks only). Over the sea, steam.
 - **If you fall** it draws off for 5 s and does not stand over you; the fight goes on when you
   rise.
 
+### How it is seen and heard (track 4's effects, track 3's eye)
+
+- **The fire on the ground** is one fire of `S.fx.fire` for each breath (radius 4, power 0.9),
+  carried along with the place the breath strikes and ended with it, over this track's own
+  sparks of flame. A fire of `fx.fire` is a tall body of light: when the place it burns is
+  within 15 m of the eye it is put out, and the sparks and the land's own flames stand for it,
+  so that the player who is being burned can still see what burns them. Over water: one column
+  of steam for the breath.
+- **A landing, a fall when it is struck down:** a front of dust along the ground (`fx.wave`),
+  clods of turf (`fx.debris`, small), a thud by its weight (`audio.thud`); the fall also a
+  column of dust.
+- **The crash of its death** is not `fx.explosion` (no fireball: nothing in it burns). It is
+  earth and rock thrown (`fx.debris`), a column of dust that is gone in about eight seconds, a
+  front along the ground, a shockwave and `audio.collapse` where the ground was cut. In the
+  sea the blast keeps its own spray.
+- **Its voice** is its own (`src/unbound/beasts/voice.js`): saws driven until they tear, a
+  rattle, the hollows of a head, air through the teeth, made the way
+  `src/unbound/fx/sound.js` makes the mode's voices and put into the game's mix through
+  `S.game.audio.voice`. A roar (its challenge, its rage), a growl (before the jaws and the
+  tail), a cry of pain (struck down, dying), and **the cry before its fire**, which is part of
+  the warning: it starts on the tick the breath is warned of, lasts as long as the warning,
+  and the breath drawn in rises through it until the fire comes.
+- **To the fight's eye and the dodge** every warning is also sent as `windup { c, lands,
+  attack, at }` and every blow as `strike { c, attack }` on the bus (`c` is its body's
+  combatant; for its fall `lands` is the soonest it can land). On the wing, this track's `aim`
+  keeps the whole animal in the picture (`opts.foe` at its middle, not at the one capsule
+  nearest), and holds it harder while a blow is coming.
+
 ## Numbers (`DRAGON` in `src/unbound/beasts/dragon-mind.js`)
 
 Health 3200. A bolt is 34, the hooves 40, the talons 24 and half the bird's speed: about a
-hundred blows, or far fewer with the spells.
+hundred blows, or far fewer with the spells (one stone of Starfall took 406).
 
 | Attack | Its warning | From the warning to the first tick it can hurt (measured) | It takes |
 |---|---|---|---|
-| Bite | The head drawn back, a red light at the mouth, a ring closing on the place it will strike, fixed 0.33 s in | 1.15 s | 34 |
-| Tail | It coils; a ring 30 m round it | 0.81 s (1.24 s to a wizard 24 m off) | 24 |
-| Breath | The throat lights, the place is ringed; the ring follows you for 0.2 s, then is fixed, and the fire creeps from there at 1.5 m/s | 1.04 s | 9 every 0.25 s (36 a second; 54 from a whole breath stood in) |
-| Strafe | It turns in and comes down the line, the line marked | 1.71 s | the same fire |
-| Swoop | It checks in the air, rears and folds | 1.31 s | 30 |
+| Bite | A growl; the head drawn back, a red light at the mouth, a ring closing on the place it will strike, fixed 0.33 s in | 1.15 s | 34 |
+| Tail | A growl; it coils; a ring 30 m round it | 0.81 s (1.24 s to a wizard 24 m off) | 24 |
+| Breath | Its cry, rising; the throat lights, the place is ringed; the ring follows you for 0.2 s, then is fixed, and the fire creeps from there at 1.5 m/s | 1.04 s | 9 every 0.25 s (36 a second; 54 from a whole breath stood in) |
+| Strafe | Its cry; it turns in and comes down the line, the line marked | 1.71 s | the same fire |
+| Swoop | A roar; it checks in the air, rears and folds | 1.31 s | 30 |
 | Its fall when staggered | A gold ring under it | 1.65 s from 30 m up | up to 22, by how far it fell |
 | The crash of its death | A gold ring under it, 46 m | 3.1 s from 58 m up | up to 90 |
 
-Player health is 100, so nothing of it kills from whole in one touch, and a wizard who runs out
-of the line 0.34 s after the breath's warning is not burned.
+Player health is 100, so nothing of it kills from whole in one touch. A wizard who runs out of
+the line 0.34 s after the breath's warning is not burned, and one who dodges (`X`) late in the
+bite's warning is not bitten.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `src/unbound/beasts/index.js` | The track: where it lives, its bodies in `S.combat`, what each strike touches (by the posed body itself), its fire on the land, sight and sound of every act, the bar, `O` and `'`, the check's handles |
-| `src/unbound/beasts/dragon-mind.js` | Its mind, with no DOM and no services: acts (roost, approach, circle, strafe, swoop, low, bite, tail, breath, spent, down, die, home), its flight, its numbers |
+| `src/unbound/beasts/index.js` | The track: where it lives, its bodies in `S.combat`, what each strike touches (by the posed body itself), its fire on the land, sight and sound of every act, the bar, `O` and `'`, the wing's aim, the check's handles |
+| `src/unbound/beasts/dragon-mind.js` | Its mind, with no DOM and no services: acts (roost, approach, circle, strafe, swoop, low, bite, tail, breath, spent, down, die, home; `hang` for the check and the pictures), its flight, its numbers |
+| `src/unbound/beasts/voice.js` | Its voice: `cry(k, t, how)` and the four cries |
 | `src/render/dragon.js`, `dragon-pose.js`, `dragon-fire.js`, `hero-clips.js`, `assets/dragon.hero`, `tools/blender/dragon*.py`, `tools/dragon-check.mjs` | The creature itself: mesh, fourteen clips, the pose and hurtboxes, the fire. Fetched only under `?unbound=1` (nothing outside `src/unbound/beasts` imports them) |
-| `tools/unbound/beasts.mjs` | The track's check: 39 claims |
+| `tools/unbound/beasts.mjs` | The track's check: 52 claims |
+| `tools/unbound/beasts/voice.mjs` | The voice written out by the game's own sound in an `OfflineAudioContext` and measured; by itself, `node tools/unbound/beasts/voice.mjs --out <folder>` writes the cries as `.wav` |
 
-Bus, for anyone: `beasts:windup { attack, warn, lands, at }` (every blow of its own, before it
-can land), `beasts:open { attack }` (the tick a strike can first hurt), `beasts:strike`,
-`beasts:hit { part, dealt, hp }`, `beasts:staggered`, `beasts:slam`, `beasts:falling`,
-`beasts:crashed`, `beasts:death { at, crater }`, and every act of its mind as `beasts:<name>`.
+Bus, for anyone: `windup` and `strike` as above; `beasts:windup { attack, warn, lands, at }`
+(every blow of its own, before it can land), `beasts:open { attack }` (the tick a strike can
+first hurt), `beasts:strike`, `beasts:hit { part, dealt, hp, by, kind }`, `beasts:staggered`,
+`beasts:slam`, `beasts:falling`, `beasts:crashed`, `beasts:death { at, crater }`, and every act
+of its mind as `beasts:<name>`.
 
 ## What is proved (`npm run check:unbound -- --only beasts`)
 
@@ -75,51 +109,80 @@ With the keys and the mouse, each beside a control that comes out the other way:
 (46,000 pixels of the picture are its own at 48 m, and none when it is taken away); each of bite,
 tail, breath, strafe, swoop and its fall is announced at least 0.5 s before it can hurt, and of
 every hurt it gives in the whole check none comes unwarned (a bite forged with no warning is
-seen as unwarned); its fire takes 54 from a wizard who stands in it and nothing from one who
-ran; open ground is blackened and held ground is not; the horse at its foot, the wizard's bolt
-and the bird's talons each wound it, and none does from out of reach or with the button not
-pressed; with its health gone it dies of the bird's talons, falls without being borne up again
-and lies still on the ground; `O` brings another.
+seen as unwarned); a wizard who presses `X` in the bite's warning keeps all his health, and one
+who presses nothing loses 34; its cry goes up at the warning of the breath and is over as the
+fire comes, is heard through the game's own sound late by the distance and not flattened, and
+its top end rises through it (a plain roar's does not); its fire takes 54 from a wizard who
+stands in it and nothing from one who ran; open ground is blackened and held ground is not; the
+horse at its foot, the wizard's bolt and the bird's talons each wound it, and none does from out
+of reach or with the button not pressed; with its health gone it dies of the bird's talons,
+falls without being borne up again and lies still on the ground; `O` brings another; Starfall
+on key 5, cast with the key and nothing else, wounds it (406 of 3200) and nothing does with no
+key; every warning and every blow is also on the bus as `windup` and `strike`.
 
 ## What is not there
 
 - One dragon, one kind. No second at the volcano, no young, nothing else in this track.
 - On foot it can be struck when it is low, landed or down. A wizard cannot look up at it while
   it circles: the eye on foot does not tilt to a thing in the sky (see below).
+- The fight's eye does not yet know it is winding up: `S.combat.of(c)` answers only for the
+  living world's animals, so the `windup` and `strike` this track sends are dropped by
+  track 3's listeners (measured: it knows the body in 0 of 12). On foot the eye still frames
+  whichever capsule is within 34 m in front; on the wing this track's own `aim` does the work.
 - The swoop is for the bird. On the ground it pulls out 28 m up and does not reach you.
-- The wing membranes and the fire are drawn as the earlier builder left them, with the faults
-  listed in the report of this track.
+- The wing membranes have no thickness (`assets/dragon.hero` was not built again): a wing seen
+  exactly edge-on is a line.
+- A page stepped by hand has no sound, so no check hears the game play the cry in a fight: the
+  check proves it is asked for on the right tick, and what the same code puts out offline.
 - It does not fight other animals, and it is not in co-op: each page has its own.
+- The land's height is known to 2 m only within 128 m of the player (48 m beyond). A dragon
+  that dies farther off than that is laid on the coarse ground and may sit a little into a
+  slope or over it.
 
 ## Asked of others
 
-- **Lead:** the ownership table gives track 6 `src/unbound/beasts/**` and `src/render/beasts.js`
-  but not the dragon's own files (`src/render/dragon.js`, `dragon-pose.js`, `dragon-fire.js`,
-  `hero-clips.js`, `assets/dragon.hero`, `tools/dragon-check.mjs`). This track changed
-  `dragon.js` (it is lit by `fx.light`, and gives its header) and `dragon-pose.js` (hurtboxes
-  for the lower limbs). Please add them to the table.
-- **Lead:** `tools/splice-check.mjs` counts the lit places; `dragon.js` is one more
-  (`LIT_AT('wp')` before each of its two `litPBR` calls) and is not in its list.
-- **Lead:** `game.spawn` is not where the player wakes; `wonders.departure` is. This track reads
-  `S.game.wonders.departure`. A `S.player.woke` would say it.
-- **Lead:** the brief names `S.terrain.guarded`; the service has `held(x, z, r)`, and that is
-  what is called.
-- **Track 2 (combat):** a combatant of many capsules over one health. Here it is 62 combatants
-  that share `hp` and are all shielded for half a tick after any of them is struck, so that the
+- **Track 2 (combat):** `combat.of(c)` should answer for any combatant, not only the living
+  world's (`natives.get(id) ?? (all.get(id) === c ? c : null)` would do), or say what a
+  combatant that is not a native should send. Until then track 3's eye does not count a winding
+  dragon as winding, on foot or on the wing.
+- **Track 2:** a combatant of many capsules over one health. Here it is 66 combatants that
+  share `hp` and are all shielded for half a tick after any of them is struck, so that the
   hooves' round or a blast lands once. `combat.add({ parts })` would say it properly.
 - **Track 2:** the foe's bar names whoever the player last struck, so a boss has two bars. This
   track hides its own while `#unbound-foe` shows the dragon's name. A `boss: true` on a
   combatant that the foe's bar leaves alone would be cleaner.
 - **Track 2:** the bolt is bent toward the combatant nearest the middle of the picture, judged
   by each capsule's own size. A beast of many small capsules is forgiven less than one wolf.
-- **Track 3 (controls):** an eye on foot that can be tilted up without the pointer locked, or
-  that leans to a great foe overhead as the bird's does (`opts.foe`). And with no pointer lock
-  `A`/`D` turn the wizard instead of stepping aside: the check's wizard is stood side-on to the
-  fire so that `W` is the way out of it.
-- **Track 4 (fx):** `fx.fire`, `fx.debris` and `fx.air` are called with optional chaining
-  (`fx.fire?.(at, { radius, life })`, `fx.debris?.(at, { n, speed, size, kind, up, radius })`,
-  `fx.air?.(at, { radius, height, life, kind, rise })`). Until they are there the fire on the
-  ground is this track's own particles and lights.
+- **Track 3 (controls):** an eye on foot that leans to a great foe farther off than 34 m and
+  can look up at one overhead, as the bird's does (`opts.foe`); and that takes the foe's whole
+  body, not one capsule of it (on the wing this track overwrites `opts.foe` with the dragon's
+  middle when the part controls chose is one of its own). And with no pointer lock `A`/`D`
+  turn the wizard instead of stepping aside: the check's wizard is stood side-on to the fire so
+  that `W` is the way out of it.
+- **Track 4 (fx):** a fire that can be stood near. `fx.fire` of any size whites out the
+  picture when the eye is inside it, so this track puts its fire out within 15 m of the eye; a
+  fire that thinned as the eye came into it would let it burn where the player stands. And
+  `fx.debris` of kind `earth` reads as grey boulders at any size over about 0.3: a `turf` kind
+  (dark, flat, soon gone) would suit a landing on grass.
+- **Track 4:** sound.js's helpers (`placed`, `standing`, the far-off filter) are not exported,
+  so `voice.js` has its own copy of where a voice comes from. An exported `placed(k, how)`
+  would let another track's voice sit in the same space by the same rule.
+- **Lead:** the ownership table gives track 6 `src/unbound/beasts/**` and `src/render/beasts.js`
+  but not the dragon's own files (`src/render/dragon.js`, `dragon-pose.js`, `dragon-fire.js`,
+  `hero-clips.js`, `assets/dragon.hero`, `tools/dragon-check.mjs`). This track changed
+  `dragon.js` (it is lit by `fx.light`, and gives its header), `dragon-pose.js` (hurtboxes
+  for the lower limbs) and `dragon-fire.js` (the fire seen down its length thins, so it is
+  not a ball and the dragon shows behind it). Please add them to the table.
+- **Lead:** `tools/splice-check.mjs` counts the lit places; `dragon.js` is one more
+  (`LIT_AT('wp')` before each of its two `litPBR` calls) and is not in its list.
+- **Lead:** `game.spawn` is not where the player wakes; `wonders.departure` is. This track reads
+  `S.game.wonders.departure`. A `S.player.woke` would say it.
+- **Lead:** the brief names `S.terrain.guarded`; the service has `held(x, z, r)`, and that is
+  what is called.
+- **Lead:** the check kit steps a page with no sound. A kit that could start the game's sound
+  on an `OfflineAudioContext` for a scene would let a track prove what is heard in a fight,
+  not only what was asked for.
 - **Whoever builds the dragon's file again:** `tools/blender/dragon_rig.py` now lists the lower
   limbs in `HURTBOXES`; until `assets/dragon.hero` is built again `dragon-pose.js` adds them to
-  what the file lists (it will not add them twice).
+  what the file lists (it will not add them twice). A wing membrane with a little thickness
+  would end the wing that is a line edge-on.
