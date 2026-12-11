@@ -117,7 +117,8 @@ export function starfall(S, air, target) {
     air.front([x, z], { reach: N.r * 5.5, life: 5, strength: 1.3, wide: 55, dust: 1 });
     air.column(mid, { r: N.r * 0.5, high: 950, life: 55, climb: 10, thick: 1.15, hue: HUE.smoke, fire: 1, wait: 1.4 });
     air.heat(act.edit, { glow: 1, life: 60, reach: N.r * IMPACT_REACH, own: 1 });
-    fx.light(V.add(mid, [0, 80, 0]), { colour: fx.HUES.ember, power: 240, reach: N.r * 7, life: 2.6 });
+    // A flash over the land and not a light left on it (track 4: for 2 s and more it coloured the whole picture of anyone within its reach).
+    fx.light(V.add(mid, [0, 80, 0]), { colour: fx.HUES.ember, power: 240, reach: N.r * 7, life: 1.3 });
     // What is burning round the rim, where there is anything left to burn.
     for (let k = 0; k < 8; k++) game.living.fire.ignite(x + Math.cos(k * 0.785 + 0.3) * N.r * 1.9, z + Math.sin(k * 0.785 + 0.3) * N.r * 1.9, null, 2);
     fx.debris?.(mid, { n: 170, speed: 115, size: 4.5, kind: 'rock', up: 85, life: 7 });

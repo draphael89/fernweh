@@ -78,7 +78,8 @@ export function sunder(S, air, target) {
         air.front([x, z], { reach: N.r * 1.5, life: N.gap * N.steps.length + 1.6, strength: 1.2, wide: 46, dust: 1 });
         air.column(mid, { r: 44, high: 560, life: 34, climb: 7, thick: 0.95, hue: HUE.dust, fire: 0.7, wait: 0.5 });
         air.heat(act.edit, { glow: 1, life: 50, reach: N.r, own: 0 });
-        fx.light(V.add(mid, [0, 40, 0]), { colour: fx.HUES.ember, power: 200, reach: N.r * 2.4, life: 2.4 });
+        // A flash over the land and not a light left on it (track 4: for 2 s and more it coloured the whole picture of anyone within its reach).
+        fx.light(V.add(mid, [0, 40, 0]), { colour: fx.HUES.ember, power: 200, reach: N.r * 2.4, life: 1.3 });
         fx.debris?.(mid, { n: 110, speed: 80, size: 3.5, kind: 'rock', up: 70, life: 6 });
       } else {
         act.strike({ at: mid, radius: N.radius, beyond: N.r * from, upto: N.r * g, damage: N.damage, fling: N.fling, lift: N.lift, heavy: false, fx: false, sound: false, shock: i === 3, startle: false, scorch: false });

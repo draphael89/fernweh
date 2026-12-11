@@ -113,7 +113,8 @@ export function maw(S, air, target) {
     air.fireball(V.add(mid, [0, N.high * 0.5, 0]), { r0: N.r * 0.5, r1: N.r * 1.25, life: 11, rise: 12, hot: 0.12, smoke: [0.2, 0.16, 0.3], thick: 1.1, seed: 5.2 });
     air.front([x, z], { reach: N.r * 5, life: 4, strength: 1.2, wide: 44, dust: 1, hue: [0.5, 0.42, 0.5] });
     air.column(mid, { r: N.r * 0.42, high: 620, life: 34, climb: 8, thick: 0.9, hue: [0.3, 0.26, 0.36], fire: 0, wait: 1.2 });
-    fx.light(mouth, { colour: fx.HUES.arc, power: 240, reach: N.r * 7, life: 2.2 });
+    // A flash over the land and not a light left on it (track 4: for 2 s and more it coloured the whole picture of anyone within its reach).
+    fx.light(mouth, { colour: fx.HUES.arc, power: 240, reach: N.r * 7, life: 1.3 });
     fx.debris?.(mouth, { n: 150, speed: 120, size: 4, kind: 'rock', up: 60, life: 7 });
     for (let k = 0; k < 5; k++) game.living.fire.ignite(x + Math.cos(k * 1.257) * N.r * 1.5, z + Math.sin(k * 1.257) * N.r * 1.5, null, 1);
   });

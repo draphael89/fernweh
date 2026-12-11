@@ -20,8 +20,10 @@ fire has a surface and does not burn the picture white); smoke is lit by the sun
 itself, by the sky, by Unbound's lamps and by the fire beside it. Sizes are metres: the same
 recipe makes a blast 6 m across and one 300 m across. Up against the eye the air thins (over
 4 to 30 m, by the size of the body), so that a Smite at your feet shows its fire and its stone
-and not a flat colour. There are at most 10 bodies of air at once (a blast is 6 of them); when
-an eleventh is asked for, the one furthest through its life goes at a stroke.
+and not a flat colour. There are at most 10 bodies of air at once (a blast up to 60 m is 6 of
+them; a great one, with the fires in its hole, all ten); when an eleventh is asked for, the one
+furthest through its life goes at a stroke. A fire asked for when fewer than 4 are free burns
+with no blaze of its own, and with fewer than 6 no smoke: flames, embers, a lamp and a roar.
 
 `fx/index.js` is the rig: what each call is made of, and the knocking of the eye.
 
@@ -29,15 +31,25 @@ an eleventh is asked for, the one furthest through its life goes at a stroke.
 
 All positions `[x, y, z]` in metres, life in seconds.
 
-- `S.fx.debris(at, { n, speed, size, kind: 'rock'|'earth'|'wood'|'ice', up, life, heat, radius })`
-- `S.fx.column(at, { radius, height, life, kind: 'dust'|'smoke'|'ash'|'steam', rise, cap, heat })` returns the body
-- `S.fx.fire(at, { radius, life, power, colour })` returns `{ at, end() }`; write to `at` to carry it
+- `S.fx.debris(at, { n, speed, size, kind: 'rock'|'earth'|'wood'|'ice', up, life, heat, radius })`.
+  `up` from 0 to 1 is how much of the throw is upward; over 1 it is an upward speed in m/s beside
+  `speed` (the cataclysms give it so). The greater a piece, the nearer it falls: one a metre
+  through can be thrown 490 m, one 13 m through 75 m, however hard.
+- `S.fx.column(at, { radius, height, life, kind: 'dust'|'smoke'|'ash'|'steam', rise, cap, heat, skirt, rides })`
+  returns the body. `skirt` (1) is how much of it lies about its foot; `rides` keeps its foot that
+  many metres over the land as the land is now, so it stays on a floor that falls or a peak that rises.
+- `S.fx.fire(at, { radius, life, power, colour, bare })` returns `{ at, end() }`; write to `at` to
+  carry it. One lit on the ground stays on the ground as the ground changes. `bare`: no body of
+  its own, whatever is free.
 - `S.fx.arc(from, to, { power, life, branches, colour })`
 - `S.fx.vortex(at, { radius, height, life, power, kind: 'dark'|'wind' })` returns `{ at, body, end() }`
-- `S.fx.wave(at, { reach, life, power, kind: 'dust'|'water' })`
+- `S.fx.wave(at, { reach, life, power, kind: 'dust'|'water', spare })`. An eye further than `spare`
+  metres from its middle is never stood in it: the wall thins to an eighth as it comes to them.
 - `S.fx.explosion(at, r, { colour, wet })`: the flash and three lights, a ball of fire, a column
   with a head, low dust, a wall of dust, rock and earth thrown hot, streaks, embers, flames, a
   fire left in the hole, the ring and the bending of the picture, the knock. `S.blast` calls it.
+  `r` is the size of what is seen, which for a great blow is the hole and not how far it hurts
+  (see "Great blasts").
 - `S.fx.hit(at, { heavy, killed, amount, kind })`: sparks, a puff, a ring, a light, a jar of the eye.
 - `S.fx.shake(strength, { tight, at })`: goes to the rig's knock when the rig is there. A knock
   with a place is felt less the further off it is, and again when its sound arrives.
@@ -45,6 +57,49 @@ All positions `[x, y, z]` in metres, life in seconds.
 The eye is knocked in the track's `eye` hook with seeded noise (`SHAKE` in `fx/index.js`: up to
 0.05 rad of yaw, 0.044 of pitch, 0.085 of roll, 0.55 m, and the lens thrown open). The base
 game's shake (`src/view/juice.js`) is not touched. Under `?calm=1` nothing of it happens.
+
+## Great blasts
+
+A blast is told one radius, and everything in it grew with that radius: at 300 m and over the
+ball of fire, the dust and the glare covered the picture from anywhere the blast could be seen
+whole. Now a blast is great by its scale against the land and not by how much of the picture it
+hides.
+
+- Up to 60 m nothing is changed. Past it, what is seen is as wide as `W = 60 * (r / 60) ** 0.7`
+  (100 m: 86; 150 m: 114; 300 m: 185): the ball, the glare, the puffs of smoke, the reach of the
+  lamps, the flash. The column stands as tall as before (4.4 r) and the stone flies as far.
+- The wall of dust goes out to 1.25 r instead of 2.7 r (from 130 m up), and for an eye outside
+  the blast it thins as it comes: an eighth of itself where it reaches them.
+- The column has almost no smoke lying about its foot, and its foot rides the land: on the floor
+  of a hole as the hole is dug, on a summit as it rises. The ball rises with rising land and does
+  not sink into a hole. The low dust over a great hole is thinner and gone in a third of the time.
+- The fire left in a hole wider than 60 m is 5 to 11 fires about its rim and floor (`fires()` in
+  `fx/index.js`), each standing on the land as it changes; two of them have a blaze and smoke of
+  their own, the rest are flames, embers and a lamp. Three fires roar at once, not eleven.
+- Thrown stone is as dark as the land's own rock (it was three to five times lighter, and read as
+  pale crystal against the hills) and varies in lightness, not hue; a great piece falls beside
+  the hole.
+- `S.blast` shakes the eye in the same tick the explosion knocks it. The two are one blow now:
+  the harder is kept, not both added.
+- The bending of the picture (shock rings, the dark star) is cut down to the room there is
+  between a pixel and the picture's edge, so nothing is fetched from past the edge and smeared.
+
+### The four cataclysms
+
+The spells are track 1's (`src/unbound/spells/`). Their own drawing (`air.js`, `view.js`) was not
+touched. What they hand to `S.blast` and `S.fx` was, with the coordinator's leave:
+
+| spell | the great blow, as it was | as it is |
+| --- | --- | --- |
+| Starfall | one `act.strike` of radius 330 m, drawn and heard through `S.blast`; then `fx.wave` (reach 900), `fx.column` (radius 75, 1000 m), `fx.fire` (radius 135); stone of size 7 | a `S.blast` that only draws, radius 150 (the hole); the strike with `fx: false, sound: false`; `audio.blast(mid, N.radius / 40)`; the wave, the column and the fire not asked for (the explosion has its own); stone of size 4.5; `audio.whoosh` as the great star comes |
+| Sunder | strike of radius 420 m drawn through `S.blast`; `fx.column` (radius 44, 560 m), `fx.wave` (reach 630); stone of size 6 | a drawing `S.blast` of radius 58.8 (the pit); the strike `fx: false, sound: false`; `audio.blast`; no column or wave; stone of size 3.5 |
+| the Maw | strike of radius 300 m drawn through `S.blast` in the star's colour; `fx.wave` (reach 575); stone of size 6 | a drawing `S.blast` of radius 97.75 (the bowl) in the star's colour; the strike `fx: false, sound: false`; `audio.blast`; no wave; stone of size 4; `audio.collapse` under the drinking |
+| Pyre | strike of radius 570 m drawn through `S.blast`; `fx.wave` (reach 570); `fx.column` of ash (radius 64, 1300 m) at the end; stone of size 6 | a drawing `S.blast` of radius 100; the strike `fx: false, sound: false`; `audio.blast`; no wave; no ash column (the explosion's own smoke rides the summit up); stone of size 4 |
+
+The drawing blast is `S.blast({ at, radius, wet: false, fell: false, scorch: false, shock: false,
+startle: false, sound: false, heavy: false })` with no damage: it harms nothing, and it keeps the
+rule that explosions go through `S.blast`. What is hurt, flung, felled, frightened and felt is
+the strike's, at its full radius, as before.
 
 ## Sound
 

@@ -91,7 +91,8 @@ export function pyre(S, air, target) {
         air.front([x, z], { reach: N.r * 1.9, life: N.rise + 1, strength: 1.2, wide: 50, dust: 1 });
         air.column(mid, { r: 60, high: 640, life: N.rise + 5, climb: 2.6, thick: 1.0, hue: HUE.ash, fire: 0.9 });
         air.heat(act.edit, { glow: 1, life: 90, reach: N.r, own: 0.2, to: 0.95, flow: 30 });
-        fx.light(V.add(mid, [0, 60, 0]), { colour: fx.HUES.ember, power: 220, reach: N.r * 2.6, life: 2.4 });
+        // A flash over the land and not a light left on it (track 4: for 2 s and more it coloured the whole picture of anyone within its reach).
+        fx.light(V.add(mid, [0, 60, 0]), { colour: fx.HUES.ember, power: 220, reach: N.r * 2.6, life: 1.3 });
         fx.debris?.(mid, { n: 120, speed: 90, size: 4, kind: 'rock', up: 110, life: 6 });
       } else {
         // What stands on it as it heaves is thrown up with it.
