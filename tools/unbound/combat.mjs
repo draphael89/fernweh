@@ -568,7 +568,8 @@ export default async (kit) => {
       if (skill && s.ward.energy > 0.25 && all.some((f) => (f.sp === 'eagle' ? f.phase === 'stoop' && d3(f) < 20 : f.sp === 'rival' ? (f.phase === 'tell' || f.phase === 'cast') && f.lands - s.now < 0.12 && f.lands - s.now > -0.6 : coming(f) && f.far < 7))) want.add('KeyY');
       else if (s.ward.on) { /* let it go first */ }
       else if (s.cool.heavy === 0 && all.some((f) => f.far < 4.5 && Math.abs(f.y - s.y) < 4)) await tap('KeyG');
-      else if (s.cool.attack === 0 && Math.abs(off) < 0.22 && d3(t) < 66) await click();
+      // At a rival it throws while the rival is throwing or spent: one that is only walking may turn a bolt back.
+      else if (s.cool.attack === 0 && Math.abs(off) < 0.22 && d3(t) < 66 && (t.sp !== 'rival' || t.phase === 'cast' || t.phase === 'rest')) await click();
       if (far > 55 && Math.abs(off) < 0.5) want.add('KeyW');
     } else if (s.form === 'horse') {
       if (off > 0.12) want.add('KeyD'); else if (off < -0.12) want.add('KeyA');
@@ -577,7 +578,8 @@ export default async (kit) => {
       else if (s.cool.heavy === 0 && !s.rush && far > 9 && far < 40 && Math.abs(off) < 0.25 && (t.sp !== 'eagle' || t.phase === 'recover')) await tap('KeyG');
       else if (s.cool.attack === 0 && skill && t.sp === 'eagle' && t.phase === 'stoop' && d3(t) < 11 && Math.abs(off) < 0.8) await click();
       else if (s.cool.attack === 0 && t.far < 3.8 && Math.abs(off) < 0.7 && reachable(t)) await click();
-      if (!s.rush && t.far > 2.6 && Math.abs(off) < 1 && (t.sp !== 'eagle' || t.phase === 'recover')) { want.add('KeyW'); if (t.far > 9) want.add('ShiftLeft'); }
+      // It gallops at what is ahead of it; at a rival, which will not stand, only when it is well lined up.
+      if (!s.rush && t.far > 2.6 && Math.abs(off) < 1 && (t.sp !== 'eagle' || t.phase === 'recover')) { want.add('KeyW'); if (t.far > 9 && (t.sp !== 'rival' || Math.abs(off) < 0.4)) want.add('ShiftLeft'); }
     } else if (s.form === 'bird') {
       const air = t.sp === 'eagle' || (t.sp === 'rival' && t.y - s.y > -12);
       if (skill && all.some((f) => f.sp === 'eagle' && f.phase === 'stoop' && d3(f) < 34)) await tap('KeyQ');
@@ -606,7 +608,7 @@ export default async (kit) => {
       if ((await told('fallen', t)).length || await over(s)) break;
       await act(s, skill);
       await step(6);
-      if (process.env.COMBAT_DEBUG && i % 10 === 0) console.log(`      ${r1(s.now - began)} s  hp ${Math.round(s.hp)}  clear ${r1(s.clear)}  ${s.foes.map((f) => `${f.sp}:${f.phase} far ${Math.round(f.far)} dy ${Math.round(f.y - s.y)} hp ${Math.round(f.hp)}`).join(' | ')}  cool ${r1(s.cool.attack)}/${r1(s.cool.heavy)}/${r1(s.cool.special)} held ${[...bot.held].join('+')}`);
+      if (process.env.COMBAT_DEBUG && i % 10 === 0) console.log(`      ${r1(s.now - began)} s  hp ${Math.round(s.hp)}  clear ${r1(s.clear)}  ${[...s.foes, ...s.rivals.map((r) => ({ sp: 'rival', phase: r.mode, far: Math.hypot(r.x - s.x, r.z - s.z), y: r.y, hp: r.hp }))].map((f) => `${f.sp}:${f.phase} far ${Math.round(f.far)} dy ${Math.round(f.y - s.y)} hp ${Math.round(f.hp)}`).join(' | ')}  cool ${r1(s.cool.attack)}/${r1(s.cool.heavy)}/${r1(s.cool.special)} held ${[...bot.held].join('+')}`);
       if (shot && first !== null && shots < shot.length && s.now - first > shot[shots].at) { await kit.shot(shot[shots].name); shots++; }
     }
     await hands(new Set());

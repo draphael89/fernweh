@@ -146,10 +146,18 @@ and mouse, a control for every claim.
 
 - **Rivals are not in the game's waves.** By the hand that fights everything else, the wizard
   fell to one rival (18 s, 80 dealt of its 170) and the horse's result was not repeatable (one
-  run killed it in 0.9 s, the next landed one charge in 39 s and fell). Until those are
-  understood a rival can only be called up by the check (`check.rival(x, z)`), or by adding
-  `rival: 1` to a wave in `tune.js` (the director still knows how to send one).
-  `COMBAT_RIVAL_FIGHTS=1` prints those two fights.
+  run killed it in 0.9 s, the next landed one charge in 39 s and fell). What a probe found:
+  - A wizard who stands and throws without warding lands 3 bolts of 12 in 15 s and takes 83.
+    The rival wards half the bolts it sees coming, always in the instant that turns them back,
+    so a bolt thrown at a walking rival costs the thrower more than it costs the rival. One
+    lance came back for 31.
+  - A horse that connects kills it almost at once: the charge throws it (25), and a rival in the
+    air (1.5 times) that is also spent (1.3 times) takes 51 from the hooves and 66 from the rear
+    kick. A horse that misses then cannot line up on it again at a gallop.
+  So the rival needs its own tuning pass (how often it wards, what a turned bolt is worth, the
+  two multipliers together) before it is a fair fight. Until then it can only be called up by
+  the check (`check.rival(x, z)`), or by adding `rival: 1` to a wave in `tune.js` (the director
+  still knows how to send one). `COMBAT_RIVAL_FIGHTS=1` prints the two fights.
 - **Bird against bear is long and uneven** (see the table's notes). It is the wrong body for it
   by design, but nothing tells the player so.
 - **The table's ward/roll hand is a simple one.** It wards a blow about to land and rolls out of
