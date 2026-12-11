@@ -1,18 +1,22 @@
 // What the living world's cloud veil (src/unbound/living/skymass.js) adds to a frame at 1600 by
 // 900: both arms in one page, frame by frame in turn, so that the machine's drift (other sessions
 // bench on it at once) falls on both alike. Read the milliseconds added, not the totals.
-//   node tools/unbound/living/cost.mjs [--rounds 6] [--scene <part of a scene's name>]
+//   node tools/unbound/living/cost.mjs [--rounds 6] [--scene <part of a scene's name>] [--times 1]
+// --times n draws the veil n times in each frame and divides what that adds by n: for telling one
+// shader from another on a busy machine. The bars are judged on --times 1 only.
+// --part march|join draws only the one of the veil's two passes (the march at half size, the
+// join that lays it over the picture), to say which of them the time goes to.
 // A frame is two ticks and a draw, and the GPU is waited for after each. Each scene is set again
 // before every round (the eye is put back where it stood against the storm), the living world
 // is held still while it is measured so that no bolt falls in one arm and not the other, and
-// the frames of a round go: veil, none, none, veil, and so on. The two controls say what the numbers are
+// the frames of a round go in pairs, one of each arm, which first by lot. The two controls say what the numbers are
 // worth: the same arm against itself (the floor: nothing under it is seen), and 1.5 ms of work
 // added to the veil's own draw (which must be seen as about 1.5 ms).
 import { startServer } from '../../serve.mjs';
 import { withPage } from '../../browser.mjs';
 
 const arg = (name, or) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : or);
-const rounds = Number(arg('--rounds', 6)), only = arg('--scene', '');
+const rounds = Number(arg('--rounds', 6)), only = arg('--scene', ''), times = Math.max(1, Number(arg('--times', 1))), part = arg('--part', '');
 const FRAMES = 60;      // frames of each arm in a round
 const U = '__fernweh.debug.unbound', S = `${U}.services`, L = `${U}.tracks.living.check`;
 const PLAIN = { x: -1480, z: 6330 };
@@ -45,12 +49,21 @@ try {
     await send('Page.navigate', { url: `${server.url}index.html?unbound=1&seed=42&paused=1&quality=1&time=11` });
     await waitFor('window.__fernweh && window.__fernweh.ready', 'boot', 240000);
     await evaluate('(__fernweh.step(30), true)');
-    // One round: the two arms frame by frame in turn (a, b, b, a, ...). An arm is the veil on,
-    // the veil off, or the veil on with 1.5 ms of work beside it.
+    // One round: the two arms frame by frame in turn. An arm is the veil on, the veil off, or
+    // the veil on with 1.5 ms of work beside it.
     await evaluate(`(() => {
       const gl = __fernweh.debug.land.gl, sm = ${L}.skymass, px = new Uint8Array(4), raw = sm.draw.bind(sm);
       window.__load = 0;
-      sm.draw = (...a) => { raw(...a); const t0 = performance.now(); while (performance.now() - t0 < window.__load) ; };
+      // The veil draws twice: the march, then the join. One of them can be left out.
+      const part = '${part}', real = gl.drawArrays;
+      sm.draw = (...a) => {
+        let n = 0;
+        if (part) gl.drawArrays = (...b) => { if ((part === 'march') === (n++ % 2 === 0)) real.apply(gl, b); };
+        for (let k = 0; k < ${times}; k++) raw(...a);
+        if (part) delete gl.drawArrays;
+        const t0 = performance.now();
+        while (performance.now() - t0 < window.__load) ;
+      };
       const set = (how) => { sm.off = how === 'off'; window.__load = how === 'load' ? 1.5 : 0; };
       const frame = () => {
         const t0 = performance.now();
@@ -59,13 +72,17 @@ try {
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
         return performance.now() - t0;
       };
+      let seed = 20261211, first = 'a';
       window.__round = (a, b, n) => {
         const out = { a: [], b: [], drawn: 0 };
         // The land about a new place is still being fetched for a while after the eye is put there.
         set(a);
         for (let i = 0; i < 40; i++) frame();
         for (let i = 0; i < n * 2; i++) {
-          const which = (i & 3) === 0 || (i & 3) === 3 ? 'a' : 'b', how = which === 'a' ? a : b;
+          // In pairs, and which of a pair goes first by lot: the game's own passes go round in
+          // fours and eights (its clouds, its jitter), and a fixed order would fall in step with them.
+          if (!(i & 1)) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; first = seed & 0x10000 ? 'a' : 'b'; }
+          const which = i & 1 ? (first === 'a' ? 'b' : 'a') : first, how = which === 'a' ? a : b;
           set(how);
           out[which].push(frame());
           if (how !== 'off') out.drawn = Math.max(out.drawn, sm.drawn);
@@ -105,16 +122,18 @@ try {
         seen = c.a - c.b;
         console.log(`control: the veil off against itself differs by ${floor.toFixed(2)} ms (the floor); 1.5 ms of work added to the veil's draw is seen as +${seen.toFixed(2)} ms`);
       }
-      const m = await measure(stand, 'on', 'off'), added = m.a - m.b;
+      const m = await measure(stand, 'on', 'off'), added = (m.a - m.b) / times;
       const where = await evaluate(`(() => { const b = ${S}.player.feet(); return ${L}.storms.cells.map((c) => (c.quiet ? 'horizon' : 'called') + ' ' + Math.round(Math.hypot(c.x - b[0], c.z - b[2])) + ' m off, reach ' + Math.round(c.r)).join('; '); })()`);
       const ok = added <= bar;
-      if (!ok) fail++;
+      if (!ok && times === 1 && !part) fail++;
       console.log(`${ok ? 'ok  ' : 'OVER'}  ${name.padEnd(48)} with ${m.a.toFixed(2)}  without ${m.b.toFixed(2)}  the veil +${added.toFixed(2)} ms (bar ${bar})  masses drawn ${m.drawn}${where ? `  [${where}]` : ''}`);
     }
     const bad = logs.filter((l) => /^(exception|error)/.test(l) && !/WebSocket|ERR_CONNECTION_REFUSED/.test(l));
     if (bad.length) { fail++; console.log('page reported:\n  ' + [...new Set(bad)].slice(0, 6).join('\n  ')); }
     const sees = seen !== null && seen > 1 && seen < 2.2 && floor < 0.15;
     if (!sees) fail++;
+    if (part) console.log(`only the veil's ${part} was drawn: for saying where the time goes, not for the bars`);
+    if (times > 1) console.log(`the veil was drawn ${times} times a frame and what it added divided by ${times}: for comparing, not for the bars`);
     console.log(`${fail ? 'FAIL' : 'pass'}  ${sees ? 'the controls hold' : 'the controls do not hold (a floor under 0.15 ms and 1.5 ms seen as 1 to 2.2 are wanted), so this judges nothing'}`);
   });
 } finally { await server.close(); }

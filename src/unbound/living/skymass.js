@@ -7,12 +7,16 @@
 // in the picture as weather and not as an effect. It is a veil: laid over the finished scene and
 // then filtered with it.
 //
-// What it costs is kept down in three ways (tools/unbound/living/cost.mjs measures it). Each mass
+// What it costs is kept down in four ways (tools/unbound/living/cost.mjs measures it). Each mass
 // is held in a few upright drums (its rain, its body, its crown); a mass none of whose drums is in
 // the picture is left out, and when none is left there is no pass at all. The march is made into
 // a picture of half the size, as the game's own clouds are, and only within the part of it the
 // drums cover. That picture is then laid over the whole one by a join that asks of each texel how
 // far off the scene is there, so that a ridge or a branch in front of a storm keeps its own edge.
+// And the march itself reads the noise as seldom as it can: a ray that meets no drum is done at
+// once; the empty air inside a mass's bounds is crossed in strides as long as the heaps there
+// fall short of it; rain is crossed in a score of strides and shaded by the cloud's shape alone;
+// and of the three strides toward the light only the nearest reads the small heaps.
 //
 // A mass: { kind, seed, x, y, z, r, tall, density, lean: [x, z], glow, dark, crown, rain, boil, flash: [x, y, z, power] }
 //   kind 0  a storm cell: (x, y, z) the middle of its flat underside, r the reach of its body
@@ -28,6 +32,16 @@ import { FROXEL_LOOKUP_GLSL } from '../../shaders/froxels.js';
 export const MASSES = 6;
 const DRUMS = 3;      // to a mass
 const mix = (a, b, t) => a + (b - a) * t;
+// The thin outskirts of a storm's bounds hold no cloud: where bodyOf() below is under this the
+// heaps would have to stand higher than one place in thousands has them, and it is left empty.
+const ENV_LEAST = 0.25;
+// And so its drums need reach no farther than where the bounds fall to that: so much of the
+// widths below (1 - smoothstep(0.35, 1.2, r) is ENV_LEAST at r = EDGE).
+const EDGE = (() => {
+  let lo = 0, hi = 1;
+  for (let k = 0; k < 30; k++) { const x = (lo + hi) / 2; if (x * x * (3 - 2 * x) < 1 - ENV_LEAST) lo = x; else hi = x; }
+  return 0.35 + 0.85 * hi;
+})();
 
 /**
  * The drums that hold a mass, each [x, z, reach, y0, y1]: outside them bodyOf() below is nothing,
@@ -49,11 +63,11 @@ export function drumsOf(m) {
   if (rain > 0) out.push([m.x, m.z, R * 1.05, Math.min(m.y, 0), m.y]);
   // The body, to where the crown begins to spread (0.62 of its height): widest at its foot
   // (1.42 of its reach), and its top carried 0.145 of the lean by then.
-  out.push([m.x, m.z, Math.max(R * 1.704, R * 1.392 + lean * crown * 0.145), m.y, m.y + H * 0.62]);
+  out.push([m.x, m.z, Math.max(R * 1.42 * EDGE, R * 1.16 * EDGE + lean * crown * 0.145), m.y, m.y + H * 0.62]);
   // The crown: an anvil up to 2.05 of its reach across and a quarter longer down the wind,
-  // carried from 0.145 of the lean to the whole of it.
-  const wide = R * 1.2 * mix(1.16, 2.05, crown * crown) * mix(1, 1.25, crown);
-  out.push([m.x + lx * crown * 0.5725, m.z + lz * crown * 0.5725, wide + lean * crown * 0.4275, m.y + H * 0.62, m.y + H]);
+  // carried from 0.145 of the lean to the whole of it. Its top thins out a little under its height.
+  const wide = R * EDGE * mix(1.16, 2.05, crown * crown) * mix(1, 1.25, crown);
+  out.push([m.x + lx * crown * 0.5725, m.z + lz * crown * 0.5725, wide + lean * crown * 0.4275, m.y + H * 0.62, m.y + H * 0.96]);
   return out;
 }
 
@@ -101,7 +115,23 @@ export function drumInView(drum, eye, m, planes) {
   return [Math.max(rect[0], -1), Math.max(rect[1], -1), Math.min(rect[2], 1), Math.min(rect[3], 1)];
 }
 
+// With COUNT defined it draws no cloud: each ray writes how often it read the noise and how many
+// strides it took, for the tools (tools/unbound/living/cost.mjs), which a busy machine cannot change.
 const FS = `
+#ifdef COUNT
+float gAsked = 0.0, gStrides = 0.0;
+#define ASKED gAsked += 1.0;
+#define STRODE gStrides += 1.0;
+#else
+#define ASKED
+#define STRODE
+#endif
+#define ENV_LEAST ${ENV_LEAST.toFixed(3)}
+#define LACK_REACH 0.1
+#define EMPTY_STEP 1.6
+#define RAIN_STEP 3.2
+#define RAIN_MOST 18.0
+#define RAIN_SHADE 9.0
 ${COMMON}
 ${ATMOS_GLSL}
 ${ATMOS_LOOKUP_GLSL}
@@ -135,6 +165,9 @@ float hgPhase(float c, float g) {
 // point from the middle of the foot, h its height through the mass. rainy: it is the rain under
 // a storm, not the cloud.
 float gEnv = 0.0;
+// And how far the last point asked of was from holding any cloud, where it held none: by how
+// much the heaps would have had to be higher there. The march strides the longer for it.
+float gLack = 0.0;
 float bodyOf(int i, vec3 q, out float h, out float rainy) {
   float R = uMassA[i].w, H = uMassB[i].x;
   vec2 lean = uMassC[i].xy;
@@ -177,33 +210,69 @@ float densityAt(int i, vec3 p, float lod, bool fine, out float h, out float rain
   bool storm = B.y < 0.5;
   float env = bodyOf(i, p - A.xyz, h, rainy);
   gEnv = env;
+  gLack = 0.0;
   if (env <= 0.002) return 0.0;
   if (rainy > 0.5) {
+    // It falls in curtains, not as one grey block; and where no curtain hangs nothing more is asked.
+    float curtain = smoothstep(0.45, 0.8, textureLod(uCloudBody, vec3(p.x + p.y * 0.3, 0.0, p.z + p.y * 0.2) / 3900.0 + B.w * 1.9, 1.0).g);
+    ASKED
+    if (curtain <= 0.0) return 0.0;
     // Slanting streaks, thin enough to see the land through.
     vec3 s = vec3(p.x + p.y * 0.3, p.y * 0.05 + uTime * 9.0, p.z + p.y * 0.2) / 1700.0;
     float streak = textureLod(uCloudBody, s + B.w, lod).r;
-    // It falls in curtains, not as one grey block.
-    float curtain = textureLod(uCloudBody, vec3(p.x + p.y * 0.3, 0.0, p.z + p.y * 0.2) / 3900.0 + B.w * 1.9, 1.0).g;
-    return env * smoothstep(0.5, 0.92, streak) * smoothstep(0.45, 0.8, curtain) * 0.075 * B.z;
+    ASKED
+    return env * smoothstep(0.5, 0.92, streak) * curtain * 0.075 * B.z;
+  }
+  if (storm) {
+    // The outskirts of a storm's bounds are empty (ENV_LEAST above), and the march is told how
+    // far it is from where they are not; within them the heaps are held down a little toward
+    // that edge, so that none is cut off at it.
+    if (env <= ENV_LEAST) { gLack = 1.3 - 3.0 * env; return 0.0; }
+    env -= max(0.0, 0.4 - env) * 2.0;
   }
   float scale = storm ? 5600.0 : max(A.w * 1.7, 380.0);
   float boil = uMassD[i].z;
   // A storm's body turns over slowly; a column boils upward.
   vec3 drift = storm ? vec3(uTime * 4.0, -uTime * 9.0, uTime * 2.5) : vec3(0.0, -uTime * boil, 0.0);
+  float gain = storm ? 1.9 : 1.5;
   vec4 n = textureLod(uCloudBody, (p + drift) / scale + B.w * 0.371, lod);
+  ASKED
+  // Heaps upon heaps: the outline is pushed in and out by a good part of its own width. The
+  // great heaps are asked first: where they are low enough that the small ones laid on them at
+  // their highest could not reach, there is nothing here, and the small ones are not asked.
+  float great = (n.r * 0.55 + n.g * 0.45) * 0.6;
+  float most = env + (great + 0.4 - 0.66) * gain - 0.5;
+  if (most <= -0.2) { gLack = -most; return 0.0; }
   vec4 m = textureLod(uCloudBody, (p + drift * 1.3) / (scale * 0.43) + B.w * 0.77, lod);
-  // Heaps upon heaps: the outline is pushed in and out by a good part of its own width.
-  float puff = (n.r * 0.55 + n.g * 0.45) * 0.6 + (m.r * 0.5 + m.g * 0.5) * 0.4;
-  float field = env + (puff - 0.66) * (storm ? 1.9 : 1.5) - 0.5;
-  if (field <= -0.2) return 0.0;
+  ASKED
+  float puff = great + (m.r * 0.5 + m.g * 0.5) * 0.4;
+  float field = env + (puff - 0.66) * gain - 0.5;
+  if (field <= -0.2) { gLack = -field; return 0.0; }
   if (fine) {
     // Cauliflower on every heap: small hard lumps all over the face of it.
     vec3 f = textureLod(uCloudDetail, (p + drift * 1.6) / (scale * 0.2) + n.gbr * 0.2, max(lod - 0.3, 0.0)).rgb;
+    ASKED
     field += ((f.r * 0.6 + f.g * 0.28 + f.b * 0.12) - 0.55) * (storm ? 0.42 : 0.34);
   }
   // The crown of a storm frays into ice; the rest of it is hard-edged.
   float d = field / (storm ? mix(0.13, 0.3, smoothstep(0.66, 0.95, h)) : 0.14);
   return clamp(d, 0.0, 1.0) * B.z;
+}
+
+// How thick it is at a point on the light's way to another: the great heaps alone, one reading.
+float shadeAt(int i, vec3 p, float lod) {
+  vec4 A = uMassA[i], B = uMassB[i];
+  bool storm = B.y < 0.5;
+  float h, rainy;
+  float env = bodyOf(i, p - A.xyz, h, rainy);
+  if (env <= (storm ? ENV_LEAST : 0.002) || rainy > 0.5) return 0.0;
+  if (storm) env -= max(0.0, 0.4 - env) * 2.0;
+  float scale = storm ? 5600.0 : max(A.w * 1.7, 380.0);
+  vec3 drift = storm ? vec3(uTime * 4.0, -uTime * 9.0, uTime * 2.5) : vec3(0.0, -uTime * uMassD[i].z, 0.0);
+  vec4 n = textureLod(uCloudBody, (p + drift) / scale + B.w * 0.371, lod);
+  ASKED
+  float field = env + ((n.r * 0.55 + n.g * 0.45) * 0.6 + 0.2 - 0.66) * (storm ? 1.9 : 1.5) - 0.5;
+  return clamp(field / (storm ? mix(0.13, 0.3, smoothstep(0.66, 0.95, h)) : 0.14), 0.0, 1.0) * B.z;
 }
 
 // The stretch of a ray that lies within a mass's drums: from where it enters the first of them
@@ -241,6 +310,17 @@ void main() {
   vec2 ndc = uv * 2.0 - 1.0 - uJitter;
   vec3 rd = normalize(uCamFwd + uCamRight * ndc.x * uTan.x + uCamUp * ndc.y * uTan.y);
   vec3 ro = uCamPos;
+  // Most rays of most pictures meet none of them, and are done with here.
+  bool met = false;
+  for (int i = 0; i < ${MASSES}; i++) {
+    float t0, t1;
+    if (i < uMassCount && spanOf(i, ro, rd, t0, t1)) met = true;
+  }
+  if (!met) {
+    oColor = vec4(0.0);
+    oDist = vec2(1e9);
+    return;
+  }
   // How far the ray may go: to the farthest of the four on one texel and the nearest on the
   // next, like a chequerboard, so that wherever the scene has an edge the join finds a neighbour
   // that was marched to this side of it and another to that.
@@ -272,6 +352,10 @@ void main() {
     float sigma = storm ? 0.02 : 0.05 * clamp(420.0 / A.w, 0.25, 1.6);
     // Long strides through the empty air about it, short ones inside it.
     float stride = clamp((t1 - t0) / 14.0, 60.0, 520.0);
+    // How far the heaps can rise over a metre is as their size: so many metres to each part by
+    // which they fall short.
+    float lackReach = (storm ? 5600.0 : max(A.w * 1.7, 380.0)) * LACK_REACH;
+    float wetLeast = min(A.w * 2.1, t1 - t0) / RAIN_MOST;
     // The first stride is begun at a different place in each pixel and each frame: a thin edge of
     // the mass that a long stride would step over in one row of the picture and catch in the next
     // is then caught in a share of the frames, and the filter makes a soft edge of it, not dashes.
@@ -283,7 +367,10 @@ void main() {
     bool inside = false;
     for (int s = 0; s < 84; s++) {
       if (t >= t1 || through < 0.02) break;
+      STRODE
       float fine = storm ? clamp(t * 0.0095, 36.0, 210.0) : clamp(max(t * 0.0095, A.w * 0.03), 6.0, 200.0);
+      // Rain is soft and is asked of seldom: in no more than a score of strides through all of it.
+      float wet = max(fine * RAIN_STEP, wetLeast);
       float lod = clamp(log2(max(t, 1.0) / 2600.0), 0.0, 4.0);
       bool detail = t < 17000.0;
       vec3 p = ro + rd * t;
@@ -292,7 +379,10 @@ void main() {
       if (d <= 0.0005) {
         inside = false;
         tEmpty = t;
-        t += gEnv > 0.002 ? fine : max(stride, fine);
+        // Through the empty air about it in long strides, and in the air within its bounds that
+        // the heaps do not reach, the longer the farther they are from reaching it. A stride that
+        // lands inside is brought back to the face below.
+        t += gEnv <= 0.002 ? max(stride, fine) : rainy > 0.5 ? wet : max(fine * EMPTY_STEP, min(stride, (gLack - 0.2) * lackReach));
         continue;
       }
       if (!inside) {
@@ -310,17 +400,28 @@ void main() {
           d = densityAt(i, p, lod, detail, h, rainy);
         }
       }
-      float dt = rainy > 0.5 ? fine * 2.4 : fine;
+      // Finely at the face of it, where it is seen; then longer as less and less shows through.
+      float dt = rainy > 0.5 ? wet : fine * (1.0 + smoothstep(0.25, 0.85, 1.0 - through));
       d *= smoothstep(0.0, 240.0, t);
       if (d > 0.0005) {
-        float tau = 0.0, reach = storm ? 110.0 : max(A.w * 0.12, 14.0), at = 0.0;
-        for (int k = 0; k < 4; k++) {
-          at += reach;
-          float hh, rr;
-          tau += densityAt(i, p + key * (at - reach * 0.5), lod + 0.5 + float(k) * 0.5, false, hh, rr) * reach;
-          reach *= 2.1;
+        float tau = 0.0, hh, rr;
+        if (rainy > 0.5) {
+          // Rain stands in the shade of what it fell from: asked of the cloud's shape alone,
+          // where the light's way to this place crosses just over its underside.
+          float up = (A.y + B.x * 0.05 - p.y) / max(key.y, 0.1);
+          tau = bodyOf(i, p + key * up - A.xyz, hh, rr) * RAIN_SHADE;
+        } else {
+          // Toward the light in three lengthening strides (1.8 km in all through a storm).
+          float reach = storm ? 150.0 : max(A.w * 0.16, 19.0), at = 0.0;
+          for (int k = 0; k < 3; k++) {
+            at += reach;
+            // The near stride of them sees the small heaps too, which shade one another; the far ones do not.
+            vec3 q = p + key * (at - reach * 0.5);
+            tau += (k == 0 ? densityAt(i, q, lod + 0.5, false, hh, rr) : shadeAt(i, q, lod + 0.5 + float(k) * 0.7)) * reach;
+            reach *= 2.9;
+          }
+          tau *= sigma * 0.8;
         }
-        tau *= sigma * 0.8;
         float hc = clamp(h, 0.0, 1.0);
         float sun = exp(-tau) * phase + exp(-tau * 0.27) * mix(phase, 1.0 / (4.0 * PI), 0.62) * 0.46 + exp(-tau * 0.07) * 0.028;
         float powder = 1.0 - 0.52 * exp(-tau * 2.1) * clamp(0.65 - nu, 0.0, 1.0);
@@ -357,6 +458,9 @@ void main() {
   }
   oColor = any ? vec4(total, 1.0 - clear) : vec4(0.0);
   oDist = vec2(front, scene);
+#ifdef COUNT
+  oColor = vec4(gAsked, gStrides, 0.0, 0.0);
+#endif
 }`;
 
 // The half-size picture laid over the whole one: each texel takes of the four about it most from
@@ -414,6 +518,11 @@ export class SkyMass {
     this.drawn = 0;       // how many masses the last frame drew
     this.rect = null;     // and within what part of the picture, [x0, y0, x1, y1] from -1 to 1
     this.off = false;     // for measuring: draw nothing
+    // For measuring: while set, a frame draws no cloud and says in `asked` what the march did:
+    // { rays, strides, noise } (rays that took a stride, strides, readings of the noise).
+    this.counting = false;
+    this.counter = null;
+    this.asked = null;
   }
 
   /** The masses standing in the world this frame. @param {any[]} masses */
@@ -427,6 +536,7 @@ export class SkyMass {
     const { gl } = this;
     this.drawn = 0;
     this.rect = null;
+    if (this.counting) this.asked = { rays: 0, strides: 0, noise: 0 };
     if (this.off || view.submerged || !this.masses.length) return;
     const eye = view.camera.pos, viewProj = this.renderer.steadyViewProj;
     const shown = [];
@@ -472,11 +582,19 @@ export class SkyMass {
     gl.clearBufferfv(gl.COLOR, 1, NOWHERE);
     gl.enable(gl.SCISSOR_TEST);
     gl.scissor(a0, b0, a1 - a0, b1 - b0);
-    this.program.use(frame, this.renderer.froxels.uniforms, {
+    const march = this.counting ? (this.counter ??= program(gl, 'living-skymass-count', null, `#define COUNT\n${FS}`)) : this.program;
+    march.use(frame, this.renderer.froxels.uniforms, {
       uSceneDist: dist, uFullSize: [w, h], uMassCount: list.length, uMassA: this.A, uMassB: this.B, uMassC: this.C, uMassD: this.D, uMassF: this.F,
       uDrumA: this.drumA, uDrumB: this.drumB,
     });
     fullscreen(gl);
+    if (this.counting) {
+      const px = new Float32Array((a1 - a0) * (b1 - b0) * 4), asked = this.asked;
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      gl.readPixels(a0, b0, a1 - a0, b1 - b0, gl.RGBA, gl.FLOAT, px);
+      for (let k = 0; k < px.length; k += 4) { asked.noise += px[k]; asked.strides += px[k + 1]; if (px[k + 1] > 0) asked.rays++; }
+      gl.clearBufferfv(gl.COLOR, 0, NOTHING);
+    }
 
     // And laid over the scene, which is left bound as it was found for the veils that follow.
     bindTarget(gl, post.scene.target);
