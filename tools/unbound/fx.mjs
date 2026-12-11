@@ -26,6 +26,26 @@ export default async (kit) => {
     await step(60);
   };
   const listen = () => evaluate(`(() => { window.__blasts = []; ${S}.bus.on('blast', (e) => __blasts.push({ at: e.at, radius: e.radius, now: ${S}.time.now })); return true; })()`);
+  // The eye the renderer was handed for the frame just drawn, and how far one is turned from
+  // another, in dots of the picture.
+  const eyeNow = () => evaluate(`(() => { const h = ${FX}.handed; return { f: h.forward, p: h.pos, pixel: h.pixel, frames: h.frames }; })()`);
+  const aside = (a, b) => {
+    const x = [a.f[1] * b.f[2] - a.f[2] * b.f[1], a.f[2] * b.f[0] - a.f[0] * b.f[2], a.f[0] * b.f[1] - a.f[1] * b.f[0]];
+    return Math.atan2(Math.hypot(...x), a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2]) / b.pixel;
+  };
+  // A frame for every tick for a third of a second, as a player's screen would have, so that the
+  // worst the eye is knocked is seen and not stepped over.
+  const watch = async (from) => {
+    let most = 0, moved = 0;
+    for (let i = 0; i < 36; i++) {
+      await step(1);
+      const e = await eyeNow();
+      most = Math.max(most, aside(from, e));
+      moved = Math.max(moved, Math.hypot(e.p[0] - from.p[0], e.p[1] - from.p[1], e.p[2] - from.p[2]));
+      if (i === 35) return { most, moved, frames: e.frames - from.frames };
+    }
+    return { most, moved, frames: 0 };
+  };
   const smite = async () => {
     await tap('Digit4');
     for (let i = 0; i < 40; i++) { await step(4); if ((await evaluate('__blasts.length')) > 0) break; }
@@ -118,12 +138,12 @@ export default async (kit) => {
   // ---- 4. The Smite, by its key. What a blast is made of, and that it is seen.
   const before = await evaluate(GLANCE);
   await shot('fx-smite-0-before');
+  await step(1);
+  const aim = await eyeNow();
   const told = await smite();
   const me = await kit.me();
   const far = told ? Math.hypot(told.at[0] - me.x, told.at[2] - me.z) : -1;
-  // A frame for every tick for a third of a second, as a player's screen would have, so that the
-  // worst the eye is knocked is seen and not stepped over.
-  for (let i = 0; i < 36; i++) await step(1);
+  const knocked = await watch(aim);
   const early = await state();
   await shot('fx-smite-1-ball');
   await seconds(0.4);
@@ -189,11 +209,17 @@ export default async (kit) => {
   // ---- 6. A calm setting: the blast is still drawn, the eye is left alone.
   await onFoot(`unbound=1&calm=1&${BASE}`);
   await listen();
+  await step(1);
+  const calmAim = await eyeNow();
   const calmTold = await smite();
-  await seconds(0.5);
+  const calmKnocked = await watch(calmAim);
+  await seconds(0.2);
   const calm = await state();
   await shot('fx-calm');
   claim('under ?calm=1 the blast is still drawn', !!calmTold && calm.chunks >= 40 && calm.air >= 4, `${calm.chunks} chunks, ${calm.air} bodies of air`);
+  claim('and on the screen: the eye the renderer was handed for those frames is turned more than 12 px from where it aimed',
+    knocked.most > 12 && knocked.most > calmKnocked.most * 4 + 4,
+    `${r1(knocked.most)} px at the worst and ${knocked.moved.toFixed(2)} m aside over ${knocked.frames} frames (the rig's own count ${r1(early.px)} px); under ?calm=1 the same Smite and frames: ${r1(calmKnocked.most)} px, ${calmKnocked.moved.toFixed(2)} m`);
   control('and the eye is not knocked, nor the picture flashed or frozen', calm.quiet === true && calm.px === 0 && calm.kicks === 0 && calm.waves === 0, `${calm.px} px, ${calm.kicks} knocks, ${calm.waves} bendings of the picture`);
 
   // ---- 7. The sounds, written out by the game's own sound and measured.

@@ -12,6 +12,7 @@
 /** The voices, and how each is asked for when it is measured. */
 export const TAKES = {
   'blast': { voice: 'blast', how: { size: 1, distance: 60 }, seconds: 11 },
+  'blast-thrice': { voice: 'blast', how: { size: 1, distance: 45 }, seconds: 12, times: 3, apart: 0.3 },
   'blast-great-1km': { voice: 'blast', how: { size: 2.5, distance: 1000 }, seconds: 14 },
   'collapse': { voice: 'collapse', how: { seconds: 4, strength: 1, distance: 80 }, seconds: 11 },
   'thunder': { voice: 'thunder', how: { power: 1.5, distance: 300 }, seconds: 12 },
@@ -28,7 +29,7 @@ export const TAKES = {
 export const ASKED = 3;
 
 // Runs in the page.
-async function take(name, how, seconds, asked, wav) {
+async function take(name, how, seconds, asked, wav, times = 1, apart = 0) {
   const { createAudio } = await import('/src/audio/audio.js');
   const { VOICES } = await import('/src/unbound/fx/sound.js');
   const { createRng } = await import('/src/core/rng.js');
@@ -48,7 +49,9 @@ async function take(name, how, seconds, asked, wav) {
             out.connect(ctx.destination);
             to = { ...k, buses: { near: out, far: ctx.createGain(), deep: out }, voices: null, duck() {} };
           }
-          return VOICES[name]({ ...to, chance: createRng(11) }, ctx.currentTime + 0.02, how);
+          let first = null;
+          for (let i = 0; i < times; i++) { const v = VOICES[name]({ ...to, chance: createRng(11 + i) }, ctx.currentTime + 0.02 + i * apart, how); first = first || v; }
+          return first;
         });
       }
       ctx.resume();
@@ -161,7 +164,7 @@ function flatControl() {
  */
 export function measure(evaluate, name, { how = null, wav = false } = {}) {
   const t = TAKES[name] ?? { voice: '', how: {}, seconds: 7 };
-  return evaluate(`(${take})(${JSON.stringify(t.voice)}, ${JSON.stringify({ ...t.how, ...how })}, ${t.seconds}, ${ASKED}, ${wav})`);
+  return evaluate(`(${take})(${JSON.stringify(t.voice)}, ${JSON.stringify({ ...t.how, ...how })}, ${t.seconds}, ${ASKED}, ${wav}, ${t.times || 1}, ${t.apart || 0})`);
 }
 export const flatJudge = (evaluate) => evaluate(`(${flatControl})()`);
 

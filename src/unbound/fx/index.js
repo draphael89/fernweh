@@ -367,7 +367,17 @@ export function create(S) {
   };
   fx.equip(rig);
   let shown = true;
-  const seen = (r) => ({ draw: (...a) => { if (shown) r.draw(...a); } });
+  // The eye the renderer was handed for the frame just drawn: what the knocking came to on the
+  // screen, for the check to measure (the rig's own count of it is shake.peakPx).
+  const handed = { forward: [0, 0, 1], up: [0, 1, 0], pos: [0, 0, 0], pixel: 0, frames: 0 };
+  const note = (frame) => {
+    handed.forward = [...frame.uCamFwd];
+    handed.up = [...frame.uCamUp];
+    handed.pos = [...frame.uCamPos];
+    handed.pixel = frame.uPixelAngle;
+    handed.frames++;
+  };
+  const seen = (r, noted = false) => ({ draw: (frame, ...a) => { if (noted) note(frame); if (shown) r.draw(frame, ...a); } });
 
   return {
     name: 'fx',
@@ -382,12 +392,13 @@ export function create(S) {
       audio.tick?.(dt);
     },
     eye,
-    renderers: { solids: [seen(debris)], veils: [seen(scars), seen(media)], overlays: [seen(motes)] },
+    renderers: { solids: [seen(debris)], veils: [seen(scars), seen(media)], overlays: [seen(motes, true)] },
     check: {
       ...rig, chunks: debris, going, coming,
       /** How many passes of its own the track has drawn, in all: it must not grow while nothing is going on. */
       get drawn() { return motes.stats.draws + media.stats.passes + debris.stats.draws + scars.stats.passes; },
       /** Whether the track draws at all: turned off by tools/unbound/fx/cost.mjs, to weigh the drawing by itself. */
+      handed,
       get shown() { return shown; },
       set shown(on) { shown = !!on; },
       get live() { return { motes: motes.live, bolts: motes.bolts, air: media.live, chunks: debris.live, going: going.length, scars: scars.all.length }; },

@@ -55,19 +55,23 @@ quieter, duller, more of it in the hall, and late by distance / 343 m/s (5 s at 
 
 ## How it is proved
 
-- `npm run check:unbound -- --only fx` (`tools/unbound/fx.mjs`): 34 claims, 11 of them controls.
+- `npm run check:unbound -- --only fx` (`tools/unbound/fx.mjs`): 35 claims, 9 of them controls.
   Without the flag the Smite key changes 5.8% of a 96 by 54 grey picture (grass and cloud);
-  with it 78%. Idle: 0 passes in 8 frames. The Smite by its key (4): 116 chunks, 6 bodies of
-  air, over 1400 motes, 4 lights, a fire, a scar; all at rest 13 s on; a minute on only the scar;
-  with your back to the scar 0 passes. The eye: 20 px at the worst (1280 by 720) from a Smite
-  41 m off, 0.5 px from a blast 1.2 km off whose knock comes 3.5 s late; 0 px under `?calm=1`.
-  The px are the rig's own count of the angle it turned the eye by, not measured off pictures.
+  with it 75%. Idle: 0 passes over 240 ticks. Each of the six calls by itself: what it made and
+  which sounds it asked for. The Smite by its key (4): 116 chunks, 6 bodies of air, over 1400
+  motes, 4 lights, a fire, a scar; all at rest 13 s on; a minute on only the scar; with your
+  back to the scar 0 passes.
+  The eye, with a frame drawn for every tick for a third of a second (1280 by 720): the eye
+  the renderer was handed is turned 20.9 px from where it aimed and 0.31 m aside (the rig's own
+  count: 20.8 px); the same Smite and frames under `?calm=1`: 0.1 px, 0.01 m. A blast 1.2 km off:
+  0.3 px, and its knock comes 3.5 s late.
 - `node tools/unbound/fx/sound.mjs --out <folder>`: each voice rendered in an
   OfflineAudioContext, through the game's own master and bare. Last run:
 
   | take | first heard | lasts | peak | rms, 1st s | bare peak | <60 / 60-300 / 300-2k / >2k Hz |
   | --- | --- | --- | --- | --- | --- | --- |
   | blast, 60 m | 0.185 s | 6.0 s | 0.93 | 0.309 | 2.67 | 56 / 42 / 2 / 0 % |
+  | three blasts 0.3 s apart, 45 m | 0.140 s | 6.9 s | 0.95 | 0.412 | 4.03 | 62 / 37 / 1 / 0 % |
   | blast, great, 1 km | 2.927 s | 8.1 s | 0.85 | 0.315 | 1.97 | 76 / 23 / 1 / 0 % |
   | collapse | 0.251 s | 5.1 s | 0.47 | 0.112 | 0.56 | 35 / 65 / 1 / 0 % |
   | thunder, 300 m | 0.887 s | 5.5 s | 0.61 | 0.156 | 1.15 | 37 / 60 / 3 / 0 % |
@@ -79,8 +83,8 @@ quieter, duller, more of it in the hall, and late by distance / 343 m/s (5 s at 
   | thud | 0.095 s | 1.6 s | 0.22 | 0.034 | 0.22 | 3 / 96 / 1 / 0 % |
   | zap | 0.070 s | 0.9 s | 0.23 | 0.014 | 0.30 | 0 / 3 / 51 / 46 % |
 
-  No take is held at its top for more than 3 samples (a cut 60 Hz wave is held for 245; the
-  bar is 40). Nothing asked for is silence. The blast 1 km off is first heard 2.741 s after
+  No single take is held at its top for more than 3 samples, and three blasts at once for 7
+  (a cut 60 Hz wave is held for 245; the bar is 40). Nothing asked for is silence. The blast 1 km off is first heard 2.741 s after
   the one at 60 m (940 m / 343 m/s = 2.741 s). The blast's bare peak of 2.67 means the game's
   compressor and soft top are working hard on it: it is loud by design, not flattened.
   Nobody has listened to these: they are judged in numbers only.
@@ -98,6 +102,9 @@ quieter, duller, more of it in the hall, and late by distance / 343 m/s (5 s at 
   | a scar and nothing else | 5.9, 7.8 | 6.0, 7.7 | 6.1, 7.5 | +0.1, -0.2 | 3%, -4% |
   | three Smites at once, 40 to 70 m off (second run only) | 7.9 | 8.0 | 12.5 | +4.5 | 37% |
 
+  Scars last, so they are the cost of standing about afterwards: one seen from outside costs
+  nothing that can be measured; 20 about with the eye standing in one (12 are drawn at most,
+  over the whole picture) cost +1.3 ms in a run whose noise was 2 ms.
   The control (1.5 ms added to each tick) is seen as +2.5 to +3.6 ms a frame. Other sessions
   were benching on the machine: the scar's -4% is the size of the noise. The worst median drawn
   is 12.5 ms, against 16.7. The blasts are set off with `S.fx.explosion`, so the cost of cutting
@@ -105,9 +112,14 @@ quieter, duller, more of it in the hall, and late by distance / 343 m/s (5 s at 
 
 ## The other checks, on this branch (2026-12-11)
 
+Three of these end with a failure. None of the three pages has `?unbound`, so none fetches
+any of this track (the fx check's first control counts the files: 0), and the one file changed
+outside the mode is `src/audio/audio.js`, by one method nothing in the base game calls.
+
 - `npm run lint`, `npm run typecheck`: pass. `npm run check`: 8 of 8. `npm run check:unbound`
-  (whole): 119 of 119. `tools/hunt-parity.mjs` against the base: "same" on 12 of 13 legs; the
-  thirteenth is "page errors", the WebSocket refused on 127.0.0.1:8787.
+  (whole): 120 of 120.
+- `tools/hunt-parity.mjs` against the base: "same" in state and frame on 12 of 13 legs, and it
+  exits 1 on the thirteenth, "page errors": the WebSocket refused on 127.0.0.1:8787.
 - `npm run check:sandbox`: 72 of 73, then 73 of 73. The claim that failed once is a rate
   ("and the world runs again", 10 ticks a second).
 - `npm run check:rend`: 47 of 48, three times. The one claim is a cost, "peak rockfall + shock
@@ -140,7 +152,11 @@ quieter, duller, more of it in the hall, and late by distance / 343 m/s (5 s at 
 - The dark star bends the picture round itself; at the edge of the screen that bending smears
   the picture's last column of dots.
 - Three blasts in quick succession ask for 18 bodies of air and get 10: smoke of the first is
-  taken away at a stroke.
+  taken away at a stroke. Key 4 three times 1.5 s apart was looked at on a sheet of nine
+  pictures: it falls in the white frame of the next blast and was not seen. It would be seen
+  if a column or a fire elsewhere took the place of smoke still thick.
+- Looked at and not claimed by the check: a blast at night (the flash lights the land like day),
+  a fire of radius 2 at the wizard's feet, the three Smites.
 
 ## Asked of others
 

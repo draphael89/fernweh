@@ -26,6 +26,7 @@ const SCENES = [
   ['the same blast from 2 km off in the air', ALOFT, `${S}.fx.explosion(${AHEAD(210)}, 150)`, 300],
   ['every call at once, 100 m off', FOOT, `(() => { const S = ${S}, a = ${AHEAD(100)}; S.fx.fire(a, { radius: 9, life: 30 }); S.fx.vortex([a[0] + 40, a[1], a[2]], { radius: 16, life: 30 }); S.fx.column([a[0] - 40, a[1], a[2]], { radius: 16, life: 30 }); S.fx.wave(a, { reach: 80 }); S.fx.debris(a, { n: 60, speed: 30, size: 1 }); S.fx.arc([a[0], a[1] + 200, a[2]], a, { life: 3 }); })()`, 60],
   ['three Smites at once, 40, 55 and 70 m off', FOOT, `(() => { const S = ${S}; S.fx.explosion(${AHEAD(40)}, 36); S.fx.explosion(${AHEAD(55)}, 36); S.fx.explosion(${AHEAD(70)}, 36); })()`, 90],
+  ['20 scars about, the eye standing in one', FOOT, `(() => { const S = ${S}; for (let i = 0; i < 20; i++) { const a = i * 2.4, d = i ? 30 + i * 22 : 0; S.fx.scorch(${PLAIN.x} + Math.sin(a) * d, ${PLAIN.z} + Math.cos(a) * d, 26); } })()`, 10],
   ['a scar 60 m off and nothing else', FOOT, `${S}.fx.scorch(${AHEAD(60)}[0], ${AHEAD(60)}[2], 26)`, 10],
 ];
 const median = (v) => { const s = [...v].sort((a, b) => a - b); return (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2; };
