@@ -47,19 +47,22 @@ player they caught, which Unbound turns into a wound of 26 with no warning. So i
 or bear within 28 m that is not a foe stands and watches instead, and an eagle the base game has
 sent stooping at the player bird is made a foe, which warns.
 
-**A rival wizard** exists (`rivals.js`, drawn by `rival-view.js`): another wizard on the player's
-own body code, command interface and moves, at half their power, who keeps 12 to 21 m, shows
-every cast for 0.55 s or more before letting it go, wards half the bolts it sees coming and takes
-wing after a bird. It is proved to warn and to hurt (below). **It is not in the director's
-waves**, because it is not proved beatable: see "What does not work".
+**A rival wizard** (`rivals.js`, drawn by `rival-view.js`) is another wizard on the player's own
+body code, command interface and moves, at half their power and with 170 health. On foot it
+keeps 12 to 21 m and is never still; it shows every cast for 0.55 s or more before letting it go
+(bolts in twos and threes, an orb, a nova if you close on it); it wards three in ten of the bolts
+it sees coming, and a bolt it wards comes back at you (never in under half a second, never for
+more than 30); after each cast it is spent for a second or so and takes 1.3 times. Take wing and
+it takes wing after you (2.6 s), and rakes and throws feathers there, each shown first. It is
+the director's third fight.
 
 ## The director
 
 On a played page there is always a fight worth having near by: calm for 14 to 26 s (16 s at
 first), then an omen (said in words, heard, lit and ringed at the place it will come from, 3.2 s
 before anything stands there), then the fight. Won, it mends 22 health and the next is a step
-harder: three wolves; a bear; a pack of four and its leader; a bear and wolves; eagles; two
-bears; everything at once; and round again with more health. For one high on the wing, eagles.
+harder: three wolves; a bear; another wizard; a pack of four and its leader; a bear and wolves;
+eagles; two bears; everything at once; and round again with more health. For one high on the wing, eagles.
 A fight left 420 m behind is taken away and not counted. Nothing is sent while the world's own
 hunters already have the player.
 
@@ -84,42 +87,64 @@ of 400 got back 1.7 a second and a horse that dealt 454 to it still lost).
 
 ## How the numbers were arrived at
 
-`tools/unbound/combat.mjs` has a hand that fights (section `table`): it turns the body with A
-and D (W and S on the wing), rides with W and Shift, and presses the three moves when they would
-reach. It reads where things are and touches nothing but keys and the mouse. Each body fights a
-wolf, a pack of three, a bear and an eagle, once by a plain hand and once by a hand that also
-wards (wizard) and rolls (bird). The first table had wolves dying in 0.7 s and a bear in 1.7 s
-to a wizard dealing 93 a second; the horse dealing 454 to a bear and losing; the wizard and the
-horse falling to a lone eagle they could not reach; the bird taking nothing from anything. The
-numbers in `tune.js` are what came of fighting those until the table read as below.
+`tools/unbound/combat.mjs` has a hand that fights (section `table`). It reads where things are
+and touches nothing but keys and the mouse button: A and D to turn, W and Shift to ride, W and S
+on the wing, and the three moves when they would reach. Each body fights a wolf, a pack of
+three, a bear and an eagle, once by a plain hand and once by a hand that also wards (wizard) and
+rolls (bird). The first table had wolves dying in 0.7 s and a bear in 1.7 s to a wizard dealing
+93 a second; the horse dealing 454 to a bear and losing; the wizard and the horse falling to a
+lone eagle they could not reach; the bird taking nothing from anything. The numbers in `tune.js`
+are what came of fighting those until the table read as below.
 
 Seconds are from the first blow or wind-up to the end. "Taken" is of the player's 100.
 
 | Body | Foe | Plain hand | Wards / rolls |
 |---|---|---|---|
 | Wizard | wolf | 2.3 s, 0 taken | 2.3 s, 0 |
-| Wizard | three wolves | 19.1 s, 99 taken | 13.7 s, 0 |
-| Wizard | bear | 8.3 s, 60 taken | 8.8 s, 32 |
-| Wizard | eagle | 9.7 s, 36 taken | 11.9 s, 0 |
-| Horse | wolf | 2.6 s, 0 taken | (no ward) |
-| Horse | three wolves | 8.1 s, 17 taken | |
-| Horse | bear | 29.2 s, 94 taken | |
-| Horse | eagle | 2.0 s, 18 taken | |
+| Wizard | three wolves | 4.4 s, 13 taken | 4.9 s, 0 |
+| Wizard | bear | 8.4 s, 60 taken | 8.3 s, 32 |
+| Wizard | eagle | 3.3 s, 18 taken | 2.7 s, 0 |
+| Wizard | rival wizard | | 8.1 s, 62 |
+| Horse | wolf | 2.6 s, 0 taken | (the same hand again) 1.6 s, 0 |
+| Horse | three wolves | 0.3 s, 0 taken | 13.3 s, 51 |
+| Horse | bear | 26.6 s, 94 taken | 29.1 s, 94 |
+| Horse | eagle | 2.0 s, 18 taken | 15.6 s, 54 |
+| Horse | rival wizard | | fell in 24.3 s, 76 dealt |
 | Bird | wolf | one pass, 0 taken | one pass, 0 |
-| Bird | three wolves | 0.6 s, 0 taken | 8.0 s, 0 |
-| Bird | bear | 28.4 s, 18 taken | 16.5 s, 0 |
-| Bird | eagle | 6.9 s, 36 taken | 1.8 s, 0 |
+| Bird | three wolves | 19.1 s, 18 taken | 7.4 s, 0 |
+| Bird | bear | 30.0 s, 18 taken | 29.3 s, 0 |
+| Bird | eagle | 6.9 s, 36 taken | 9.6 s, 0 |
+| Bird | rival wizard | | 38.4 s, 0 |
 
 Read plainly:
 
-- The wizard is the strongest body against one big thing and the weakest in a pack (99 of 100
-  taken by a plain hand); the ward is what it is for.
-- The horse is safe in a pack and slow and hurt against a bear (29 s, 94 taken): it wins, barely.
-- The bird kills a lone wolf in one pass that spends its feather storm (48) and one rake (22), so
-  its time reads as nothing. Against a bear it is the wrong body: its fights with one have run
-  from 16 s to 96 s across tunings, depending on how the eagles the sky sends fall out.
+- **The wizard is the strongest body.** It breaks a pack in under 5 s and a bear in 8, and the
+  bear is the only thing that costs it much (60 by a plain hand, 32 with the ward). If one body
+  is too good, it is this one.
+- **The horse is uneven.** It has no ward, so its second column is the same hand again, and the
+  two columns show its spread: a pack ridden through at a gallop is broken in 0.3 s, and the same
+  pack met standing takes 13 s and 51 health. Against a bear it wins, barely (94 of 100 taken).
+  It loses to the rival wizard, who will not stand to be struck: that one is for another body.
+- **The bird** kills a lone wolf in one pass that spends its feather storm (48) and one rake
+  (22), so its time reads as nothing. Everything bigger takes it 20 to 40 s, because the sky
+  answers. Across tunings its fight with a bear has run from 16 s to 96 s.
 - A pack counts as beaten when it breaks (two of three dead, the last running).
 - In all 24 fights nothing hurt the player that had not warned at least 0.4 s before.
+
+**What the hand is, and is not.** On foot and on hooves A and D turn the eye, and the body
+follows the eye only when it moves. The wizard's hand aims by the eye (a bolt goes where the eye
+looks). The horse's hand steers by where the body points and stands to trade blows once it is
+close. Two things were learned late and are worth knowing:
+
+- Until late in the work the wizard's hand measured its aim against its body, which does not turn
+  while it stands, so it threw most bolts wide. Those tables (wizard against a pack: 19 s and 99
+  taken) were what the wizard's numbers were tuned from. With the eye aimed the same numbers give
+  the wizard column above. Nothing was retuned after: the wizard may now be a notch too strong.
+- A horse's hand that steers by the eye and never stands rides through and round instead: the
+  bear then takes 95 to 128 s and the horse takes almost nothing. Most of that is the Charge,
+  which runs on for 3.4 s whatever the reins say and carries the horse 60 m and more past what
+  it struck (the horse reaches 40 m/s downhill).
+- A player has a mouse, which turns the eye far faster than A and D. The hand has only the keys.
 
 ## What is proved, and how
 
@@ -138,26 +163,26 @@ and mouse, a control for every claim.
 - **table**: the fights above; each body kills a wolf, a pack and a bear and is hurt; the bird
   kills an eagle and is hurt by it; nothing unwarned.
 - **hud**: the player's health and the foe's are on the screen and move.
-- **director**: calm, an omen before anything stands there, a fight won by the hand, calm again.
+- **director**: calm, an omen before anything stands there, a fight won by the hand, calm again;
+  and the third fight, another wizard, is sent the same way.
 - **rival**: it shows each cast before it lets it go (0.9 s was the soonest), its casts hurt,
-  and nothing of it takes more than a third of the player's health in one touch (27 the hardest).
+  nothing of it takes more than a third of the player's health in one touch (27 the hardest),
+  the wizard's hand beats it and is hurt doing it, and it takes wing after a bird and warns there
+  too (a rake of 25 landed 0.6 s after it was shown). `COMBAT_RIVAL_FIGHTS=1` also prints the
+  horse's and the bird's fights with it.
 
 ## What does not work, or was left out
 
-- **Rivals are not in the game's waves.** By the hand that fights everything else, the wizard
-  fell to one rival (18 s, 80 dealt of its 170) and the horse's result was not repeatable (one
-  run killed it in 0.9 s, the next landed one charge in 39 s and fell). What a probe found:
-  - A wizard who stands and throws without warding lands 3 bolts of 12 in 15 s and takes 83.
-    The rival wards half the bolts it sees coming, always in the instant that turns them back,
-    so a bolt thrown at a walking rival costs the thrower more than it costs the rival. One
-    lance came back for 31.
-  - A horse that connects kills it almost at once: the charge throws it (25), and a rival in the
-    air (1.5 times) that is also spent (1.3 times) takes 51 from the hooves and 66 from the rear
-    kick. A horse that misses then cannot line up on it again at a gallop.
-  So the rival needs its own tuning pass (how often it wards, what a turned bolt is worth, the
-  two multipliers together) before it is a fair fight. Until then it can only be called up by
-  the check (`check.rival(x, z)`), or by adding `rival: 1` to a wave in `tune.js` (the director
-  still knows how to send one). `COMBAT_RIVAL_FIGHTS=1` prints the two fights.
+- **One rival, one way.** There is one rival wizard in the waves, not the two, the wizard with
+  wolves, or the wizard in the sky that the builder's table had: only the single fight on foot is
+  proved won. The horse loses to it (it fell in 24 s having dealt 76 of 170). When a horse does
+  connect it can kill it inside a second: the charge throws it (25), and a rival in the air (1.5
+  times) that is also spent (1.3 times) takes 51 from the hooves and 66 from the rear kick. The
+  two multipliers together want a cap. A rival wards 3 bolts in 10 (it was 5, and bolting it cost
+  the thrower more than the rival).
+- **The wizard may be a notch too strong**, and the horse's Charge runs on too long to be a
+  fluid move (both under "What the hand is", above). Neither was changed: they were found after
+  the last tuning pass, and a change wants its own round of fights.
 - **Bird against bear is long and uneven** (see the table's notes). It is the wrong body for it
   by design, but nothing tells the player so.
 - **The table's ward/roll hand is a simple one.** It wards a blow about to land and rolls out of
