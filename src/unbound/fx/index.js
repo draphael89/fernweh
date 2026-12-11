@@ -128,13 +128,13 @@ export function create(S) {
   // ---- the great ones
   /**
    * A column: smoke, dust, ash or steam standing over a place and climbing.
-   * @param {number[]} at @param {{ radius?: number, height?: number, life?: number, kind?: string, rise?: number, cap?: number, heat?: number[] | null, thick?: number, delay?: number }} [how]
+   * @param {number[]} at @param {{ radius?: number, height?: number, life?: number, kind?: string, rise?: number, cap?: number, heat?: number | number[] | null, thick?: number, delay?: number }} [how]
    */
   function column(at, { radius = 14, height = 0, life = 14, kind = 'smoke', rise = 0, cap = -1, heat = null, thick = 0, delay = 0 } = {}) {
     const air = AIRS[kind] ?? AIRS.smoke, tall = height || radius * 6;
     return media.add(BODY.column, at, {
       radius, height: tall, life, colour: air.colour, thick: thick || air.thick, climb: rise || Math.max(tall / 2.2, 12),
-      own: cap >= 0 ? cap : clamp((radius - 8) / 50, 0.1, 1), heat: heat || [0, 0, 0], wane: 0.5, delay,
+      own: cap >= 0 ? cap : clamp((radius - 8) / 50, 0.1, 1), heat: heat || 0, wane: 0.5, delay,
     });
   }
 
@@ -160,18 +160,20 @@ export function create(S) {
     const lamp = fx.light([place[0], place[1] + radius * 0.6, place[2]], { colour, power: 5 + 9 * k + radius * 0.25, reach: radius * 7 + 20, rise: 0.4 });
     const power0 = lamp.power;
     audio.fire?.(place, { seconds: life, power: clamp(k * (0.6 + radius / 20), 0.3, 2.5) });
-    const smoke = column([place[0], place[1] + radius * 0.4, place[2]], { radius: radius * 0.8, height: radius * 7 + 24, life: life + 7, kind: 'smoke', rise: 9 + radius * 0.5, cap: 0.15, heat: mix3([0, 0, 0], colour, 0.5), thick: 0.9 });
+    const smoke = column([place[0], place[1] + radius * 0.4, place[2]], { radius: radius * 0.8, height: radius * 7 + 24, life: life + 7, kind: 'smoke', rise: 9 + radius * 0.5, cap: 0.15, heat: 0.45, thick: 0.9 });
+    const blaze = media.add(BODY.blaze, place, { radius: radius * 1.15, life: life + 0.6, colour: [0.05, 0.045, 0.04], thick: 1.1, heat: colour === HOT ? 1.5 * k ** 0.3 : [colour[0] * 1.5, colour[1] * 1.5, colour[2] * 1.5], rise: 0.04, wane: 0.82 });
     let owed = 0, puff = 0;
     const g = keep(life, (dt, left) => {
+      blaze.at[0] = place[0]; blaze.at[1] = place[1]; blaze.at[2] = place[2];
       const on = smoothstep(0, 0.5, life - left) * smoothstep(0, 1.2, left);
       lamp.power = power0 * on * (0.8 + 0.3 * noise3(time.now * 9, 0.3, 0.7, 5));
       lamp.at[0] = place[0]; lamp.at[2] = place[2];
       smoke.at[0] = place[0]; smoke.at[2] = place[2];
-      owed += dt * 34 * area ** 0.7 * on * k ** 0.5;
+      owed += dt * 22 * area ** 0.6 * on * k ** 0.5;
       const n = Math.min(Math.floor(owed), 40);
       owed -= n;
       if (n) {
-        motes.burst(KIND.flame, n, place, { spread: 1.2 + radius * 0.1, up: 3.5 + radius * 0.45 * k, flat: true, radius: radius * 0.85, size: 1.1 + radius * 0.24 * k ** 0.5, vary: 0.8, grow: 1.5, life: 0.75 + radius * 0.02, colour, alpha: 1.5, drag: 0.9, fall: -3.5 - radius * 0.3, stagger: dt });
+        motes.burst(KIND.flame, n, place, { spread: 1.2 + radius * 0.1, up: 3 + radius * 0.3 * k, flat: true, radius: radius * 0.9, size: 1.5 + radius * 0.42 * k ** 0.5, vary: 0.8, grow: 1.5, life: 0.8 + radius * 0.025, colour, alpha: 1.3, drag: 0.9, fall: -3 - radius * 0.22, stagger: dt });
         if (chance() < 0.7) motes.burst(KIND.ember, 1 + Math.floor(area ** 0.5), [place[0], place[1] + radius * 0.3, place[2]], { spread: 2 + radius * 0.15, up: 5 + radius * 0.5, cone: 0.4, radius: radius * 0.7, size: 0.09 + radius * 0.004, life: 2.6, colour: [1, 0.6, 0.22], alpha: 2.6, drag: 0.5, fall: -1.2 });
       }
       if ((puff -= dt) <= 0) {
@@ -179,7 +181,7 @@ export function create(S) {
         motes.burst(KIND.smoke, 1 + Math.floor(area ** 0.4), [place[0], place[1] + radius * 0.9, place[2]], { spread: 1.5, up: 4 + radius * 0.3, cone: 0.7, radius: radius * 0.6, size: 1.4 + radius * 0.3, grow: 3, life: 3.4, colour: [0.11, 0.1, 0.1], alpha: 0.55, drag: 0.5, fall: -2.2, heat: 0.9 });
       }
     }, () => lamp.end());
-    return { at: place, end() { g.over = true; } };
+    return { at: place, end() { g.over = true; blaze.life = Math.min(blaze.life, time.now - blaze.born + 0.8); } };
   }
 
   /**
@@ -269,13 +271,15 @@ export function create(S) {
     lastBlast = { at, r: R, tick: time.ticks, kicked: false };
     audio.expect?.(at, R);
     const hot = mix3(colour, [1, 0.62, 0.24], 0.35);
+    // Fire is fire-coloured unless the spell that made it says otherwise.
+    const tinted = colour !== fx.HUES.ember, top = Math.max(colour[0], colour[1], colour[2], 0.01), tint = [colour[0] / top, colour[1] / top, colour[2] / top];
 
     // The light of it: a white instant, the fire's glow, and a dull red that hangs about.
     fx.light(up, { colour: wet ? fx.HUES.arc : [1, 0.86, 0.66], power: 90 + 120 * k, reach: R * 9 + 40, life: 0.5 });
     fx.light(up, { colour: wet ? fx.HUES.arc : colour, power: 46 * k ** 0.5 + 14, reach: R * 5.5 + 20, life: 2.2 + 0.9 * big });
     if (!wet) fx.light([at[0], y + R * 0.5, at[2]], { colour: [1, 0.3, 0.06], power: 8 + 10 * big, reach: R * 3.5, life: 7 + 5 * big, rise: 0.3 });
-    motes.one(KIND.glow, up, [0, 0, 0], { size: R * 2.4, grow: 1.7, life: 0.42, colour: [1, 0.93, 0.8], alpha: 3.2, drag: 1, fall: 0 });
-    motes.one(KIND.glow, up, [0, R * 0.3, 0], { size: R * 1.2, grow: 2.2, life: 1.3 + 0.5 * big, colour: hot, alpha: 1.5, drag: 1, fall: 0 });
+    motes.one(KIND.glow, up, [0, 0, 0], { size: R * 1.7, grow: 1.6, life: 0.2, colour: [1, 0.93, 0.8], alpha: 2.4, drag: 1, fall: 0 });
+    motes.one(KIND.glow, up, [0, R * 0.3, 0], { size: R * 1.5, grow: 1.8, life: 0.8 + 0.4 * big, colour: [1, 0.42, 0.1], alpha: 0.5, drag: 1, fall: 0 });
 
     if (wet) {
       // Into water: a white dome of spray, a tower of it, steam, and no fire.
@@ -285,12 +289,12 @@ export function create(S) {
       wave(foot, { reach: R * 4, power: 0.8 + k * 0.4, kind: 'water' });
     } else {
       // The ball of fire: it swells in a blink, hollows, darkens to smoke and is carried up.
-      media.add(BODY.ball, [at[0], y + R * 0.3, at[2]], { radius: R * 0.72, life: 2.6 + 2.4 * big + 3 * huge, colour: [0.07, 0.065, 0.06], thick: 1.5, heat: [hot[0] * 2.6, hot[1] * 2.2, hot[2] * 1.8], swell: 0.22 + 0.25 * big, lift: R * (0.45 - 0.2 * huge), wane: 0.35 });
+      media.add(BODY.ball, [at[0], y + R * 0.4, at[2]], { radius: R * 1.15, life: 3.6 + 2.6 * big + 3 * huge, colour: [0.07, 0.065, 0.06], thick: 1.5, heat: tinted ? [tint[0] * 1.7, tint[1] * 1.7, tint[2] * 1.7] : 1.7, swell: 0.2 + 0.22 * big, lift: R * (0.34 - 0.16 * huge), wane: 0.4 });
       // The column that stands over it: dark and hot at first, then the dust of the land it broke.
-      column(foot, { radius: R * 0.42, height: R * (3.4 + 1.2 * big), life: 13 + 10 * big + 12 * huge, kind: 'smoke', rise: R * 1.5 + 14, cap: 0.25 + 0.75 * big, heat: [hot[0] * 1.5, hot[1] * 1.1, hot[2] * 0.8], thick: 1.3, delay: 0.1 });
-      column([at[0] + R * 0.1, y, at[2] - R * 0.07], { radius: R * 0.85, height: R * 1.15, life: 9 + 8 * big, kind: 'dust', rise: R * 0.9 + 8, cap: 0.05, thick: 0.6 });
+      column(foot, { radius: R * 0.7, height: R * (3.2 + 1.2 * big), life: 20 + 14 * big + 14 * huge, kind: 'smoke', rise: R * 1.3 + 14, cap: 0.25 + 0.75 * big, heat: tinted ? tint : 1, thick: 1.3, delay: 0.1 });
+      column([at[0] + R * 0.1, y, at[2] - R * 0.07], { radius: R * 0.9, height: R * 0.7, life: 8 + 7 * big, kind: 'dust', rise: R * 0.8 + 8, cap: 0.05, thick: 0.4 });
       // The wall of dust along the ground.
-      wave(foot, { reach: R * 3.4, power: 0.7 + 0.5 * k, kind: 'dust' });
+      wave(foot, { reach: R * 2.7, power: 0.7 + 0.5 * k, kind: 'dust' });
 
       // What it throws. Stone and earth in great pieces, glowing from the fire; grit in a cloud.
       const pace = 13 + 5.2 * Math.sqrt(R), size = clamp(R * 0.034, 0.3, 4.6);
@@ -303,7 +307,7 @@ export function create(S) {
       // Smoke that hangs on over the hole, lit from below by what still burns in it.
       motes.burst(KIND.smoke, Math.round(clamp(38 * k, 16, 180)), [at[0], y + R * 0.12, at[2]], { spread: 2.5 + R * 0.1, up: 2.5 + R * 0.09, cone: 0.5, radius: R * 0.7, size: 2.2 + R * 0.16, vary: 0.9, grow: 2.6, life: 7 + 4 * big, colour: [0.15, 0.14, 0.13], alpha: 0.6, drag: 0.5, fall: -1.4, heat: 0.7, stagger: 1.2 });
       // The fire left in the hole.
-      if (R >= 10) fire([at[0], y + 0.3, at[2]], { radius: clamp(R * 0.16, 2.5, 26), life: 5 + 5 * big, power: 0.7 + 0.5 * big, colour: hot });
+      if (R >= 10) fire([at[0], y + 0.3, at[2]], { radius: clamp(R * 0.3, 3, 48), life: 6 + 6 * big, power: 0.8 + 0.6 * big, colour: hot });
       if (R >= 26) audio.collapse?.(at, { seconds: 2.6 + 3.2 * big + 2 * huge, strength: 0.7 + 0.5 * big + 0.5 * huge });
     }
 
@@ -311,7 +315,7 @@ export function create(S) {
     fx.ring([at[0], y + 0.6, at[2]], { from: R * 0.15, to: R * 3, life: 0.5 + 0.25 * big, width: 1.2 + 1.6 * k, colour: fx.HUES.white, power: 2.6 });
     fx.shockwave(up, { reach: R * 6, life: 0.7 + 0.35 * big, strength: clamp(0.8 * k ** 0.5, 0.45, 1.9) });
     const near = V.dist(at, earAt());
-    fx.flash(clamp((0.25 + 0.3 * k) / (1 + (near / (R * 7)) ** 2), 0, 0.85));
+    fx.flash(clamp((0.16 + 0.2 * k) / (1 + (near / (R * 7)) ** 2), 0, 0.6));
     kick(clamp(R / 30, 0.25, 2.6), { at });
   }
 

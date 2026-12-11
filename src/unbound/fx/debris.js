@@ -124,8 +124,9 @@ void main() {
   // Out of a fire it is still hot: it glows in its cracks, and cools.
   float heat = vState.w;
   if (heat > 0.01) {
-    float crack = smoothstep(0.35, 0.9, sin(vLocal.x * 9.0 + vLuck * 40.0) * sin(vLocal.y * 11.0 - vLuck * 17.0) * sin(vLocal.z * 8.0 + vLuck * 5.0) * 0.5 + 0.55);
-    col += vec3(1.0, 0.36, 0.07) * heat * (0.15 + 1.4 * crack) * uFxDim * 2.2;
+    float vein = abs(sin(dot(vLocal, vec3(4.1, 2.3, 3.2)) + vLuck * 40.0 + 1.7 * sin(dot(vLocal, vec3(-2.7, 3.9, 1.6)) - vLuck * 17.0)));
+    float crack = 1.0 - smoothstep(0.0, 0.22, vein);
+    col = col * (1.0 - 0.5 * heat) + vec3(1.0, 0.33, 0.06) * heat * (0.1 + 2.2 * crack) * uFxDim * 2.0;
   }
   oColor = vec4(col, 1.0);
   // In the air it is a thing moving by itself, and is steadied as one (a negative distance).
@@ -185,7 +186,7 @@ export function createDebris(gl, S, motes) {
           q: q.map((c) => c / ql), axis: ax.map((c) => c / al), spin: (2 + 9 * chance()) / Math.max(0.5, s),
           r: [s * long * (0.7 + 0.5 * chance()), s * (0.55 + 0.5 * chance()) / Math.sqrt(long), s * (0.7 + 0.5 * chance()) / Math.sqrt(long)],
           s, luck: chance(), stuff, tint: [base[0] * (0.85 + 0.3 * chance()), base[1] * (0.85 + 0.3 * chance()), base[2] * (0.85 + 0.3 * chance())],
-          heat: heat * (0.5 + 0.5 * chance()), age: 0, life: life * (0.7 + 0.6 * chance()), rest: 0, bounces: 0, trail: s > size * 1.1 ? chance() * 0.05 : -1, gone: 0,
+          heat: heat * (0.5 + 0.5 * chance()), age: 0, life: life * (0.7 + 0.6 * chance()), rest: 0, bounces: 0, trail: s > size * 1.1 ? chance() * s : -1, gone: 0,
         });
         stats.thrown++;
       }
@@ -213,9 +214,11 @@ export function createDebris(gl, S, motes) {
         const half = c.spin * dt * 0.5, sn = Math.sin(half), cs = Math.cos(half), [x, y, z, w] = c.q, ax = c.axis[0] * sn, ay = c.axis[1] * sn, az = c.axis[2] * sn;
         c.q[0] = cs * x + ax * w + ay * z - az * y; c.q[1] = cs * y + ay * w + az * x - ax * z; c.q[2] = cs * z + az * w + ax * y - ay * x; c.q[3] = cs * w - ax * x - ay * y - az * z;
         // The great ones drag smoke and dust behind them.
-        if (c.trail >= 0 && (c.trail -= dt) < 0 && c.age < 3.2) {
-          c.trail = 0.035 + 0.02 * c.luck;
-          motes.one(MOTE.smoke, p, [v[0] * 0.12, v[1] * 0.12 + 1, v[2] * 0.12], { size: c.s * 1.1, grow: 3.4, life: 1.5 + c.luck, colour: c.heat > 0.2 ? [0.2, 0.18, 0.17] : [0.5, 0.44, 0.36], alpha: 0.5, drag: 1.6, fall: -0.6, heat: c.heat * 1.2 });
+        // One puff for every length of itself it goes, so the trail is a trail and not a string of beads.
+        if (c.trail >= 0 && c.age < 3.4 && (c.trail -= Math.hypot(v[0], v[1], v[2]) * dt) < 0) {
+          c.trail = c.s * (0.9 + 0.4 * c.luck);
+          const thin = 1 - c.age / 3.4;
+          motes.one(MOTE.smoke, p, [v[0] * 0.1, v[1] * 0.1 + 0.6, v[2] * 0.1], { size: c.s * 1.5, grow: 2.6, life: 1.6 + c.luck, colour: c.heat > 0.2 ? [0.16, 0.145, 0.135] : [0.46, 0.4, 0.33], alpha: 0.34 * thin, drag: 1.6, fall: -0.5, heat: c.heat * 1.2 });
         }
         if (v[1] > 0 && c.age < 0.08) continue;
         const ground = height(p[0], p[2]), low = Math.min(c.r[0], c.r[1], c.r[2]) * 0.6;
@@ -239,7 +242,7 @@ export function createDebris(gl, S, motes) {
           c.bounces++;
           if (c.bounces === 1) {
             stats.landed++;
-            if (puffs++ < 14) motes.burst(MOTE.smoke, 3, p, { spread: 2.5 + hard * 0.08, up: 1.5, flat: true, size: 0.9 + c.s * 1.3, grow: 2.6, life: 1.3, colour: [0.52, 0.46, 0.38], alpha: 0.42, drag: 2, fall: -0.3 });
+            if (puffs++ < 14) motes.burst(MOTE.smoke, 3, p, { spread: 2.5 + hard * 0.08, up: 1.5, flat: true, size: 1.1 + c.s * 1.5, grow: 2.8, life: 1.5, colour: [0.33, 0.29, 0.23], alpha: 0.3, drag: 2, fall: -0.3 });
             onLand?.(c, hard);
           }
         }
