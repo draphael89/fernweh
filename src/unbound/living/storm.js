@@ -34,7 +34,7 @@ export const STORM = {
     aimed: 0.3,             // the chance a bolt picks out a player who stands out under the cloud
     clear: 45,              // no bolt comes to ground nearer than this to held ground, m
     answer: 4,              // seconds between the bolts a caller may draw down on themselves (K under the cloud)
-    near: 400,              // a bolt this near the player always leaves its black ground (see strike())
+    near: 400,              // a bolt this near the player is given its fire and leaves its black mark (see strike())
   },
 };
 const ARC = [0.72, 0.82, 1.0];
@@ -184,14 +184,16 @@ export function createStorms(S, help, hazards, voice) {
   function strike(cell, p) {
     const at = p.at, d = help.far(at[0], at[2]), dry = !p.aloft && help.dry(at[0], at[2]);
     // The game keeps one map of what burns, a mile and a half across, and a bolt outside it can
-    // set nothing alight (its black mark it leaves all the same: the blast's scorch is a scar
-    // of track 4's, which asks no map). One that falls near the player is given its fire: the
-    // map goes to it, and fires far off behind the rain go out, leaving their black ground.
+    // set nothing alight. One that falls near the player is given its fire: the map goes to it,
+    // and fires far off behind the rain go out, leaving their black ground. Its black mark is a
+    // scar of track 4's, which asks no map, and only a bolt as near as that leaves one: track 4
+    // keeps 64 scars for the whole world and saves them with it, a storm throws thirty bolts and
+    // more, and the far ones, unseen, would push the black of the player's own craters out.
     const fire = game.living.fire;
     if (dry && d < STORM.bolt.near && fire.origin && fire.index(at[0], at[2]) < 0) fire.recentre(at[0], at[2]);
     const told = blast({
       at, radius: STORM.bolt.radius, damage: STORM.bolt.damage, fling: STORM.bolt.fling, lift: 4, kind: 'lightning',
-      fell: dry, scorch: dry, fire: dry, shock: d < 500, startle: true,
+      fell: dry, scorch: dry && d < STORM.bolt.near, fire: dry, shock: d < 500, startle: true,
       // Seen and heard from here: a blast's own look is a caster's, with a flash and a hold of the world.
       fx: false, sound: false, heavy: false,
     });

@@ -96,6 +96,7 @@ export function create(S) {
     },
     step(dt) {
       help.step();
+      animals.step();
       director.step(dt);
       storms.step(dt);
       hazards.step(dt);
