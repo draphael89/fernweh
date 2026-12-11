@@ -78,7 +78,9 @@ hides.
   `fx/index.js`), each standing on the land as it changes; two of them have a blaze and smoke of
   their own, the rest are flames, embers and a lamp. Three fires roar at once, not eleven. The
   one fire of a lesser blast rises with rising land and is not let down into its hole (a Smite's
-  fire fills its crater as it did; let down to the floor it was half hidden behind the rim).
+  fire fills its crater as it did; let down to the floor it was half hidden behind the rim),
+  but stays no more than 2.2 of its radius over the ground: in Sunder's pit, 58 m deep under a
+  fire 18 m wide, it goes down and burns below the rim.
 - Thrown stone, at every size of blast, is as dark as the land's own rock (it was three to five
   times lighter, and read as pale crystal against the hills) and varies in lightness, not hue; a
   great piece falls beside the hole (a Smite's stone, under 3 m and thrown at 44 m/s, flies as
@@ -193,6 +195,9 @@ quieter, duller, more of it in the hall, and late by distance / 343 m/s (5 s at 
   `S.blast`'s own call stops at a radius of 67 m; the collapse under it is the explosion's own,
   by the size that is seen. The Maw's drinking has a `collapse` of the spell's asking under the
   star's howl; Starfall's great star a `whoosh`. No spell calls `arc`, so none has thunder.
+  Sunder was given no call of its own: its cracks open in the 1.4 s after the blow, inside the
+  5.8 s of that collapse, which is heard from the pit and not from along the cracks (each
+  reach also plays the game's thud).
   Starfall's first second is the whoosh alone, 640 m off: that is its 0.020. The fires in a great
   hole are 5 to 11 and three of them roar. Nobody has listened to these either.
 - `node tools/unbound/fx/cost.mjs`: 1600 by 900, arms by turns in one page (nothing live; live
@@ -280,9 +285,9 @@ After the combined pass, with track 1's spells merged in:
 - `tools/hunt-parity.mjs` against the integration base: "same" in state and frame on 12 of 13
   legs, and it exits 1 on the thirteenth, "page errors": the WebSocket refused on 127.0.0.1:8787,
   as before.
-- All four were run again on the final source (after the Smite's fire and the edge bending
-  were changed) with the same results: lint and typecheck pass, 8 of 8, 176 of 176, parity 12
-  of 13 with the WebSocket leg.
+- All four were run twice more, after the Smite's fire and the edge bending were changed and
+  again after the fire's hang was limited (the final source), with the same results each time:
+  lint and typecheck pass, 8 of 8, 176 of 176, parity 12 of 13 with the WebSocket leg.
 - `check:sandbox`, `check:rend` and `check:music` were not run again. What follows is the first
   pass, before the spells were merged.
 
@@ -324,13 +329,21 @@ outside the mode is `src/audio/audio.js`, by one method nothing in the base game
   a white frame, stone and sparks, a haze with flames in it for about a second, then the fire in
   the hole. The ball itself is only seen as a ball from further off.
 - The cataclysms, from the sixteen pictures:
-  - The white of the blow is not gone in 0.3 s. Starfall and the Maw were taken at 0.3, 0.4,
-    0.5 and 0.7 s four ways (as played; the rig's passes hidden; every lamp put out; both).
-    Starfall is pale at 0.3 to 0.5 s and clear at 0.7; the Maw is veiled at 0.3 and 0.4 s and
-    clear at 0.5. With the rig hidden and the lamps out the veil is still there: it is the
-    spell's own shell of light (`air.shell`, track 1's drawing, not touched) passing through the
-    eye. The Maw's reaches 276 m and its nearest caster stands 275 m off. The spell's lamp makes
-    the veil whiter; the rig adds the ball of fire and the fires inside it, nothing over it.
+  - The white of the blow is not gone in 0.3 s for Starfall and the Maw: the whole picture is
+    veiled at 0.3 and 0.4 s and clear outside the spell's shell at 0.5 (36, 48 and 60 ticks
+    after the blow, of which 8 are the world held still). What holds it is the spell's own ball
+    of light at the blow, `air.glow` (power 13 and 11, 165 and 126 m across and swelling, 0.45
+    and 0.4 s of the spell's slowed time): with that one line taken out of `starfall.js` and
+    `maw.js` (an experiment, put back) the picture at 0.3 s is clear, the shell a ring in the
+    world and the rig's ball of fire, stone and land in their own colours. It is not the rig:
+    the same moment was taken with the rig's passes hidden, with its flash never set, with no
+    lamp ever lit, and again after 56 more frames of a held world, and the veil stayed in all of
+    them. `air.glow` is track 1's drawing and was not touched (asked below). Pyre and Sunder at
+    0.3 s are not veiled: Pyre's shell is a golden ring with land and sky plain about it;
+    Sunder's blow is a warm tint behind the trees.
+  - Sunder one second on, from the horse: no ball of fire, stone or smoke reads. The blow is a
+    pit 58 m deep behind a wooded rise 319 m off; what is seen is the spell's own columns at
+    4 s. From over it (`sunder-6-from-above`) the pit, the fire in it and the cracks are plain.
   - Sunder's cracks are not in any of its four pictures, with the rig or without: from where the
     horse stands a hill and trees hide them. The check's own `sunder-6-from-above` shows them.
     What this track adds to Sunder is a ball of dark smoke over the pit and dark stone.
@@ -359,9 +372,12 @@ outside the mode is `src/audio/audio.js`, by one method nothing in the base game
   on as `fx.explosion(at, seen ?? radius)`, with the sound and the shake still by `radius` (and
   the sound's size not stopped at 1.5). The four cataclysms would then need one `S.blast` each
   and no `audio.blast` of their own.
-- Track 1, the spells: `air.shell` for the Maw reaches its nearest caster (276 m against 275 m),
-  so the first half second is seen from inside it. Sunder's check stands where the cracks cannot
-  be seen. `docs/unbound/spells.md` still says the spells have no sounds of their own and does
+- Track 1, the spells: the ball of light at each great blow (`air.glow` at `starfall.js` 113,
+  `maw.js` 110, `sunder.js` 75, `pyre.js` 88: power 10 to 13, life 0.4 to 0.45 s) veils the
+  whole picture for half a second from where Starfall and the Maw are cast; a life of about
+  0.2 s, or half the power, would leave the white to the impact frame. `air.shell` for the Maw
+  reaches its nearest caster (276 m against 275 m), so its ring passes through the eye.
+  Sunder's check stands where the cracks cannot be seen. `docs/unbound/spells.md` still says the spells have no sounds of their own and does
   not know of the calls changed here (the list is under "The four cataclysms" above): each
   great blow now makes a drawing-only `S.blast` at its seen size, a strike with `fx: false,
   sound: false` and its own `audio.blast`; Starfall a `whoosh`, the Maw a `collapse`; the
