@@ -177,7 +177,10 @@ void main() {
     float sigma = storm ? 0.02 : 0.05 * clamp(420.0 / A.w, 0.25, 1.6);
     // Long strides through the empty air about it, short ones inside it.
     float stride = clamp((t1 - t0) / 14.0, 60.0, 520.0);
-    float t = t0, tEmpty = t0;
+    // The first stride is begun at a different place in each pixel and each frame: a thin edge of
+    // the mass that a long stride would step over in one row of the picture and catch in the next
+    // is then caught in a share of the frames, and the filter makes a soft edge of it, not dashes.
+    float t = t0 + stride * jitter, tEmpty = t0;
     vec3 light = vec3(0.0);
     float through = 1.0, weighted = 0.0;
     vec3 keyLow = dayKey ? sunLight(A.y) : uMoonLight * 1.4;

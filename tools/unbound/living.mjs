@@ -197,6 +197,10 @@ export default async (kit) => {
   const burnt = await evaluate(`(() => { const f = __fernweh.debug.living.fire, t = ${S}.terrain; let all = 0, held = 0; for (const [i, j] of f.scarCoords.values()) { all++; if (t.held((i + 0.5) * 8, (j + 0.5) * 8, 0).length) held++; } return { all, held, lit: ${L}.storms.tally.lit }; })()`);
   claim('nor does their fire burn onto it', burnt.held === 0, `${burnt.held} of ${burnt.all} burnt cells of the world are on held ground`);
   control('the same fire did burn open ground', burnt.all > 0 && burnt.lit > 0, `${burnt.lit} bolts set fires, ${burnt.all} cells burnt`);
+  // What the wildfire is told of the ground about the carving, with the track's word on it and without.
+  const fuel = await evaluate(`(() => { const f = __fernweh.debug.living.fire, word = f.held, at = []; for (let i = 0; i < 24; i++) { const a = i * 0.2618, d = 60 + (i % 4) * 60; at.push([${HELD.x} + Math.cos(a) * d, ${HELD.z} + Math.sin(a) * d]); } const count = () => at.filter((p) => f.fuel(p[0], p[1]) > 0).length; const told = count(); f.held = null; const bare = count(); f.held = word; return { told, bare, n: at.length }; })()`);
+  claim('the wildfire finds nothing to burn on held ground', fuel.told === 0, `${fuel.told} of ${fuel.n} places within 240 m of the carving would burn`);
+  control('without the living world\'s word on it the same ground would burn', fuel.bare > fuel.n / 2, `${fuel.bare} of ${fuel.n} would`);
   // K on held ground: a storm comes, and will not answer.
   if ((await state()).heavy.length === 0 || (await state()).over < 0.3) { await tap('KeyK'); await step(120); }
   await heal();

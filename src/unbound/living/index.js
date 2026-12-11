@@ -89,7 +89,7 @@ export function create(S) {
       // and brews no storm and drops no star of its own.
       game.living.rule({ sky: true });
       // Held ground does not burn.
-      game.living.fire.held = help.heldFor(game.living.fire);
+      game.living.fire.held = help.heldFor();
       // And there is weather on the horizon from the first frame: a storm that will pass well to one side.
       const me = help.me(), side = rng.sign();
       storms.brew({ toward: [me[0], me[2]], out: 8200, aside: side * rng.range(5200, 6100), grown: 1, strength: 0.9, quiet: true });

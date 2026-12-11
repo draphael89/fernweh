@@ -175,7 +175,7 @@ void main() {
 }`;
 
 const MAX_FLAMES = 420;
-const BOLT_VERTS = 6 * 620;
+const BOLT_VERTS = 6 * 1400;
 
 export class Elements {
   constructor(gl) {
@@ -244,7 +244,8 @@ export class Elements {
       const drawn = [bolt.x + rng.range(-240, 240), 1650, bolt.z + rng.range(-240, 240)];
       const top = bolt.top ?? drawn;
       const wide = bolt.wide ?? 2.7;
-      const main = jagged(rng, top, [bolt.x, base, bolt.z], 6, 0.17, [top]);
+      // (and how finely it is broken: one that falls beside the eye is seen a few metres at a time)
+      const main = jagged(rng, top, [bolt.x, base, bolt.z], 6 + (bolt.fine ?? 0), 0.17, [top]);
       for (let i = 1; i < main.length; i++) ribbon(main[i - 1], main[i], wide, wide, glow);
       // A few forks that reach out and die.
       for (let f = 0; f < 6; f++) {

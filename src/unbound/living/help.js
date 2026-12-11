@@ -34,16 +34,19 @@ export function createHelp(S) {
     /** Whether held ground lies within r of a place. @param {number} x @param {number} z @param {number} [r] */
     held: (x, z, r = 0) => terrain.held(x, z, r).length > 0,
     /**
-     * Held ground as the wildfire asks about it (src/life/fire.js, `held`): every cell of its map
-     * within `margin` of a guard. The guards about the map are asked for once each time the map moves.
-     * @param {any} fire @param {number} [margin]
+     * Held ground as the wildfire asks about it (src/life/fire.js, `held`): whether a place is
+     * within `margin` of a guard. The guards are asked for once for each half-kilometre square
+     * of the world the fire comes to, and kept.
+     * @param {number} [margin]
      */
-    heldFor(fire, margin = 12) {
-      let from = null, guards = [];
+    heldFor(margin = 12) {
+      const SQUARE = 512, known = new Map();
       return (x, z) => {
-        if (fire.origin !== from) {
-          from = fire.origin;
-          guards = from ? terrain.held(from[0] + 768, from[1] + 768, 1100) : [];
+        const i = Math.floor(x / SQUARE), j = Math.floor(z / SQUARE), key = `${i},${j}`;
+        let guards = known.get(key);
+        if (!guards) {
+          guards = terrain.held((i + 0.5) * SQUARE, (j + 0.5) * SQUARE, SQUARE * 0.71 + margin);
+          known.set(key, guards);
         }
         for (const g of guards) {
           const dx = g.b[0] - g.a[0], dz = g.b[1] - g.a[1], l = dx * dx + dz * dz;

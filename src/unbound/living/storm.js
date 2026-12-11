@@ -34,6 +34,7 @@ export const STORM = {
     aimed: 0.3,             // the chance a bolt picks out a player who stands out under the cloud
     clear: 45,              // no bolt comes to ground nearer than this to held ground, m
     answer: 4,              // seconds between the bolts a caller may draw down on themselves (K under the cloud)
+    near: 400,              // a bolt this near the player always leaves its black ground (see strike())
   },
 };
 const ARC = [0.72, 0.82, 1.0];
@@ -182,6 +183,11 @@ export function createStorms(S, help, hazards, voice) {
   // A bolt comes to ground.
   function strike(cell, p) {
     const at = p.at, d = help.far(at[0], at[2]), dry = !p.aloft && help.dry(at[0], at[2]);
+    // The game keeps one map of what burns, a mile and a half across, and a bolt outside it would
+    // leave no mark. One that falls near the player is given its mark: the map goes to it, and
+    // fires far off behind the rain go out, leaving their black ground.
+    const fire = game.living.fire;
+    if (dry && d < STORM.bolt.near && fire.origin && fire.index(at[0], at[2]) < 0) fire.recentre(at[0], at[2]);
     const told = blast({
       at, radius: STORM.bolt.radius, damage: STORM.bolt.damage, fling: STORM.bolt.fling, lift: 4, kind: 'lightning',
       fell: dry, scorch: dry, fire: dry, shock: d < 500, startle: true,
@@ -191,7 +197,7 @@ export function createStorms(S, help, hazards, voice) {
     bolts++;
     cell.bolts++;
     felled += told.felled;
-    const burning = dry && !!game.living.fire.near(at[0], at[2], 20);
+    const burning = dry && !!fire.near(at[0], at[2], 20);
     if (burning) lit++;
     show(cell, at, d, 1);
     if (dry && d < 2600) {
@@ -215,7 +221,7 @@ export function createStorms(S, help, hazards, voice) {
       // Track 4's bolt, which brings its own light and thunder.
       fx.arc(top, at, { power: 1.5 * power, life: 0.8, colour: ARC });
     } else {
-      weather.bolts.push({ x: at[0], z: at[2], y: at[1], age: 0, seed, top, life: 0.8, power: 1.7 * power, wide: 3.2 });
+      weather.bolts.push({ x: at[0], z: at[2], y: at[1], age: 0, seed, top, life: 0.8, power: 1.7 * power, wide: 0.9, fine: d < 700 ? 2 : 0 });
       if (d < 2600) fx.light([at[0], at[1] + 30, at[2]], { colour: ARC, power: 130 * power, reach: 620, life: 0.55 });
       help.after(Math.min(d / 340, 6), () => audio.at('thunder', at, { size: clamp(1.1 - d / 2600, 0.4, 1) }));
     }
