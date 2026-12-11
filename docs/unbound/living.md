@@ -132,17 +132,20 @@ its draw) say what the numbers are worth. Milliseconds added to a frame:
 
 | the eye | before | after | bar | the march, after |
 |---|---|---|---|---|
-| only the horizon storm, in view (3.2 km off) | 3.84 | 0.44 | 1 | 161k rays, 4.8M readings of the noise |
-| only the horizon storm, the eye turned from it | 0.42 | -0.12 | 0.2 | none: no pass |
-| under a called storm, looking up into it | 11.99 | 0.70 | 3 | 355k rays, 14.1M |
-| under a called storm, on foot | 5.02 | 0.48 | 3 | 112k rays, 3.4M |
-| a called storm filling the sky, from 3.6 km | 12.14 | 1.12 | 3 | 185k rays, 9.4M |
-| a called storm with the eye turned from it | -0.20 | 0.09 | 0.2 | none: no pass |
+| only the horizon storm, in view (3.2 km off) | 3.84 | 0.61 | 1 | 161k rays, 5.6M readings of the noise |
+| only the horizon storm, the eye turned from it | 0.42 | -0.10 | 0.2 | none: no pass |
+| under a called storm, looking up into it | 11.99 | 0.73 | 3 | 355k rays, 15.9M |
+| under a called storm, on foot | 5.02 | 0.49 | 3 | 112k rays, 3.6M |
+| a called storm filling the sky, from 3.6 km | 12.14 | 1.00 | 3 | 185k rays, 11.2M |
+| a called storm with the eye turned from it | -0.20 | 0.00 | 0.2 | none: no pass |
 
-(Controls: before, a floor of 0.09 ms and the 1.5 ms seen as 1.49; after, 0.12 and 1.36. The
+(Controls: before, a floor of 0.09 ms and the 1.5 ms seen as 1.49; after, 0.07 and 1.44. The
 plain frame beside them was 6 to 13 ms. Other sessions were benching on the Mac throughout, with
-its load between 7 and 30; a run at load 30 read 0.71, 1.04, 0.70 and 0.94 for the four scenes
-with a storm in them, before the last saving.)
+its load between 7 and 30, and the tool refuses to judge when its controls do not hold: of the
+last four runs two were so refused. The column above is the last, on the veil as it stands; the
+other that held, on a base that lifted more and so cost a little less, read 0.44, 0.70, 0.48 and
+1.12 for the four scenes with a storm in them. No run, refused or not, read a scene over its
+bar.)
 
 How: a storm is held in three upright drums (its rain, its body, its crown); one with no drum in
 the picture is left out, and with none left there is no pass. The march goes into a picture of
@@ -154,14 +157,16 @@ the empty air inside the bounds is crossed in strides as long as the cloud there
 rain is crossed in a score of strides and shaded by the cloud's shape alone; there are three
 strides toward the light and only the nearest reads the small heaps; steps lengthen as less shows
 through. The look was held to the same eleven views at the same ticks, old against new, by eye
-and by difference: the towers' lumps are a little softer than they were at full size, and the
-underside is no longer a flat plate (it rises toward its rim), which was asked for.
+and by difference: the towers' lumps are a little softer than they were at full size. The
+underside was softened a little on the way, as asked (it gives way over more height and rises
+slightly toward its rim); more lift than that rounded a far tower's foot better but shrank the
+dark slab overhead to a lens, so a far tower still stands on something close to a disc.
 
 The time is not in the track's check, because a time on this Mac cannot be made to hold. What the
 check holds instead is counted: `skymass.counting` draws one frame in which each ray writes how
 often it read the noise, and `tools/unbound/living.mjs` has rows for no pass at all with no storm
 in the picture and for no more than 8 readings to a pixel of the picture with a storm seen whole
-and 15 from under it (4.6 and 9.9 today; three times that before the march was thinned). The cost
+and 17 from under it (5.6 and 11.6 today; 14 and 23 before the march was thinned). The cost
 tool prints the same counts beside its milliseconds and takes `--times n` (the veil drawn n times
 a frame, for telling two shaders apart on a busy machine) and `--part march|join` (the join is
 under 0.2 ms; the rest is the march).
