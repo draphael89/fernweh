@@ -9,12 +9,17 @@
 // A frame is two ticks and a draw, and the GPU is waited for after each (__fernweh.bench).
 // The control adds 1.5 ms to each tick of the track, which must be seen as at least 2 ms a frame.
 //
-// The last scenes are a cataclysm itself (src/unbound/spells), cast with its own key from where
-// the spells' check casts it, and they have a fourth arm, because a spell draws things of its own:
-//   bare    the spell with track 4 taken out of S.fx: what the spell costs by itself
-// so that hidden less bare is what the track's stepping adds to a spell, and drawn less hidden
-// what its drawing adds. Before each arm the last cast is let finish, its cut taken back, the
-// land let settle and the spell rested.
+// The last scene is a cataclysm itself (src/unbound/spells), cast once with its own key from where
+// the spells' check casts it. A cast takes seconds and the machine drifts in seconds, so it is
+// not set again for each arm: at each moment measured the world is held still (a freeze, asked for
+// again before every frame, so the same picture is drawn over and over) and the two arms are
+// taken by turns, 20 frames each back to back with one wait for the GPU at the end:
+//   drawn   the frame as it is played
+//   hidden  the same frame without the track's own passes
+// What the passes add is the median of each pair's difference. The track's step is timed inside
+// the page over the ticks before each moment (a frame is two of them). Its lamps and its bending
+// of the picture are the renderer's to draw and are in both arms. The bar is on passes and two
+// steps together: under 4 ms, a quarter of a 60 Hz frame.
 import { startServer } from '../../serve.mjs';
 import { withPage } from '../../browser.mjs';
 
@@ -36,17 +41,16 @@ const SCENES = [
   ['20 scars about, the eye standing in one', FOOT, `(() => { const S = ${S}; for (let i = 0; i < 20; i++) { const a = i * 2.4, d = i ? 30 + i * 22 : 0; S.fx.scorch(${PLAIN.x} + Math.sin(a) * d, ${PLAIN.z} + Math.cos(a) * d, 26); } })()`, 10],
   ['a scar 60 m off and nothing else', FOOT, `${S}.fx.scorch(${AHEAD(60)}[0], ${AHEAD(60)}[2], 26)`, 10],
 ];
-// name, the spell, where its middle is, ticks after its great blow to the measure
+// name, the spell, where its middle is, the moments measured (ticks after its great blow)
 const CASTS = [
-  ['Starfall from the wing, as the great star lands', 'starfall', { x: -1500, z: 6750 }, 16],
-  ['Starfall from the wing, 3 s after it', 'starfall', { x: -1500, z: 6750 }, 360],
+  ['Starfall cast from the wing', 'starfall', { x: -1500, z: 6750 }, [40, 130, 360, 720]],
 ];
 const C = `${U}.tracks.spells.check`;
 const SETTLED = `import('/src/world/edits.js').then((m) => { const land = __fernweh.debug.land; return m.edits.queue.length === 0 && !land.fine.pending && !land.wide.pending; })`;
 const median = (v) => { const s = [...v].sort((a, b) => a - b); return (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2; };
 
 const server = await startServer({ quiet: true });
-let worst = 0, control = null;
+let worst = 0, control = null, added = 0, plain = 0, casts = 0;
 try {
   await withPage({ width: 1600, height: 900 }, async ({ send, evaluate, waitFor, logs }) => {
     await send('Page.navigate', { url: `${server.url}index.html?unbound=1&seed=42&paused=1&quality=1&time=11` });
@@ -85,48 +89,71 @@ try {
       }
       const m = { none: median(got.none), hidden: median(got.hidden), drawn: median(got.drawn) }, t = median(tail.drawn);
       worst = Math.max(worst, m.drawn);
+      plain++;
       console.log(`${name.padEnd(48)} none ${m.none.toFixed(1)}  hidden ${m.hidden.toFixed(1)}  drawn ${m.drawn.toFixed(1)} (95th ${t.toFixed(1)})   stepping it +${(m.hidden - m.none).toFixed(2)}  drawing it +${(m.drawn - m.hidden).toFixed(2)}  = ${(100 * (m.drawn - m.none) / m.drawn).toFixed(0)}% of the frame   ${m.drawn < 16.7 ? 'under' : 'OVER'} 16.7`);
     }
     // ---- a cataclysm, cast
     const step = (n) => evaluate(`(__fernweh.step(${n}), true)`);
     const steps = async (n) => { for (let left = n; left > 0; left -= 30) await step(Math.min(left, 30)); };
     const tap = async (code) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, code, key: code.replace('Digit', '') }); };
-    const cast = async (id, place, after, arm) => {
-      // The last one over, its cut taken back, the land settled, the spell rested, nothing of the track's live.
-      for (let i = 0; i < 400 && (await evaluate(`!!${C}.act`)); i++) await step(20);
+    // `frames` frames of the world held still (a freeze asked for again before each), back to back,
+    // with one wait for the GPU at the end: ms a frame.
+    const held = (shown, frames) => evaluate(`(() => {
+      const c = ${FX}, t = ${S}.time, gl = document.getElementById('world').getContext('webgl2'), px = new Uint8Array(4);
+      const wait = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); };
+      c.shown = ${shown};
+      for (let i = 0; i < 3; i++) { t.hitstop(16); __fernweh.frame(); }
+      wait();
+      const t0 = performance.now();
+      for (let i = 0; i < ${frames}; i++) { t.hitstop(16); __fernweh.frame(); }
+      wait();
+      const ms = (performance.now() - t0) / ${frames};
+      c.shown = true;
+      return ms;
+    })()`);
+    for (const [name, id, place, marks] of CASTS.filter((s) => s[0].includes(only))) {
+      // Nothing of the last scene left, the land as it was made, the spell rested.
       await evaluate(`import('/src/world/edits.js').then((m) => { while (m.edits.undo()); return true; })`);
       for (let i = 0; i < 400 && !(await evaluate(SETTLED)); i++) await step(1);
-      await evaluate(`(() => { const c = ${FX}; ${S}.fx.equip(c); ${S}.fx.clear(); c.scars.forget(); c.shown = true; ${C}.rest(); return true; })()`);
+      await evaluate(`(() => { const c = ${FX}; ${S}.fx.clear(); c.scars.forget(); c.shown = true; ${C}.rest(); return true; })()`);
       const N = (await evaluate(`${C}.SPELLS`))[id], y = (await evaluate(`${S}.terrain.query([[${place.x}, ${place.z}]])`))[0];
       const put = () => evaluate(`(() => { const d = 3.4, f = [Math.sin(d), -Math.cos(d)]; __fernweh.teleport({ x: ${place.x} - f[0] * 620, y: ${y} + 230, z: ${place.z} - f[1] * 620, yaw: d, pitch: -Math.atan2(230, 620), speed: 16 }); return true; })()`);
       await put(); await step(12); await put(); await step(2);
-      if (arm === 'bare') await evaluate(`(${S}.fx.equip(null), true)`);
-      if (arm !== 'none') { await tap(N.key); await step(3); }
-      if (arm !== 'none' && !(await evaluate(`!!${C}.act`))) throw new Error(`${id} was not cast: ${await evaluate(`document.querySelector('.ub-say')?.textContent ?? ''`)}`);
-      await evaluate(`(${FX}.shown = ${arm !== 'hidden'}, true)`);
-      await steps(Math.round(N.blow * 120) + after - 3);
-      await put();
-      const b = await evaluate('__fernweh.bench(40)');
-      await evaluate(`(() => { const c = ${FX}; c.shown = true; ${S}.fx.equip(c); return true; })()`);
-      return b;
-    };
-    for (const [name, id, place, after] of CASTS.filter((s) => s[0].includes(only))) {
-      const order = ['none', 'bare', 'hidden', 'drawn'], got = { none: [], bare: [], hidden: [], drawn: [] }, tail = [];
-      for (let r = 0; r < rounds; r++) {
-        for (let i = 0; i < 4; i++) {
-          const arm = order[(i + r) % 4], b = await cast(id, place, after, arm);
-          got[arm].push(b.median);
-          if (arm === 'drawn') tail.push(b.p95);
+      const calm = [];
+      for (let i = 0; i < 3; i++) calm.push(await held(true, 20));
+      const before = median(calm);
+      await evaluate(`(__fernweh.tick(${S}.time.held), true)`);
+      // The track's own step, timed inside the page from here on.
+      await evaluate(`(() => { const t = ${U}.tracks.fx, raw = t.step; window.__spent = 0; window.__ticks = 0; t.step = (dt) => { const t0 = performance.now(); raw(dt); window.__spent += performance.now() - t0; window.__ticks++; }; return true; })()`);
+      await tap(N.key); await step(3);
+      if (!(await evaluate(`!!${C}.act`))) throw new Error(`${id} was not cast: ${await evaluate(`document.querySelector('.ub-say')?.textContent ?? ''`)}`);
+      console.log(`${name}: the eye ${Math.round(Math.hypot(620, 230))} m from its middle; before it is cast a frame of the held world is ${before.toFixed(1)} ms`);
+      let at = 3;
+      const blow = Math.round(N.blow * 120);
+      for (const mark of marks) {
+        await evaluate('(window.__spent = 0, window.__ticks = 0, true)');
+        await steps(blow + mark - at); at = blow + mark;
+        const ticked = await evaluate('window.__spent / Math.max(window.__ticks, 1)');
+        await put(); await step(1); at += 1;
+        const drawn = [], hidden = [];
+        for (let r = 0; r < rounds * 2; r++) {
+          for (const shown of r % 2 ? [false, true] : [true, false]) (shown ? drawn : hidden).push(await held(shown, 20));
         }
+        const live = await evaluate(`${FX}.live`);
+        const diff = drawn.map((v, r) => v - hidden[r]).sort((a, b) => a - b), adds = median(diff), d = median(drawn);
+        added = Math.max(added, adds + 2 * ticked);
+        casts++;
+        console.log(`  ${(mark / 120).toFixed(1).padStart(4)} s after the blow   hidden ${median(hidden).toFixed(1)}  drawn ${d.toFixed(1)}   its passes +${adds.toFixed(2)} ms a frame (the middle half of ${diff.length} pairs from ${diff[diff.length >> 2].toFixed(2)} to ${diff[(diff.length * 3) >> 2].toFixed(2)}) = ${(100 * adds / d).toFixed(0)}% of the frame; its step ${ticked.toFixed(3)} ms a tick over the ticks before   [${live.chunks} chunks, ${live.air} bodies of air, ${live.motes} motes]`);
+        // The freeze asked for last is let run out before the world is stepped on.
+        await evaluate(`(__fernweh.tick(${S}.time.held), true)`);
       }
-      const m = Object.fromEntries(order.map((a) => [a, median(got[a])]));
-      worst = Math.max(worst, m.drawn);
-      console.log(`${name.padEnd(48)} none ${m.none.toFixed(1)}  bare ${m.bare.toFixed(1)}  hidden ${m.hidden.toFixed(1)}  drawn ${m.drawn.toFixed(1)} (95th ${median(tail).toFixed(1)})   the spell by itself +${(m.bare - m.none).toFixed(2)}  the track stepped +${(m.hidden - m.bare).toFixed(2)}  and drawn +${(m.drawn - m.hidden).toFixed(2)}  = ${(100 * (m.drawn - m.bare) / m.drawn).toFixed(0)}% of the frame is the track's`);
     }
     const bad = logs.filter((l) => /^(exception|error)/.test(l) && !/WebSocket|ERR_CONNECTION_REFUSED/.test(l));
     if (bad.length) console.log('page reported:\n  ' + [...new Set(bad)].slice(0, 6).join('\n  '));
   });
 } finally { await server.close(); }
 const sees = control >= 2;
-console.log(`${worst < 16.7 && sees ? 'pass' : 'FAIL'}  the worst drawn median is ${worst.toFixed(1)} ms (bar 16.7)${sees ? '' : '; the control was not seen, so this judges nothing'}`);
-process.exit(worst < 16.7 && sees ? 0 : 1);
+if (!sees) console.log('the control was not seen, so this judges nothing');
+if (plain) console.log(`${worst < 16.7 && sees ? 'pass' : 'FAIL'}  the worst drawn median of the plain scenes is ${worst.toFixed(1)} ms (bar 16.7)`);
+if (casts) console.log(`${added < 4 && sees ? 'pass' : 'FAIL'}  the most the track adds to a frame of a cataclysm, its passes and two of its steps, is ${added.toFixed(2)} ms (bar 4)`);
+process.exit(worst < 16.7 && added < 4 && sees ? 0 : 1);
