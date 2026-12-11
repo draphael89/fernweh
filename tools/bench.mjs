@@ -1,6 +1,7 @@
 // Frame cost on this machine's GPU in the heavier places.
-//   node tools/bench.mjs [--size 2560x1440] [--seed 7|42] [--root DIR]
-// --root serves another copy of the game (a build to compare with); --seed runs one world's scenes.
+//   node tools/bench.mjs [--size 2560x1440] [--seed 7|42] [--root DIR] [--query "unbound=1"]
+// --root serves another copy of the game (a build to compare with); --seed runs one world's scenes;
+// --query adds to the address, so the same scenes can be timed in another mode.
 // Each scene is timed over 90 frames of two ticks and a draw, waiting for the GPU each time.
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
@@ -99,12 +100,12 @@ const worlds = [
   ]],
 ];
 
-const root = arg('--root', undefined), one = arg('--seed', null);
+const root = arg('--root', undefined), one = arg('--seed', null), query = arg('--query', '');
 const server = await startServer({ quiet: true, ...(root ? { root } : {}) });
 try {
   for (const [seed, scenes] of worlds.filter(([seed]) => !one || seed === Number(one))) {
     await withPage({ width, height }, async ({ evaluate, waitFor, send, logs }) => {
-      await send('Page.navigate', { url: `${server.url}index.html?seed=${seed}&paused=1` });
+      await send('Page.navigate', { url: `${server.url}index.html?seed=${seed}&paused=1${query ? `&${query}` : ''}` });
       await waitFor('window.__fernweh && window.__fernweh.ready', 'boot');
       await evaluate(`__fernweh.setMode('fly'), true`);
       for (const [name, at, then, after] of scenes) {
