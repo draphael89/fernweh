@@ -391,24 +391,31 @@ export async function create(S) {
       voice('cry', 1, 3000);
       audio.at('serpent', m.pos, { size: 1 }, 3000);
       fx.shockwave(m.pos, { reach: 260, life: 1, strength: 1 });
-      warned('crash', D.crash.warn, { at: under });
-      if (!terrain.wet(under[0], under[2])) ringAt(under, D.crash.radius, 2.2, fx.HUES.gold);
+      // Out of the air it will break the ground it falls on, and that ground is marked. Dying on the ground, nothing falls.
+      if (!e.grounded) {
+        warned('crash', D.crash.warn, { at: under });
+        if (!terrain.wet(under[0], under[2])) ringAt(under, D.crash.radius, 2.2, fx.HUES.gold);
+      }
     } else if (name === 'falling') {
       // The ground it will break is weighed while it falls, and not in the tick it lands.
       /** @type {[number, number]} */
       const to = [m.pos[0] + m.vel[0] / 1.5, m.pos[2] + m.vel[2] / 1.5];
-      grave = e.wet || heldAt(to[0], to[1], terrain.reachOf(D.crash.crater.r)) ? null : { at: to, plan: terrain.planCrater({ at: to, ...D.crash.crater }) };
+      grave = e.wet || e.fell < D.crash.onGround * 2 || heldAt(to[0], to[1], terrain.reachOf(D.crash.crater.r)) ? null : { at: to, plan: terrain.planCrater({ at: to, ...D.crash.crater }) };
     } else if (name === 'crashed') {
       stats.deaths++;
       const held = heldAt(e.at[0], e.at[2], D.crash.radius), k = clamp(e.fell / 60, D.crash.least, 1);
-      const done = quake(e.at, {
+      // What died on the ground only settles: no blow, no crater.
+      const fallen = e.fell >= D.crash.onGround * 2;
+      const done = fallen ? quake(e.at, {
         radius: D.crash.radius * k, damage: D.crash.damage * k, fling: D.crash.fling * k, heavy: true,
         crater: grave?.plan?.ok && !e.wet ? grave.plan : null, fell: !held, scorch: false,
-      });
+      }) : { crater: null };
       grave = null;
-      dust(e.at, 1);
-      fx.debris?.(e.at, { n: 40, speed: 26, size: 1.3, kind: 'earth', up: 0.7, radius: 14 });
-      fx.air?.(e.at, { radius: 26, height: 70, life: 9, kind: e.wet ? 'steam' : 'dust', rise: 12 });
+      dust(e.at, fallen ? 1 : 0.5);
+      if (fallen) {
+        fx.debris?.(e.at, { n: 40, speed: 26, size: 1.3, kind: 'earth', up: 0.7, radius: 14 });
+        fx.air?.(e.at, { radius: 26, height: 70, life: 9, kind: e.wet ? 'steam' : 'dust', rise: 12 });
+      }
       bus.emit('beasts:death', { at: e.at, crater: done.crater, wet: e.wet });
       S.say(`${D.name} is dead`, 5);
     }

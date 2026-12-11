@@ -56,7 +56,8 @@ export const DRAGON = {
   swoop: { reach: 8, damage: 30, knock: 18, lift: 6, stagger: 0.4, above: 100, from: 260 },
   slam: { radius: 15, damage: 22, fling: 16, warn: 0.55, least: 12 },   // struck down: it hurts who it falls on, if it fell faster than `least` m/s
   spent: 3.6,                 // s it stands on the ground after a round
-  crash: { radius: 46, damage: 90, fling: 30, crater: { r: 30, deep: 11, rim: 3.4 }, least: 0.55, warn: 1.9 },
+  // `onGround`: within this of standing it is on the ground, and its death there is no crash: nothing falls.
+  crash: { radius: 46, damage: 90, fling: 30, crater: { r: 30, deep: 11, rim: 3.4 }, least: 0.55, warn: 1.9, onGround: 3 },
 };
 
 const fwdOf = (yaw, pitch = 0) => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
@@ -410,8 +411,7 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
               // Where you will be when it gets there, if you do nothing.
               const far = V.dist(m.pos, T.pos), lead = Math.min(far / D.dive, 1.3);
               this.at = V.mad(T.pos, T.vel, lead * 0.8);
-              // It tips over into the dive in a third of a second: nothing of it turns in one tick.
-              m.speed = Math.max(m.speed, 18);
+              // It tips over into the dive in a third of a second: nothing of it turns or starts in one tick.
               this.phase = 'dive'; this.t = 0;
               m.attack = { kind: 'swoop', victims: new Set() };
             }
@@ -425,7 +425,7 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
             m.yaw = bearing(dir[0], dir[2]);
             m.pitch = Math.asin(clamp(dir[1], -1, 1));
             m.roll = damp(m.roll, 0, 3, dt);
-            m.speed = Math.min(D.dive, m.speed + (this.t < 0.4 ? 110 : 70) * dt);
+            m.speed = Math.min(D.dive, m.speed + (this.t < 0.4 ? 150 : 70) * dt);
             m.vel = V.scale(dir, m.speed);
             m.pos = V.mad(m.pos, m.vel, dt);
             const low = m.pos[1] < floorAt(m.pos[0] + dir[0] * m.speed * 0.5, m.pos[2] + dir[2] * m.speed * 0.5) + D.clear + 4;
@@ -675,7 +675,12 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
           unlook();
           jet(dt, false);
           if (this.phase === 'death') {
-            if (this.t === dt) { play('death', 0.25); this.top = Math.max(m.pos[1], g + D.low + 6); this.fellFrom = this.top - g; }
+            if (this.t === dt) {
+              play('death', 0.25);
+              // In the air it rears a last time before nothing holds it. On the ground it dies where it stands or lies.
+              this.top = m.pos[1] - g < D.stand + D.crash.onGround ? m.pos[1] : Math.max(m.pos[1], g + D.low + 6);
+              this.fellFrom = this.top - (g + D.stand);
+            }
             const limp = clips.death.events.limp;
             // A last rearing up, if it was low; then nothing holds it.
             if (m.time < limp) hold(dt, { y: this.top, quick: 1.8 });
@@ -685,7 +690,7 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
               m.pos = V.mad(m.pos, m.vel, dt);
             }
             m.pitch = damp(m.pitch, 0, 2, dt); m.roll = damp(m.roll, 0, 2, dt);
-            if (!this.told && m.time >= limp) { this.told = true; emit('falling', { at: [m.pos[0], g, m.pos[2]], wet }); }
+            if (!this.told && m.time >= limp) { this.told = true; emit('falling', { at: [m.pos[0], g, m.pos[2]], wet, fell: this.fellFrom }); }
             if (done('death')) { this.phase = 'fall'; play('fall', 0.25); }
             if (m.pos[1] <= g + D.stand) this.land(g, wet);
           } else if (this.phase === 'fall') {
@@ -828,8 +833,9 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
     die() {
       if (m.mode === 'dying' || m.mode === 'dead' || m.mode === 'gone') return false;
       m.mode = 'dying';
+      const g = floorAt(m.pos[0], m.pos[2]);
       begin(acts.die());
-      emit('dying', {});
+      emit('dying', { grounded: m.pos[1] - g < D.stand + D.crash.onGround });
       return true;
     },
     /** A new dragon, whole, at the roost. */
