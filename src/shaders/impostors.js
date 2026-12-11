@@ -65,7 +65,8 @@ in vec2 vUv;
 layout(location = 0) out vec4 oAlbedo;   // sqrt(albedo_or_tint_factor), alpha
 layout(location = 1) out vec4 oNormal;   // local normal*0.5+0.5, material code
 void main() {
-  int mat = int(vExtra.y + 0.5);
+  // (Low boughs carry 32 over their material; a tree far off wears them all.)
+  int mat = int(vExtra.y + 0.5) % 32;
   float vein = 0.0;
   float shade = clamp(0.32 + 0.68 * vExtra.x, 0.15, 1.15);
   vec3 n = normalize(vNormal);
@@ -286,7 +287,8 @@ void main() {
   vLocalView = localView;
   vColor = aB.rgb * (0.92 + 0.16 * fract(aC.w * 31.7));
   vColor = mix(vColor, vColor * vec3(1.5, 1.52, 1.45) + vec3(0.028, 0.04, 0.018), smoothstep(0.1, 0.8, gust) * 0.34);
-  vLight = vec3(sunVis, sh.g, aC.z);
+  // The record's third number holds snow below one (and, in twos above, how shut the canopy is).
+  vLight = vec3(sunVis, sh.g, fract(aC.z));
   vMisc = vec4(ct, st, fade, burnt);
   gl_Position = project(vRel);
 }`;
@@ -296,6 +298,7 @@ ${SHARED_LIT}
 uniform sampler2DArray uImpAlbedo;
 uniform sampler2DArray uImpNormal;
 uniform float uSpecies;
+uniform float uFrame;
 in vec3 vRel;
 in vec3 vLocalPos;
 in vec3 vLocalView;
@@ -330,7 +333,7 @@ void main() {
   float fade = vMisc.z;
   float af = abs(fade);
   if (af < 0.999) {
-    float r = ign(gl_FragCoord.xy, 0.0);
+    float r = ign(gl_FragCoord.xy, uFrame);
     if ((fade < 0.0 ? 1.0 - r : r) > af) discard;
   }
 

@@ -64,6 +64,10 @@ void main() {
     int species = r2.z < b.lagoon * 0.8 ? 2 : r2.z < b.lagoon * 0.8 + b.desert ? 3 : (r2.w < pineShare ? 0 : 1);
     float density = treeStands(wp, t, steep, b);
     if (species == 3) density = max(density, b.desert * 0.06 * step(steep, 0.18) * step(4.0, t.x));
+    // Where the canopy shuts the wood is tall: fewer stems, further apart, their crowns high over
+    // clear boles, with room to ride between them. (Palms and desert scrub keep their own ways.)
+    float shut = species < 2 ? smoothstep(0.42, 0.8, density) : 0.0;
+    if (r.z <= density && r.z > density * (1.0 - 0.4 * shut)) return;
     bool stray = false, boulder = false;
     if (r.z > density) {
       // Where no tree took: now and then a bush, or a rock shouldering through the turf.
@@ -75,12 +79,13 @@ void main() {
       species = boulder ? 4 : 3;
     }
     float line = treeLine(clim.x);
-    float scale = mix(0.6, 1.32, r.w * r.w * 0.6 + r.w * 0.4) * (1.0 - 0.45 * smoothstep(line - 230.0, line + 40.0, t.x)) * mix(0.76, 1.0, smoothstep(0.1, 0.65, density));
+    float scale = mix(mix(0.6, 0.94, shut), 1.32, r.w * r.w * 0.6 + r.w * 0.4) * (1.0 - 0.45 * smoothstep(line - 230.0, line + 40.0, t.x)) * mix(0.76, 1.0, smoothstep(0.1, 0.65, density));
     // A wood is all ages: a few old giants stand over the canopy and young growth fills under it.
     float age = fract(r.w * 53.7 + r2.y * 7.13);
     float old = smoothstep(0.90, 0.99, age) * smoothstep(0.25, 0.7, density);
-    float young = (1.0 - smoothstep(0.0, 0.2, age)) * smoothstep(0.2, 0.6, density);
-    scale *= (1.0 + 0.52 * old) * (1.0 - 0.45 * young);
+    // Young growth keeps to the wood's edge and its gaps; under a shut canopy there is none.
+    float young = (1.0 - smoothstep(0.0, 0.2, age)) * smoothstep(0.2, 0.6, density) * (1.0 - shut);
+    scale *= (1.0 + (0.52 - 0.2 * shut) * old) * (1.0 - 0.45 * young) * (1.0 + 0.36 * shut);
     float mixk = r2.x;
     vec3 col;
     if (species == 0) col = mix(vec3(0.020, 0.062, 0.030), vec3(0.058, 0.108, 0.030), mixk);
@@ -95,6 +100,10 @@ void main() {
         col = mix(vec3(0.61, 0.26, 0.38), vec3(0.89, 0.71, 0.73), flush);
       }
       col = mix(col, vec3(0.030, 0.118, 0.030), b.karst);
+      // A wood is not one green: whole stands run cooler and deeper, others warm toward olive
+      // and gold (the far canopy painted on the land takes the same turn; see shaders/terrain.js).
+      float tinge = gnoise(wp / 230.0 + 91.0);
+      if (species == 1) col *= mix(mix(vec3(1.0), vec3(0.74, 0.9, 0.98), smoothstep(0.08, 0.55, tinge)), vec3(1.24, 1.07, 0.66), smoothstep(0.08, 0.55, -tinge) * (1.0 - b.steppe));
       if (species == 1) {
         // Stands of a kind: oaks in the deep low woods, birches where the wood thins or climbs.
         float stand = gnoise(wp / 150.0 + 61.0) + (r2.w - 0.5) * 0.85 + (r.y - 0.5) * 0.5;
@@ -115,7 +124,8 @@ void main() {
       col = meadowColor(b, gnoise(wp / 290.0), gnoise(wp / 53.0 + 3.0)) * mix(0.5, 0.85, r2.x);
       col = mix(col, vec3(0.70, 0.28, 0.40), b.blossom * step(r.x, 0.4));
     }
-    float sink = 0.35;
+    // (A tree's roots meet the turf 0.35 up its own mesh, so a big tree is sunk by its size.)
+    float sink = 0.35 * max(scale, 1.0);
     if (boulder) {
       scale = 0.45 + 2.1 * r.w * r.w * r.w;
       col = mix(vec3(0.135, 0.126, 0.116), vec3(0.27, 0.243, 0.207), r2.x);
@@ -132,6 +142,7 @@ void main() {
       float age = fract(r.w * 37.71 + r2.y * 11.23);
       if (age < 0.105 * exposure) {
         species = 5;
+        scale /= 1.0 + 0.36 * shut;
         turn = atan(BREEZE.y, BREEZE.x) + (r2.x - 0.5) * 1.25;
       } else if (age < 0.78 * exposure) {
         // A negative turn stores a wind-pruned crown; rotation is periodic.
@@ -155,7 +166,8 @@ void main() {
     }
     oA = vec4(wp.x, t.x - sink, wp.y, scale);
     oB = vec4(col, float(species) + 1.0 + shelter * 0.49);
-    oC = vec4(turn, aspect, snow, r.x);
+    // Snow below one; how far the canopy is shut over this tree in the whole twos above it.
+    oC = vec4(turn, aspect, min(snow, 0.98) + 2.0 * floor(shut * 7.0 + 0.5), r.x);
     return;
   }
 
@@ -249,9 +261,12 @@ void main() {
     float inside = smoothstep(0.3, 0.7, forest);
     float heath = smoothstep(0.1, 0.55, gnoise(wp / 47.0 + 83.0) + gnoise(wp / 13.0 + 7.0) * 0.35) * (1.0 - smoothstep(0.0, 0.3, forest));
     float bloomy = flowerPatch(wp + 31.0, b);
-    float w0 = (edge * 0.34 + inside * 0.10 + heath * 0.05) * live;
-    float w1 = (edge * 0.16 + inside * 0.16) * live * (1.0 - b.steppe * 0.4);
-    float w2 = (edge * 0.30 + inside * 0.26 + heath * 0.10) * live * (1.0 - b.steppe * 0.5);
+    // Thickets and saplings want light: they crowd the wood's edge and its gaps. Under a shut
+    // canopy the floor is bracken, low enough to ride through and to see across.
+    float deep = smoothstep(0.42, 0.8, forest);
+    float w0 = (edge * 0.34 + inside * 0.10 * (1.0 - 0.85 * deep) + heath * 0.05) * live;
+    float w1 = (edge * 0.16 + inside * 0.16 * (1.0 - 0.9 * deep)) * live * (1.0 - b.steppe * 0.4);
+    float w2 = (edge * 0.30 + inside * (0.26 + 0.16 * deep) + heath * 0.10) * live * (1.0 - b.steppe * 0.5);
     float w3 = (heath * (0.16 + 0.3 * bloomy) + edge * 0.08 + bloomy * 0.05 * (1.0 - inside)) * live;
     float pick = r.z;
     int species = pick < w0 ? 0 : pick < w0 + w1 ? 1 : pick < w0 + w1 + w2 ? 2 : pick < w0 + w1 + w2 + w3 ? 3 : -1;
@@ -354,6 +369,9 @@ void skip() { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }
 bool softMat(int m) { return m != 0 && m != 6 && m != 13 && m != 14 && m != 15; }
 // The wind this plant feels: the gust passing over it, less whatever shelters it.
 float plantLee() { return clamp(fract(aB.w) * 2.04, 0.0, 1.0); }
+// A material number over 32 marks a low bough (LOW in render/plant-meshes.js).
+int matOf() { int m = int(aExtra.y + 0.5); return m >= 32 ? m - 32 : m; }
+bool lowBough() { return aExtra.y > 31.5; }
 `;
 
 const TREE_PLACE = `
@@ -361,18 +379,21 @@ uniform float uGroup;     // 0 trees, 1 things at your feet, 2 the understory
 uniform float uBlend;     // inner hand-over width
 uniform float uBlendOut;  // outer hand-over width
 struct Placed { vec3 world, p, n; vec2 scorch; float burnt, gust, fade; };
+// How far the canopy is shut over a tree, and the snow on it: one number in its record.
+float shutOver() { return uGroup < 0.5 ? floor(aC.z * 0.5) / 7.0 : 0.0; }
+float snowOn() { return uGroup < 0.5 ? fract(aC.z) : aC.z; }
 bool place(out Placed o) {
   vec2 wp = aA.xz;
-  int mat = int(aExtra.y + 0.5);
+  int mat = matOf();
   bool soft = softMat(mat);
   float jitter = fract(aC.w * 17.3);
+  // A tree in a closed wood has shed its low boughs: each tree whole, never half.
+  if (uGroup < 0.5 && lowBough() && shutOver() > 0.3 + 0.4 * fract(aC.w * 7.7)) return false;
   float fade = 1.0;
   float distXZ = distance(wp, uCamPos.xz);
   if (uGroup > 0.5) {
     float d = distance(vec3(wp.x, aA.y, wp.y), uCamPos);
     fade = 1.0 - smoothstep(uOuter * 0.72, uOuter, d + jitter * 4.0);
-    // A thicket the eye is all but inside gives way, so it never fills the view with one lump.
-    if (uGroup > 1.5) fade *= smoothstep(1.6, 5.0, d);
     if (fade < 0.015) return false;
   } else {
     // Smooth overlapping screen-door crossfade between adjacent tree rings (negative = complementary incoming side).
@@ -403,6 +424,15 @@ bool place(out Placed o) {
   }
   // Keep full physical scale while fading clutter via IGN screen-door dither (no balloon-shrinking).
   p *= aA.w * vec3(aC.y, 1.0, aC.y);
+  // A thicket the eye is all but inside draws down into the ground, whole and in its own shape:
+  // it never fills the view with one lump, and nothing of it is left half there.
+  if (uGroup > 1.5) {
+    float eye = distance(vec3(wp.x, aA.y + 0.8, wp.y), uCamPos);
+    p *= smoothstep(1.5, 4.4 + 1.2 * jitter, eye);
+    // The skin under a bush's leaves is its shade, for a way off. Close to, it draws in under
+    // the sprays, which are what the eye should meet.
+    if (mat == 1) p *= mix(vec3(0.6, 0.72, 0.6), vec3(1.0), smoothstep(5.0, 16.0, eye));
+  }
   // Align fallen logs and stones flush with the local ground slope.
   if (uGroup > 0.5 && uGroup < 1.5 && (species == 4 || species == 0)) {
     float glod = finestLod(wp);
@@ -488,7 +518,7 @@ void main() {
   Placed o;
   if (!place(o)) { skip(); return; }
   vec2 wp = aA.xz;
-  int mat = int(aExtra.y + 0.5);
+  int mat = matOf();
   bool soft = softMat(mat);
   int species = int(aB.w) - 1;
   vec3 col = aB.rgb;
@@ -507,6 +537,7 @@ void main() {
     float far = smoothstep(18.0, 80.0, distance(aA.xyz, uCamPos)) * smoothstep(0.35, 0.8, aExtra.x) * smoothstep(-0.1, 0.5, aNormal.y);
     col = mix(leaf, aB.rgb, 0.62 * far);
   }
+  if (uGroup > 1.5 && mat == 1) col *= mix(0.55, 1.0, smoothstep(5.0, 16.0, distance(aA.xyz, uCamPos)));
   // Leaves turned over by a gust show their pale sides, a spray at a time.
   if (mat == 3 || mat == 4 || mat == 5 || mat == 8 || (mat == 1 && soft)) {
     float turned = fract(floor(aUv.x) * 0.381 + aC.w * 13.0 + floor(aPos.y * 1.7) * 0.27);
@@ -520,7 +551,7 @@ void main() {
     }
   }
   // Snow on whatever faces up.
-  col = mix(col, vec3(0.78, 0.84, 0.92), aC.z * smoothstep(0.15, 0.75, aNormal.y + aExtra.x * 0.4 - 0.2) * (mat == 0 ? 0.5 : 1.0));
+  col = mix(col, vec3(0.78, 0.84, 0.92), snowOn() * smoothstep(0.15, 0.75, aNormal.y + aExtra.x * 0.4 - 0.2) * (mat == 0 ? 0.5 : 1.0));
   // Fire: char, and embers glowing in the bark while it burns.
   col = mix(col, vec3(0.018, 0.016, 0.015), o.burnt * (mat == 6 ? 0.6 : 1.0));
   float ember = o.scorch.y * step(0.86, fract(aPos.y * 3.7 + aPos.x * 5.1 + aC.w * 11.0)) * (0.6 + 0.4 * sin(uTime * 7.0 + aPos.y * 5.0 + aC.w * 20.0));
@@ -531,6 +562,9 @@ void main() {
   if (uGroup < 0.5) {
     if (mat == 0 || mat == 13) contact = 0.42 + 0.58 * smoothstep(0.1, 1.5, rise);
     else if (mat == 6) contact = 0.45 + 0.55 * smoothstep(0.1, 0.9, aPos.y);
+    // Under a shut canopy the sky reaches the crowns and little below them: boles stand dark
+    // against the lit leaves overhead, which is what gives a wood its depth.
+    if (species != 4) contact *= mix(1.0, 0.34 + 0.66 * smoothstep(1.2, 5.2, aPos.y), shutOver());
   } else if (species == 7 && uGroup < 1.5) contact = 0.5 + 0.5 * smoothstep(-0.03, 0.22, rise);
   else if (mat != 15) contact = 0.5 + 0.5 * smoothstep(0.0, mat == 6 ? 0.22 : 0.34, rise);
   vec2 sh = shadeAt(wp);
@@ -541,7 +575,8 @@ void main() {
   vNormal = o.n;
   vLeaf = soft ? 1.0 : 0.0;
   vMat = float(mat);
-  vUv = aUv;
+  // (A birch's bark is told from other pale wood by where its turn round the stem starts.)
+  vUv = uGroup < 0.5 && species == 8 && mat == 13 ? aUv + vec2(8.0, 0.0) : aUv;
   vFoliage = aPos * aA.w + aC.w * 37.0;
   vRise = rise;
   vRel = o.world - uCamPos;
@@ -549,6 +584,15 @@ void main() {
   // spray at a time (each spray has its own number), so nothing is left half there.
   vCulled = 0.0;
   vFade = o.fade;
+  // A bole the eye is pressed against, or one standing between the eye and the traveller, gives
+  // way whole, with its boughs and roots: never a wall of bark across a third of the picture.
+  if (uClear > 0.5 && uGroup < 0.5 && species != 4 && (mat == 0 || mat == 13)) {
+    float girth = (species == 7 ? 0.62 : species == 8 ? 0.2 : 0.46) * aA.w * aC.y;
+    vec2 eye = uCamPos.xz, to = uBirdPos.xz - eye;
+    float L = length(to);
+    float along = L < 24.0 && uBirdShade < 0.5 ? clamp(dot(wp - eye, to) / max(L * L, 1e-4), 0.0, 0.85) : 0.0;
+    vFade *= smoothstep(0.25, 0.9, distance(wp, eye + to * along) - girth);
+  }
   if (uClear > 0.5 && soft) {
     float d = length(vRel);
     float keep = smoothstep(0.9, 2.9, d);
@@ -562,6 +606,8 @@ void main() {
     float own = fract(sin(floor(aUv.x) * 12.9898 + aC.w * 78.233 + float(mat) * 3.7) * 43758.5453);
     vCulled = step(keep, own * 0.9 + 0.05);
   }
+  // Two marks the undergrowth, which is pressed aside at the eye and never dissolved there.
+  if (uGroup > 0.5 && vCulled < 0.5) vCulled = 2.0;
   gl_Position = project(vRel);
 }`;
 
@@ -577,7 +623,7 @@ void main() {
   Placed o;
   if (!place(o) || abs(o.fade) < 0.45) { skip(); return; }
   vUv = aUv;
-  vMat = aExtra.y;
+  vMat = float(matOf());
   vFoliage = aPos * aA.w + aC.w * 37.0;
   gl_Position = project(o.world - uCamPos);
 }`;
@@ -649,7 +695,7 @@ void main() {
   vec3 world = aA.xyz + p;
   float blade = aUv.x;
   float shade = aExtra.x;
-  vec3 col = aB.rgb * mix(0.5, 1.66, shade) * (0.84 + 0.32 * fract(blade * 7.31));
+  vec3 col = aB.rgb * mix(0.6, 1.66, shade) * (0.84 + 0.32 * fract(blade * 7.31));
   // A few blades gone to straw, a few fresher.
   col = mix(col, col * vec3(1.6, 1.3, 0.55) + vec3(0.035, 0.028, 0.0), step(0.84, blade) * 0.85);
   col = mix(col, col * vec3(0.85, 1.15, 0.8), step(blade, 0.12));
@@ -661,7 +707,7 @@ void main() {
   if (mat != 2) col = mix(col, col * vec3(1.55, 1.58, 1.7) + vec3(0.05, 0.068, 0.038), smoothstep(0.06, 0.7, gust) * smoothstep(0.1, 0.9, shade) * 0.9);
   col = mix(col, vec3(0.035, 0.028, 0.022), smoothstep(0.15, 0.5, burnt));
   vec2 sh = shadeAt(wp);
-  vLight = vec3(horizonLight(aA.y + 0.4, aA.y, sh.r) * cloudShadow(world) * mix(0.13, 1.0, birdShadow(world)), sh.g * (0.55 + 0.45 * smoothstep(0.0, 0.6, shade)), 0.28 + 0.72 * shade);
+  vLight = vec3(horizonLight(aA.y + 0.4, aA.y, sh.r) * cloudShadow(world) * mix(0.13, 1.0, birdShadow(world)), sh.g * (0.66 + 0.34 * smoothstep(0.0, 0.6, shade)), 0.34 + 0.66 * shade);
   vColor = col;
   vec3 ground = vec3(aC.x, sqrt(max(1.0 - dot(aC.xy, aC.xy), 0.0)), aC.y);
   vNormal = normalize(mix(mix(ground, n, 0.42), vec3(0.0, 1.0, 0.0), gust * 0.45));
@@ -725,23 +771,36 @@ void main() {
 // Shapes cut from cards: leaf sprays, needle sprays, palm fronds, fern fronds, petals, seeds.
 export const CUTS_GLSL = `
 float hash11(float x) { return fract(sin(x * 91.345 + 3.1) * 43758.5453); }
+// A spray of broadleaf: a leader and six side shoots, each hung with small leaves in ranks. The
+// leaves are a hand long on a card a stride across, so a crown reads as foliage, never as plates.
 float leafSpray(vec2 uv, out float vein) {
   float id = floor(uv.x);
   vec2 q = vec2(fract(uv.x), uv.y) * 2.0 - 1.0;
   vein = 0.0;
-  float hit = step(abs(q.x), 0.022) * step(q.y, 0.75);
-  for (int i = 0; i < 9; i++) {
-    float t = float(i) / 8.0;
-    float side = i == 8 ? 0.0 : (i % 2 == 0 ? 1.0 : -1.0);
-    float ang = side * (0.7 + 0.4 * hash11(id * 9.0 + float(i)));
-    vec2 dir = vec2(sin(ang), cos(ang));
-    vec2 dq = q - vec2(0.0, mix(-0.85, 0.55, t));
-    float len = i == 8 ? 0.45 : 0.36 + 0.14 * hash11(id * 3.0 + float(i) * 1.7);
-    float x = dot(dq, dir) / len;
-    if (x > 0.0 && x < 1.0) {
-      float w = len * 0.36 * pow(sin(PI * x), 0.75) * (1.0 - 0.3 * x);
-      float across = dot(dq, vec2(dir.y, -dir.x));
-      if (abs(across) < w) { hit = 1.0; vein = max(vein, (1.0 - abs(across) / w) * (across > 0.0 ? 1.0 : 0.72) + 0.12 * hash11(float(i) + id * 5.0)); }
+  float hit = 0.0;
+  for (int j = 0; j < 7; j++) {
+    float fj = float(j);
+    float side = j == 0 ? 0.0 : (j % 2 == 0 ? 1.0 : -1.0);
+    float ta = side * (0.72 + 0.36 * hash11(id * 7.0 + fj));
+    vec2 org = vec2(0.0, j == 0 ? -0.96 : mix(-0.78, 0.2, (fj - 1.0) / 5.0) + 0.07 * hash11(id * 3.0 + fj * 2.0));
+    vec2 tdir = vec2(sin(ta), cos(ta));
+    float tlen = j == 0 ? 1.68 : 0.5 + 0.2 * hash11(id * 5.0 + fj * 1.3);
+    vec2 d = q - org;
+    float along = dot(d, tdir), off = dot(d, vec2(tdir.y, -tdir.x));
+    if (along > 0.0 && along < tlen && abs(off) < 0.011 * (1.4 - along / tlen)) { hit = 1.0; vein = max(vein, 0.06); }
+    for (int i = 0; i < 7; i++) {
+      float fi = float(i);
+      float hand = i == 6 ? 0.0 : (i % 2 == 0 ? 1.0 : -1.0);
+      float la = ta + hand * (0.62 + 0.42 * hash11(id * 9.0 + fj * 6.0 + fi));
+      vec2 ldir = vec2(sin(la), cos(la));
+      vec2 dq = q - (org + tdir * (tlen * (fi + 0.7) / 7.0));
+      float len = 0.165 + 0.075 * hash11(id * 3.0 + fj * 1.7 + fi * 2.3);
+      float x = dot(dq, ldir) / len;
+      if (x > 0.0 && x < 1.0) {
+        float w = len * 0.36 * pow(sin(PI * x), 0.7) * (1.0 - 0.3 * x);
+        float across = dot(dq, vec2(ldir.y, -ldir.x));
+        if (abs(across) < w) { hit = 1.0; vein = max(vein, (1.0 - abs(across) / w) * (across > 0.0 ? 1.0 : 0.72) + 0.12 * hash11(fi + fj * 3.0 + id * 5.0)); }
+      }
     }
   }
   return hit;
@@ -888,18 +947,21 @@ void main() {
   vec3 albedo = vColor;
   int mat = int(vMat + 0.5);
   float gloss = 0.0, thin = 0.0, lift = 0.04, hold = 0.0;
-  if (vCulled > 0.5) discard;
+  if (vCulled > 0.5 && vCulled < 1.5) discard;
   float af = abs(vFade);
   if (af < 0.999) {
-    float r = ign(gl_FragCoord.xy, 0.0);
+    // The grain changes each frame, so the frames gathered over time settle into an even blend
+    // of the two rings and no fixed screen of dots stands in the picture.
+    float r = ign(gl_FragCoord.xy, uFrame);
     if ((vFade < 0.0 ? 1.0 - r : r) > af) discard;
   }
   // Leaves give way at the lens: in a close wood the eye is often inside a crown, and a leaf
   // half a metre off is a slab across the picture.
   // The lump inside a crown, there to darken its gaps from afar, goes first.
   // A bough across the eye goes too, later than its leaves.
-  if (mat <= 1 || (mat >= 3 && mat <= 5) || mat == 13) {
-    float near = mat == 1 ? smoothstep(2.6, 5.6, dist) : mat == 0 || mat == 13 ? smoothstep(0.5, 2.0, dist) : smoothstep(0.7, 2.8, dist);
+  // Wood gives way only at the lens itself: a bole a stride off is a bole, not a ghost of one.
+  if (vCulled < 1.5 && (mat <= 1 || (mat >= 3 && mat <= 5) || mat == 13)) {
+    float near = mat == 1 ? smoothstep(2.6, 5.6, dist) : mat == 0 || mat == 13 ? smoothstep(0.3, 0.75, dist) : smoothstep(0.5, 1.9, dist);
     if (near < 0.999 && ign(gl_FragCoord.xy, uFrame) > near) discard;
   }
   ${leafy ? `
@@ -983,6 +1045,21 @@ void main() {
     }
     albedo = mix(albedo, vec3(0.30, 0.33, 0.21), smoothstep(0.72, 0.8, patchy.r * 0.5 + texture(uCloudDetail, vFoliage / 0.71).b * 0.5) * 0.65 * near);
     lift = 0.03; hold = 1.0;
+  } else if (mat == 13 && vUv.x > 4.0) {
+    // Birch: chalk-white paper, fine dark lenticels drawn across it, black scars where boughs
+    // were shed, and rough dark bark climbing from the foot.
+    vec2 bu = vec2(fract(vUv.x), vUv.y + fract(vFoliage.x * 0.013) * 9.0);
+    float a = bu.x * TAU;
+    vec2 round = vec2(cos(a), sin(a));
+    float dash = gnoise(vec2(round.x * 2.6 + 7.0, bu.y * 19.0)) * 0.6 + gnoise(vec2(round.y * 2.6, bu.y * 23.0 + 3.0)) * 0.6;
+    float lenticel = smoothstep(0.34, 0.5, dash);
+    float scar = smoothstep(0.42, 0.56, gnoise(vec2(round.x * 1.4 + round.y * 0.9, bu.y * 0.95)) - abs(gnoise(vec2(round.y * 3.1, bu.y * 3.3 + 11.0))) * 0.5);
+    float foot = (1.0 - smoothstep(0.3, 1.7, vRise + gnoise(vec2(round.x * 3.0, round.y * 3.0 + bu.y * 1.5)) * 0.9));
+    albedo *= 0.94 + 0.12 * gnoise(vec2(round.x * 1.5, bu.y * 2.4)) - 0.1 * gnoise(vec2(a * 7.0, bu.y * 60.0));
+    albedo = mix(albedo, albedo * vec3(0.20, 0.17, 0.15), lenticel * 0.85);
+    albedo = mix(albedo, vec3(0.022, 0.02, 0.018), max(scar, foot * 0.9));
+    n = relief(n, vRel, (lenticel * -0.004 + max(scar, foot) * 0.012));
+    hold = 1.0;
   } else if (mat == 13) {
     albedo *= 0.72 + 0.38 * smoothstep(0.25, 0.5, fract(vUv.y * 3.0)) + gnoise(vUv * vec2(14.0, 2.0)) * 0.08;
     hold = 1.0;

@@ -306,6 +306,9 @@ void main() {
     meadow = mix(meadow, meadow * vec3(0.66, 0.9, 0.8), smoothstep(0.44, 0.2, g3.w * 0.6 + g1.w * 0.4) * 0.8 * swardKeep);
     swardTilt = vec3(g1.x * 0.44 * closeKeep + g2.x * 0.42 * swardKeep, 0.0, g1.y * 0.44 * closeKeep + g2.y * 0.42 * swardKeep) * lush;
   }
+  // Where blades stand, the ground between them lies in their shade: thatch, darker and greener,
+  // so the grass rises out of depth and does not stand on paint. It goes as the blades go.
+  meadow = mix(meadow, meadow * vec3(0.52, 0.64, 0.47), (1.0 - smoothstep(7.0, 30.0, dist)) * 0.7 * (1.0 - b.desert) * (1.0 - b.frost * 0.7) * (1.0 - buried));
   // From across the valley the hay catches light in long pale stands. Preserve their
   // gradual boundaries at the distance where individual tufts have disappeared.
   meadow *= 1.0 + (stand - 0.5) * (0.12 + 0.15 * smoothstep(22.0, 104.0, dist)) * (1.0 - b.desert);
@@ -393,6 +396,9 @@ void main() {
       float cl = gnoise(p / 71.0);
       vec3 conifer = vec3(0.022, 0.056, 0.024), broadleaf = vec3(0.054, 0.112, 0.020);
       float pineShare = coniferShare(p, h, clim, b);
+      // The cast of each stand, as the planting pass gives it to the trees themselves.
+      float tinge = gnoise(p / 230.0 + 91.0);
+      broadleaf *= mix(mix(vec3(1.0), vec3(0.74, 0.9, 0.98), smoothstep(0.08, 0.55, tinge)), vec3(1.24, 1.07, 0.66), smoothstep(0.08, 0.55, -tinge) * (1.0 - b.steppe));
       vec3 canopy = mix(broadleaf, conifer, clamp(pineShare + cl * 0.22, 0.0, 1.0));
       canopy = mix(canopy, mix(vec3(0.32, 0.095, 0.015), vec3(0.46, 0.25, 0.025), smoothstep(-0.25, 0.25, cl)), b.steppe);
       canopy = mix(canopy, vec3(0.58, 0.25, 0.33), b.blossom * smoothstep(-0.35, 0.05, cl));

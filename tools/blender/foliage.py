@@ -37,9 +37,13 @@ BUSH = [(0, 0.55, 0, 0.85), (0.62, 0.4, 0.3, 0.62), (-0.58, 0.42, -0.34, 0.64), 
 SHRUB = [(0, 1.0, 0, 1.2), (1.0, 0.65, 0.4, 0.85), (-0.8, 0.7, -0.5, 0.9)]
 
 CROWNS = {
-    "broadleafClose": dict(heart=(0, 5.4, 0), lumps=BROAD, squash=0.8, swell=1.0, pit=0.34, voxel=0.3, tris=520, seed=3),
+    # The close crowns come in two skins: the dome and shoulders, and the skirt of low boughs,
+    # which a tree in a closed wood has shed (LOW in src/render/plant-meshes.js).
+    "broadleafClose": dict(heart=(0, 5.4, 0), lumps=BROAD[:7], squash=0.8, swell=1.0, pit=0.34, voxel=0.3, tris=400, seed=3),
+    "broadleafSkirt": dict(heart=(0, 5.4, 0), lumps=BROAD[7:], squash=0.8, swell=1.0, pit=0.3, voxel=0.3, tris=160, seed=3),
     "broadleafMid": dict(heart=(0, 5.4, 0), lumps=BROAD, squash=0.8, swell=1.04, pit=0.3, voxel=0.42, tris=150, seed=3),
-    "oakClose": dict(heart=(0, 5.2, 0), lumps=OAK, squash=0.74, swell=1.0, pit=0.4, voxel=0.34, tris=600, seed=11),
+    "oakClose": dict(heart=(0, 5.2, 0), lumps=OAK[:7], squash=0.74, swell=1.0, pit=0.4, voxel=0.34, tris=440, seed=11),
+    "oakSkirt": dict(heart=(0, 5.2, 0), lumps=OAK[7:], squash=0.74, swell=1.0, pit=0.34, voxel=0.34, tris=220, seed=11),
     "oakMid": dict(heart=(0, 5.2, 0), lumps=OAK, squash=0.74, swell=1.04, pit=0.34, voxel=0.5, tris=180, seed=11),
     "birchClose": dict(heart=(0.2, 7.2, 0.05), lumps=BIRCH, squash=0.95, swell=0.98, pit=0.3, voxel=0.24, tris=400, seed=17),
     "birchMid": dict(heart=(0.2, 7.2, 0.05), lumps=BIRCH, squash=0.95, swell=1.06, pit=0.24, voxel=0.34, tris=110, seed=17),
