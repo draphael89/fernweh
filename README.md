@@ -255,6 +255,9 @@ world and the hour itself) · `?server=wss://…` another relay than the usual o
   and its journey are the same to the last bit, on every seed (`npm run check:far`). Each store
   of the land is laid in two passes, home inside a scissor box and the far lands over the rest.
   Wonders are still chosen on the land as it first was and then stood on the land as it is.
+  So are the small places, and the sea's sites whose patch of bed crosses the rim: whatever
+  searched ground past 19 km to settle about home settles where it always did, and what
+  settles past the rim on ground that has since moved is settled again on the ground as it is.
   The ground is drawn the same way: patches that lie wholly about home by the shader they always
   had, and patches that reach past it by a twin with the far lands' rock, snow line and lava
   spliced in.

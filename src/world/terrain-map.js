@@ -265,18 +265,19 @@ export class TerrainMap {
     return this.genEdited && edits.count ? this.genEdited : this.gen;
   }
 
-  generate(dest, origin, texel, by = this.maker()) {
+  generate(dest, origin, texel, by = this.maker(), first = false) {
     bindTarget(this.gl, dest);
-    this.lay(by, origin, texel, [0, 0, dest.w, dest.h]);
+    this.lay(by, origin, texel, [0, 0, dest.w, dest.h], first);
   }
 
   // Makes the land on the texels `box` ([i, j, wide, high]) of whatever is bound, a grid whose
   // corner is at `origin`: home with `by`, then the far lands over it with the twin of `by`,
-  // which leaves home's texels as they are.
-  lay(by, origin, texel, box) {
+  // which leaves home's texels as they are. `first` makes the land as it was before the far
+  // lands rose: home's own generator on every texel.
+  lay(by, origin, texel, box, first = false) {
     const { gl } = this;
     const uniforms = { uSeed: this.seed, uMode: 0, uOrigin: origin, uTexel: texel, uPoints: this.points };
-    const parts = landParts(origin, texel, box);
+    const parts = first ? { home: box, far: false } : landParts(origin, texel, box);
     gl.enable(gl.SCISSOR_TEST);
     if (parts.home) {
       by.use(uniforms, edits.uniforms);
@@ -698,8 +699,9 @@ export class TerrainMap {
   // actual 2 m terrain texels once when choosing a foundation, so the choice is
   // independent of the swimmer's approach. Consume the sampler before the next read.
   // `made` reads the land as it was made, as what the seed places is laid; it differs only
-  // once something has been cut (src/world/edits.js).
-  readBedPatch(x, z, made = false) {
+  // once something has been cut (src/world/edits.js). `first` reads it as it was before the far
+  // lands rose (src/world/provinces.js).
+  readBedPatch(x, z, made = false, first = false) {
     const { gl, fine } = this, size = fine.size, texel = fine.texel;
     const x0 = (Math.round(x / texel) - size / 2) * texel;
     const z0 = (Math.round(z / texel) - size / 2) * texel;
@@ -707,13 +709,13 @@ export class TerrainMap {
     const iz = Math.round((z0 - this.clip[1]) / texel - 0.5);
     const data = this.footingPixels ??= new Float32Array(size * size * 4);
     const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), asMade = made && edits.count > 0;
-    if (!asMade && this.centers[0] && ix >= 0 && iz >= 0 && ix + size <= SIZE && iz + size <= SIZE) {
+    if (!asMade && !first && this.centers[0] && ix >= 0 && iz >= 0 && ix + size <= SIZE && iz + size <= SIZE) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.heightTargets[0].fb);
       gl.readPixels(ix, iz, size, size, gl.RGBA, gl.FLOAT, data);
     } else {
       // Explicit remote queries and teleports can precede a clipmap recenter.
       const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), viewport = gl.getParameter(gl.VIEWPORT);
-      this.generate(fine.target, [x0 - texel / 2, z0 - texel / 2], texel, asMade ? this.gen : this.maker());
+      this.generate(fine.target, [x0 - texel / 2, z0 - texel / 2], texel, asMade ? this.gen : this.maker(), first);
       gl.readPixels(0, 0, size, size, gl.RGBA, gl.FLOAT, data);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
       gl.viewport(...viewport);
