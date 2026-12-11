@@ -510,9 +510,11 @@ def falling(seconds):
     def torn(phase):
         return math.sin(TAU * (3 * seconds / FALL - phase))
 
-    wing(P, "L", up=50 + 7 * torn(0.0), sweep=14, twist=-4, fold=0.24 + 0.05 * torn(0.2), bend=14 + 8 * torn(0.15), curl=-16 + 10 * torn(0.3))
-    wing(P, "R", up=70 + 8 * torn(0.4), sweep=26, twist=-2, fold=0.50 + 0.05 * torn(0.6), bend=10 + 8 * torn(0.55), curl=-14 + 10 * torn(0.7))
-    P.add("root", bank(ROLL - 14 + 9 * w) @ pitch(-12 + 5 * math.sin(TAU * seconds / FALL + 1.1)))
+    # (the fingers drawn together as the air closes them; neither wing reaches the other over the
+    # back, nor the tail that streams up between them: tools/dragon-check.mjs measures it)
+    wing(P, "L", up=30 + 6 * torn(0.0), sweep=14, twist=-4, fold=0.18 + 0.04 * torn(0.2), bend=14 + 7 * torn(0.15), curl=-14 + 9 * torn(0.3), fan=-8)
+    wing(P, "R", up=40 + 6 * torn(0.4), sweep=18, twist=-2, fold=0.21 + 0.04 * torn(0.6), bend=10 + 7 * torn(0.55), curl=-12 + 9 * torn(0.7), fan=-11)
+    P.add("root", bank(ROLL - 6 + 7 * w) @ pitch(-12 + 5 * math.sin(TAU * seconds / FALL + 1.1)))
     P.add("waist", pitch(-5))
     P.add("hips", pitch(-7))
     # limp legs, left behind by the body: all four streaming back along it, shaken by the air
@@ -529,7 +531,7 @@ def falling(seconds):
     neck(P, up=-36 + 6 * torn(0.25), left=14 + 9 * w, s=-8)
     P.add("head", pitch(-16 + 6 * torn(0.45)) @ yaw(12 + 8 * w) @ bank(26))
     P.add("jaw", turn(X, 11))
-    tail(P, lambda k: (-3.0 - 5.0 * k + 2.5 * k * torn(0.3 + 0.9 * k), -2.0 * k + 4.0 * k * math.sin(TAU * (seconds / FALL - 0.5 * k))))
+    tail(P, lambda k: (-3.0 - 5.0 * k + 2.5 * k * torn(0.3 + 0.9 * k), -2.0 * k + 2.5 * k * math.sin(TAU * (seconds / FALL - 0.5 * k))))
     P.curves["air"] = -0.9
     P.curves["fire"] = 0.0
     return P
@@ -553,7 +555,8 @@ def death(t):
     P.add("chest", pitch(8 * recoil))
     for side in "LR":
         wing(P, side, up=22 * recoil * (1 - gone), fan=3 * recoil)
-    wing(P, "R", fold=0.36 * bump(s, 0.35, 0.80, 0.95, 1.7), curl=20 * bump(s, 0.35, 0.80, 0.95, 1.7))
+    gives = bump(s, 0.35, 0.80, 0.95, 1.7)         # (buckling above its hind leg, not through it)
+    wing(P, "R", up=10 * gives, fold=0.28 * gives, curl=8 * gives)
     P.root += Vector((0, 0.10 * recoil, -0.15 * gone))
     return P
 
@@ -599,10 +602,10 @@ def lying():
     y = {name: tail[1] for name, _, _, tail in BONES}
     spine = [("waist", girth(y["waist"]), 8, 20), ("hips", girth(y["hips"]), 8, 20)]
     throat = [(b, girth(y[b]) + (0.07 if b == "neck6" else 0.03), 14, 32) for b in NECK] + [("head", 0.20, 40, 14, 40)]
-    behind = [(b, max(girth(y[b]) + 0.016, 0.05 if n < 8 else 0.075), 6, 12, 5 if n < 6 else 40) for n, b in enumerate(TAILS)]
+    behind = [(b, max(girth(y[b]) + 0.016, 0.05 if n < 7 else 0.098), 6, 12, 5 if n < 6 else 40) for n, b in enumerate(TAILS)]
     chains = [spine, throat, behind]
     for side in "LR":
-        chains.append([(f"humerus.{side}", 0.10, 70, 60), (f"radius.{side}", 0.07, 60, 40, 50, Y), (f"hand.{side}", 0.055, 60, 40, 50, Y), (f"thumb.{side}", 0.04, 70, 40)]
+        chains.append([(f"humerus.{side}", 0.10 if side == "L" else 0.125, 70, 60), (f"radius.{side}", 0.07, 60, 40, 50, Y), (f"hand.{side}", 0.055, 60, 40, 50, Y), (f"thumb.{side}", 0.04, 70, 40)]
                       + [(f"f{k}{j}.{side}", c, 70, 40) for k in "1234" for j, c in zip("abc", (0.05 + 0.006 * int(k), 0.04 + 0.004 * int(k), 0.02))])
         chains.append([(f"thigh.{side}", 0.16, 80, 70), (f"shin.{side}", 0.08, 70, 60), (f"hock.{side}", 0.07, 70, 60), (f"foot.{side}", 0.085, 70, 60, 180, X, 0)])
         chains.append([(f"arm.{side}", 0.10, 70, 70), (f"forearm.{side}", 0.075, 70, 60), (f"paw.{side}", 0.06, 70, 60, 180)])
