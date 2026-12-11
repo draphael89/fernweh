@@ -12,9 +12,7 @@
 // Sound is slow. A blast a kilometre off is seen at once and heard three seconds later, and by
 // then it is mostly its low end: placed() works that out from the distance.
 
-const clamp = (x, a = 0, b = 1) => (x < a ? a : x > b ? b : x);
-const lerp = (a, b, k) => a + (b - a) * k;
-const step = (a, b, x) => { const k = clamp((x - a) / (b - a)); return k * k * (3 - 2 * k); };
+import { clamp, lerp, smoothstep } from '../../core/math.js';
 
 export const SOUND_SPEED = 343;      // m/s
 export const LATE_MOST = 5;          // s: no sound comes later than this, however far
@@ -72,11 +70,11 @@ function placed(k, how, { loud = 1, reach = 400, bright = 14000, floor = 0.02, h
   input.gain.value = loud * Math.max(floor, 1 / (1 + d / reach));
   const lp = ctx.createBiquadFilter();
   lp.type = 'lowpass';
-  lp.frequency.value = lerp(bright, Math.min(bright, 420), step(150, 5000, d));
+  lp.frequency.value = lerp(bright, Math.min(bright, 420), smoothstep(150, 5000, d));
   lp.Q.value = 0.5;
   const pan = ctx.createStereoPanner();
-  pan.pan.value = clamp(how.pan ?? 0, -1, 1) * lerp(0.8, 0.4, step(200, 3000, d));
-  const dry = ctx.createGain(), wet = ctx.createGain(), away = step(120, 3000, d);
+  pan.pan.value = clamp(how.pan ?? 0, -1, 1) * lerp(0.8, 0.4, smoothstep(200, 3000, d));
+  const dry = ctx.createGain(), wet = ctx.createGain(), away = smoothstep(120, 3000, d);
   dry.gain.value = 1 - 0.4 * away;
   wet.gain.value = clamp(0.12 + 0.55 * away + hall);
   input.connect(lp).connect(pan);
@@ -96,7 +94,7 @@ function blast(k, t, how = {}) {
   if (many(k, 'ub-blast', 5)) return null;
   const size = clamp(how.size ?? 1, 0.25, 3), p = placed(k, how, { loud: 0.95 + 0.3 * Math.min(size, 2), reach: 520 + 420 * size, bright: 15000, floor: 0.03, hall: 0.1 });
   const at = t + p.late, tail = 3.2 + 2.6 * size, end = at + tail + 0.4, m = maker(k, p.nodes);
-  const near = 1 - step(80, 1400, p.d);
+  const near = 1 - smoothstep(80, 1400, p.d);
   // The blow in the chest: a sine falling from a drum's note to the floor of hearing.
   const sub = m.osc('sine', 80, at, at + 2.4 + size), subG = m.gain(0), subS = m.shaper();
   sub.frequency.setValueAtTime(92 / size ** 0.3, at);
@@ -174,7 +172,7 @@ function collapse(k, t, how = {}) {
 function thunder(k, t, how = {}) {
   if (many(k, 'ub-thunder', 4)) return null;
   const power = clamp(how.power ?? 1, 0.2, 2), p = placed(k, how, { loud: 0.85 * power, reach: 700, bright: 16000, floor: 0.04, hall: 0.2 });
-  const at = t + p.late, tail = 2.6 + 1.6 * power, end = at + tail + 0.3, m = maker(k, p.nodes), near = 1 - step(100, 1500, p.d);
+  const at = t + p.late, tail = 2.6 + 1.6 * power, end = at + tail + 0.3, m = maker(k, p.nodes), near = 1 - smoothstep(100, 1500, p.d);
   // The tear: a handful of cracks on each other's heels.
   let x = 0;
   for (let i = 0; i < 5 && near > 0.02; i++) {
