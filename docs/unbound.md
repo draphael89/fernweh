@@ -76,9 +76,14 @@ judged from the pictures the checks take, by whoever changed it.
   Blender (`tools/blender/dragon*.py`, `assets/dragon.hero`). Judged blind beside the bodies, it
   scored 6.5 out of 10, the horse 6 and the bird 4. Four faults in its art are being mended,
   and are not mended on this page's commit.
-- **The living world** (track 7) is not merged. It is on the branch `unbound/living`, with its
-  notes in `docs/unbound/living.md` there. Here `src/unbound/living/` is the stub, `K` and `;`
-  are bound to nothing, and no storm comes.
+- **The living world** (track 7, `docs/unbound/living.md`). Storms are places that cross the
+  world on its one wind: a tower of cloud far off, a dark slab, rain and bolts overhead. Every
+  bolt is warned of for 1.8 s (two rings and a rising light) and lands where it was marked,
+  through `S.blast`: it hurts, throws, fells trees, blackens the ground and can set fire. **K**
+  calls a storm down, or under one asks it for its bolt; **;** shows what is abroad (top
+  right). Herds hear a fight and bolt, and come back. A director paces it so that the sky
+  leaves a player who is already in a fight alone. The cloud is a veil marched at half size
+  only where a storm is in the picture, and costs nothing when none is.
 
 Not built:
 
@@ -86,7 +91,7 @@ Not built:
   nothing casts it: `9` and `0` are kept for it and bound to nothing.
 - **Foes remodelled for Unbound.** That track was dropped: the foes are the living world's own
   wolves, bears and eagles, driven in a fight by `src/unbound/combat/foes.js`.
-- **Living events other than the storm** (and, until track 7 merges, the storm).
+- **Living events other than the storm.** No quake, flood, eruption or migration of its own.
 - **The mouse as an aim on the wing.** It is built and switched off: nothing sets `mouseAim` in
   `src/core/input.js`, so on the wing the mouse steers as it does in the calm game.
 - **Thumbs and gamepads.** Unbound has no touch or gamepad verbs, so where there are thumbs and
@@ -694,6 +699,8 @@ Bound today:
 | `8` | Pyre | spells |
 | `O` | call the dragon | beasts |
 | `'` | send the dragon home | beasts |
+| `K` | call a storm down; under one, ask it for its bolt | living |
+| `;` | show or put away what is abroad | living |
 
 Kept for each track (bind only your own):
 
@@ -705,10 +712,10 @@ Kept for each track (bind only your own):
 | fx | `[` `,` | both |
 | world | `]` `.` | both |
 | beasts | `O` `'` | none |
-| living | `K` `;` | both on this branch; track 7's branch binds them (a storm called down, and its almanac) |
+| living | `K` `;` | none |
 
 The key card (bottom left) lists the keys the rest of the HUD does not name: the bodies, `X` and
-`Z` as they are in the body you are in, the dragon's `O` and `'`, `F`, the blade's `B` and `U`,
+`Z` as they are in the body you are in, the dragon's `O` and `'`, the storm's `K` and `;`, `F`, the blade's `B` and `U`,
 and `` ` ``. It gives the
 spells one row ("Spells: the bar below") and the attacks none: the spells are named on their bar
 at the foot of the picture, and the body's three moves beside the health. For 10.5 s after a
@@ -794,7 +801,6 @@ Still open between tracks (each checked in the code at this page's commit):
 - The mouse as an aim on the wing (track 3) is built and switched off: nothing sets `mouseAim` (`src/core/input.js`). The check kit (the lead's) cannot hold the pointer, so it cannot be proved.
 - On foot the eye leans to a foe only within 34 m and does not look up (track 3), so a wizard cannot keep the dragon in the picture while it circles overhead.
 - The foe's bar (track 2) names whoever was struck last and knows no great foe: the dragon hides its own bar while combat's names it, and its many capsules share one health by the beasts track's own bookkeeping, not through `combat.add`.
-- The four cataclysms (track 1) hand `fx.debris` an `up` of 30 to 110; it takes 0 to 1 (track 4), so their stone goes all but straight up.
 - `fx.particles('smoke', …)` in `src/unbound/combat/rivals.js` (track 2) is not a kind, and is drawn as dust.
 - `fx.arc` (track 4) has no quiet way to draw a line: the eagle's warning line was taken out for it (track 2).
 - `S.blast` (track 1) fells trees only near the player: `plants.trunksNear()` (track 5) knows no others.
@@ -967,13 +973,13 @@ and any found in the code since.
 
 | Track | Done | Not done | Admitted faults |
 |---|---|---|---|
-| 1 spells | Smite (`4`) and four cataclysms (`5` to `8`), each a warned blow and one edit slot, saved and reloaded; the spell bar; held ground and the sea refused; `S.blast` asks the land itself far off, and deals a great blast as a front going out | Tempest (`9`, `0`); a spell that cuts the sea or the sky; Pyre in the sea; a full world, handled but not proved by the check | Trees are felled only near the player. The Maw does not swallow thrown rock or drag the player. The cataclysms' stone goes all but straight up (their `up` to `fx.debris` is 30 to 110) |
+| 1 spells | Smite (`4`) and four cataclysms (`5` to `8`), each a warned blow and one edit slot, saved and reloaded; the spell bar; held ground and the sea refused; `S.blast` asks the land itself far off, and deals a great blast as a front going out | Tempest (`9`, `0`); a spell that cuts the sea or the sky; Pyre in the sea; a full world, handled but not proved by the check | Trees are felled only near the player. The Maw does not swallow thrown rock or drag the player. |
 | 2 combat | three moves a body; wolves, bears and eagles that warn every strike; one rival wizard on the player's body code; the director and the sky's answer to a bird that strikes from out of reach; the HUD of a fight | a second rival, a wizard with wolves, a wizard in the sky; combos beyond the third blow; PvP; a round of fights retuned for the merged controls | The horse's Charge runs on 3.4 s whatever the reins say. Bird against bear takes 20 s and more. The eagle's warning line was taken out. The horse has no rearing pose. On seed 42 the wolves at the waking place kill a wizard who only stands there in about 23 s. A horse's blow on a rival in the air and spent is multiplied twice, with no cap |
 | 3 controls | instant shifting anywhere, and the air answering the hands; `X` and `Z` in every body, paid for in wind; soft framing on the ground and on the wing; the wizard's roll, glide, knee and fall | the mouse as an aim on the wing (built, off); anything for the dolphin but leaving the sea; touch and gamepad | The new poses were judged from the check's pictures, not by a hand in play. The horse down keeps its hindquarters up. The blink shows nothing at either end. Several built things are held by no row of the check |
 | 4 fx | bodies of air (fire, smoke, dust, ash, steam), thrown stone, scars, motes and bolts, the whirlwind and the dark star, a shock front along the ground, Unbound's own voices; an explosion's flash that falls off with distance | anything on its keys `[` and `,`; a blast into water worked on | The whirlwind reads thin far off and the dark star is small. Chunks have no least size on the screen. Stones thrown past about 4 km fall through. Three blasts close together lose the first one's smoke. A close Smite is seen from inside its own ball of fire |
 | 5 world | the far lands and the lusher land, in both modes ("The world both modes share"); `npm run check:far` | anything of its own under the flag: `src/unbound/world/` is still the stub, and `]` and `.` are bound to nothing; notes of its own (`README.md` says what it is) | The far lands' lava is light and colour only. The far summits have not been looked at on a card that cannot filter float textures (`README.md`, "Known limits") |
 | 6 beasts | one great dragon: its summit and its round of sky, a fight with every blow warned, staggered and brought down by any body, its death and crater, `O` and `'`; modelled, rigged, painted and animated in Blender | a second dragon or young; a fight with other animals; co-op | The wing membranes have no thickness. A wizard on foot cannot look up at it while it circles. Its swoop does not reach the ground. Judged blind it scored 6.5 out of 10 (the horse 6, the bird 4), and four faults in its art are being mended. Its notes say the eye cannot frame it; that is out of date (`combat.of()` finds it) |
-| 7 living | nothing on this branch: its storm, its director and its herds are on `unbound/living`, not merged | every living event but the storm | (on its branch) Under a storm the sky is mostly gloom and rain. A bolt beside the eye is a thin line. Fires far off go out when a bolt moves the one fire map |
+| 7 living | storms that cross the world, with a cloud that is drawn only where one is in the picture; bolts that are warned of and land where marked, by `S.blast`; herds that hear a fight, bolt and regroup; a director that paces it and spares a player in a fight; `K` and `;` | every living event but the storm | A far tower of cloud stands on a flat base. Under a storm the sky is mostly gloom and rain. A bolt more than 400 m off leaves smoke and felled trees and no black mark. Near thunder was read from the sound log, not listened to. Its cost was measured on a busy Mac (0.6 to 1.9 ms where a storm is in the picture) and is held in the check by counts, not by a time |
 
 Judged at the end: each of bird, horse and wizard kills an enemy; enemies hurt you; every spell
 visibly changes the land or kills what it hits without touching a held place; changing body

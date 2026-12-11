@@ -118,7 +118,8 @@ wizard blinks. The **left button** attacks, **G** is the heavy move and **Y** th
 feather storm for the bird; hooves, charge and rear kick for the horse; bolt (held, an orb), shock nova or meteor slam,
 and ward for the wizard. **4** to **8** are Smite, Starfall, Sunder, Maw and Pyre, each warned, each cut into the land
 for good. Wolves, bears, eagles, another wizard and a great dragon fight back, and warn before every strike; **O** calls
-the dragon and **'** sends it home. The blade of `?sandbox` is here too, and the held places are held. A card at the
+the dragon and **'** sends it home. Storms cross the world and their bolts are marked on the ground before they land;
+**K** calls one down and **;** shows what is abroad. The blade of `?sandbox` is here too, and the held places are held. A card at the
 bottom left lists the keys (**`** hides it). Take wing stays the calm journey; there is no Unbound with a companion.
 `npm run check:unbound` drives it with the keys and the mouse (`-- --only <track>` runs one part), `npm run check:far`
 holds the far lands, and `docs/unbound.md` is how it is put together.

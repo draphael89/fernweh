@@ -65,8 +65,9 @@ export function create(S) {
   };
   const director = createDirector(S, hazards, voice, [stormAct]);
 
-  keys.bind('living-call', { codes: ['KeyK'], owner: 'living', says: 'call a storm · under it, its bolt' });
-  keys.bind('living-almanac', { codes: ['Semicolon'], owner: 'living', says: 'almanac' });
+  // Said as the key card says its other rows: a capital, and short enough for one line of it.
+  keys.bind('living-call', { codes: ['KeyK'], owner: 'living', says: 'Call a storm, or its bolt' });
+  keys.bind('living-almanac', { codes: ['Semicolon'], owner: 'living', says: 'What is abroad' });
   const WHY = { none: 'The storm is not yet ripe', soon: 'The sky gathers itself', safe: 'The sky passes you over', held: 'The sky will not strike this ground' };
   keys.on('living-call', () => {
     const me = help.me();
