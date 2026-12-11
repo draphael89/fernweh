@@ -36,18 +36,22 @@ export const DRAGON = {
   again: { after: 40, away: 500 },   // a dead one left this long and this far behind, another keeps the summit
   called: { from: 640, up: 150 },    // called from farther off than this, it is already this near, and this high
   // Its summit: the best peak between `near` and `far` of the waking place, at least `least` high, `clearOf` m from held ground.
-  lair: { near: 1300, far: 2900, step: 58, least: 140, clearOf: 420 },
+  lair: { near: 1300, far: 3400, step: 58, least: 140, clearOf: 420 },
+  // Its beat: a round of sky one of `from` m out from the waking place, up to `aside` rad to either side of the way the
+  // waker looks, `clearOf` m from the arch of home, `r` across, `up` m over the ground there.
+  beat: { from: [1100, 1250, 1400], aside: 0.5, clearOf: 700, r: 240, up: 170, stay: 80 },
   cruise: 46, fast: 70, far: 120, dive: 96, hoverMost: 26, turn: 0.85,
   clear: 24,                  // m: as near as its middle comes to the ground on the wing (its wings beat 17 m below it)
   low: 14,                    // its middle above the ground in the low hover: the tail trails within reach of the ground
   stand: 9.18,                // and standing (the file's own: rig.ground)
   // The head is drawn back slowly (`slow` of the clip's pace until it strikes): the place it will bite is fixed at `freeze`.
-  bite: { freeze: 0.2, hit: 0.733, slow: 0.72, reach: 2.9, damage: 34, knock: 15, lift: 5, stagger: 0.4, ahead: 20.9, under: 13.2, pitch: -0.4, within: 46 },
-  tail: { from: 0.8, to: 1.6, reach: 2.4, damage: 24, knock: 24, lift: 9, stagger: 0.45, drop: 6.5, within: 30 },
+  // `back`: when the head is taken back up. `least`: as near as its middle comes to the ground in it.
+  bite: { freeze: 0.2, hit: 0.733, back: 1.0, slow: 0.6, reach: 2.6, damage: 34, knock: 15, lift: 5, stagger: 0.4, pitch: -0.4, least: 9.5, within: 46 },
+  tail: { from: 0.8, to: 1.6, reach: 3, damage: 24, knock: 24, lift: 9, stagger: 0.45, drop: 6.5, within: 30 },
   // The breath. On the ground the place it will burn is fixed `lock` s before the fire comes, and the fire then creeps
   // after you at `track` m/s (slower than a walk). `core`: the share of the flame's width that burns. `past`: m the fire
   // runs on along the ground it strikes. `burn`: the round of ground each step of it blackens, `clearOf` m short of held ground.
-  fire: { warn: 1, lock: 0.7, dps: 36, every: 0.25, burnEvery: 0.22, burn: 9, track: 2.6, trackAir: 0.42, near: 34, far: 88, core: 0.8, past: 5, clearOf: 3, wild: 130, linger: 5 },
+  fire: { warn: 1, lock: 0.8, dps: 36, every: 0.25, burnEvery: 0.22, burn: 9, track: 1.5, trackAir: 0.42, near: 34, far: 88, core: 0.55, past: 5, clearOf: 3, wild: 130, linger: 5 },
   strafe: { height: 38, lead: 46, speed: 50, warn: 1.1, run: 2.7, from: 260 },
   swoop: { reach: 8, damage: 30, knock: 18, lift: 6, stagger: 0.4, above: 100, from: 260 },
   slam: { radius: 15, damage: 22, fling: 16, warn: 0.55, least: 12 },   // struck down: it hurts who it falls on, if it fell faster than `least` m/s
@@ -63,10 +67,13 @@ const ease = (a, b, x) => smoothstep(a, b, x);
 /**
  * @param {{ clips: Record<string, { seconds: number, loop: boolean, events: Record<string, number> }>,
  *           rng: () => number, ground: (x: number, z: number) => number | null,
- *           lair: { x: number, y: number, z: number } }} world
+ *           lair: { x: number, y: number, z: number }, beat?: { x: number, y: number, z: number, r: number } | null,
+ *           measures?: { bite: number[] } }} world
  *   ground: the land's height at a place, or null where it is not known (far from the player).
+ *   lair: its summit. beat: the round of sky it keeps watch from between its rests there, if it has one.
+ *   measures: taken from the posed body. bite: how far ahead of its middle, and how far above it, the mouth is as the bite strikes.
  */
-export function createDragonMind({ clips, rng, ground, lair }) {
+export function createDragonMind({ clips, rng, ground, lair, beat = null, measures = { bite: [25.8, -1.9] } }) {
   const D = DRAGON;
   const m = {
     pos: [lair.x + 200, lair.y + 95, lair.z], vel: [0, 0, 0], yaw: 0, pitch: 0, roll: 0, speed: 40, yawRate: 0,
@@ -201,21 +208,31 @@ export function createDragonMind({ clips, rng, ground, lair }) {
   // ------------------------------------------------------------ what it does
   // Each act: { name, phase, t, step(dt, T) -> true when it is over }. T is who it fights, or null.
   const acts = {
-    // At home: round and round its summit, then down onto it to stand a while and breathe at the sky.
-    roost() {
+    // At peace: it keeps watch from its beat, sailing round it; goes home to its summit and round
+    // that; comes down onto it to stand a while and breathe at the sky; and goes out again.
+    roost(start = 'circle') {
       const R = 210;
       return {
-        name: 'roost', phase: 'circle', t: 0, until: 26 + rng() * 22,
+        name: 'roost', phase: start, t: 0, until: start === 'beat' ? D.beat.stay * (0.8 + 0.5 * rng()) : 20 + rng() * 18, home: 0,
         step(dt) {
           this.t += dt;
           const top = [lair.x, lair.y, lair.z];
-          if (this.phase === 'circle') {
+          if (this.phase === 'beat' && beat) {
+            unlook();
+            m.fire = undefined;
+            const a = bearingTo(beat.x, beat.z, m.pos[0], m.pos[2]) + m.spin * 0.5;
+            const far = flat(m.pos, [beat.x, 0, beat.z]);
+            fly(dt, [beat.x + Math.sin(a) * beat.r, beat.y, beat.z - Math.cos(a) * beat.r], far > beat.r + 500 ? D.fast : 40, { clear: 40 });
+            if (far < beat.r + 120) this.home += dt;
+            if (this.home > this.until) { this.phase = 'circle'; this.t = 0; this.home = 0; this.until = 20 + rng() * 18; }
+          } else if (this.phase === 'circle' || this.phase === 'beat') {
             unlook();
             m.fire = undefined;
             const a = bearingTo(lair.x, lair.z, m.pos[0], m.pos[2]) + m.spin * 0.5;
             const far = flat(m.pos, top);
             fly(dt, [lair.x + Math.sin(a) * R, lair.y + 92, lair.z - Math.cos(a) * R], far > 700 ? D.fast : 40, { clear: 30 });
-            if (this.t > this.until && far < R + 90) { this.phase = 'come'; this.t = 0; }
+            if (far < R + 150) this.home += dt;
+            if (this.home > this.until && far < R + 90) { this.phase = 'come'; this.t = 0; }
           } else if (this.phase === 'come') {
             // In over the summit, slowing, and down.
             const over = [lair.x, lair.y + D.low + 12, lair.z];
@@ -243,7 +260,11 @@ export function createDragonMind({ clips, rng, ground, lair }) {
           } else {
             unlook();
             hover(dt, [lair.x, lair.y + D.low + 26, lair.z], m.yaw, { most: 22, clear: D.stand });
-            if (this.t > 1.7) { m.speed = Math.max(m.speed, 16); m.pitch = 0.1; return true; }
+            if (this.t > 1.7) {
+              m.speed = Math.max(m.speed, 16); m.pitch = 0.1;
+              // Rested, it goes out to its beat again.
+              Object.assign(this, { phase: beat ? 'beat' : 'circle', t: 0, home: 0, until: beat ? D.beat.stay * (0.8 + 0.5 * rng()) : 20 + rng() * 18 });
+            }
           }
           return false;
         },
@@ -446,28 +467,49 @@ export function createDragonMind({ clips, rng, ground, lair }) {
       };
     },
 
-    // The bite: the head drawn back (the warning), then the whole animal comes down on the place
-    // you stood when it made up its mind.
+    // The bite: the head drawn back (the warning), then it strikes at the place you stood when it
+    // made up its mind. Once that place is fixed the body is brought to where the mouth, struck
+    // out as the clip strikes it, comes down on it exactly.
     bite() {
-      const B = D.bite;
+      const B = D.bite, [ahead, up] = measures.bite;
+      // The mouth at the strike, from the body's middle, with the body pitched as it will be.
+      const reach = ahead * Math.cos(B.pitch) - up * Math.sin(B.pitch), drop = ahead * Math.sin(B.pitch) + up * Math.cos(B.pitch);
+      const placed = (at, face) => {
+        const f = fwdOf(face), x = at[0] - f[0] * reach, z = at[2] - f[2] * reach;
+        return [x, Math.max(at[1] - drop, floorAt(x, z) + B.least), z];
+      };
       return {
-        name: 'bite', phase: 'windup', t: 0, /** @type {number[] | null} */ at: null,
+        name: 'bite', phase: 'windup', t: 0, /** @type {number[] | null} */ at: null, face: 0, /** @type {any} */ from: null,
         step(dt, T) {
-          if (this.t === 0) { play('bite', 0.2); emit('windup', { attack: 'bite', warn: B.hit / B.slow }); }
+          if (this.t === 0) { play('bite', 0.2); emit('windup', { attack: 'bite', warn: (B.hit - 0.04) / B.slow }); }
           this.t += dt;
           const t = m.time;
           m.rate = t < B.hit - 0.05 ? B.slow : 1;
-          if (!this.at && t >= B.freeze) { this.at = [T.feet[0], T.feet[1] + 0.9, T.feet[2]]; emit('mark', { attack: 'bite', at: this.at, warn: (B.hit - t) / B.slow, radius: 5 }); }
-          const at = this.at ?? [T.feet[0], T.feet[1] + 0.9, T.feet[2]];
-          const face = bearingTo(m.pos[0], m.pos[2], at[0], at[2]), f = fwdOf(face);
-          // Where its middle must be for the mouth to come down on that place.
-          const want = [at[0] - f[0] * B.ahead, Math.max(at[1] + B.under, floorAt(m.pos[0], m.pos[2]) + 11), at[2] - f[2] * B.ahead];
-          const lunge = ease(0.45, B.hit, t) * (1 - ease(0.95, 1.5, t));
-          if (t < 1.0) hover(dt, want, face, { most: 30, clear: 10, pitch: B.pitch * lunge, turn: this.at ? 0.5 : 1.6, quick: 5 });
-          else hover(dt, [m.pos[0], floorAt(m.pos[0], m.pos[2]) + D.low, m.pos[2]], m.yaw, { most: 12, clear: 10, pitch: B.pitch * lunge });
-          look(at, ease(0.1, 0.5, t) * (1 - ease(1.0, 1.5, t)));
+          if (!this.at) {
+            // Its eye is on you still: it drifts to where it would strike from.
+            const at = [T.feet[0], T.feet[1] + 0.9, T.feet[2]], face = bearingTo(m.pos[0], m.pos[2], at[0], at[2]);
+            hover(dt, placed(at, face), face, { most: 30, clear: B.least, turn: 1.6, quick: 5 });
+            look(at, ease(0.05, 0.2, t));
+            if (t >= B.freeze) {
+              Object.assign(this, { at, face, from: { pos: [...m.pos], yaw: m.yaw, pitch: m.pitch, roll: m.roll, t } });
+              emit('mark', { attack: 'bite', at, warn: (B.hit - 0.04 - t) / B.slow, radius: 5 });
+            }
+          } else if (t < B.back) {
+            const k = ease(this.from.t, B.hit - 0.1, t), was = m.pos;
+            m.pos = V.lerp(this.from.pos, placed(this.at, this.face), k);
+            m.vel = V.scale(V.sub(m.pos, was), 1 / dt);
+            m.speed = V.len(m.vel);
+            m.yaw = wrap(this.from.yaw + wrap(this.face - this.from.yaw) * k);
+            m.pitch = this.from.pitch + (B.pitch - this.from.pitch) * ease(0.42, B.hit - 0.1, t);
+            m.roll = this.from.roll * (1 - k);
+            // It looks at you while the head is back; the strike itself is the clip's own.
+            look(this.at, 1 - ease(0.45, 0.6, t));
+          } else {
+            unlook();
+            hover(dt, [m.pos[0], floorAt(m.pos[0], m.pos[2]) + D.low, m.pos[2]], m.yaw, { most: 12, clear: B.least });
+          }
           const open = t >= B.hit - 0.04 && t <= B.hit + 0.09;
-          m.attack = open ? (m.attack ?? { kind: 'bite', at, victims: new Set() }) : null;
+          m.attack = open ? (m.attack ?? { kind: 'bite', at: this.at, victims: new Set() }) : null;
           if (done('bite')) { m.attack = null; unlook(); play('hover', 0.3); return true; }
           return false;
         },
@@ -714,6 +756,11 @@ export function createDragonMind({ clips, rng, ground, lair }) {
   function begin(act) {
     m.act = act;
     m.attack = null;
+  }
+  // A world's first sight of it: on its beat, where the one who wakes will see it.
+  if (beat) {
+    Object.assign(m, { pos: [beat.x + beat.r, beat.y, beat.z], yaw: 0, floor: Math.max(beat.y - 120, 0) });
+    begin(acts.roost('beat'));
   }
 
   return {

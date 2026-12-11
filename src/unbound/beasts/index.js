@@ -24,9 +24,12 @@ const GROUPS = [[/^head/, 'head'], [/^neck/, 'neck'], [/^tail/, 'tail'], [/^(hum
 const groupOf = (bone) => (GROUPS.find(([re]) => re.test(bone)) ?? [null, 'body'])[1];
 
 // The summit it keeps: the best peak in sight of the waking place, tall, clear of held ground,
-// and far enough off that nobody meets it without meaning to.
-function findLair(S) {
-  const { land, spawn } = S.game, L = DRAGON.lair;
+// and far enough off that nobody meets it without meaning to. And its beat: a round of sky
+// between the two, where the one who wakes sees it sailing. With them, the heights of the
+// country about, coarsely, for when it flies where the game keeps none (far from the player).
+function findHome(S) {
+  // Where a new world is first seen from: the waking place, looking at the arch of home.
+  const { land } = S.game, spawn = S.game.wonders?.departure ?? S.game.spawn, L = DRAGON.lair;
   const N = 2 * Math.round(L.far / L.step) + 1, half = (N - 1) / 2;
   /** @type {[number, number][]} */
   const points = [];
@@ -47,14 +50,40 @@ function findLair(S) {
     }
   }
   tops.sort((a, b) => b.score - a.score);
+  const coarse = (x, z) => {
+    const u = (x - spawn.x) / L.step + half, v = (z - spawn.z) / L.step + half, i = Math.floor(u), j = Math.floor(v);
+    if (i < 0 || j < 0 || i >= N - 1 || j >= N - 1) return null;
+    const fu = u - i, fv = v - j;
+    return (at(i, j) * (1 - fu) + at(i + 1, j) * fu) * (1 - fv) + (at(i, j + 1) * (1 - fu) + at(i + 1, j + 1) * fu) * fv;
+  };
+  let lair = null;
   for (const t of tops.slice(0, 24)) {
     if (S.terrain.held(t.x, t.z, L.clearOf).length) continue;
-    return { x: t.x, z: t.z, y: S.terrain.query([[t.x, t.z]])[0] };
+    lair = { x: t.x, z: t.z, y: S.terrain.query([[t.x, t.z]])[0] };
+    break;
   }
-  // A world with no such peak: it keeps the air over the highest ground there is.
-  let best = 0;
-  for (let k = 1; k < h.length; k++) if (h[k] > h[best]) best = k;
-  return { x: points[best][0], z: points[best][1], y: Math.max(h[best], 0) + 60 };
+  if (!lair) {
+    // A world with no such peak: it keeps the air over the highest ground there is.
+    let best = 0;
+    for (let k = 1; k < h.length; k++) if (h[k] > h[best]) best = k;
+    lair = { x: points[best][0], z: points[best][1], y: Math.max(h[best], 0) + 60 };
+  }
+  // The beat: in the first picture of the world (a little to one side of the way the waker
+  // looks), over the lowest country there, so that it sails near the eye's own height, and well
+  // off the arch of home, which everyone flies through first.
+  const B = DRAGON.beat, arch = S.game.homeArch?.pos ?? null;
+  let beat = null, least = Infinity;
+  for (const from of B.from) {
+    for (let off = -B.aside; off <= B.aside + 1e-6; off += 0.1) {
+      const a = (spawn.yaw ?? 0) + off, x = spawn.x + Math.sin(a) * from, z = spawn.z - Math.cos(a) * from;
+      if (Math.abs(off) < B.aside * 0.5 || Math.hypot(x - lair.x, z - lair.z) < 900) continue;
+      if (arch && Math.hypot(x - arch[0], z - arch[2]) < B.clearOf) continue;
+      let top = 0;
+      for (let k = 0; k < 16; k++) for (const r of [0.5, 1, 1.4]) top = Math.max(top, coarse(x + Math.sin(k * Math.PI / 8) * B.r * r, z - Math.cos(k * Math.PI / 8) * B.r * r) ?? 0);
+      if (top < least) { least = top; beat = { x, z, y: top + B.up, r: B.r }; }
+    }
+  }
+  return { lair, beat, coarse };
 }
 
 /** @param {any} S the shared services */
@@ -72,13 +101,17 @@ export async function create(S) {
   const { land } = S.game;
   const D = DRAGON, clips = view.body.rig.clips;
   const rules = makeDragon(view.header);       // posed for the rules, apart from the one the picture poses
-  const lair = findLair(S);
-  // The land is known only about the player (docs/unbound.md, S.terrain): beyond that the mind is told so.
+  const { lair, beat, coarse } = findHome(S);
+  // The land is kept only about the player (docs/unbound.md, S.terrain): beyond that it flies by
+  // the coarse heights taken when the world was made, and past those the mind is told it does not know.
   const ground = (x, z) => {
     const f = player.feet();
-    return Math.hypot(x - f[0], z - f[2]) > 3900 ? null : land.heightAt(x, z);
+    return Math.hypot(x - f[0], z - f[2]) > 3900 ? coarse(x, z) : land.heightAt(x, z);
   };
-  const mind = createDragonMind({ clips, rng: S.rng('beasts:dragon'), ground, lair });
+  // Where the mouth is as the bite strikes, from the posed body itself.
+  poseDragon(rules, { pos: [0, 0, 0], clip: 'bite', time: D.bite.hit });
+  const struckAt = dragonMouth(rules, { pos: [0, 0, 0] }).pos;
+  const mind = createDragonMind({ clips, rng: S.rng('beasts:dragon'), ground, lair, beat, measures: { bite: [-struckAt[2], struckAt[1]] } });
   const m = mind.m;
 
   keys.bind('summon', { codes: ['KeyO'], owner: 'beasts', says: 'Call the dragon' });
@@ -547,7 +580,7 @@ export async function create(S) {
       picture.dragon = shown(picture.playing === false ? 1 : alpha);
     },
     check: {
-      DRAGON: D, lair, mind, stats,
+      DRAGON: D, lair, beat, mind, stats,
       get mode() { return mind.mode; },
       get hp() { return pool.hp; },
       set hp(v) { pool.hp = clamp(v, 1, D.hp); },
