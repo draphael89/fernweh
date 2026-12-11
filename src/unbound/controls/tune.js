@@ -13,7 +13,7 @@ export const SAFE = { bird: 0.42, horse: 0.34, wizard: 0.3, blink: 0.22 };
 
 // What a dodge costs. Wind is one breath for all three bodies: each dodge spends some, a dodge
 // that cannot be paid for is not made, and it comes back only after a moment with none spent.
-// From full that is three dodges in a row and then about one every second and a half.
+// From full that is three dodges in a row and then about one every two seconds.
 export const WIND = {
   full: 1,
   dodge: 0.3, blink: 0.45,      // the bird's roll, the horse's spring and the wizard's roll; and the blink
