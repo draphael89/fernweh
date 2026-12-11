@@ -37,6 +37,9 @@ const FELL_MOST = 160;
 // The land kept beside the player is trusted this far from them (services/terrain.js).
 const KNOWN = 3800;
 
+// How near the player a heavy blast that is not theirs must fall to hold the world for them.
+const FELT = 240;
+
 /** @param {{ game: any, time: any, bus: any, terrain: any, combat: any, fx: any, audio: any }} S */
 export function createBlast({ game, time, bus, terrain, combat, fx, audio }) {
   const far = (x, z) => { const b = game.traveller.body(); return Math.hypot(x - b.x, z - b.z) > KNOWN; };
@@ -93,9 +96,14 @@ export function createBlast({ game, time, bus, terrain, combat, fx, audio }) {
     if (b.fx !== false) fx.explosion(at, radius, { wet, colour: typeof b.fx === 'object' ? b.fx.colour : undefined });
     if (b.sound !== false) audio.blast(at, clamp(radius / 45, 0.3, 1.5));
     if (heavy) {
-      fx.impact({ ticks: 5 });
+      // The impact frame and the held world are for the player who is there to feel them: a blast
+      // they threw, or one that fell within sight of where they stand. (A bolt from a storm three
+      // kilometres off must not stop their game; the shake already knows how far off it was.)
+      const me = game.traveller.body();
+      const felt = by?.team === 'player' || Math.hypot(x - me.x, z - me.z) <= Math.max(FELT, radius * 4);
+      if (felt) fx.impact({ ticks: 5 });
       fx.shake(clamp(radius / 32, 0.6, 2.2), { at });
-      time.hitstop(8);
+      if (felt) time.hitstop(8);
     }
 
     const told = { blast: b, at, radius, hits, killed: hits.filter((h) => h.killed).length, felled, crater };
