@@ -168,7 +168,8 @@ in the whole check.
   brief gave. `arc` is not called yet. And one thing to change: `fx.explosion` flashes the whole
   picture (`fx.flash`) however far off the blast is, so a small blast a kilometre away whitens
   the frame. Pyre's thirteen bombs pass `fx: false` and show their own burst for that reason; a
-  flash that fell off with distance would let them use the service's. A heavy blast's own flash (`fx.impact`) and its scorch
+  flash that fell off with distance would let them use the service's. (Since the effects retune
+  the flash does fall off with distance; the bombs were not moved back to it.) A heavy blast's own flash (`fx.impact`) and its scorch
   disc are track 4's; Sunder and the Maw pass `scorch: false` because a 300 m black disc hid
   what they do to the land.
 - **Track 7, living**: `plants.trunksNear()` answers only near the player, which is why a far

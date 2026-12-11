@@ -22,7 +22,7 @@ command (`cmd.agile`), and a command without them moves the calm game's body to 
 | **W A S D, Shift, F, the mouse** | The game's own | The game's own. In the air it still answers the rein | The mouse turns the eyes and A, D step aside. In a fight it faces where it looks |
 | **`** | Shows or hides the key card | | |
 
-The card at the bottom left names X and Z by what they are in the body you are in, and for eight
+The card at the bottom left names X and Z by what they are in the body you are in, and for 10.5
 seconds after a change the line under the picture says that body's keys.
 
 A press of X or Z made up to 0.18 s before the body can answer (mid-roll, still cooling) is kept
@@ -156,8 +156,9 @@ Pictures to look at are taken as the check runs (`controls-*.png` in the check's
   measured should not be the default.
 - **Aim on foot** is the mouse on the eyes with the body facing them in a fight. That the wizard
   faces where it looks while it steps aside is built and not held by a row.
-- **Nothing of Unbound's can reach the bird yet**, so the bird's roll and the wing's lean are
-  proved against a post the check stands up and strikes with, not against a foe that fights.
+- **The bird's roll and the wing's lean** are proved here against a post the check stands up and
+  strikes with. Since the combat merge, eagles and a rival on the wing strike the bird, and the
+  roll is also proved against a stooping eagle in `tools/unbound/combat.mjs`.
 - Built, and held by no row: the horse's higher leap and its wheel on the spot, the bird's
   snap and sling, the leap asked a moment early or late, the wizard's slide, the pace in the
   lens (a run, a glide, a long fall, the brake), the shake at a landing, the side a dodge takes

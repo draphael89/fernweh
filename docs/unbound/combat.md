@@ -99,9 +99,9 @@ Every hit throws a spark and a sound (in `combat.damage()`). The world is held s
 heavy blow (9 ticks) and for the death of something big (150 health or more: 5 ticks), and only
 where the player is there to feel it: a blow the player dealt or took, or one that fell within
 60 m of them. A bear killed a kilometre off by a hit dealt through `combat.damage()` no longer
-stops the player's game. That is this service's hold only: a heavy blast through `S.blast()`
-still holds the world 8 ticks and strikes its frame wherever it falls (`services/blast.js`, under
-"Asked of others"). It was
+stops the player's game. A heavy blast through `S.blast()` now keeps the same rule: it holds the world and strikes its
+frame only for a blast the player threw or one within `max(240 m, 4 × its radius)` of them
+(`services/blast.js`, since `7c5c2d1`). It was
 "heavy or any kill" in the foundation; killing wolves froze the picture too often to read a
 pack fight. The moves use the effects track's verbs as they turned out: a wall of dust
 (`fx.wave`) and thrown stones (`fx.debris`) under the nova, the dive-bomb, the slam and a bear's
@@ -292,9 +292,9 @@ Nothing here blocked the work; each was worked around inside the track's own fil
 | `docs/unbound.md` (track table) | Track 2's row lists eagles and a landing bird attack as not done. | They are done. |
 | `docs/unbound/controls.md` (track 3) | "Nothing of Unbound's can reach the bird yet", and the roll proved against a post. | Eagles and a rival on the wing strike the bird, both send `windup { c, lands }` and `strike { c }`, and the roll (X) is proved against a stooping eagle in `tools/unbound/combat.mjs` (section `eagle`), with a roll made too soon as its control. |
 | `src/sim/mount.js` (the base game's horse, so a matter for track 3's `services/player.js` to answer under the flag) | The horse's run only gains while any key is held, and there is no top. | Close fighting on hooves is hard to do by hand: see "What the hand is". A rein that turns without spurring, or a top to the pace near a foe, would mend it. |
-| `src/unbound/services/blast.js` (foundation) | A heavy blast holds the world 8 ticks and strikes an impact frame wherever it falls, with no test of who threw it or how far off. | The combat service's own hold is now only for what the player dealt, took or stood within 60 m of. If the living world's storms come to strike through a heavy `S.blast()`, the far freeze track 7 reported comes back by this door. |
+| `src/unbound/services/blast.js` (foundation) | (Settled in `7c5c2d1`: a heavy blast holds the world only for the player's own or one within `max(240 m, 4r)` of them.) | |
 | `src/unbound/services/player.js` | The wound for being "seized" by the calm game (26, kind `seized`) has no warning. Combat keeps its own wolves, bears and eagles from ever causing it, but the Sleeper's eye still does (`traveller.seize('eye')` in `src/app/events.js`), and so would a stampede or a fire. | "Nothing kills without a warning" holds (it never takes the last of the health), but it is the one hurt in Unbound that cannot be read. |
 | `src/unbound/services/player.js` (track 3) | Combat reads `player.legs.man.state.onGround` to know the wizard is in the air. | A named `player.airborne` would be safer than reaching into the body. (The read of the bird's `spinDir` is gone: the dodge's paid safe time is the rule now.) |
 | `src/unbound/fx/index.js` (track 4) | `fx.arc` cannot draw a quiet line: at any power it flashes, zaps and kicks the eye. | The eagle's warning line and the talons' line were taken out for it. A `quiet` option would bring them back. |
-| The controls' line of keys at the foot of the picture (track 3) | In two of the check's pictures (`combat-bear-open`, `combat-hud-warning`) the body is the wizard and the line still reads the horse's keys ("W run, ever faster · Shift spur ..."); in others it reads the wizard's. Both scenes come to the wizard from a horse on a stepped page. | It may only be late on a stepped page, but it is worth a look: it tells a player the wrong keys. |
+| The controls' line of keys at the foot of the picture (track 3) | (Settled in `d9591e1`: the line names the current body's keys for 10.5 s after a change.) | |
 | The horse's drawing (track 3 or the art track) | A rearing pose and a kick pose that combat can ask for (`combat.pose` exists for animals, nothing for the player's horse). | The rearing slam and the rear kick have no body language. |

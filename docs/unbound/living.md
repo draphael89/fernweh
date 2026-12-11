@@ -190,7 +190,10 @@ under 0.2 ms; the rest is the march).
    A wolf killed by lightning a kilometre off freezes the player's game for those ticks. Ask: hold
    only for kills by the player, or near the player. (The coordinator has this for the combat
    merge; nothing here works around it. Integration's log at `2d1a946` reads as if it is done,
-   in `7c5c2d1` and `49b82a5`; that was not tried here.)
+   in `7c5c2d1` and `49b82a5`; that was not tried here. Settled at the merge: `S.blast` holds the
+   world only for the player's own blast or one within `max(240 m, 4r)` of them, and the combat
+   service only for a blow the player dealt or took or one within 60 m. A storm's bolt that kills
+   far off was not tried against either rule.)
 2. **Track 4 (fx)**, after running its path (see "What a bolt is made of"):
    - `S.fx.arc` from a cloud to the ground is as wide as it gets whatever its power (read in
      `motes.bolt`: the width goes by the bolt's length and stops at 2.4 m; with its glow it looked
