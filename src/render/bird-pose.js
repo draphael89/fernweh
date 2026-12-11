@@ -76,7 +76,9 @@ export function intent(s) {
   const tuck = clamp(s.tuck);
   const power = smoothstep(0.07, 0.4, s.amp);
   // Rearing back against the air a few metres up, losing the last of the speed.
-  const flare = smoothstep(0.10, 0.42, s.pitch) * smoothstep(25, 13, s.speed) * smoothstep(20, 7, s.agl);
+  // (s.brake: the wings thrown open against the air to shed speed, which only Unbound's bird does.)
+  const landing = smoothstep(0.10, 0.42, s.pitch) * smoothstep(25, 13, s.speed) * smoothstep(20, 7, s.agl);
+  const flare = s.brake ? Math.max(landing, s.brake * 0.9) : landing;
   // The first strokes off the ground: nose up, slow, low, beating hard.
   const launch = smoothstep(0.10, 0.32, s.pitch) * smoothstep(15.5, 19, s.speed) * smoothstep(38, 27, s.speed) * smoothstep(30, 11, s.agl) * power * (1 - flare);
   // A flat skim down to a run: feet reaching for the ground.

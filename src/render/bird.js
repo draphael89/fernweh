@@ -254,6 +254,7 @@ export class Bird {
     const agility = 0.5 + 21 / Math.max(slow.speed, 32);
     return {
       time: slow.time, phase: pose.flapPhase, amp: pose.flapAmp, tuck: pose.tuck, sprint: pose.sprint || 0,
+      brake: pose.brake || 0,
       roll, trim: slow.trim, pitch: pose.pitch, speed: slow.speed, agl: slow.agl,
       rollRate: rates.roll, pitchRate: rates.pitch, yawRate: slow.trim * agility * 0.96,
       down: Q.rotate([-pose.quat[0], -pose.quat[1], -pose.quat[2], pose.quat[3]], [0, -1, 0]),

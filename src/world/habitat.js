@@ -7,6 +7,7 @@ import { WORLD_GLSL } from '../shaders/world.js';
 import { LAND_GLSL } from '../shaders/terrain-gen.js';
 import { dominantBiome } from './biomes.js';
 import { EDITS_ON, edits, editedLand, touches, firstDraw } from './edits.js';
+import { farLand, farOnly, landParts } from './provinces.js';
 
 export const HAB_SIZE = 384;
 export const HAB_TEXEL = 12;
@@ -34,12 +35,17 @@ export class Habitat {
     this.gl = gl;
     this.seed = seed >>> 0;
     this.program = program(gl, 'habitat', null, FS);
+    // Past home the map is made by a second shader, which knows the far lands and writes only
+    // there; home is made by the first, its source untouched (src/world/provinces.js).
+    const farMaker = (name, fs) => program(gl, name, null, farOnly(fs, '  vec4 t = land(p, 6.0);'));
+    this.far = new Map([[this.program, farMaker('habitat-far', FS.replace(LAND_GLSL, () => farLand(LAND_GLSL)))]]);
     // The same map with the list of edits laid over the land (src/world/edits.js).
     if (EDITS_ON && !made) {
       // No forest stands on ground an edit laid bare.
       const bare = 'forestDensity(p, t.x, steep, t.zw)';
       if (FS.split(bare).length !== 2) throw new Error('habitat: its forest is not where it was');
       this.programEdited = program(gl, 'habitat-edited', null, FS.replace(LAND_GLSL, () => editedLand(LAND_GLSL)).replace(bare, `${bare} * (1.0 - freshOf(t.y))`));
+      this.far.set(this.programEdited, farMaker('habitat-far-edited', FS.replace(LAND_GLSL, () => editedLand(farLand(LAND_GLSL))).replace(bare, `${bare} * (1.0 - freshOf(t.y))`)));
       // When the land changes under the map it is made again where it lies, after the land's own stores.
       // So it is when the list of edits gains its first or loses its last: the two shaders agree
       // on the land's height to the bit, but not on the last bit of how much forest stands on it,
@@ -54,11 +60,13 @@ export class Habitat {
     }
     this.tex = texture(gl, { w: HAB_SIZE, h: HAB_SIZE, format: 'rgba32f', filter: 'nearest' });
     this.target = target(gl, [this.tex]);
-    // The edited map's first draw (src/world/edits.js). The map is made whole before it is read.
-    if (this.programEdited) {
+    // The first draws of the edited map and of the far lands' (src/world/edits.js). The map is
+    // made whole before it is read.
+    for (const by of [this.programEdited, ...this.far.values()]) {
+      if (!by) continue;
       firstDraw(gl, () => {
         bindTarget(gl, this.target);
-        this.programEdited.use({ uSeed: this.seed, uHabOrigin: [0, 0] }, edits.uniforms);
+        by.use({ uSeed: this.seed, uHabOrigin: [0, 0] }, edits.uniforms);
         fullscreen(gl);
       });
     }
@@ -85,8 +93,7 @@ export class Habitat {
     const origin = [centre[0] - (HAB_SIZE / 2 + 0.5) * HAB_TEXEL, centre[1] - (HAB_SIZE / 2 + 0.5) * HAB_TEXEL];
     bindTarget(gl, this.target);
     this.made = this.maker();
-    this.made.use({ uSeed: this.seed, uHabOrigin: origin }, edits.uniforms);
-    fullscreen(gl);
+    this.lay(origin);
     if (immediate || !this.origin) {
       gl.readPixels(0, 0, HAB_SIZE, HAB_SIZE, gl.RGBA, gl.FLOAT, this.data);
       this.publish(origin, centre);
@@ -119,6 +126,26 @@ export class Habitat {
     return this.programEdited && edits.count ? this.programEdited : this.program;
   }
 
+  // Makes the map that starts at `origin` on what is bound: home with the shader that makes
+  // it, then the far lands over it with that shader's twin, which leaves home as it is.
+  lay(origin) {
+    const { gl } = this;
+    const uniforms = { uSeed: this.seed, uHabOrigin: origin };
+    const parts = landParts(origin, HAB_TEXEL, [0, 0, HAB_SIZE, HAB_SIZE]);
+    gl.enable(gl.SCISSOR_TEST);
+    if (parts.home) {
+      this.made.use(uniforms, edits.uniforms);
+      gl.scissor(...parts.home);
+      fullscreen(gl);
+    }
+    if (parts.far) {
+      this.far.get(this.made).use(uniforms, edits.uniforms);
+      gl.scissor(0, 0, HAB_SIZE, HAB_SIZE);
+      fullscreen(gl);
+    }
+    gl.disable(gl.SCISSOR_TEST);
+  }
+
   // The land changed under the map: make it again where it lies.
   refresh(immediate = false) {
     const { gl } = this;
@@ -128,8 +155,7 @@ export class Habitat {
     this.pending = null;
     bindTarget(gl, this.target);
     this.made = this.maker();
-    this.made.use({ uSeed: this.seed, uHabOrigin: origin }, edits.uniforms);
-    fullscreen(gl);
+    this.lay(origin);
     if (immediate) {
       gl.readPixels(0, 0, HAB_SIZE, HAB_SIZE, gl.RGBA, gl.FLOAT, this.data);
       this.publish(origin, centre);

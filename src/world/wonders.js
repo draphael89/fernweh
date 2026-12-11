@@ -1,8 +1,12 @@
 // The things worth flying toward: where they stand, what they are called, and finding them.
 import { createRng, hashInts } from '../core/rng.js';
-import { V, TAU, clamp } from '../core/math.js';
+import { V, TAU, clamp, lerp, smoothstep } from '../core/math.js';
 import { readJson, writeJson } from '../core/storage.js';
 import { dominantBiome } from './biomes.js';
+import { FAR_FROM, HOME_RADIUS } from './provinces.js';
+
+// How high a wonder stands on ground of height h; isles float `lift` above theirs.
+const standing = (kind, h, lift) => (kind === 'arch' ? clamp(h, -6, 40) : kind === 'isles' ? Math.max(h, 0) + lift : kind === 'tree' ? Math.max(h, 1) : Math.max(h, 0));
 
 export const CELL = 6200;
 
@@ -70,7 +74,10 @@ export class Wonders {
     if (changed) this.save();
   }
 
-  // Picks the best of a handful of nearby spots for this kind of wonder.
+  // Picks the best of a handful of nearby spots for this kind of wonder. The choice is made on
+  // the land as it was before the far lands rose (src/world/provinces.js), so that whatever
+  // stood about home stands there still, name and all, and what stands in the far lands stands
+  // over the same place, on the ground that is there now.
   settle(kind, x, z, rng, spread = 900) {
     const fits = (s) => (kind === 'tree' ? s.h > 6 && s.h < 520 : kind === 'spire' ? s.h > 12 : kind === 'arch' ? s.h > -45 && s.h < 120 : true);
     let spot = null;
@@ -78,7 +85,14 @@ export class Wonders {
       spot = this.bestSpot(kind, x, z, rng, spread * (1 + tries * 0.8));
       if (fits(spot)) break;
     }
+    if (Math.hypot(spot.x, spot.z) > FAR_FROM) spot = this.asItIs(spot, this.land.query([[spot.x, spot.z]], 16)[0]);
     return { ...spot, fits: fits(spot) };
+  }
+
+  // A spot chosen in the far lands, on the ground that is there now; `first` keeps the height
+  // it was chosen at. Ground the far lands have not moved is the ground it always was.
+  asItIs(spot, real) {
+    return Math.abs(real.h - spot.h) < 0.01 ? spot : { ...spot, ...real, first: spot.h };
   }
 
   scoreSpot(kind, points, info) {
@@ -97,30 +111,35 @@ export class Wonders {
   bestSpot(kind, x, z, rng, spread) {
     const points = [[x, z]];
     for (let i = 0; i < 40; i++) points.push([x + rng.range(-spread, spread), z + rng.range(-spread, spread)]);
-    return this.scoreSpot(kind, points, this.land.query(points, 16));
+    return this.scoreSpot(kind, points, this.land.query(points, 16, false, true));
   }
 
   settleAsync(kind, x, z, rng, spread, onDone) {
     const fits = (s) => (kind === 'tree' ? s.h > 6 && s.h < 520 : kind === 'spire' ? s.h > 12 : kind === 'arch' ? s.h > -45 && s.h < 120 : true);
+    // As settle(): chosen on the land as it first was, and stood on the land as it is.
     const attempt = (tries) => {
       const s = spread * (1 + tries * 0.8);
       const points = [[x, z]];
       for (let i = 0; i < 40; i++) points.push([x + rng.range(-s, s), z + rng.range(-s, s)]);
       this.land.queryAsync(points, 16, (info) => {
         const spot = this.scoreSpot(kind, points, info);
-        if (fits(spot) || tries >= 3) onDone({ ...spot, fits: fits(spot) });
-        else attempt(tries + 1);
-      });
+        if (!fits(spot) && tries < 3) attempt(tries + 1);
+        else if (Math.hypot(spot.x, spot.z) <= FAR_FROM) onDone({ ...spot, fits: fits(spot) });
+        else {
+          this.land.queryAsync([[spot.x, spot.z]], 16, ([real]) => {
+            const stands = this.asItIs(spot, real);
+            onDone({ ...stands, fits: fits(stands) });
+          });
+        }
+      }, false, true);
     };
     attempt(0);
   }
 
   add(kind, spot, id, rng, extra = {}) {
     const biome = dominantBiome(spot.temp, spot.moist);
-    let y = Math.max(spot.h, 0);
-    if (kind === 'arch') y = clamp(spot.h, -6, 40);
-    if (kind === 'isles') y = Math.max(spot.h, 0) + rng.range(540, 700);
-    if (kind === 'tree') y = Math.max(spot.h, 1);
+    spot.lift = kind === 'isles' ? rng.range(540, 700) : 0;
+    const y = standing(kind, spot.h, spot.lift);
     const noun = rng.pick(NOUN[kind]);
     const name = `The ${rng.pick(FIRST)} ${noun}`;
     const w = { id, kind, biome, pos: [spot.x, y, spot.z], yaw: rng.range(0, TAU), name, line: rng.pick(LINES[kind]), seed: hashInts(this.seed, rng.int(1e9)), found: !!this.found[id], ...extra };
@@ -173,25 +192,57 @@ export class Wonders {
     return best;
   }
 
-  layRings(id, from, to, count, async = false) {
-    const side = V.norm(V.cross(V.sub(to, from), [0, 1, 0]));
-    const point = (u) => {
-      const p = V.lerp(from, to, u * 0.9);
-      return V.add(V.mad(p, side, Math.sin(u * Math.PI * 2) * 150), [0, Math.sin(u * Math.PI) * 60, 0]);
+  // `was` is where the chain ended before the far lands rose (src/world/provinces.js), for a
+  // wonder whose ground they have moved: the rings of such a chain that hang about home hang
+  // exactly where they did, and the rest lean over to where the wonder now stands.
+  layRings(id, from, to, count, async = false, was = null) {
+    const chain = (end) => {
+      const side = V.norm(V.cross(V.sub(end, from), [0, 1, 0]));
+      const point = (u) => {
+        const p = V.lerp(from, end, u * 0.9);
+        return V.add(V.mad(p, side, Math.sin(u * Math.PI * 2) * 150), [0, Math.sin(u * Math.PI) * 60, 0]);
+      };
+      const pts = [];
+      for (let i = 0; i < count; i++) pts.push(point(i / (count - 1)));
+      return pts;
     };
-    const pts = [];
-    for (let i = 0; i < count; i++) pts.push(point(i / (count - 1)));
-    const finish = (info) => {
+    const facing = (all, i) => V.norm(V.sub(all[Math.min(i + 1, count - 1)], all[Math.max(i - 1, 0)]));
+    const pts = chain(to);
+    const finish = (info, before) => {
       pts.forEach((p, i) => { p[1] = Math.max(p[1], info[i].h + 55); });
+      const old = before ? chain(was) : null;
+      if (old) {
+        old.forEach((p, i) => { p[1] = Math.max(p[1], before[i].h + 55); });
+        pts.forEach((p, i) => { p[1] = Math.max(lerp(old[i][1], p[1], smoothstep(HOME_RADIUS, HOME_RADIUS + 1500, Math.hypot(p[0], p[2]))), info[i].h + 55); });
+      }
       pts.forEach((p, i) => {
-        const ahead = pts[Math.min(i + 1, count - 1)], behind = pts[Math.max(i - 1, 0)];
-        this.gates.push({ id: `${id}-${i}`, chain: id, index: i, pos: p, normal: V.norm(V.sub(ahead, behind)), flare: 0 });
+        const home = old && Math.hypot(p[0], p[2]) <= HOME_RADIUS;
+        this.gates.push({ id: `${id}-${i}`, chain: id, index: i, pos: home ? old[i] : p, normal: facing(home ? old : pts, i), flare: 0 });
       });
     };
     // Keep each ring clear of the land beneath it.
     const coords = pts.map((p) => [p[0], p[2]]);
-    if (async && this.land.queryAsync) this.land.queryAsync(coords, 8, finish);
-    else finish(this.land.query(coords, 8));
+    if (async && this.land.queryAsync) {
+      this.land.queryAsync(coords, 8, (info) => {
+        if (was) this.land.queryAsync(coords, 8, (before) => finish(info, before), false, true);
+        else finish(info);
+      });
+    } else finish(this.land.query(coords, 8), was ? this.land.query(coords, 8, false, true) : null);
+  }
+
+  // A tree that found only water is an arch. Where the far lands have raised the ground under
+  // a choice, a tree above its line and an arch that would be buried are spires.
+  kindFor(kind, spot) {
+    if (kind === 'tree' && spot.h < 5) return 'arch';
+    return spot.first !== undefined && ((kind === 'tree' && spot.h > 520) || (kind === 'arch' && spot.h > 120)) ? 'spire' : kind;
+  }
+
+  // The rings that lead to a wonder found by exploring, from 1.9 km off on bearing `a`.
+  ringsTo(w, spot, kind, a, async = false) {
+    const rise = w.kind === 'isles' ? 130 : 260;
+    // Where the chain ended before the far lands rose, if they have moved the wonder's ground.
+    const was = spot.first === undefined ? null : [spot.x, standing(kind === 'tree' && spot.first < 5 ? 'arch' : kind, spot.first, spot.lift) + rise, spot.z];
+    this.layRings(w.id, [spot.x + Math.cos(a) * 1900, 120, spot.z + Math.sin(a) * 1900], V.add(w.pos, [0, rise, 0]), 7, async, was);
   }
 
   explore(px, pz) {
@@ -209,11 +260,11 @@ export class Wonders {
           if (Math.hypot(x - this.spawn.x, z - this.spawn.z) < 8200 || rng() > 0.62) continue;
           const kind = rng.pick(['arch', 'tree', 'isles', 'spire', 'tree', 'isles']);
           const spot = this.settle(kind, x, z, rng, 1500);
-          const useKind = kind === 'tree' && spot.h < 5 ? 'arch' : kind;
+          const useKind = this.kindFor(kind, spot);
           const w = this.add(useKind, spot, `c${key}`, rng);
           if (rng() < 0.35) {
             const a = rng() * TAU;
-            this.layRings(w.id, [spot.x + Math.cos(a) * 1900, 120, spot.z + Math.sin(a) * 1900], V.add(w.pos, [0, useKind === 'isles' ? 130 : 260, 0]), 7);
+            this.ringsTo(w, spot, kind, a);
           }
         }
       }
@@ -235,11 +286,11 @@ export class Wonders {
           if (Math.hypot(x - this.spawn.x, z - this.spawn.z) < 8200 || rng() > 0.62) return;
           const kind = rng.pick(['arch', 'tree', 'isles', 'spire', 'tree', 'isles']);
           this.settleAsync(kind, x, z, rng, 1500, (spot) => {
-            const useKind = kind === 'tree' && spot.h < 5 ? 'arch' : kind;
+            const useKind = this.kindFor(kind, spot);
             const w = this.add(useKind, spot, `c${key}`, rng);
             if (rng() < 0.35) {
               const a = rng() * TAU;
-              this.layRings(w.id, [spot.x + Math.cos(a) * 1900, 120, spot.z + Math.sin(a) * 1900], V.add(w.pos, [0, useKind === 'isles' ? 130 : 260, 0]), 7, true);
+              this.ringsTo(w, spot, kind, a, true);
             }
           });
           return;

@@ -91,7 +91,8 @@ From reading the source at `8cf5ad2`. Nothing here was measured in a running bui
 - `tools/wind.mjs` is in no `npm` script, so the one guard on the wind's two copies does
   not run with the ordinary checks.
 - When a tile's plants would take a kind over its instance capacity, the tile is left
-  out for that kind with no count or warning (`src/render/vegetation.js:465`).
+  out for that kind with no warning. It is counted (`plants.dropped` in
+  `src/render/vegetation.js`), but nothing reads the count outside the debug handle.
 - No shot list is committed, so "the fixed shots" of one piece of work cannot be re-taken
   for the next unless its author kept them.
 

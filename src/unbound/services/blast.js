@@ -26,10 +26,20 @@ const FELL_MOST = 160;
  * @property {boolean | { colour?: number[] }} [fx] it is seen (true)
  * @property {boolean} [sound] and heard (true)
  * @property {boolean} [heavy] the world is held a moment and the frame struck (true for a radius of 20 m and over)
+ * @property {number} [beyond] only what stands farther than this from the middle is hurt, thrown or felled (0),
+ * @property {number} [upto] and no farther than this (the radius): a great blast is dealt as a front going
+ *   out, a ring at a time over several ticks, each ring hurting as that place in the whole blast would
+ * @property {boolean} [wet] whether the sea lies there, if the caster has already asked. Not given, it is
+ *   read from the land kept beside the player, or asked of the land itself where that does not reach (slow)
+ * @property {number} [fright] how far off animals take fright, m (five times the radius, 120 m at least)
  */
+
+// The land kept beside the player is trusted this far from them (services/terrain.js).
+const KNOWN = 3800;
 
 /** @param {{ game: any, time: any, bus: any, terrain: any, combat: any, fx: any, audio: any }} S */
 export function createBlast({ game, time, bus, terrain, combat, fx, audio }) {
+  const far = (x, z) => { const b = game.traveller.body(); return Math.hypot(x - b.x, z - b.z) > KNOWN; };
   const { plants, living } = game, life = living.life;
 
   /**
@@ -38,7 +48,10 @@ export function createBlast({ game, time, bus, terrain, combat, fx, audio }) {
    */
   return function blast(b) {
     const { at, radius, damage = 0, fling = 0, by = null, kind = 'blast' } = b;
-    const [x, y, z] = at, wet = terrain.wet(x, z);
+    const [x, y, z] = at, beyond = b.beyond ?? 0, upto = Math.min(b.upto ?? radius, radius);
+    // Far from the player the land kept beside them answers "sea" for everything: there the
+    // land itself is asked, so that a far blow fells and blackens as a near one does.
+    const wet = b.wet ?? (far(x, z) ? terrain.wetAt([[x, z]])[0] : terrain.wet(x, z));
     const heavy = b.heavy ?? radius >= 20;
 
     // The ground first: what is thrown is thrown from the hole.
@@ -51,8 +64,10 @@ export function createBlast({ game, time, bus, terrain, combat, fx, audio }) {
     const hits = [];
     if (damage > 0 || fling > 0) {
       // A blow may fall far from the player, where no animal is a combatant yet.
-      combat.reach(x, z, radius + 8);
+      combat.reach(x, z, upto + 8);
       for (const { c, d } of combat.sphere(at, radius, { except: by })) {
+        const out = beyond > 0 || upto < radius ? Math.hypot(c.x - x, c.z - z) : 0;
+        if ((beyond > 0 && out < beyond) || (upto < radius && out >= upto)) continue;
         const fall = clamp(1 - Math.max(d, 0) / radius), k = fall * (2 - fall);
         const done = combat.damage(c, {
           amount: damage * k, by, kind, from: [x, y - 1.5, z],
@@ -64,8 +79,8 @@ export function createBlast({ game, time, bus, terrain, combat, fx, audio }) {
 
     let felled = 0;
     if (b.fell !== false && !wet) {
-      for (const t of plants.trunksNear(x, z, radius * 0.85)) {
-        if (t.what !== 'tree' || felled >= FELL_MOST) continue;
+      for (const t of plants.trunksNear(x, z, upto * 0.85)) {
+        if (t.what !== 'tree' || felled >= FELL_MOST || (beyond > 0 && Math.hypot(t.x - x, t.z - z) < beyond * 0.85)) continue;
         plants.fell(t.x, t.z);
         felled++;
       }
@@ -73,13 +88,13 @@ export function createBlast({ game, time, bus, terrain, combat, fx, audio }) {
     if (b.scorch !== false && !wet) fx.scorch(x, z, radius * 0.7);
     if (b.fire && !wet) living.fire.ignite(x, z, null, Math.max(1, Math.round(radius / 24)));
     if (b.shock !== false) shock.add([x, z], [x, z], game.simTime(), clamp(radius / 60, 0.35, 1.6));
-    if (b.startle !== false) life.quake(x, z, Math.max(radius * 5, 120));
+    if (b.startle !== false) life.quake(x, z, b.fright ?? Math.max(radius * 5, 120));
 
     if (b.fx !== false) fx.explosion(at, radius, { wet, colour: typeof b.fx === 'object' ? b.fx.colour : undefined });
     if (b.sound !== false) audio.blast(at, clamp(radius / 45, 0.3, 1.5));
     if (heavy) {
       fx.impact({ ticks: 5 });
-      fx.shake(clamp(radius / 32, 0.6, 2.2));
+      fx.shake(clamp(radius / 32, 0.6, 2.2), { at });
       time.hitstop(8);
     }
 
