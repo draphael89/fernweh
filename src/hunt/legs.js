@@ -35,7 +35,10 @@ export function createLegs(land, kind, from) {
       breath = clamp(breath);
       if (breath <= 0.02) winded = true;
       else if (breath > 0.35) winded = false;
-      man.update(dt, { x: cmd.x, y: cmd.y, run: cmd.run && !winded, jump: cmd.jump, crouch: cmd.crouch, sing: kind === 'person' && cmd.sing }, yaw, blockers);
+      // cmd.agile (Unbound: the wizard that fights, src/sim/wanderer.js) goes through as it is, with
+      // the leap held (`flap`) beside it; a body so driven does not run out of breath.
+      if (cmd.agile) man.update(dt, { x: cmd.x, y: cmd.y, run: cmd.run, jump: cmd.jump, lift: cmd.flap, crouch: cmd.crouch, sing: kind === 'person' && cmd.sing, agile: cmd.agile }, yaw, blockers);
+      else man.update(dt, { x: cmd.x, y: cmd.y, run: cmd.run && !winded, jump: cmd.jump, crouch: cmd.crouch, sing: kind === 'person' && cmd.sing }, yaw, blockers);
     },
     body(look, appear = 1) {
       return {
