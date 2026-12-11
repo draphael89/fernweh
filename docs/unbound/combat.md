@@ -45,8 +45,10 @@ the bird's roll, 0.34 s of the horse's spring, 0.3 s of the wizard's roll). So X
 blow comes down turns it to nothing, the screen says SLIPPED, and the foe is spent and open as
 after any blow. X pressed too soon is only a step away: the safe moment is over before the blow.
 Nothing here reads the roll or the body any more; the paid safe time is the whole rule. The
-`windup` an eagle sends carries the time its blow will arrive (the end of its warning and the
-way it has to come), since that is what a dodge is timed against.
+`windup` an eagle sends carries an estimate of when its blow will arrive (the end of its warning
+and the way it has to come at its stoop's pace), since that is what a dodge is timed against. It
+is an estimate: in two sorties measured by a probe the blow came 0.33 s sooner and 0.35 s later
+than said, because the mark flies on meanwhile.
 
 **The sky answers.** A bird that strikes a wolf or a bear from out of their reach (4.5 m up) is
 hunted in its turn: an eagle is sent from 130 m off, said ("The sky answers.") and heard before
@@ -66,8 +68,9 @@ it sees coming, and a bolt it wards comes back at you (never in under half a sec
 more than 30); after each cast it is spent for a second or so and takes 1.3 times. Take wing and
 it takes wing after you (2.6 s), and rakes and throws feathers there, each shown first. Each cast
 is also told as every foe's blow is (`windup` when it is shown, `strike` when it is let go), and
-`combat.of()` answers for a rival's body, so the controls track's eye and dodge read a rival as
-they read a wolf. It is the director's third fight.
+`combat.of()` answers for a rival's body, so the controls track's eye reads a rival as it reads
+a wolf. That is shown by a probe, not by a claim of the check: `combat.of(rival) === rival`, and
+the controls' eye named the rival as winding up from the tick its first cast was shown. It is the director's third fight.
 
 ## The director
 
@@ -95,7 +98,10 @@ where each blow lands.
 Every hit throws a spark and a sound (in `combat.damage()`). The world is held still only for a
 heavy blow (9 ticks) and for the death of something big (150 health or more: 5 ticks), and only
 where the player is there to feel it: a blow the player dealt or took, or one that fell within
-60 m of them. A bear killed by a storm a kilometre off no longer stops the player's game. It was
+60 m of them. A bear killed a kilometre off by a hit dealt through `combat.damage()` no longer
+stops the player's game. That is this service's hold only: a heavy blast through `S.blast()`
+still holds the world 8 ticks and strikes its frame wherever it falls (`services/blast.js`, under
+"Asked of others"). It was
 "heavy or any kill" in the foundation; killing wolves froze the picture too often to read a
 pack fight. The moves use the effects track's verbs as they turned out: a wall of dust
 (`fx.wave`) and thrown stones (`fx.debris`) under the nova, the dive-bomb, the slam and a bear's
@@ -207,7 +213,10 @@ combat section holds 90 claims of 90, and the whole `npm run check:unbound` 403 
   foes (their blows alone are counted, not the calm game's wounds); the bird kills an eagle and
   is hurt by it; nothing unwarned.
 - **hold**: a bear killed 300 m off by no one does not hold the world; the same death 30 m off
-  does, and so does the same death 300 m off by the player's own blow.
+  does, and so does the same death 300 m off by the player's own blow. No key makes a storm, so
+  this section deals its deaths by calling `combat.damage()` from the page. It proves the death
+  of something big; the same rule for a heavy blow is the same line of code and is not proved
+  apart.
 - **hud**: the player's health and the foe's are on the screen and move.
 - **director**: calm, an omen before anything stands there, a fight won by the hand, calm again;
   and the third fight, another wizard, is sent the same way.
@@ -227,7 +236,8 @@ through them untouched; that a wolf's bite lands is proved in `wolves` and `wiza
 
 **What can hurt the bird.** Eagles (the calm game's own stoop made a warned foe, the sky's
 answer to a bird that strikes from out of reach, and the director's eagles for one high on the
-wing), and a rival wizard that has taken wing after it (its feathers and its talons).
+wing), and a rival wizard that has taken wing after it: in the final run six of its feathers landed on
+the bird for 4 each; its talons were shown and let go there but did not land.
 
 ## What does not work, or was left out
 
@@ -261,8 +271,8 @@ wing), and a rival wizard that has taken wing after it (its feathers and its tal
   of the picture remain.
 - **Heavy blows are impact frames now.** A blast marked heavy (the slam, the dive-bomb, the
   third hoof) goes through the foundation's `S.blast()`, which strikes the frame to black and
-  white for 5 ticks. It is the effects track's and reads well in motion; in the check's stills
-  ("lands") it is all that can be seen.
+  white for 5 ticks. It is the effects track's; it was seen here only in the check's stills
+  ("lands"), where it is all that can be seen, and not judged in motion.
 - **The horse has no rearing pose.** The third hoof blow and the rear kick are shown by dust,
   ring, light and the freeze, not by the horse's body.
 - **Wolves live by where a page opens** (seed 42): a wizard who only stands there is found
@@ -281,7 +291,8 @@ Nothing here blocked the work; each was worked around inside the track's own fil
 | `docs/unbound.md` (`combat` section) | `combat.adopt(native) -> c` makes one animal a combatant at once (they were only made so at the life sim's next step, so something just spawned could not be hit). `combat.of(x)` now also answers for something that is already a combatant (a rival's body). A guard (`c.block(hit)`) may return `{ steady: true }`: the blow lands but does not stagger. `NATIVE_HP` is wolf 70, bear 400, eagle 80. New events: `combat:slipped { c, foe }` when a foe's blow comes in the safe moment of a dodge; `windup` and `strike` from a rival carry `rival` and no `foe`. | Other tracks that spawn animals to be hit, read health, or listen for blows should know. |
 | `docs/unbound.md` (track table) | Track 2's row lists eagles and a landing bird attack as not done. | They are done. |
 | `docs/unbound/controls.md` (track 3) | "Nothing of Unbound's can reach the bird yet", and the roll proved against a post. | Eagles and a rival on the wing strike the bird, both send `windup { c, lands }` and `strike { c }`, and the roll (X) is proved against a stooping eagle in `tools/unbound/combat.mjs` (section `eagle`), with a roll made too soon as its control. |
-| `src/unbound/services/player.js` (track 3) | The horse's run only gains while any key is held, and there is no top. | Close fighting on hooves is hard to do by hand: see "What the hand is". A rein that turns without spurring, or a top to the pace near a foe, would mend it. |
+| `src/sim/mount.js` (the base game's horse, so a matter for track 3's `services/player.js` to answer under the flag) | The horse's run only gains while any key is held, and there is no top. | Close fighting on hooves is hard to do by hand: see "What the hand is". A rein that turns without spurring, or a top to the pace near a foe, would mend it. |
+| `src/unbound/services/blast.js` (foundation) | A heavy blast holds the world 8 ticks and strikes an impact frame wherever it falls, with no test of who threw it or how far off. | The combat service's own hold is now only for what the player dealt, took or stood within 60 m of. If the living world's storms come to strike through a heavy `S.blast()`, the far freeze track 7 reported comes back by this door. |
 | `src/unbound/services/player.js` | The wound for being "seized" by the calm game (26, kind `seized`) has no warning. Combat keeps its own wolves, bears and eagles from ever causing it, but the Sleeper's eye still does (`traveller.seize('eye')` in `src/app/events.js`), and so would a stampede or a fire. | "Nothing kills without a warning" holds (it never takes the last of the health), but it is the one hurt in Unbound that cannot be read. |
 | `src/unbound/services/player.js` (track 3) | Combat reads `player.legs.man.state.onGround` to know the wizard is in the air. | A named `player.airborne` would be safer than reaching into the body. (The read of the bird's `spinDir` is gone: the dodge's paid safe time is the rule now.) |
 | `src/unbound/fx/index.js` (track 4) | `fx.arc` cannot draw a quiet line: at any power it flashes, zaps and kicks the eye. | The eagle's warning line and the talons' line were taken out for it. A `quiet` option would bring them back. |
