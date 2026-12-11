@@ -94,7 +94,7 @@ export function createBlast({ game, time, bus, terrain, combat, fx, audio }) {
     if (b.sound !== false) audio.blast(at, clamp(radius / 45, 0.3, 1.5));
     if (heavy) {
       fx.impact({ ticks: 5 });
-      fx.shake(clamp(radius / 32, 0.6, 2.2));
+      fx.shake(clamp(radius / 32, 0.6, 2.2), { at });
       time.hitstop(8);
     }
 
