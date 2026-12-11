@@ -449,7 +449,6 @@ function birch(level) {
     BIRCH_CROWN.forEach(([x, y, z, r], i) => {
       const from = birchStem(y - 1.1);
       b.tube([[from, 0.045], [[(from[0] + x) * 0.5, y - 0.35, (from[2] + z) * 0.5], 0.025], [[x, y - 0.1, z], 0.008]], 3, 0.5, MAT.BARK, 0.7);
-      b.clump([x, y, z], r * 0.4, 0.9, 0, heart, i * 13 + 1, MAT.BLOB, 0.4);
       b.leafCrown([x, y - 0.1, z], [r * 1.05, r * 1.0, r * 1.05], Math.round(15 + r * 9), 0.86, heart, rng, MAT.BROAD, 0.5);
     });
     return b.data;
