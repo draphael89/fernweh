@@ -8,7 +8,7 @@ import { program } from '../gl/gl.js';
 import { Q, TAU, clamp } from '../core/math.js';
 import { COMMON } from '../shaders/common.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
-import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL } from '../shaders/world.js';
+import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL, LIT_AT } from '../shaders/world.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
 
 const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -192,7 +192,7 @@ void main() {
     metal = 0.04 + thread * 0.38;
     glow += (0.16 * line + 0.42 * star) * (0.7 + uSing);
   }
-  vec3 col = litSurface(albedo * (1.0 - metal * 0.44), nn, wp.y, shadow, ao);
+  ${LIT_AT('wp')}vec3 col = litSurface(albedo * (1.0 - metal * 0.44), nn, wp.y, shadow, ao);
   vec3 sun = sunLight(wp.y) * shadow;
   vec3 sky = skyLight(vec3(0.0, 1.0, 0.0));
   float behind = max(-dot(nn, uSunDir), 0.0);

@@ -2,7 +2,7 @@
 import { COMMON } from './common.js';
 import { BIOME_GLSL } from './biome.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from './atmosphere.js';
-import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL } from './world.js';
+import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, LIT_ADD } from './world.js';
 import { CUTS_GLSL } from './plants.js';
 
 export const IMP_GRID = 8;
@@ -366,7 +366,7 @@ void main() {
   float wrap = clamp((dot(n, uSunDir) + 0.45) / 1.45, 0.0, 1.0);
   float moon = clamp((dot(n, uMoonDir) + 0.4) / 1.4, 0.0, 1.0);
   vec3 col = albedo * (sun * wrap + uMoonLight * moon + skyLight(n) * vLight.y) / PI;
-  col += albedo * vec3(0.75, 1.0, 0.5) * skyLight(vec3(0.0, 1.0, 0.0)) * vLight.y * thin * 0.075;
+  ${LIT_ADD('col', 'albedo', 'wp', 'n')}col += albedo * vec3(0.75, 1.0, 0.5) * skyLight(vec3(0.0, 1.0, 0.0)) * vLight.y * thin * 0.075;
   if (thin > 0.05) {
     float into = max(dot(view, uSunDir), 0.0);
     float through = pow(into, 4.0) * 0.25 + max(-dot(n, uSunDir), 0.0) * 0.08 + 0.012;

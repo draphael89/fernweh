@@ -110,6 +110,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #title .words { pointer-events: auto; max-width: 560px; }
 #title.gone .words { pointer-events: none; }
 #title h1 { margin: 0; font-weight: 400; font-size: clamp(52px, 8.4vw, 124px); letter-spacing: 0.06em; line-height: 1; text-shadow: 0 2px 34px rgba(0, 0, 0, 0.38); }
+#title .ways { margin: 0; display: flex; flex-wrap: wrap; gap: 14px; }
 #title .def { margin: 18px 0 38px; font-size: clamp(16px, 1.5vw, 21px); opacity: 0.92; text-shadow: 0 1px 14px rgba(0, 0, 0, 0.62); }
 #title button {
   font: inherit; font-size: 15px; letter-spacing: 0.24em; text-transform: uppercase; color: #f6efe2;

@@ -1,7 +1,7 @@
 // Shaders for creatures and the wanderer: posing in the vertex shader, fur and light after.
 import { COMMON } from '../shaders/common.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
-import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL } from '../shaders/world.js';
+import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL, LIT_AT } from '../shaders/world.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
 import { LIGHT as WATER_LIGHT } from '../shaders/undersea.js';
 
@@ -342,7 +342,7 @@ void main() {
   albedo *= mix(1.0, 0.68, uWet);
   float rough = vLight.y < 0.0 ? clamp(-vLight.y, 0.08, 0.45) : mix(0.78, 0.28, uWet);
   // The ground close under a belly is half the world: less sky reaches it.
-  vec3 col = litPBR(albedo, n, view, wp.y, shadow, 0.72 + 0.28 * smoothstep(-0.8, 0.5, n.y), rough, 0.0);
+  ${LIT_AT('wp')}vec3 col = litPBR(albedo, n, view, wp.y, shadow, 0.72 + 0.28 * smoothstep(-0.8, 0.5, n.y), rough, 0.0);
   col += albedo * vec3(0.62, 0.58, 0.32) * sunLight(wp.y) * max(0.4 - n.y * 0.6, 0.0) * max(uSunDir.y, 0.0) * 0.07;
   vec3 sun = sunLight(wp.y) * shadow;
   // Soft light through fur and feathers at the rim, brighter against the sun so wildlife separates cleanly from terrain.

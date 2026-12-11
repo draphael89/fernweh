@@ -2,24 +2,39 @@
 // so every store of the land (the drawn levels, the collision probes, the animals' map) gets
 // them from the one definition. The list is that world's save, and the sandbox's undo stack.
 //
-// Behind `?edits` or `?sandbox` in the address. Without either nothing here is compiled, and
-// with an empty list the land's shader is the one it always was.
+// Behind `?edits`, `?sandbox` or `?unbound=1` in the address. Without any of them nothing here is
+// compiled, and with an empty list the land's shader is the one it always was.
 import { readJson, writeJson } from '../core/storage.js';
 
 const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
-export const SANDBOX = !!params?.has('sandbox');
+// Unbound (docs/unbound.md): the mode that holds the god powers and the fighting. It is one
+// traveller's own, so an invitation to a companion's world (?room=) turns it off whole.
+export const UNBOUND = !!params && params.get('unbound') === '1' && !params.has('room');
+export const SANDBOX = !!params?.has('sandbox') || UNBOUND;
 export const EDITS_ON = SANDBOX || !!params?.has('edits');
 // How many edits one world may hold. A mountain split can use up to four (part, cleft, two fans).
 export const EDITS_MAX = 128;
 const ROWS = 3;
 // Where a world's list is kept. The sandbox keeps its own, apart from anything the adventure
-// saves; a stepped run (?paused=1) keeps nothing, as nothing else in it does. `?edits=keep` is
-// for judging a reload.
+// saves, and Unbound its own apart from the sandbox's; a stepped run (?paused=1) keeps nothing,
+// as nothing else in it does. `?edits=keep` is for judging a reload.
 export function storageKey(seed) {
   if (!EDITS_ON) return null;
   if (params.get('edits') === 'keep') return `fernweh:edits-kept:${seed}`;
-  return SANDBOX && params.get('paused') !== '1' ? `fernweh:sandbox:${seed}:edits` : null;
+  if (!SANDBOX || params.get('paused') === '1') return null;
+  return UNBOUND ? `fernweh:unbound:${seed}:edits` : `fernweh:sandbox:${seed}:edits`;
 }
+
+// Every kind of edit there is, by the number the land's third row keeps for it. An edit of a
+// kind not written here is refused where it is cast, and the land's shader does nothing for a
+// number it does not know: a new kind can never be taken for a cleft or a part.
+// 5 to 9 are kept for kinds still to come (docs/unbound.md says whose).
+export const KIND = Object.freeze({ cleft: 0, heap: 1, furrow: 2, part: 3, crater: 4 });
+const codeOf = (e) => {
+  const code = KIND[e?.kind];
+  if (code === undefined) throw new Error(`edits: there is no kind of edit called ${JSON.stringify(e?.kind)}`);
+  return code;
+};
 
 // A cleft: a level floor between two points, `half` metres to each side of the line between
 // them, at `fa` metres high at `a` and `fb` at `b`. Its walls lean back, rising `wall` metres
@@ -32,6 +47,10 @@ export function storageKey(seed) {
 //
 // A heap: rock laid on the ground about a point, `long` metres each way along `dir` and `wide`
 // across it, `high` in the middle, falling away to nothing with no edge to it.
+//
+// A crater: a bowl about a point, `r` metres from its middle to its lip and `deep` in the middle,
+// with the ground thrown up `rim` metres high in a ring about the lip. It ends CRATER_REACH
+// times `r` from its middle.
 //
 // Each sample of the land stands for a whole texel, and the far levels' texels are wider than
 // a cut. So an edit gives its average over the texel, which for both shapes has a closed form:
@@ -46,6 +65,9 @@ const float FRESH = 8.0;
 float freshOf(float y) { return clamp((y - 1.0) / (FRESH - 1.0), 0.0, 1.0); }
 float ridgeOf(float y) { return clamp(y, -1.0, 1.0) * (1.0 - freshOf(y)); }
 `;
+
+// How far a crater reaches, in its own radii: past this it changes nothing.
+export const CRATER_REACH = 1.5;
 
 // What one cleft takes from a point of ground and what one heap lays on it, each from the two
 // rows of numbers the land keeps for it. The land sums these (EDITS_GLSL); the mark of a cut
@@ -143,6 +165,21 @@ float heapGive(vec2 p, float texel, vec4 A, vec4 B) {
   if (abs(u) - reach >= B.x || abs(v) - reach >= B.y) return 0.0;
   return B.z * heapMean(u, reach, B.x) * heapMean(v, reach, B.y);
 }
+
+// What a crater does to the ground's height at a point: down in the bowl, up on the rim.
+// A: its middle, r, deep. B: the rim's height. A far level's texel is wider than a small
+// crater, so there it is spread as wide as the texel and made as much shallower: the same
+// hollow, and never one that comes and goes with where the samples fall.
+float craterShift(vec2 p, float texel, vec4 A, vec4 B) {
+  float r = max(A.z, 1e-3);
+  float wide2 = r * r + 0.25 * texel * texel;
+  float q = length(p - A.xy) / sqrt(wide2);
+  if (q >= ${CRATER_REACH.toFixed(1)}) return 0.0;
+  float bowl = max(1.0 - q * q, 0.0);
+  float u = (q - 1.05) / 0.45;
+  float lip = max(1.0 - u * u, 0.0);
+  return (B.x * lip * lip - A.w * bowl * bowl) * (r * r / wide2);
+}
 `;
 
 export const EDITS_GLSL = `
@@ -155,7 +192,7 @@ vec4 land(vec2 p, float texel) {
   float heaveMult = 0.0, heaveBase = 0.0, heaveW = 0.0, sheared = 0.0;
   for (int i = uEditCount - 1; i >= 0; i--) {
     vec4 C = texelFetch(uEdits, ivec2(i, 2), 0);
-    if (C.x < 2.5) continue;
+    if (int(C.x + 0.5) != ${KIND.part}) continue;
     vec4 A = texelFetch(uEdits, ivec2(i, 0), 0), B = texelFetch(uEdits, ivec2(i, 1), 0);
     float lift, rim;
     sp -= partShift(sp, texel, A, B, C.y, lift, rim);
@@ -174,11 +211,13 @@ vec4 land(vec2 p, float texel) {
   }
   for (int i = 0; i < uEditCount; i++) {
     vec4 A = texelFetch(uEdits, ivec2(i, 0), 0), B = texelFetch(uEdits, ivec2(i, 1), 0), C = texelFetch(uEdits, ivec2(i, 2), 0);
-    float by = 0.0, kind = C.x;
-    if (kind > 2.5) continue;
-    else if (kind > 1.5) { by = furrowTake(p, texel, A, B); t.x -= by; }
-    else if (kind > 0.5) { by = heapGive(p, texel, A, B); t.x += by; }
-    else { by = cleftTake(p, texel, t.x, A, B, C.y); t.x -= by; }
+    float by = 0.0;
+    int kind = int(C.x + 0.5);
+    if (kind == ${KIND.cleft}) { by = cleftTake(p, texel, t.x, A, B, C.y); t.x -= by; }
+    else if (kind == ${KIND.heap}) { by = heapGive(p, texel, A, B); t.x += by; }
+    else if (kind == ${KIND.furrow}) { by = furrowTake(p, texel, A, B); t.x -= by; }
+    else if (kind == ${KIND.crater}) { float d = craterShift(p, texel, A, B); t.x += d; by = abs(d); }
+    // A part has been dealt with above, and a number that names no kind does nothing.
     moved = max(moved, by);
   }
   t.y = mix(t.y, FRESH, smoothstep(0.1, 1.0, moved));
@@ -259,6 +298,11 @@ export function firstDraw(gl, draw) {
 // The rectangle [x0, z0, x1, z1] outside which an edit changes nothing. A cleft's walls reach
 // out by their height over their rise, so it must say how high the ground it meets stands (`top`).
 export function boundsOf(e) {
+  codeOf(e);
+  if (e.kind === 'crater') {
+    const out = e.r * CRATER_REACH;
+    return [e.at[0] - out, e.at[1] - out, e.at[0] + out, e.at[1] + out];
+  }
   if (e.kind === 'heap') {
     const [ux, uz] = e.dir;
     const x = Math.abs(ux) * e.long + Math.abs(uz) * e.wide, z = Math.abs(uz) * e.long + Math.abs(ux) * e.wide;
@@ -275,33 +319,59 @@ export function boundsOf(e) {
 export const union = (rects) => rects.reduce((u, r) => (u ? [Math.min(u[0], r[0]), Math.min(u[1], r[1]), Math.max(u[2], r[2]), Math.max(u[3], r[3])] : [...r]), null);
 export const touches = (a, b) => !(a[2] < b[0] || a[0] > b[2] || a[3] < b[1] || a[1] > b[3]);
 
-const tidy = (e) => (e.kind === 'heap'
-  ? { kind: 'heap', at: [...e.at], dir: [...e.dir], long: e.long, wide: e.wide, high: e.high, top: e.top, over: e.over ?? e.top }
-  : e.kind === 'furrow'
-    ? { kind: 'furrow', a: [...e.a], b: [...e.b], deep: e.deep, half: e.half, wall: e.wall, top: e.top, over: e.over ?? e.top, ...(e.dryPit ? { dryPit: true } : {}), ...(e.breach ? { breach: { ...e.breach } } : {}) }
-    : e.kind === 'part'
-      ? { kind: 'part', a: [...e.a], b: [...e.b], gap: e.gap, fade: e.fade, baseH: e.baseH, heave: e.heave, endFade: e.endFade ?? 220, top: e.top, over: e.over ?? e.top }
-      : { kind: 'cleft', a: [...e.a], b: [...e.b], fa: e.fa, fb: e.fb, half: e.half, wall: e.wall, ...(e.sag ? { sag: e.sag } : {}), top: e.top, over: e.over ?? e.top, ...(e.dryPit ? { dryPit: true } : {}), ...(e.breach ? { breach: { ...e.breach } } : {}) });
-const numbers = (e) => (e.kind === 'heap' ? [...e.at, ...e.dir, e.long, e.wide, e.high]
-  : e.kind === 'furrow' ? [...e.a, ...e.b, e.deep, e.half, e.wall]
-    : e.kind === 'part' ? [...e.a, ...e.b, e.gap, e.fade, e.baseH, e.heave, e.endFade ?? 220]
-      : [...e.a, ...e.b, e.fa, e.fb, e.half, e.wall, e.sag ?? 0]);
-const sound = (e) => [...numbers(e), e.top, e.over ?? e.top].every(Number.isFinite);
+// One kind, one way to keep it, to count it and to write it for the shader. Nothing here falls
+// through to another kind: codeOf() has already refused whatever is not in KIND.
+const withSea = (e) => ({ ...(e.dryPit ? { dryPit: true } : {}), ...(e.breach ? { breach: { ...e.breach } } : {}) });
+const TIDY = {
+  heap: (e) => ({ kind: 'heap', at: [...e.at], dir: [...e.dir], long: e.long, wide: e.wide, high: e.high, top: e.top, over: e.over ?? e.top }),
+  furrow: (e) => ({ kind: 'furrow', a: [...e.a], b: [...e.b], deep: e.deep, half: e.half, wall: e.wall, top: e.top, over: e.over ?? e.top, ...withSea(e) }),
+  part: (e) => ({ kind: 'part', a: [...e.a], b: [...e.b], gap: e.gap, fade: e.fade, baseH: e.baseH, heave: e.heave, endFade: e.endFade ?? 220, top: e.top, over: e.over ?? e.top }),
+  cleft: (e) => ({ kind: 'cleft', a: [...e.a], b: [...e.b], fa: e.fa, fb: e.fb, half: e.half, wall: e.wall, ...(e.sag ? { sag: e.sag } : {}), top: e.top, over: e.over ?? e.top, ...withSea(e) }),
+  crater: (e) => ({ kind: 'crater', at: [...e.at], r: e.r, deep: e.deep, rim: e.rim ?? 0, top: e.top, over: e.over ?? e.top }),
+};
+const NUMBERS = {
+  heap: (e) => [...e.at, ...e.dir, e.long, e.wide, e.high],
+  furrow: (e) => [...e.a, ...e.b, e.deep, e.half, e.wall],
+  part: (e) => [...e.a, ...e.b, e.gap, e.fade, e.baseH, e.heave, e.endFade ?? 220],
+  cleft: (e) => [...e.a, ...e.b, e.fa, e.fb, e.half, e.wall, e.sag ?? 0],
+  crater: (e) => [...e.at, e.r, e.deep, e.rim ?? 0],
+};
+const ROWS_OF = {
+  heap: (e) => [[e.at[0], e.at[1], e.dir[0], e.dir[1]], [e.long, e.wide, e.high, 0]],
+  furrow: (e) => [[e.a[0], e.a[1], e.b[0], e.b[1]], [e.deep, 0, e.half, e.wall]],
+  part: (e) => [[e.a[0], e.a[1], e.b[0], e.b[1]], [e.gap, e.fade, e.baseH, e.heave]],
+  cleft: (e) => [[e.a[0], e.a[1], e.b[0], e.b[1]], [e.fa, e.fb, e.half, e.wall]],
+  crater: (e) => [[e.at[0], e.at[1], e.r, e.deep], [e.rim ?? 0, 0, 0, 0]],
+};
+const tidy = (e) => { codeOf(e); return TIDY[e.kind](e); };
+const numbers = (e) => { codeOf(e); return NUMBERS[e.kind](e); };
+// Whether a kept edit can be read at all: of a kind there is, and every number of it a number.
+// A list kept by a build that knew more kinds than this one loses those casts, and no others.
+const sound = (e) => {
+  if (!e || KIND[e.kind] === undefined) return false;
+  try { return [...numbers(e), e.top, e.over ?? e.top].every(Number.isFinite); } catch { return false; }
+};
 
 // An edit's two rows of numbers, as SHAPES_GLSL reads them.
-export const rowsOf = (e) => (e.kind === 'heap'
-  ? [[e.at[0], e.at[1], e.dir[0], e.dir[1]], [e.long, e.wide, e.high, 0]]
-  : e.kind === 'part'
-    ? [[e.a[0], e.a[1], e.b[0], e.b[1]], [e.gap, e.fade, e.baseH, e.heave]]
-    : [[e.a[0], e.a[1], e.b[0], e.b[1]], e.kind === 'furrow' ? [e.deep, 0, e.half, e.wall] : [e.fa, e.fb, e.half, e.wall]]);
+export const rowsOf = (e) => { codeOf(e); return ROWS_OF[e.kind](e); };
 // And its kind + per-edit metadata, as the land's third row keeps it.
-export const kindOf = (e) => (e.kind === 'heap' ? 1 : e.kind === 'furrow' ? 2 : e.kind === 'part' ? 3 : 0);
+export const kindOf = (e) => codeOf(e);
 export const metaOf = (e) => [
-  kindOf(e),
-  e.kind === 'part' ? (e.endFade ?? 220) : (e.sag ?? 0),
+  codeOf(e),
+  e.kind === 'part' ? (e.endFade ?? 220) : e.kind === 'cleft' ? (e.sag ?? 0) : 0,
   e.dryPit ? -1 : (e.breach ? e.breach.mouth : 0),
   e.breach ? e.breach.reached : 0,
 ];
+
+// Script copy of craterShift (identical to SHAPES_GLSL): how much higher the ground stands at a
+// point for a crater, in metres; lower is less than nothing.
+export function craterEval(e, x, z, texel = 0) {
+  const r = Math.max(e.r, 1e-3), wide2 = r * r + 0.25 * texel * texel;
+  const q = Math.hypot(x - e.at[0], z - e.at[1]) / Math.sqrt(wide2);
+  if (q >= CRATER_REACH) return 0;
+  const bowl = Math.max(1 - q * q, 0), u = (q - 1.05) / 0.45, lip = Math.max(1 - u * u, 0);
+  return ((e.rim ?? 0) * lip * lip - e.deep * bowl * bowl) * (r * r / wide2);
+}
 
 // Script copy of partShift (identical to SHAPES_GLSL) so the planner weighs the exact shift.
 export function partEval(e, x, z, texel = 4) {

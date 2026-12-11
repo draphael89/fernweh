@@ -109,6 +109,17 @@ splits, rockfall physics, shock waves, sea parting, coastal breach, cloud rifts 
 controls; `npm run check:sandbox` holds the controls and timing to their word; and `npm run check:strokes` counts how
 many strokes drawn at random are taken as cuts.
 
+**Unbound** is a second button on the title, beside Take wing (or `?unbound=1`): the same world with a god's powers
+in it and things that fight back. It is being built, and what is there now is its first thin slice. **1**, **2** and
+**3** change body at once to the bird, the horse and the wizard on foot, on the ground or in the air. The **left
+button** is each body's attack: talons, hooves, a bolt from the hand. Wolves and bears come for you; each crouches or
+rears before it strikes, and a blow you have stepped away from misses. Your health is at the top left; with it gone
+you fall, and rise again on the wing. **4** smites the ground you are looking at: a ring of warning, then a crater cut
+into the land for good, and whatever stood there thrown. The blade of `?sandbox` is in your hand here too, and the
+held places are held just the same. A card on screen lists the keys (**`** hides it). Take wing stays the calm
+journey, and there is no Unbound with a companion. `docs/unbound.md` is how it is put together and whose part is
+whose; `npm run check:unbound` drives it with the keys and the mouse themselves and holds each of these to its word.
+
 ## Things to find
 
 Colossal stone arches, world trees, floating islands with waterfalls, beacon towers and a
@@ -230,7 +241,7 @@ its key.
 
 ## Link options
 
-`?compass=0` find your way by the land · `?seed=7` another world (the default is 42) · `?time=6.3` start hour · `?sandbox` cut the land with the mouse (above) · `?quality=1` fix the
+`?compass=0` find your way by the land · `?seed=7` another world (the default is 42) · `?time=6.3` start hour · `?sandbox` cut the land with the mouse (above) · `?unbound=1` the god's powers and the fighting (above) · `?quality=1` fix the
 picture scale instead of adapting it · `?perf=1` write where each frame's time goes in a corner (frame times and their
 worst, draws, triangles, memory, thumb to frame) · `?calm=1` no camera shake, sudden zooms or bending of the picture at a run (also on when the
 system asks for reduced motion) · `?reveal=0` keep the usual chase lens on the approach to the home arch · `?music=sand` play one piece wherever you are (`fjord`, `steppe`,

@@ -4,7 +4,7 @@
 import { COMMON } from './common.js';
 import { BIOME_GLSL } from './biome.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from './atmosphere.js';
-import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL } from './world.js';
+import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, LIT_ADD } from './world.js';
 import { GROUND_GLSL } from './terrain.js';
 import { GROVE_GLSL } from './grove.js';
 import { GUST_GLSL } from '../world/gust.js';
@@ -937,7 +937,7 @@ void main() {
   float inner = 0.3 + 0.7 * vLight.z;
   float moon = clamp((dot(n, uMoonDir) + 0.4) / 1.4, 0.0, 1.0);
   vec3 col = albedo * (sun * wrap * inner + uMoonLight * moon * inner + skyLight(n) * vLight.y * inner) / PI;
-  col += albedo * vec3(0.75, 1.0, 0.5) * skyLight(vec3(0.0, 1.0, 0.0)) * vLight.y * thin * 0.075;
+  ${LIT_ADD('col', 'albedo', 'wp', 'n')}col += albedo * vec3(0.75, 1.0, 0.5) * skyLight(vec3(0.0, 1.0, 0.0)) * vLight.y * thin * 0.075;
   // A cold sheen where blades and leaves turn edge-on under the moon.
   col += (albedo + 0.012) * uMoonLight * pow(1.0 - abs(dot(n, view)), 3.0) * 0.22 * vLeaf * vLight.z;
   // Light through leaves: strongest looking into the sun, tinted by foliage hue (green chlorophyll vs blossoms/autumn).
@@ -980,7 +980,7 @@ void main() {
   float inner = 0.3 + 0.7 * vLight.z;
   float moon = clamp((dot(n, uMoonDir) + 0.4) / 1.4, 0.0, 1.0);
   vec3 col = albedo * (sun * wrap * inner + uMoonLight * moon * inner + skyLight(n) * vLight.y * inner) / PI;
-  col += albedo * vec3(0.75, 1.0, 0.5) * skyLight(vec3(0.0, 1.0, 0.0)) * vLight.y * 0.0675;
+  ${LIT_ADD('col', 'albedo', 'wp', 'n')}col += albedo * vec3(0.75, 1.0, 0.5) * skyLight(vec3(0.0, 1.0, 0.0)) * vLight.y * 0.0675;
   col += (albedo + 0.012) * uMoonLight * pow(1.0 - abs(dot(n, view)), 3.0) * 0.22 * vLight.z;
   float into = max(dot(view, uSunDir), 0.0);
   float through = pow(into, 4.0) * 0.27 + max(-dot(n, uSunDir), 0.0) * 0.085 + 0.012;

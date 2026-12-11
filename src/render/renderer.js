@@ -16,13 +16,37 @@ import { bakeWaterWaves } from './water-waves.js';
 import { Shadows } from './shadows.js';
 import { WaterCrossing } from './water-crossing.js';
 import { Undersea, prepareReef, waterKey } from './undersea.js';
-import { EDITS_ON } from '../world/edits.js';
+import { EDITS_ON, UNBOUND } from '../world/edits.js';
 import { shock, markedGust } from '../world/shock.js';
 import { seaRend, markedSeaRend } from '../world/sea-rend.js';
 import { skyRend, markedSkyRend } from '../world/sky-rend.js';
 import { TREE_FADE } from './vegetation.js';
 
 const BLANK = new Float32Array(16);
+// Under ?unbound=1 (docs/unbound.md) a picture may carry lights that fall on the world
+// (view.lights: { count, at, hue }, read by the shared light function in src/shaders/world-lights.js),
+// rings that bend the last pass and a frame of two tones (view.distort: { rings, push },
+// view.impact: { amount, split, flip, ink, paper }; src/shaders/post.js). A track that adds a
+// uniform to a shader of its own sends its value the same way, with no change here: view.uniforms
+// goes to every shader of the world with the frame's own, view.final to the last pass (a name a
+// shader does not have is passed over). Without the flag none of it is in any shader, and
+// nothing here is sent.
+const NO_LIGHTS = { uLightCount: 0, uLightAt: new Float32Array(32), uLightHue: new Float32Array(32) };
+const NO_RINGS = new Float32Array(16), NO_PUSH = [0, 0, 0, 0], INK = [0.02, 0.02, 0.03], PAPER = [1, 0.98, 0.94];
+function unboundFrame(view) {
+  const l = view.lights;
+  const lights = l && l.count > 0 ? { uLightCount: l.count, uLightAt: l.at, uLightHue: l.hue } : NO_LIGHTS;
+  return view.uniforms ? { ...lights, ...view.uniforms } : lights;
+}
+function unboundFinal(view) {
+  const d = view.distort, k = view.impact;
+  return {
+    uShockRing: d?.rings || NO_RINGS, uShockPush: d?.push || NO_PUSH,
+    uImpact: k && k.amount > 0 ? [k.amount, k.split ?? 0.42, k.flip ? 1 : 0, 0] : NO_PUSH,
+    uImpactInk: k?.ink || INK, uImpactPaper: k?.paper || PAPER,
+    ...view.final,
+  };
+}
 const DRY_KEY = [0, 1, 0, 0];
 const FAR = 260000;
 const NEAR = 0.6;
@@ -167,6 +191,7 @@ export class Renderer {
       uWalker: view.omen?.walker || [0, 0, 0, 0],
       uMarks: view.marks?.at || BLANK, uMarkSize: view.marks?.size || BLANK,
       ...this.sky.uniforms,
+      ...(UNBOUND ? unboundFrame(view) : null),
     };
   }
 
@@ -383,6 +408,7 @@ export class Renderer {
       night: view.sky.night, frame: this.frameCount % 1024, time: view.time,
       immediate: !!view.immediate,
       dread: view.omen?.dread || 0, caught: view.caught || 0,
+      extra: UNBOUND ? unboundFinal(view) : null,
     });
 
     probe?.mark(null);

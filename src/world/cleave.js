@@ -4,7 +4,7 @@
 // mouths. Where nothing stands above the line, a cut that is asked to dig tears a deep furrow
 // where it lies. Everything about the cut is decided here before anything moves, so the mark
 // tells the truth and protected ground is known before a cast is taken.
-import { boundsOf, union, touches, ABOUT, edits, partEval } from './edits.js';
+import { boundsOf, union, touches, ABOUT, edits, partEval, CRATER_REACH } from './edits.js';
 
 export const CLEAVE = {
   half: 20,          // default half-width for legacy callers that do not split to the root, m
@@ -668,4 +668,40 @@ export function landsAt(plan) {
   const far = inside + plan.heap.long + 12, full = CLEAVE.speed / CLEAVE.push, ramp = 0.5 * CLEAVE.push * full * full;
   const t = far < ramp ? Math.sqrt(2 * far / CLEAVE.push) : full + (far - ramp) / CLEAVE.speed;
   return last * CLEAVE.gap + Math.ceil(t * TICKS);
+}
+
+// A crater, weighed before it is cast: a bowl `r` metres to its lip and as much as `deep` in the
+// middle, its rock thrown up `rim` high about the lip. The same guards are asked that a cut is
+// asked (harmed(), above), so nothing held is dug out or buried; and its floor keeps `dry` metres
+// above the sea, shallower than was asked if it must be, because the sea is one level plane and
+// would stand in any hole dug under it. Returns { ok: true, crater, changed, deep } with the
+// edit ready to cast (its `top` and `over` already measured), or { ok: false, why, guard? }.
+// The ground is asked of the GPU here and waited for: plan while a blow is on its way, never in
+// the frame it lands.
+export const CRATER = { smallest: 3, widest: 420, dry: 1.5, least: 0.6 };
+export function planCrater(land, { at, r, deep, rim = 0 }, { guarded = [] } = {}) {
+  if (![at?.[0], at?.[1], r, deep, rim].every(Number.isFinite)) return refuse('Nowhere to strike');
+  r = within(r, CRATER.smallest, CRATER.widest);
+  const out = r * CRATER_REACH, step = Math.max(2, out / 10), changed = [];
+  for (let z = -out; z <= out + 1e-6; z += step) for (let x = -out; x <= out + 1e-6; x += step) if (x * x + z * z <= out * out) changed.push([at[0] + x, at[1] + z]);
+  const ground = land.query(changed, 4, true);
+  let top = -Infinity, room = Infinity;
+  changed.forEach(([x, z], k) => {
+    const h = ground[k].h, q2 = ((x - at[0]) ** 2 + (z - at[1]) ** 2) / (r * r), bowl = Math.max(1 - q2, 0) ** 2;
+    top = Math.max(top, h);
+    // How deep the middle may go before this point of the bowl's floor is under the dry line.
+    if (bowl > 0.04) room = Math.min(room, (h - CRATER.dry) / bowl);
+  });
+  const dug = Math.min(Math.max(deep, 0), room);
+  if (!(dug >= CRATER.least)) return refuse('The sea would come in. Not yet');
+  const crater = { kind: 'crater', at: [at[0], at[1]], r, deep: dug, rim: Math.max(rim, 0), top: top + Math.max(rim, 0) + 20 };
+  // The rim is ground laid on ground, as a heap is: it is weighed as one, lying over the whole crater.
+  const laid = { kind: 'heap', at: crater.at, dir: [1, 0], long: out, wide: out, high: crater.rim, top: crater.top };
+  const guards = nearby([crater], guarded);
+  const hit = guards.length ? harmed(land, guards, changed, crater.rim > 0 ? [laid] : []) : null;
+  if (hit) return refuse(hit.say || 'Something stands in the way', hit);
+  const span = [];
+  for (let z = at[1] - out - ABOUT; z <= at[1] + out + ABOUT; z += 64) for (let x = at[0] - out - ABOUT; x <= at[0] + out + ABOUT; x += 64) span.push([x, z]);
+  crater.over = Math.max(land.query(span, 8, true).reduce((most, p) => Math.max(most, p.h), -Infinity) + 30, crater.top);
+  return { ok: true, crater, changed, deep: dug };
 }

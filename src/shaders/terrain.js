@@ -2,7 +2,7 @@
 import { COMMON } from './common.js';
 import { BIOME_GLSL } from './biome.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from './atmosphere.js';
-import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL } from './world.js';
+import { WORLD_GLSL, WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, LIT_AT } from './world.js';
 import { MARKS_GLSL } from './marks.js';
 import { CUT_GLSL } from '../world/carving.js';
 import { CUT_LOOK_GLSL } from './carved.js';
@@ -530,7 +530,7 @@ void main() {
   }
   rough = mix(rough, 0.11, wetSand);
   vec3 sunCol = sunLight(h);
-  vec3 col = litPBR(albedo, n, view, h, shadow, ao, rough, 0.0);
+  ${LIT_AT('vWorld')}vec3 col = litPBR(albedo, n, view, h, shadow, ao, rough, 0.0);
   // Light thrown back off the sunlit land round about warms the shade, more on faces turned aside.
   col += albedo * vec3(0.74, 0.66, 0.42) * sunCol * max(uSunDir.y, 0.0) * (0.018 + 0.03 * (1.0 - n.y)) * ao * (1.0 - 0.6 * shadow) * (0.35 + 0.65 * cloud);
   // Mirror-smooth puddles and wet shoreline sand reflect the crisp horizon sky directly.

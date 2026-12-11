@@ -5,7 +5,7 @@
 import { program, texture, generateMips } from '../gl/gl.js';
 import { COMMON } from '../shaders/common.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
-import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL } from '../shaders/world.js';
+import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL, LIT_AT } from '../shaders/world.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
 import { HeroMesh, SKIN_GLSL, fetchHero } from './hero-mesh.js';
 import { poseHorse } from './horse-pose.js';
@@ -286,7 +286,7 @@ void main() {
   } else if (dot(n, view) > 0.35) n = -n;
 
   vec3 wp = uCamPos + vRel;
-  vec3 key = uSunDir.y > -0.04 ? uSunDir : uMoonDir;
+  ${LIT_AT('wp')}vec3 key = uSunDir.y > -0.04 ? uSunDir : uMoonDir;
   vec4 land = terrainAt(wp.xz, finestLod(wp.xz));
   float near = keyShadow(wp, n, 0.045, ign(gl_FragCoord.xy, uFrame) * TAU);
   if (vKind == 3) near = mix(0.35, 1.0, near);

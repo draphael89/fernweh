@@ -13,7 +13,7 @@ const MARKUP = `
   <div class="words">
     <h1>Fernweh</h1>
     <p class="def"><i>noun.</i> An ache for places you have never been.</p>
-    <button type="button" id="begin">Take wing</button>
+    <p class="ways"><button type="button" id="begin">Take wing</button><button type="button" id="unbound" title="The same world with a god's powers in it, and things that fight back">Unbound</button></p>
   </div>
 </section>
 <div id="hud" hidden>
@@ -406,6 +406,9 @@ export function createUi() {
       }
     },
     onBegin(fn) { $('#begin').addEventListener('click', fn); },
+    // The second way in (docs/unbound.md), and whether it is offered at all.
+    onUnbound(fn) { $('#unbound').addEventListener('click', fn); },
+    offerUnbound(show) { $('#unbound').hidden = !show; },
     // The words that stand in for keys (the menu, a sheet's close, the photograph's bar) say which key.
     onWord(fn) { root.addEventListener('click', (e) => { const key = e.target.closest('[data-key]')?.dataset.key; if (key) fn(key); }); },
     menu(show) {

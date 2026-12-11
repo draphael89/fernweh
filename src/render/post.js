@@ -108,9 +108,9 @@ export class Post {
     }
   }
 
-  pass(slot, prog, uniforms) {
+  pass(slot, prog, uniforms, more = null) {
     bindTarget(this.gl, slot ? slot.target : null);
-    prog.use(uniforms);
+    prog.use(uniforms, more);
     fullscreen(this.gl);
   }
 
@@ -193,6 +193,6 @@ export class Post {
       uResolution: [gl.drawingBufferWidth, gl.drawingBufferHeight],
       uDread: opts.dread || 0, uCaught: opts.caught || 0,
       uWarp: opts.warp || 0, uWarpAt: opts.warpAt || HALF, uRipple: opts.ripple || STILL, uHeat: opts.heat || 0,
-    });
+    }, opts.extra);
   }
 }

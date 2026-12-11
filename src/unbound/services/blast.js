@@ -1,0 +1,88 @@
+// The one place anything blows up (docs/unbound.md). A spell, a meteor, a dragon's breath, an
+// eruption: each calls blast() and gets every consequence in one go, so that none can be left
+// out by whoever made the bang: the hurt and the throw, trees felled, ground blackened and set
+// alight, a crater if one is wanted and the ground may be cut, the shock through the grass and
+// the water, the look and the sound of it, and every animal for a long way round taking fright.
+import { shock } from '../../world/shock.js';
+import { clamp } from '../../core/math.js';
+
+const FELL_MOST = 160;
+
+/**
+ * @typedef {object} Blast
+ * @property {number[]} at [x, y, z]: the middle of it
+ * @property {number} radius how far it hurts, m
+ * @property {number} [damage] health taken at the middle; it falls away to nothing at the edge
+ * @property {number} [fling] how hard what it hits is thrown along the ground at the middle, m/s
+ * @property {number} [lift] and upward (0.7 of fling if not given)
+ * @property {any} [by] the combatant whose doing it is: never hurt by it
+ * @property {string} [kind] what the hits are called: 'blast' if not given
+ * @property {any} [crater] a crater to dig: one weighed by terrain.planCrater(), or { r, deep, rim } to weigh now (slow)
+ * @property {boolean} [fell] trees within the blast are felled (true)
+ * @property {boolean} [scorch] the ground is blackened (true)
+ * @property {boolean} [fire] and set alight where there is anything to burn (false)
+ * @property {boolean} [shock] a front runs out through the grass and the water (true)
+ * @property {boolean} [startle] animals for a long way round take fright (true)
+ * @property {boolean | { colour?: number[] }} [fx] it is seen (true)
+ * @property {boolean} [sound] and heard (true)
+ * @property {boolean} [heavy] the world is held a moment and the frame struck (true for a radius of 20 m and over)
+ */
+
+/** @param {{ game: any, time: any, bus: any, terrain: any, combat: any, fx: any, audio: any }} S */
+export function createBlast({ game, time, bus, terrain, combat, fx, audio }) {
+  const { plants, living } = game, life = living.life;
+
+  /**
+   * @param {Blast} b
+   * @returns {{ hits: { c: any, dealt: number, killed: boolean }[], killed: number, felled: number, crater: { ok: boolean, why?: string, cast?: number } | null }}
+   */
+  return function blast(b) {
+    const { at, radius, damage = 0, fling = 0, by = null, kind = 'blast' } = b;
+    const [x, y, z] = at, wet = terrain.wet(x, z);
+    const heavy = b.heavy ?? radius >= 20;
+
+    // The ground first: what is thrown is thrown from the hole.
+    let crater = null;
+    if (b.crater) {
+      const want = b.crater.crater || b.crater.ok === false ? b.crater : { at: [x, z], ...b.crater };
+      crater = want.ok === false ? { ok: false, why: want.why } : terrain.dig(want);
+    }
+
+    const hits = [];
+    if (damage > 0 || fling > 0) {
+      for (const { c, d } of combat.sphere(at, radius, { except: by })) {
+        const fall = clamp(1 - Math.max(d, 0) / radius), k = fall * (2 - fall);
+        const done = combat.damage(c, {
+          amount: damage * k, by, kind, from: [x, y - 1.5, z],
+          knock: fling * (0.35 + 0.65 * k), lift: (b.lift ?? fling * 0.7) * (0.35 + 0.65 * k), stagger: 0.6 * k,
+        });
+        if (!done.blocked) hits.push({ c, dealt: done.dealt, killed: done.killed });
+      }
+    }
+
+    let felled = 0;
+    if (b.fell !== false && !wet) {
+      for (const t of plants.trunksNear(x, z, radius * 0.85)) {
+        if (t.what !== 'tree' || felled >= FELL_MOST) continue;
+        plants.fell(t.x, t.z);
+        felled++;
+      }
+    }
+    if (b.scorch !== false && !wet) fx.scorch(x, z, radius * 0.7);
+    if (b.fire && !wet) living.fire.ignite(x, z, null, Math.max(1, Math.round(radius / 24)));
+    if (b.shock !== false) shock.add([x, z], [x, z], game.simTime(), clamp(radius / 60, 0.35, 1.6));
+    if (b.startle !== false) life.quake(x, z, Math.max(radius * 5, 120));
+
+    if (b.fx !== false) fx.explosion(at, radius, { wet, colour: typeof b.fx === 'object' ? b.fx.colour : undefined });
+    if (b.sound !== false) audio.blast(at, clamp(radius / 45, 0.3, 1.5));
+    if (heavy) {
+      fx.impact({ ticks: 5 });
+      fx.shake(clamp(radius / 32, 0.6, 2.2));
+      time.hitstop(8);
+    }
+
+    const told = { blast: b, at, radius, hits, killed: hits.filter((h) => h.killed).length, felled, crater };
+    bus.emit('blast', told);
+    return told;
+  };
+}

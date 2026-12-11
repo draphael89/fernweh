@@ -129,7 +129,11 @@ const ALLOWED_LAYER_DEPS = {
   hunt: new Set(['core', 'life', 'sim', 'render']),
   spell: new Set(['core', 'world', 'render']),
   app: new Set(['core', 'gl', 'shaders', 'world', 'life', 'sim', 'render', 'audio', 'ui', 'view', 'mystery', 'hunt', 'net', 'spell']),
-  root: new Set(['core', 'gl', 'shaders', 'world', 'life', 'sim', 'render', 'audio', 'ui', 'view', 'mystery', 'hunt', 'net', 'spell', 'app']),
+  // Unbound (docs/unbound.md) is a mode laid over the game, as the hunt and the sandbox are: it
+  // reads the layers below it and is handed the live game by src/main.js. Nothing but the root
+  // may import it, so that without ?unbound=1 none of it is fetched.
+  unbound: new Set(['core', 'gl', 'shaders', 'world', 'life', 'sim', 'render', 'view', 'hunt', 'spell']),
+  root: new Set(['core', 'gl', 'shaders', 'world', 'life', 'sim', 'render', 'audio', 'ui', 'view', 'mystery', 'hunt', 'net', 'spell', 'app', 'unbound']),
 };
 
 function layerOf(rel) {
