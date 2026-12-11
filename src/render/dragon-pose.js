@@ -137,6 +137,24 @@ export function propDragon(d, state, groundAt, lean) {
   return lean;
 }
 
+// How a posed body sits on the ground (poseDragon first): the lowest far end of any bone of its
+// chains over the ground under it, the same of its legs alone, and, once layDragon has been asked
+// for this body, how far the worst end is from the height the lying pose means it to have (m).
+export function dragonGround(d, state, groundAt) {
+  const { rig, solved } = d, s = state.scale ?? 1, legs = new Set(LEGS.map(([n]) => n));
+  const out = { low: Infinity, lowest: '', leg: Infinity, off: 0, worst: '' };
+  CHAINS.forEach(([name], k) => {
+    const i = rig.byName[name];
+    if (i === undefined) return;
+    const e = place(state, boneReach(rig, solved, i)), over = e[1] - groundAt(e[0], e[2]);
+    if (over < out.low) { out.low = over; out.lowest = name; }
+    if (legs.has(name)) out.leg = Math.min(out.leg, over);
+    const off = d.lying ? Math.abs(over - d.lying.clear[k] * s) : 0;
+    if (off > out.off) { out.off = off; out.worst = name; }
+  });
+  return out;
+}
+
 function sampled(d, state) {
   const { rig, a, b } = d;
   const pose = sampleClip(rig, state.clip, state.time, a);

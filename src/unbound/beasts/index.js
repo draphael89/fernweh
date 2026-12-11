@@ -12,7 +12,7 @@
 // tail, the cone of its breath), each after a warning sent as `beasts:windup`. Its fire blackens
 // and lights the land through S.blast(), and never ground that is held.
 import { Dragon } from '../../render/dragon.js';
-import { makeDragon, poseDragon, layDragon, weighLean, propDragon, dragonMouth, dragonHurtboxes, dragonBreath } from '../../render/dragon-pose.js';
+import { makeDragon, poseDragon, layDragon, weighLean, propDragon, dragonGround, dragonMouth, dragonHurtboxes, dragonBreath } from '../../render/dragon-pose.js';
 import { createDragonMind, DRAGON } from './dragon-mind.js';
 import { cry, CRIES } from './voice.js';
 import { clamp, wrap, bearingTo, V, Q } from '../../core/math.js';
@@ -717,6 +717,8 @@ export async function create(S) {
           lay: m.lay, roll: m.roll,
         };
       },
+      /** As the rules have it posed this tick, how it sits on the ground about it (dragonGround). */
+      get onGround() { return dragonGround(rules, now, (x, z) => Math.max(terrain.height(x, z), 0)); },
       /** A scene: the dragon put somewhere at once, in the fight, doing what is named. */
       place({ x, y, z, yaw = 0 }, act = 'circle') {
         if (!pool.alive) reborn();
