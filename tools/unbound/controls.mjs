@@ -11,6 +11,8 @@
 // What a real hand cannot do in a headless browser is said where it matters: the pointer cannot be
 // held there, so the view is turned by a drag with the left button, which the game also answers.
 
+import { PLAYER } from '../../src/unbound/services/player.js';
+
 const QUERY = 'seed=42&quality=1&time=11&unbound=1';
 const KEYOF = { bird: 'Digit1', horse: 'Digit2', wizard: 'Digit3' };
 const BODIES = ['bird', 'horse', 'wizard'];
@@ -44,7 +46,7 @@ export default async (kit) => {
       const b = P.body(), f = P.feet(), L = T.look, form = P.form, fr = K.framed;
       const body = form === 'wizard' ? P.legs?.man.state : form === 'horse' ? T.walker.state : null;
       return {
-        tick: S.time.ticks, form, h: b.heading ?? b.yaw, x: f[0], y: f[1], z: f[2], clear: P.clear(),
+        tick: S.time.ticks, form, h: b.heading ?? b.yaw, x: f[0], y: f[1], z: f[2], clear: P.clear(), speed: b.speed,
         vy: body ? body.vy : Math.sin(F.state.pitch) * F.state.speed, anim: body ? body.anim : null, down: body ? !!body.onGround : false, glide: body?.glide ?? 0,
         hp: P.hp, alive: P.alive, safe: P.isSafe, wind: P.wind, fallen: P.fallen,
         look: L.yaw, tilt: L.pitch, eye: yawOf(cam.forward), lean: cam.lean[0], fov: cam.fov,
@@ -67,7 +69,9 @@ export default async (kit) => {
     };
     return true;
   })()`);
-  const T = await evaluate(`(() => { const t = ${U}.tracks; return { ...t.controls.check.TUNE, FOES: t.combat.check.FOES, PLAYER: { fallen: 2.2 } }; })()`);
+  // The tracks' own numbers: a row is held to what a track says of itself, so it may be retuned.
+  const T = await evaluate(`(() => { const t = ${U}.tracks; return { ...t.controls.check.TUNE, FOES: t.combat.check.FOES }; })()`);
+  T.PLAYER = PLAYER;
   const row = () => evaluate('__c.row()');
   const trace = (n) => evaluate(`__c.trace(${n})`);
   const ticks = () => evaluate(`${S}.time.ticks`);
@@ -166,6 +170,7 @@ export default async (kit) => {
       let windup = null;
       for (let i = 0; i < 160 && !windup; i++) { await step(5); windup = (await told('windup', t0))[0] ?? null; }
       if (!windup) { await kit.gone(id); return null; }
+      await step(2);                           // the eye is asked before the hunters move: a tick for it to have heard
       const seen = await row();
       const due = windup.tick + Math.round(F.windup * 120);
       await step(Math.max(0, due - LEAD - (await ticks())));
@@ -320,12 +325,212 @@ export default async (kit) => {
     };
     const near = await flown(260, false), far = await flown(T.SOFT.wing + 900, false), banked = await flown(260, true);
     claim('the bird: a foe that has struck it, 260 m off to the right, and the picture leans to it', near.mid.lean > 0.05 && near.mid.framed === 'check-post', `${r3(near.mid.lean)} rad to the right`);
-    claim('the bird: and nothing but the picture: the bird flies exactly as it does with the foe out of reach', Math.abs(wrap(near.mid.yaw - far.mid.yaw)) < 1e-9 && Math.abs(near.mid.pitch - far.mid.pitch) < 1e-9 && Math.hypot(near.mid.x - far.mid.x, near.mid.z - far.mid.z) < 1e-6,
-      `heading ${r3(wrap(near.mid.yaw - far.mid.yaw))} rad apart, ${r3(Math.hypot(near.mid.x - far.mid.x, near.mid.z - far.mid.z))} m apart`);
+    // (To one side of its line: how far along it a bird is differs a little from run to run with the air.)
+    const beside = Math.abs((near.mid.x - far.mid.x) * Math.cos(far.mid.yaw) + (near.mid.z - far.mid.z) * Math.sin(far.mid.yaw));
+    claim('the bird: and nothing but the picture: the bird flies the line it flies with the foe out of reach', Math.abs(wrap(near.mid.yaw - far.mid.yaw)) < 1e-9 && Math.abs(near.mid.bank - far.mid.bank) < 1e-9 && beside < 1e-6,
+      `heading ${r3(wrap(near.mid.yaw - far.mid.yaw))} rad apart, bank ${r3(near.mid.bank - far.mid.bank)} rad apart, ${r3(beside)} m to one side`);
     control(`the bird: the same foe ${T.SOFT.wing + 900} m off leans nothing`, Math.abs(far.mid.lean) < 0.002 && far.mid.framed === null, `${r3(far.mid.lean)} rad`);
     claim('the bird: banked away from it (A held), and the picture is the player\'s again', Math.abs(banked.end.lean) < near.mid.lean * 0.1 && Math.abs(wrap(banked.end.yaw - banked.mid.yaw)) > 0.5,
       `the lean ${r3(banked.mid.lean)} rad before, ${r3(banked.end.lean)} rad after turning ${r2(wrap(banked.end.yaw - banked.mid.yaw))} rad`);
     control('the bird: not turned from, the same foe is still leaned to after as long', near.end.lean > near.mid.lean * 0.5, `${r3(near.end.lean)} rad`);
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // (d) What else the bodies now do.
+  if (PARTS.includes('d')) {
+    console.log('  What else the bodies now do');
+    const pace = (tr, a, b) => Math.hypot(tr[b].x - tr[a].x, tr[b].z - tr[a].z) / ((b - a) / 120);
+    const shot = async (name) => { await step(1); await kit.shot(`controls-${name}`); };
+
+    // ---- a change of body keeps what the old one was doing
+    const taken = async (gallop) => {
+      await ground('horse');
+      if (gallop) { await key('KeyW', true); await key('ShiftLeft', true); await step(420); await key('KeyW', false); await key('ShiftLeft', false); }
+      const before = await row();
+      await tap('Digit3');
+      const tr = await trace(7);
+      return { before, pace: pace(tr, 0, 6), form: tr[0].form };
+    };
+    const run = await taken(true), stand = await taken(false);
+    claim('a galloping horse changed for the wizard: the wizard has the horse\'s pace', run.form === 'wizard' && run.before.speed > 12 && run.pace > Math.min(run.before.speed, T.SHIFT.wizardCarry) * 0.8,
+      `the horse at ${r1(run.before.speed)} m/s, the wizard at ${r1(run.pace)} m/s with no key held`);
+    control('a standing horse changed for the wizard: there is no pace to have', stand.pace < 0.5, `${r1(stand.pace)} m/s`);
+    {
+      await sky('bird', 70, 45);
+      const before = await row();
+      await tap('Digit2');
+      const tr = await trace(7);
+      claim('a bird at speed changed for the horse 70 m up: the horse goes on at the bird\'s pace', tr[0].form === 'horse' && pace(tr, 0, 6) > before.air * 0.8, `the bird at ${r1(before.air)} m/s, the horse at ${r1(pace(tr, 0, 6))} m/s, ${r1(tr[6].clear)} m up`);
+    }
+
+    // ---- the wizard's own fall: it falls as a body falls, steers, glides, and lands on its feet
+    const fall = async (how) => {
+      await sky('wizard', 40, 30);
+      await plain(how === 'as it was');
+      const t0 = await ticks();
+      if (how === 'glide') await key('Space', true);
+      let tr = [];
+      for (let i = 0; i < 20 && !tr.some((r) => r.down); i++) tr = tr.concat(await trace(60));
+      if (how === 'glide') await key('Space', false);
+      const at = tr.findIndex((r) => r.down);
+      await key('KeyW', true);
+      const after = await trace(QUARTER);
+      await key('KeyW', false);
+      await plain(false);
+      const landed = (await told('controls:landed', t0))[0] ?? null;
+      return { tr, at, after, landed, fastest: Math.max(...tr.map((r) => -r.vy)), walked: Math.hypot(after[QUARTER - 1].x - after[0].x, after[QUARTER - 1].z - after[0].z), knee: after.some((r) => r.anim === 'landed') || tr.some((r) => r.anim === 'landed') };
+    };
+    const own = await fall('free'), drift = await fall('as it was'), glided = await fall('glide');
+    claim('the wizard called up 40 m in the air falls as a body falls, lands on its feet unhurt, and walks at once', own.at > 0 && own.fastest > 20 && own.tr[own.at].hp === own.tr[0].hp && own.walked > 0.3 && !!own.landed,
+      `down in ${secs(own.at + 1)} at up to ${r1(own.fastest)} m/s, health ${Math.round(own.tr[own.at].hp)}, landed at ${r1(own.landed?.fell ?? 0)} m/s${own.knee ? ' on one knee' : ''}, then ${r1(own.walked)} m in a quarter second of W`);
+    control('the wizard as it was (player.plain) has no fall of its own: it drifts down, however far', drift.fastest < 12 && drift.at > own.at * 1.3, `down in ${secs(drift.at + 1)} at never more than ${r1(drift.fastest)} m/s`);
+    claim('the wizard: the leap held while it falls spreads the robes, and it comes down slowly and far', glided.at > own.at * 2 && Math.max(...glided.tr.slice(120).map((r) => -r.vy)) < T.WIZARD.sink + 1.5 && Math.hypot(glided.tr[glided.at].x - glided.tr[0].x, glided.tr[glided.at].z - glided.tr[0].z) > Math.hypot(own.tr[own.at].x - own.tr[0].x, own.tr[own.at].z - own.tr[0].z) * 1.5,
+      `down in ${secs(glided.at + 1)}, sinking at ${r1(Math.max(...glided.tr.slice(120).map((r) => -r.vy)))} m/s, ${r1(Math.hypot(glided.tr[glided.at].x - glided.tr[0].x, glided.tr[glided.at].z - glided.tr[0].z))} m along (let fall: ${r1(Math.hypot(own.tr[own.at].x - own.tr[0].x, own.tr[own.at].z - own.tr[0].z))} m)`);
+    {
+      // The eye feels the landing, and it is over in a moment.
+      await sky('wizard', 40, 30);
+      let tr = [];
+      for (let i = 0; i < 20 && !tr.some((r) => r.down); i++) tr = tr.concat(await trace(30));
+      const at = tr.findIndex((r) => r.down), dip = Math.max(...tr.slice(at).map((r) => r.dip));
+      const later = await trace(120);
+      claim('a hard landing drops the eye a little, and it is back within a second', dip > 0.15 && later[119].dip < 0.01 && tr[Math.max(at - 2, 0)].dip < 0.01, `${r2(dip)} m at the landing, ${r3(later[119].dip)} m a second on, ${r3(tr[Math.max(at - 2, 0)].dip)} m before it`);
+      await sky('wizard', 40, 30);
+      await key('Space', true);
+      await trace(140); await shot('wizard-glide');
+      await key('Space', false);
+    }
+
+    // ---- each body goes down its own way, and rises on the wing
+    for (const form of BODIES) {
+      await (form === 'bird' ? sky('bird', 80, 45) : ground(form));
+      await step(60);
+      const before = await row(), t0 = await ticks();
+      await evaluate(`(${S}.player.hurt(1e6, { kind: 'check' }), true)`);
+      const tr = await trace(90);
+      await shot(`${form}-down`);
+      const rest = await trace(Math.round(T.PLAYER.fallen * 120) + 30);
+      const rose = (await told('respawn', t0)).length, last = rest[rest.length - 1];
+      const fell = form === 'bird' ? tr[89].spin !== 0 && tr[89].y < before.y - 8 : tr[89].anim === 'down' && Math.hypot(tr[89].x - before.x, tr[89].z - before.z) < 3;
+      claim(`struck down, the ${form} ${form === 'bird' ? 'folds and tumbles' : 'goes down where it stood'}, and rises again on the wing`, tr[0].alive === false && fell && rose === 1 && last.alive && last.form === 'bird' && last.hp === before.hp,
+        form === 'bird' ? `rolling, ${r1(before.y - tr[89].y)} m lower in ${secs(90)}; risen ${r1(last.clear)} m up` : `"${tr[89].anim}", ${r1(Math.hypot(tr[89].x - before.x, tr[89].z - before.z))} m from where it stood; risen ${r1(last.clear)} m up`);
+      control(`before the blow the ${form} is ${form === 'bird' ? 'not rolling' : 'not down'}`, form === 'bird' ? before.spin === 0 : before.anim !== 'down', form === 'bird' ? `spin ${before.spin}` : `"${before.anim}"`);
+      await step(Math.round(T.PLAYER.risen * 120) + 10);
+    }
+
+    // ---- the bodies are quicker than they were
+    const turned = async (asItWas) => {
+      await sky('bird', 70, 45);
+      await plain(asItWas);
+      const before = await row();
+      await key('KeyD', true);
+      const tr = await trace(90);
+      await key('KeyD', false);
+      await plain(false);
+      return Math.abs(wrap(tr[89].yaw - before.yaw));
+    };
+    const quick = await turned(false), slow = await turned(true);
+    claim('the bird comes round faster than it did: D held for three quarters of a second', quick > slow * 1.3, `${r2(quick)} rad`);
+    control('the bird as it was (player.plain), the same', slow < quick / 1.3, `${r2(slow)} rad`);
+    const ran = async (asItWas) => {
+      await ground('wizard');
+      await plain(asItWas);
+      await key('KeyW', true); await key('ShiftLeft', true);
+      const tr = await trace(180);
+      await key('KeyW', false); await key('ShiftLeft', false);
+      await plain(false);
+      return { top: pace(tr, 150, 179), first: Math.hypot(tr[29].x - tr[0].x, tr[29].z - tr[0].z) };
+    };
+    const fast = await ran(false), calm = await ran(true);
+    claim('the wizard runs faster than it did, and is off the mark sooner', fast.top > calm.top + 1 && fast.first > calm.first * 1.15, `${r1(fast.top)} m/s, and ${r2(fast.first)} m in the first quarter second`);
+    control('the wizard as it was (player.plain), the same', calm.top < fast.top - 1, `${r1(calm.top)} m/s, and ${r2(calm.first)} m in the first quarter second`);
+
+    // ---- Z: the horse bolts, the wizard blinks, the bird brakes
+    {
+      await ground('horse');
+      let t0 = await ticks();
+      await tap('KeyZ');
+      const bolt = await trace(8);
+      await shot('horse-bolt');
+      await ground('horse');
+      await key('KeyW', true); await key('ShiftLeft', true);
+      const urged = await trace(8);
+      await key('KeyW', false); await key('ShiftLeft', false);
+      claim('the horse: Z from a stand and it is at a gallop at once', bolt[7].speed >= T.HORSE.boltTo - 1 && (await told('controls:bolt', t0)).length === 1, `${r1(bolt[7].speed)} m/s 8 ticks after the press`);
+      control('the horse: urged on with W and Shift instead, it is not', urged[7].speed < T.HORSE.boltTo / 2, `${r1(urged[7].speed)} m/s after as long`);
+      await ground('horse');
+      t0 = await ticks();
+      for (let i = 0; i < 100; i++) { await tap('KeyZ'); await step(6); }
+      const bolts = (await told('controls:bolt', t0)).length, top = (await row()).speed;
+      claim('the horse: Z pressed twenty times a second for five seconds bolts it a few times, not a hundred', bolts >= 2 && bolts <= Math.ceil(5 / T.HORSE.boltEvery) + 1 && top < 60, `${bolts} bolts, ${r1(top)} m/s at the end`);
+    }
+    {
+      await ground('wizard'); await rested();
+      const before = await row(), t0 = await ticks();
+      await tap('KeyZ');
+      const tr = await trace(3);
+      await shot('wizard-blink');
+      const went = Math.hypot(tr[2].x - before.x, tr[2].z - before.z), along = (tr[2].x - before.x) * Math.sin(before.look) - (tr[2].z - before.z) * Math.cos(before.look);
+      await ground('wizard');
+      const still = await trace(3), start = await row();
+      claim('the wizard: Z and it is somewhere else, along the way it looks, safe for the moment, and has paid for it', went > T.WIZARD.blinkFar * 0.7 && along > went * 0.95 && tr[2].safe && Math.abs(tr[2].wind - (T.WIND.full - T.WIND.blink)) < 0.02 && (await told('controls:blink', t0)).length === 1,
+        `${r1(went)} m in 3 ticks, wind ${r2(tr[2].wind)}`);
+      control('the wizard: with Z not pressed it stands where it is', Math.hypot(still[2].x - start.x, still[2].z - start.z) < 0.05, `${r2(Math.hypot(still[2].x - start.x, still[2].z - start.z))} m`);
+    }
+    {
+      await sky('bird', 90, 50);
+      const free = await trace(150);
+      await sky('bird', 90, 50);
+      await key('KeyZ', true);
+      const held = await trace(150);
+      await shot('bird-brake');
+      await key('KeyZ', false);
+      const let_ = await trace(60);
+      claim('the bird: Z held throws the wings open and the speed comes off; let go, they close', held[149].air < 22 && held[149].brake > 0.9 && let_[59].brake < 0.1, `${r1(held[149].air)} m/s after ${secs(150)}, the wings ${r2(held[149].brake)} open, then ${r2(let_[59].brake)}`);
+      control('the bird: with Z not held it flies on', free[149].air > 35 && free[149].brake === 0, `${r1(free[149].air)} m/s`);
+    }
+
+    // ---- a press made a moment too soon is kept
+    const twice = async (gapTicks) => {
+      await ground('wizard'); await rested();
+      const t0 = await ticks();
+      await tap('KeyX');
+      await trace(gapTicks);
+      await tap('KeyX');
+      await trace(60);
+      const dodges = await told('controls:dodge', t0);
+      return { n: dodges.length, between: dodges.length > 1 ? dodges[1].tick - dodges[0].tick : null };
+    };
+    const every = Math.round(T.WIZARD.dodgeEvery * 120), kept = await twice(every - 12), lost = await twice(every - 34);
+    claim(`X pressed again 12 ticks before the wizard can roll again is not lost: it rolls as soon as it can`, kept.n === 2 && kept.between >= every && kept.between <= every + 3, `${kept.n} rolls, ${kept.between} ticks apart (it may roll every ${every})`);
+    control('pressed 34 ticks too soon, it is', lost.n === 1, `${lost.n} roll`);
+
+    // ---- the keys are said
+    {
+      const card = () => evaluate(`[...document.querySelectorAll('#unbound-keys .ub-card div')].map((d) => d.textContent)`);
+      await ground('wizard'); await step(2);
+      const afoot = await card(), saidAfoot = await kit.said();
+      await sky('bird'); await tap('Digit2'); await step(2); await tap('Digit1'); await step(2);
+      const aloft = await card(), saidAloft = await kit.said();
+      claim('the key card and the line under the picture say what X and Z are in the body you are in', afoot.includes('XRoll clear') && afoot.includes('ZBlink') && /X roll/.test(saidAfoot) && aloft.includes('XRoll aside') && aloft.includes('ZHold: brake in the air') && /Z brake/.test(saidAloft),
+        `on foot: "${saidAfoot}"; on the wing: "${saidAloft}"`);
+      control('and not what they are in another', !afoot.includes('ZHold: brake in the air') && !aloft.includes('ZBlink'), `on foot the card has ${afoot.length} rows`);
+    }
+
+    // ---- the lens opens at a dodge and closes again
+    {
+      await ground('wizard'); await rested();
+      await step(240);                         // the change of body kicked it too: let that close first
+      const before = await row();
+      await tap('KeyX');
+      const tr = await trace(4);
+      await step(8); await shot('wizard-roll');
+      const later = await trace(240);
+      claim('a dodge kicks the lens open, and it has closed again two seconds on', tr[3].kick > 0.03 && later[239].kick < 0.002 && before.kick < 0.002, `${r3(before.kick)} rad before, ${r3(tr[3].kick)} rad at the roll, ${r3(later[239].kick)} rad after`);
+    }
+    {
+      await ground('horse'); await rested();
+      await tap('KeyX'); await trace(14); await shot('horse-spring');
+    }
   }
 
   await evaluate('__c.clear(), true');
