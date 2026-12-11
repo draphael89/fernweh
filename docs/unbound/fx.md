@@ -101,6 +101,32 @@ startle: false, sound: false, heavy: false })` with no damage: it harms nothing,
 rule that explosions go through `S.blast`. What is hurt, flung, felled, frightened and felt is
 the strike's, at its full radius, as before.
 
+In all four the great lamp of the blow (`fx.light`, power 200 to 240, reaching 800 to 1100 m)
+lasts 1.3 s where it lasted 2.2 to 2.6: a second after the blow it still coloured the whole
+picture of anyone standing inside its reach, yellow for Sunder's caster 320 m off and violet for
+the Maw's 275 m off. The explosion's own lamps reach 5.5 W and light the land beside the fire for
+3 s.
+
+Sixteen pictures, four spells at four moments, are taken by the spells' check
+(`tools/unbound/spells.mjs`) from where it casts them: the bird 660 m off for Starfall and Pyre,
+the horse 320 m off for Sunder, the wizard 275 m off for the Maw. Set beside the pictures of
+the rig as it was merged:
+
+- Starfall: at the blow, white and the land in two tones. A second on, a ball of fire with a hole
+  in its top over the crater, the rim and the fires on it, a thin ring of dust on the ground,
+  the mountain and the sky all round. Four seconds on and after, the crater with its rim, glowing
+  walls, eight or so fires on rim and floor, a column of dark smoke rising from the floor, stone.
+- Pyre: a second on, a ball of fire at the foot of the rising ground and the spell's own three
+  plumes; four seconds on, the three peaks against their glow with smoke on the summit; after,
+  the cone with its lava and fires on its slopes.
+- Sunder: a second on, the trees and the hill in their own colours; four seconds on and after,
+  a dark ball of smoke over the pit and the spell's own grey columns.
+- The Maw: a second on, a ball of fire in the star's colour in the bowl, the bowl's rim and the
+  hills round it; four seconds on and after, the bowl, a dark column rising out of it, stone
+  falling into it and lying in it.
+
+What does not read yet is under "What is weak or missing".
+
 ## Sound
 
 `fx/sound.js` makes every voice from sines and noise: `blast, collapse, thunder, fire, howl,
@@ -111,11 +137,13 @@ quieter, duller, more of it in the hall, and late by distance / 343 m/s (5 s at 
 ## How it is proved
 
 - `npm run check:unbound -- --only fx` (`tools/unbound/fx.mjs`): 35 claims, 9 of them controls.
-  Without the flag the Smite key changes 5.8% of a 96 by 54 grey picture (grass and cloud);
-  with it 75%. Idle: 0 passes over 240 ticks. Each of the six calls by itself: what it made and
+  Without the flag the Smite key changes 8.5% of a 96 by 54 grey picture (grass and cloud);
+  with it 70%. Idle: 0 passes over 240 ticks. Each of the six calls by itself: what it made and
   which sounds it asked for. The Smite by its key (4): 116 chunks, 6 bodies of air, over 1400
   motes, 4 lights, a fire, a scar; all at rest 13 s on; a minute on only the scar; with your
-  back to the scar 0 passes.
+  back to the scar 0 passes. A blast 300 m across seen from 2 km: 10 bodies of air, 484 chunks.
+  The 17 takes of sound, the five of the cataclysms among them, are each heard, under full
+  scale and not flattened.
   The eye, with a frame drawn for every tick for a third of a second (1280 by 720): the eye
   the renderer was handed is turned 20.9 px from where it aimed and 0.31 m aside (the rig's own
   count: 20.8 px); the same Smite and frames under `?calm=1`: 0.1 px, 0.01 m. A blast 1.2 km off:
@@ -143,6 +171,24 @@ quieter, duller, more of it in the hall, and late by distance / 343 m/s (5 s at 
   the one at 60 m (940 m / 343 m/s = 2.741 s). The blast's bare peak of 2.67 means the game's
   compressor and soft top are working hard on it: it is loud by design, not flattened.
   Nobody has listened to these: they are judged in numbers only.
+
+  The cataclysms have no sounds of their own beyond the cast. What each has of this track's
+  voices, rendered together as one take from where the spells' check stands:
+
+  | take | what is in it | first heard | lasts | peak | rms, 1st s | bare peak | held | <60 / 60-300 / 300-2k / >2k Hz |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Starfall's blow, 640 m | a whoosh as the great star comes (1.15 s), then the blast at its greatest size and the collapse (7.5 s) | 1.233 s | 12.3 s | 0.89 | 0.020 | 2.92 | 1 | 63 / 37 / 0 / 0 % |
+  | Sunder's blow, 320 m | the blast, greatest size, and the collapse (5.8 s) | 0.942 s | 10.9 s | 0.95 | 0.393 | 3.17 | 1 | 77 / 22 / 1 / 0 % |
+  | the Maw drinking, 275 m | the dark star's howl and a collapse under it (4.6 s each) | 0.817 s | 5.8 s | 0.42 | 0.126 | 0.77 | 5 | 49 / 50 / 1 / 0 % |
+  | the Maw's burst, 275 m | the blast, greatest size, and the collapse (6.3 s) | 0.812 s | 10.9 s | 0.95 | 0.394 | 3.27 | 1 | 75 / 24 / 1 / 0 % |
+  | Pyre's blow, 640 m | the blast, greatest size, and the collapse (6.3 s) | 1.874 s | 10.8 s | 0.91 | 0.365 | 2.63 | 2 | 77 / 22 / 1 / 0 % |
+
+  The great blow is asked for by the spell at `N.radius / 40` (the voice stops at 3), because
+  `S.blast`'s own call stops at a radius of 67 m; the collapse under it is the explosion's own,
+  by the size that is seen. The Maw's drinking has a `collapse` of the spell's asking under the
+  star's howl; Starfall's great star a `whoosh`. No spell calls `arc`, so none has thunder.
+  Starfall's first second is the whoosh alone, 640 m off: that is its 0.020. The fires in a great
+  hole are 5 to 11 and three of them roar. Nobody has listened to these either.
 - `node tools/unbound/fx/cost.mjs`: 1600 by 900, arms by turns in one page (nothing live; live
   but not drawn; drawn), each scene set again before every measure. Two runs of 3 rounds, ms a
   frame; the machine's load was 7 in the first and 10 to 13 in the second:
@@ -204,8 +250,25 @@ outside the mode is `src/audio/audio.js`, by one method nothing in the base game
 - A close Smite (the default lands about 40 m ahead) is seen from inside its own ball of fire:
   a white frame, stone and sparks, a haze with flames in it for about a second, then the fire in
   the hole. The ball itself is only seen as a ball from further off.
-- The dark star bends the picture round itself; at the edge of the screen that bending smears
-  the picture's last column of dots.
+- The cataclysms, from the sixteen pictures:
+  - A third of a second after the blow the picture is still pale for Starfall, Pyre and the
+    Maw: the spell's own shell of light (`air.shell`, track 1's drawing, not touched) and its
+    lamp. The Maw's shell reaches 276 m and its nearest caster stands 275 m off, so they are
+    inside it: white with a violet cast at a third of a second, clear by one second.
+  - Sunder's cracks are not in any of its four pictures, with the rig or without: from where the
+    horse stands a hill and trees hide them. The check's own `sunder-6-from-above` shows them.
+    What this track adds to Sunder is a ball of dark smoke over the pit and dark stone.
+  - Starfall a second on: the ring of dust is a pale line on the ground with a thin veil inside
+    it, across the lower middle of the picture. The land shows through it; it is not clean.
+  - The fires on a rim are flames with a round body each: from 660 m they read as fires, from
+    close as a row of the same balloon. Two in a hole have smoke; the rest have none.
+  - Pyre's ball of fire is at the foot of the rising ground, and the ground then rises through
+    it: for the second it lasts it is half hidden by the peaks. The fires ride the slopes up and
+    end standing on bare rock, and the smoke over one, lit by its own lamp, is a pale wisp.
+  - A piece of stone a few metres through still lands within 130 m of the hole, and for the Maw
+    that is in front of the wizard: one dark boulder near the eye in its last pictures.
+  - A great blast and its fires fill all 10 bodies of air and all 14 000 motes: a second
+    cataclysm cast over the first takes its smoke away at a stroke.
 - Three blasts in quick succession ask for 18 bodies of air and get 10: smoke of the first is
   taken away at a stroke. Key 4 three times 1.5 s apart was looked at on a sheet of nine
   pictures: it falls in the white frame of the next blast and was not seen. It would be seen
@@ -215,10 +278,14 @@ outside the mode is `src/audio/audio.js`, by one method nothing in the base game
 
 ## Asked of others
 
-- Track 1, `src/unbound/services/blast.js`: pass the place to the shake,
-  `fx.shake(strength, { at })`, and the true radius to `audio.blast` (its size stops at 1.5).
-  Until then the rig takes a shake with no place in the same tick as an explosion to be that
-  explosion's, and `S.audio.expect(at, r)` carries the radius.
+- Track 1, `src/unbound/services/blast.js`: the shake has its place now (thank you). Still asked:
+  a radius for what is seen apart from the radius that hurts, `S.blast({ radius, seen })`, handed
+  on as `fx.explosion(at, seen ?? radius)`, with the sound and the shake still by `radius` (and
+  the sound's size not stopped at 1.5). The four cataclysms would then need one `S.blast` each
+  and no `audio.blast` of their own.
+- Track 1, the spells: `air.shell` for the Maw reaches its nearest caster (276 m against 275 m),
+  so the first half second is seen from inside it. Sunder's check stands where the cracks cannot
+  be seen.
 - The lead, `src/main.js` `addFlash`: the flash fades at 0.9 a second whatever it was for. A
   blast wants a flash that is gone in a fifth of a second; with a rate to give it, the flash
   could be brighter without hiding the ball of fire. The rig keeps its flashes small meanwhile.

@@ -71,12 +71,26 @@ try {
     })()`);
     {
       // The control first, standing on the plain with nothing live.
-      await evaluate(`(() => { const t = ${U}.tracks.fx, raw = t.step; window.__load = 0; t.step = (dt) => { raw(dt); const t0 = performance.now(); while (performance.now() - t0 < window.__load) ; }; return true; })()`);
-      const on = [], off = [];
-      for (let r = 0; r < rounds; r++) for (const load of r % 2 ? [1.5, 0] : [0, 1.5]) (load ? on : off).push((await evaluate(`(window.__load = ${load}, __fernweh.bench(40))`)).median);
+      await evaluate(`(() => { const t = ${U}.tracks.fx, raw = t.step; window.__load = 0; window.__stepped = 0; t.step = (dt) => { raw(dt); window.__stepped++; const t0 = performance.now(); while (performance.now() - t0 < window.__load) ; }; return true; })()`);
+      // The load is in the track's step, so the track must be being stepped: a page still at its
+      // title steps nothing, and would show no load at all.
+      const stepped = async (frames) => { const was = await evaluate('window.__stepped'); await evaluate(`__fernweh.bench(${frames})`); return (await evaluate('window.__stepped')) - was; };
+      let ran = await stepped(1);
+      for (let i = 0; i < 40 && ran < 42; i++) { await evaluate(`(${FOOT}, __fernweh.step(30), true)`); ran = await stepped(1); }
+      console.log(`in play: the track is stepped ${ran} times in a measure of 21 frames`);
+      // Pair by pair, the two of a pair one after the other: the machine drifts between pairs.
+      await evaluate('__fernweh.bench(40)');
+      const seen = [], from = await evaluate('window.__stepped');
+      for (let r = 0; r < Math.max(rounds * 2, 8); r++) {
+        const got = {};
+        for (const load of r % 2 ? [1.5, 0] : [0, 1.5]) got[load] = (await evaluate(`(window.__load = ${load}, __fernweh.bench(30))`)).median;
+        seen.push(got[1.5] - got[0]);
+      }
       await evaluate('window.__load = 0');
-      control = median(on) - median(off);
-      console.log(`control: 1.5 ms added to each tick of the track is seen as +${control.toFixed(2)} ms a frame`);
+      control = median(seen);
+      seen.sort((a, b) => a - b);
+      const perFrame = ((await evaluate('window.__stepped')) - from) / (seen.length * 2 * 50);
+      console.log(`control: 1.5 ms added to each tick of the track is seen as +${control.toFixed(2)} ms a frame (the middle half of ${seen.length} pairs from ${seen[seen.length >> 2].toFixed(2)} to ${seen[(seen.length * 3) >> 2].toFixed(2)}; the track stepped ${perFrame.toFixed(2)} times a frame)`);
     }
     for (const [name, stand, set, ticks] of SCENES.filter((s) => s[0].includes(only))) {
       const got = { none: [], hidden: [], drawn: [] }, tail = { none: [], hidden: [], drawn: [] };

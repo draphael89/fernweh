@@ -26,7 +26,7 @@ export const TAKES = {
   // The cataclysms (src/unbound/spells), each as what of it is track 4's own voices, together, from
   // where the spells' check casts it: `more` are the other voices of the take, and when (s after the first).
   // (What the game's own sounds add, its 'thunder' and 'thud' and the spell's own cast, is not in these.)
-  'starfall-blow': { voice: 'whoosh', how: { power: 1.6, seconds: 1.15, distance: 640 }, seconds: 17, more: [{ voice: 'blast', how: { size: 3, distance: 640 }, at: 0.85 }, { voice: 'collapse', how: { seconds: 7.5, strength: 1.7, distance: 640 }, at: 0.85 }] },
+  'starfall-blow': { voice: 'whoosh', how: { power: 1.6, seconds: 1.15, distance: 640 }, seconds: 17, more: [{ voice: 'blast', how: { size: 3, distance: 640 }, at: 0.85 }, { voice: 'collapse', how: { seconds: 7.5, strength: 1.6, distance: 640 }, at: 0.85 }] },
   'sunder-blow': { voice: 'blast', how: { size: 3, distance: 320 }, seconds: 16, more: [{ voice: 'collapse', how: { seconds: 5.8, strength: 1.2, distance: 320 }, at: 0 }] },
   'maw-drinking': { voice: 'howl', how: { seconds: 4.6, power: 1, dark: true, distance: 275 }, seconds: 12, more: [{ voice: 'collapse', how: { seconds: 4.6, strength: 0.8, distance: 275 }, at: 0 }] },
   'maw-burst': { voice: 'blast', how: { size: 3, distance: 275 }, seconds: 16, more: [{ voice: 'collapse', how: { seconds: 6.3, strength: 1.3, distance: 275 }, at: 0 }] },
