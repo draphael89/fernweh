@@ -5,21 +5,94 @@
 // Each is a volume standing at a place in the world, marched through with the same noise and lit
 // by the same sun, sky and haze as the game's own clouds (src/shaders/clouds.js), so that it sits
 // in the picture as weather and not as an effect. It is a veil: drawn over the finished scene and
-// then filtered with it. Nothing is drawn, and nothing is paid, when no mass is in the picture.
+// then filtered with it. Each mass is held in a few upright drums (its rain, its body, its crown);
+// a mass none of whose drums is in the picture is left out, and when none is left there is no pass
+// at all. What is drawn is drawn only within the part of the picture the drums cover.
 //
 // A mass: { kind, seed, x, y, z, r, tall, density, lean: [x, z], glow, dark, crown, rain, boil, flash: [x, y, z, power] }
 //   kind 0  a storm cell: (x, y, z) the middle of its flat underside, r the reach of its body
 //           (the anvil spreads wider), tall from the underside to the top. Rain hangs under it.
 //   kind 1  a column: (x, y, z) its foot, r the reach of its umbrella, tall its height.
 import { program, fullscreen } from '../../gl/gl.js';
+import { clamp } from '../../core/math.js';
 import { COMMON } from '../../shaders/common.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../../shaders/atmosphere.js';
 import { WEATHER_GLSL, LIGHT_GLSL } from '../../shaders/world.js';
 import { FROXEL_LOOKUP_GLSL } from '../../shaders/froxels.js';
 
 export const MASSES = 6;
-// How far past its reach a storm's anvil may spread, and a column's umbrella: the bounds marched.
-const BOUND = [3.25, 1.35];
+const DRUMS = 3;      // to a mass
+const mix = (a, b, t) => a + (b - a) * t;
+
+/**
+ * The drums that hold a mass, each [x, z, reach, y0, y1]: outside them bodyOf() below is nothing,
+ * so these must be kept in step with it. Each number is the widest that part can be.
+ * @param {any} m a mass
+ */
+export function drumsOf(m) {
+  const lx = m.lean?.[0] ?? 0, lz = m.lean?.[1] ?? 0, lean = Math.hypot(lx, lz), R = m.r, H = m.tall;
+  if (m.kind !== 0) {
+    // A column: a stem to half its height (0.27 of its reach at the widest, 1.2 times that to
+    // where it is nothing), carried a quarter of its lean; over it the umbrella.
+    return [
+      [m.x + lx * 0.125, m.z + lz * 0.125, R * 0.324 + lean * 0.125, m.y, m.y + H * 0.5],
+      [m.x + lx * 0.625, m.z + lz * 0.625, R * 1.2 + lean * 0.375, m.y + H * 0.5, m.y + H],
+    ];
+  }
+  const crown = clamp(m.crown ?? 1), rain = m.rain ?? 1, out = [];
+  // The rain under it, down to the sea.
+  if (rain > 0) out.push([m.x, m.z, R * 1.05, Math.min(m.y, 0), m.y]);
+  // The body, to where the crown begins to spread (0.62 of its height): widest at its foot
+  // (1.42 of its reach), and its top carried 0.145 of the lean by then.
+  out.push([m.x, m.z, Math.max(R * 1.704, R * 1.392 + lean * crown * 0.145), m.y, m.y + H * 0.62]);
+  // The crown: an anvil up to 2.05 of its reach across and a quarter longer down the wind,
+  // carried from 0.145 of the lean to the whole of it.
+  const wide = R * 1.2 * mix(1.16, 2.05, crown * crown) * mix(1, 1.25, crown);
+  out.push([m.x + lx * crown * 0.5725, m.z + lz * crown * 0.5725, wide + lean * crown * 0.4275, m.y + H * 0.62, m.y + H]);
+  return out;
+}
+
+// A drum as eight-sided, for asking whether and where it is in the picture: its corners, as
+// they lie from the eye.
+const RIM = 1 / Math.cos(Math.PI / 8);
+function cornersOf([x, z, r, y0, y1], eye) {
+  const out = [];
+  for (let k = 0; k < 8; k++) {
+    const a = k * Math.PI / 4, px = x + Math.cos(a) * r * RIM - eye[0], pz = z + Math.sin(a) * r * RIM - eye[2];
+    out.push([px, y0 - eye[1], pz], [px, y1 - eye[1], pz]);
+  }
+  return out;
+}
+
+/**
+ * Where a drum lies in the picture: null when no part of it does, else [x0, y0, x1, y1] from -1
+ * to 1. `m` is the view's matrix (column-major, from the eye, as the renderer keeps it) and
+ * `planes` its frustum.
+ * @param {number[]} drum @param {ArrayLike<number>} eye @param {ArrayLike<number>} m @param {readonly number[][]} planes
+ */
+export function drumInView(drum, eye, m, planes) {
+  const c = cornersOf(drum, eye);
+  for (const p of planes) if (c.every((v) => p[0] * v[0] + p[1] * v[1] + p[2] * v[2] + p[3] < 0)) return null;
+  // Each corner through the view; an edge that passes behind the eye is cut off just before it.
+  const clip = c.map((v) => [m[0] * v[0] + m[4] * v[1] + m[8] * v[2] + m[12], m[1] * v[0] + m[5] * v[1] + m[9] * v[2] + m[13], m[3] * v[0] + m[7] * v[1] + m[11] * v[2] + m[15]]);
+  const rect = [Infinity, Infinity, -Infinity, -Infinity], NEAR = 0.05;
+  const put = (x, y, w) => { rect[0] = Math.min(rect[0], x / w); rect[1] = Math.min(rect[1], y / w); rect[2] = Math.max(rect[2], x / w); rect[3] = Math.max(rect[3], y / w); };
+  const edge = (a, b) => {
+    const A = clip[a], B = clip[b];
+    if (A[2] < NEAR && B[2] < NEAR) return;
+    if (A[2] >= NEAR) put(A[0], A[1], A[2]);
+    if (B[2] >= NEAR) put(B[0], B[1], B[2]);
+    if ((A[2] < NEAR) !== (B[2] < NEAR)) { const t = (NEAR - A[2]) / (B[2] - A[2]); put(A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, NEAR); }
+  };
+  for (let k = 0; k < 8; k++) {
+    const n = (k + 1) % 8;
+    edge(k * 2, k * 2 + 1); edge(k * 2, n * 2); edge(k * 2 + 1, n * 2 + 1);
+    // Across the lids as well: an eye inside the drum looks out through them.
+    edge(k * 2, ((k + 4) % 8) * 2); edge(k * 2 + 1, ((k + 4) % 8) * 2 + 1);
+  }
+  if (!(rect[2] > rect[0])) return null;
+  return [Math.max(rect[0], -1), Math.max(rect[1], -1), Math.min(rect[2], 1), Math.min(rect[3], 1)];
+}
 
 const FS = `
 ${COMMON}
@@ -41,6 +114,8 @@ uniform vec4 uMassB[${MASSES}];   // how tall, which kind, how thick, a number o
 uniform vec4 uMassC[${MASSES}];   // how far its top is carried downwind (x, z), its darkness, the glow at its foot
 uniform vec4 uMassD[${MASSES}];   // how far its crown has spread (0 to 1), how much rain hangs under it, how fast it boils
 uniform vec4 uMassF[${MASSES}];   // a fire inside it: where, and how bright
+uniform vec4 uDrumA[${MASSES * DRUMS}];   // the drums that hold it: the middle (x, z), the reach, and no more
+uniform vec4 uDrumB[${MASSES * DRUMS}];   // from what height to what height
 in vec2 vUv;
 out vec4 oColor;
 
@@ -124,27 +199,31 @@ float densityAt(int i, vec3 p, float lod, bool fine, out float h, out float rain
   return clamp(d, 0.0, 1.0) * B.z;
 }
 
-// The stretch of a ray that lies within a mass's bounds.
+// The stretch of a ray that lies within a mass's drums: from where it enters the first of them
+// to where it leaves the last.
 bool spanOf(int i, vec3 ro, vec3 rd, out float t0, out float t1) {
-  vec4 A = uMassA[i], B = uMassB[i];
-  bool storm = B.y < 0.5;
-  vec2 lean = uMassC[i].xy;
-  float rb = A.w * (storm ? ${BOUND[0].toFixed(2)} : ${BOUND[1].toFixed(2)}) + length(lean) * 0.5;
-  float y0 = storm ? min(A.y, 0.0) : A.y, y1 = A.y + B.x;
-  vec2 o = ro.xz - (A.xz + lean * 0.5);
-  float a = dot(rd.xz, rd.xz), b = dot(o, rd.xz), c = dot(o, o) - rb * rb;
-  t0 = 0.0; t1 = 1e9;
-  if (a > 1e-8) {
-    float disc = b * b - a * c;
-    if (disc <= 0.0) return false;
-    float s = sqrt(disc);
-    t0 = (-b - s) / a; t1 = (-b + s) / a;
-  } else if (c > 0.0) return false;
-  if (abs(rd.y) > 1e-6) {
-    float ta = (y0 - ro.y) / rd.y, tb = (y1 - ro.y) / rd.y;
-    t0 = max(t0, min(ta, tb)); t1 = min(t1, max(ta, tb));
-  } else if (ro.y < y0 || ro.y > y1) return false;
-  t0 = max(t0, 0.0);
+  t0 = 1e9; t1 = -1.0;
+  float a = dot(rd.xz, rd.xz);
+  for (int k = 0; k < ${DRUMS}; k++) {
+    vec4 D = uDrumA[i * ${DRUMS} + k], Y = uDrumB[i * ${DRUMS} + k];
+    if (D.z <= 0.0) continue;
+    vec2 o = ro.xz - D.xy;
+    float b = dot(o, rd.xz), c = dot(o, o) - D.z * D.z;
+    float ta = 0.0, tb = 1e9;
+    if (a > 1e-8) {
+      float disc = b * b - a * c;
+      if (disc <= 0.0) continue;
+      float s = sqrt(disc);
+      ta = (-b - s) / a; tb = (-b + s) / a;
+    } else if (c > 0.0) continue;
+    if (abs(rd.y) > 1e-6) {
+      float ya = (Y.x - ro.y) / rd.y, yb = (Y.y - ro.y) / rd.y;
+      ta = max(ta, min(ya, yb)); tb = min(tb, max(ya, yb));
+    } else if (ro.y < Y.x || ro.y > Y.y) continue;
+    ta = max(ta, 0.0);
+    if (tb <= ta) continue;
+    t0 = min(t0, ta); t1 = max(t1, tb);
+  }
   return t1 > t0;
 }
 
@@ -275,48 +354,68 @@ export class SkyMass {
     this.C = new Float32Array(MASSES * 4);
     this.D = new Float32Array(MASSES * 4);
     this.F = new Float32Array(MASSES * 4);
+    this.drumA = new Float32Array(MASSES * DRUMS * 4);
+    this.drumB = new Float32Array(MASSES * DRUMS * 4);
     this.drawn = 0;       // how many masses the last frame drew
+    this.rect = null;     // and within what part of the picture, [x0, y0, x1, y1] from -1 to 1
     this.off = false;     // for measuring: draw nothing
   }
 
   /** The masses standing in the world this frame. @param {any[]} masses */
   set(masses) { this.masses = masses; }
 
-  draw(frame, view, dist) {
+  /**
+   * @param {any} frame @param {any} view @param {any} dist the scene's distances
+   * @param {readonly number[][]} planes the view's frustum
+   */
+  draw(frame, view, dist, planes) {
     const { gl } = this;
     this.drawn = 0;
+    this.rect = null;
     if (this.off || view.submerged || !this.masses.length) return;
-    const cam = view.camera, eye = cam.pos;
+    const eye = view.camera.pos, viewProj = this.renderer.steadyViewProj;
     const shown = [];
     for (const m of this.masses) {
       if (!(m.density > 0.01) || !(m.r > 1) || !(m.tall > 1)) continue;
-      // Left out when the whole of it is behind the eye.
-      const lean = Math.hypot(m.lean?.[0] ?? 0, m.lean?.[1] ?? 0);
-      const cx = m.x + (m.lean?.[0] ?? 0) * 0.5, cz = m.z + (m.lean?.[1] ?? 0) * 0.5, cy = m.y + m.tall * 0.5;
-      const reach = Math.hypot(m.r * BOUND[m.kind === 0 ? 0 : 1] + lean * 0.5, m.tall * 0.5 + (m.kind === 0 ? m.y : 0));
-      const to = [cx - eye[0], cy - eye[1], cz - eye[2]];
-      const ahead = to[0] * cam.forward[0] + to[1] * cam.forward[1] + to[2] * cam.forward[2];
-      if (ahead < -reach) continue;
-      shown.push({ m, far: Math.hypot(to[0], to[1], to[2]) });
+      // Left out when none of its drums is in the picture.
+      const drums = drumsOf(m), rects = drums.map((d) => drumInView(d, eye, viewProj, planes)).filter(Boolean);
+      if (!rects.length) continue;
+      shown.push({ m, drums, rects, far: Math.hypot(m.x - eye[0], m.y + m.tall * 0.5 - eye[1], m.z - eye[2]) });
     }
     if (!shown.length) return;
     shown.sort((a, b) => b.far - a.far);
     const list = shown.slice(-MASSES);
-    this.A.fill(0); this.B.fill(0); this.C.fill(0); this.D.fill(0); this.F.fill(0);
-    list.forEach(({ m }, i) => {
+    this.A.fill(0); this.B.fill(0); this.C.fill(0); this.D.fill(0); this.F.fill(0); this.drumA.fill(0); this.drumB.fill(0);
+    const rect = [1, 1, -1, -1];
+    list.forEach(({ m, drums, rects }, i) => {
       this.A.set([m.x, m.y, m.z, m.r], i * 4);
       this.B.set([m.tall, m.kind, m.density, ((m.seed ?? 0) % 997) / 997], i * 4);
       this.C.set([m.lean?.[0] ?? 0, m.lean?.[1] ?? 0, m.dark ?? (m.kind === 0 ? 1 : 0), m.glow ?? 0], i * 4);
       this.D.set([m.crown ?? 1, m.rain ?? (m.kind === 0 ? 1 : 0), m.boil ?? Math.max(m.r * 0.09, 14), 0], i * 4);
       if (m.flash) this.F.set(m.flash, i * 4);
+      drums.forEach((d, k) => {
+        this.drumA.set([d[0], d[1], d[2], 0], (i * DRUMS + k) * 4);
+        this.drumB.set([d[3], d[4], 0, 0], (i * DRUMS + k) * 4);
+      });
+      for (const r of rects) { rect[0] = Math.min(rect[0], r[0]); rect[1] = Math.min(rect[1], r[1]); rect[2] = Math.max(rect[2], r[2]); rect[3] = Math.max(rect[3], r[3]); }
     });
     this.drawn = list.length;
+    this.rect = rect;
+    // Only the part of the picture they cover, and a little over for the picture's own jitter.
+    const post = this.renderer.post, w = post.viewW, h = post.viewH;
+    const x0 = clamp(Math.floor((rect[0] * 0.5 + 0.5) * w) - 2, 0, w), y0 = clamp(Math.floor((rect[1] * 0.5 + 0.5) * h) - 2, 0, h);
+    const x1 = clamp(Math.ceil((rect[2] * 0.5 + 0.5) * w) + 2, 0, w), y1 = clamp(Math.ceil((rect[3] * 0.5 + 0.5) * h) + 2, 0, h);
+    if (x1 <= x0 || y1 <= y0) { this.drawn = 0; return; }
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(x0, y0, x1 - x0, y1 - y0);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.program.use(frame, this.renderer.froxels.uniforms, {
       uSceneDist: dist, uMassCount: list.length, uMassA: this.A, uMassB: this.B, uMassC: this.C, uMassD: this.D, uMassF: this.F,
+      uDrumA: this.drumA, uDrumB: this.drumB,
     });
     fullscreen(gl);
     gl.disable(gl.BLEND);
+    gl.disable(gl.SCISSOR_TEST);
   }
 }
