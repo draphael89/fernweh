@@ -109,16 +109,19 @@ splits, rockfall physics, shock waves, sea parting, coastal breach, cloud rifts 
 controls; `npm run check:sandbox` holds the controls and timing to their word; and `npm run check:strokes` counts how
 many strokes drawn at random are taken as cuts.
 
-**Unbound** is a second button on the title, beside Take wing (or `?unbound=1`): the same world with a god's powers
-in it and things that fight back. It is being built, and what is there now is its first thin slice. **1**, **2** and
-**3** change body at once to the bird, the horse and the wizard on foot, on the ground or in the air. The **left
-button** is each body's attack: talons, hooves, a bolt from the hand. Wolves and bears come for you; each crouches or
-rears before it strikes, and a blow you have stepped away from misses. Your health is at the top left; with it gone
-you fall, and rise again on the wing. **4** smites the ground you are looking at: a ring of warning, then a crater cut
-into the land for good, and whatever stood there thrown. The blade of `?sandbox` is in your hand here too, and the
-held places are held just the same. A card on screen lists the keys (**`** hides it). Take wing stays the calm
-journey, and there is no Unbound with a companion. `docs/unbound.md` is how it is put together and whose part is
-whose; `npm run check:unbound` drives it with the keys and the mouse themselves and holds each of these to its word.
+### Unbound
+
+**Unbound** is a second button on the title, beside Take wing (or `?unbound=1`): the same world with a god's powers in
+it and things that fight back. **1**, **2** and **3** change body at once to the bird, the horse and the wizard on foot,
+in the air or on the ground. In every body **X** dodges and **Z** is a second move: the bird brakes, the horse bolts, the
+wizard blinks. The **left button** attacks, **G** is the heavy move and **Y** the special: talons, gale or dive-bomb, and
+feather storm for the bird; hooves, charge and rear kick for the horse; bolt (held, an orb), shock nova or meteor slam,
+and ward for the wizard. **4** to **8** are Smite, Starfall, Sunder, Maw and Pyre, each warned, each cut into the land
+for good. Wolves, bears, eagles, another wizard and a great dragon fight back, and warn before every strike; **O** calls
+the dragon and **'** sends it home. The blade of `?sandbox` is here too, and the held places are held. A card at the
+bottom left lists the keys (**`** hides it). Take wing stays the calm journey; there is no Unbound with a companion.
+`npm run check:unbound` drives it with the keys and the mouse (`-- --only <track>` runs one part), `npm run check:far`
+holds the far lands, and `docs/unbound.md` is how it is put together.
 
 ## Things to find
 
