@@ -29,6 +29,7 @@ uniform vec3 uCamRight, uCamUp, uCamFwd;
 uniform float uFxNow;                 // Unbound's clock, s
 uniform float uFxDim;                 // how far its own light is turned down for a wide-open eye
 uniform float uNight;
+uniform float uPixelAngle;
 layout(location = 0) in vec4 aBirth;  // where it was thrown from, and when
 layout(location = 1) in vec4 aVel;    // how fast, and how long it lasts
 layout(location = 2) in vec4 aLook;   // its size at first and at last, its kind, its own luck
@@ -81,6 +82,12 @@ void main() {
   float size = mix(aLook.x, aLook.y, 1.0 - (1.0 - k) * (1.0 - k));
   vec3 rel = p - uCamPos;
   float farD = length(rel);
+  // A spark or a chip a long way off is still a dot: it is drawn no smaller, and fainter for it.
+  float small = 1.0;
+  if (kind <= 2.0 || kind == 4.0 || kind == 5.0) {
+    float least = farD * uPixelAngle * 0.8;
+    if (size < least) { small = max(size / least, 0.35); size = least; }
+  }
   vec2 c = corner(), q = c;
   float angle = seed * 6.2831853 + aPhys.z * age;
   if (kind == 1.0 || kind == 5.0) {
@@ -121,7 +128,8 @@ void main() {
     tint *= burn * uFxDim * a;
     a = 1.0;
   }
-  vTint = vec4(tint, a * nearK);
+  bool lit = kind == 3.0 || kind == 4.0 || kind == 5.0 || kind == 8.0;
+  vTint = vec4(tint * (lit ? 1.0 : small), a * nearK * (lit ? small : 1.0));
   gl_Position = project(vRel);
 }`;
 
@@ -241,10 +249,10 @@ out vec4 oColor;
 void main() {
   if (length(vRel) > abs(texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r) + 0.5) discard;
   float x = vSide;
-  float core = exp(-x * x * 55.0), glow = max(1.0 - x * x, 0.0);
-  glow *= glow * glow;
-  vec3 c = (vec3(1.0, 0.98, 0.95) * core * 2.6 + uColor * glow * 0.85) * vBright * uFxDim;
-  oColor = vec4(c, min(core * vBright * 0.6, 0.8));
+  float core = exp(-x * x * 26.0), glow = max(1.0 - x * x, 0.0);
+  glow *= glow;
+  vec3 c = (vec3(1.0, 0.98, 0.95) * core * 3.4 + uColor * glow * 1.5) * vBright * uFxDim;
+  oColor = vec4(c, min(core * vBright * 0.7, 0.85));
 }`;
 
 const BOLT_VERTS = 6 * 900;
@@ -369,10 +377,14 @@ export function createMotes(gl, S) {
     step() {
       for (let i = bolts.length - 1; i >= 0; i--) if (S.time.now - bolts[i].born >= bolts[i].life) bolts.splice(i, 1);
     },
+    /** Every one of them gone at once. */
+    clear() { used = 0; next = 0; liveUntil = -1; dirtyLo = MOTES; dirtyHi = 0; wrapped = false; bolts.length = 0; },
 
     // An overlay (src/render/renderer.js): drawn over the steadied picture.
     draw(frame, view, dist) {
       const now = S.time.now, alive = now < liveUntil && used > 0;
+      // The last of them is gone: the pool is begun again from its head.
+      if (!alive && used) { used = 0; next = 0; dirtyLo = MOTES; dirtyHi = 0; wrapped = false; }
       if (!alive && !bolts.length) return;
       // The eye is wide open in the dark: the same fire would be a white sheet.
       const dim = Math.min(1.6, 0.62 / (view.sky?.exposure || 0.62)) ** 0.8;
@@ -388,9 +400,6 @@ export function createMotes(gl, S) {
         gl.bindVertexArray(vao);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, used);
         stats.draws++;
-      } else if (used) {
-        // The last of them is gone: the pool is begun again from its head.
-        used = 0; next = 0; dirtyLo = MOTES; dirtyHi = 0; wrapped = false;
       }
       if (bolts.length) drawBolts(frame, view, common, dim);
       gl.bindVertexArray(null);
@@ -403,8 +412,8 @@ export function createMotes(gl, S) {
     for (const b of bolts) {
       const t = now - b.born, k = t / b.life;
       // Struck, struck again, and a glow that lingers after.
-      const strike = Math.exp(-t / 0.05) + 0.75 * (t > 0.11 ? Math.exp(-(t - 0.11) / 0.045) : 0) + 0.5 * (t > 0.2 ? Math.exp(-(t - 0.2) / 0.06) : 0);
-      const bright = b.power * (strike * 1.6 + 0.35 * (1 - k) * (1 - k));
+      const strike = Math.exp(-t / 0.07) + 0.8 * (t > 0.13 ? Math.exp(-(t - 0.13) / 0.06) : 0) + 0.6 * (t > 0.27 ? Math.exp(-(t - 0.27) / 0.09) : 0);
+      const bright = b.power * (strike * 1.7 + 0.5 * (1 - k) * (1 - k));
       if (bright < 0.01) continue;
       let n = 0;
       const lay = (pts, width, power) => {

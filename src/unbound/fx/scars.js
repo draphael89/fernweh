@@ -68,7 +68,7 @@ export function createScars(gl, S) {
   }
   const chance = S.rng('fx-scars');
   const A = new Float32Array(SHOWN * 4), B = new Float32Array(SHOWN * 4);
-  const stats = { passes: 0, kept: scars.length };
+  const stats = { passes: 0, kept: scars.length, share: 0 };
   let dirty = 0;
 
   const out = {
@@ -107,10 +107,25 @@ export function createScars(gl, S) {
     draw(frame, view, dist) {
       if (!scars.length) return;
       const eye = view.camera.pos, now = S.time.now;
+      const fwd = frame.uCamFwd, right = frame.uCamRight, up = frame.uCamUp, tan = frame.uTan;
+      // Only the scars the eye can see, and only the patch of the picture they lie in: a scar
+      // behind you, or over the hill of the screen's edge, costs nothing at all.
       const near = [];
+      let x0 = 1, y0 = 1, x1 = -1, y1 = -1;
       for (const s of scars) {
-        const d = Math.hypot(s.x - eye[0], s.y - eye[1], s.z - eye[2]);
-        if (d < 5000 + s.r) near.push([d - s.r, s]);
+        const rx = s.x - eye[0], ry = s.y - eye[1], rz = s.z - eye[2], d = Math.hypot(rx, ry, rz), b = s.r * 1.7 + 6;
+        if (d > 5000 + s.r) continue;
+        const zf = rx * fwd[0] + ry * fwd[1] + rz * fwd[2];
+        if (zf + b < 0.2) continue;
+        let ax = -1, ay = -1, bx = 1, by = 1;
+        if (zf > b * 1.25) {
+          const cx = (rx * right[0] + ry * right[1] + rz * right[2]) / (zf * tan[0]), cy = (rx * up[0] + ry * up[1] + rz * up[2]) / (zf * tan[1]);
+          const hx = b / ((zf - b) * tan[0]), hy = b / ((zf - b) * tan[1]);
+          ax = cx - hx; bx = cx + hx; ay = cy - hy; by = cy + hy;
+          if (bx < -1 || ax > 1 || by < -1 || ay > 1) continue;
+        }
+        x0 = Math.min(x0, ax); y0 = Math.min(y0, ay); x1 = Math.max(x1, bx); y1 = Math.max(y1, by);
+        near.push([d - s.r, s]);
       }
       if (!near.length) return;
       near.sort((a, b) => a[0] - b[0]);
@@ -120,6 +135,12 @@ export function createScars(gl, S) {
         A[o] = s.x; A[o + 1] = s.y; A[o + 2] = s.z; A[o + 3] = s.r;
         B[o] = s.black; B[o + 1] = age < 30 ? Math.exp(-age / 7) : 0; B[o + 2] = s.luck; B[o + 3] = 0;
       }
+      const scene = game.renderer.post.scene.target, vw = scene.vw ?? scene.w, vh = scene.vh ?? scene.h;
+      const px0 = Math.max(0, Math.floor((x0 * 0.5 + 0.5) * vw) - 2), py0 = Math.max(0, Math.floor((y0 * 0.5 + 0.5) * vh) - 2);
+      const px1 = Math.min(vw, Math.ceil((x1 * 0.5 + 0.5) * vw) + 2), py1 = Math.min(vh, Math.ceil((y1 * 0.5 + 0.5) * vh) + 2);
+      if (px1 <= px0 || py1 <= py0) return;
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(px0, py0, px1 - px0, py1 - py0);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       prog.use({
@@ -129,7 +150,9 @@ export function createScars(gl, S) {
       });
       fullscreen(gl);
       gl.disable(gl.BLEND);
+      gl.disable(gl.SCISSOR_TEST);
       stats.passes++;
+      stats.share = (px1 - px0) * (py1 - py0) / (vw * vh);
     },
     /** Every scar forgotten, here and where they are kept. */
     forget() {

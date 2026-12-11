@@ -23,9 +23,9 @@ export const AIRS = Object.freeze({
   smoke: { colour: [0.085, 0.08, 0.08], thick: 1.25 },
   ash: { colour: [0.3, 0.29, 0.29], thick: 1 },
   steam: { colour: [0.9, 0.92, 0.95], thick: 0.6 },
-  water: { colour: [0.86, 0.91, 0.96], thick: 0.5 },
+  water: { colour: [0.8, 0.87, 0.94], thick: 0.4 },
   dark: { colour: [0.018, 0.012, 0.03], thick: 2.4 },
-  wind: { colour: [0.5, 0.46, 0.4], thick: 0.85 },
+  wind: { colour: [0.4, 0.36, 0.3], thick: 1.5 },
 });
 
 const MARCH_FS = `
@@ -136,7 +136,7 @@ float bodyAt(int i, vec3 p, float over, out vec3 q, out float puff, out float he
     float wake = 0.13 * (1.0 - smoothstep(0.0, 0.7, y)) * smoothstep(R * 0.1, R * 0.8, r) * step(r, R) * (1.0 - k);
     puff = max(tall * 0.75, 0.5);
     q = vec3(l.x, over - age * tall * 0.25, l.z) / puff;
-    return max(front * (1.0 - k) * (1.0 - k * k), wake) * smoothstep(-0.5, 0.0, y);
+    return max(front * (1.0 - 0.6 * k) * (1.0 - k * k), wake) * smoothstep(-0.5, 0.0, y);
   }
   if (kind > 4.5) {
     // A blaze: a mound of fire standing on the ground, its tongues torn upward without end.

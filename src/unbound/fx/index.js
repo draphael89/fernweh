@@ -190,14 +190,14 @@ export function create(S) {
    */
   function arc(from, to, { power = 1, life = 0, branches = -1, colour = fx.HUES.arc } = {}) {
     const k = clamp(power, 0.15, 3), len = V.dist(from, to);
-    motes.bolt(from, to, { power: 0.7 + 0.5 * k, life: life || 0.35 + 0.12 * k, branches: branches >= 0 ? branches : Math.round(2 + 2 * k + len / 220), colour });
+    motes.bolt(from, to, { power: 0.7 + 0.5 * k, life: life || 0.55 + 0.15 * k, branches: branches >= 0 ? branches : Math.round(2 + 2 * k + len / 220), colour });
     const reach = clamp(len * 0.5, 14, 600) * (0.7 + 0.3 * k);
     fx.light(to, { colour, power: 26 * k, reach: reach * 1.3, life: 0.5 });
     fx.light([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2], { colour, power: 14 * k, reach: Math.max(len * 0.8, 30), life: 0.32 });
     motes.one(KIND.glow, to, [0, 0, 0], { size: 2 + len * 0.03 * k, grow: 1.6, life: 0.3, colour, alpha: 2.4 * k, drag: 1, fall: 0 });
     motes.burst(KIND.streak, Math.round(18 + 22 * k), to, { spread: 14 + 10 * k, up: 7, cone: 0.2, size: 0.07 + 0.03 * k, life: 0.5, colour: mix3(colour, [1, 1, 1], 0.4), alpha: 2.6, drag: 1.6, fall: 12 });
     const near = V.dist(to, earAt());
-    if (near < 900) fx.flash(clamp(0.22 * k * (1 - near / 900), 0, 0.5));
+    if (near < 900) fx.flash(clamp(0.1 * k * (1 - near / 900), 0, 0.22));
     audio.zap?.(from, { power: k });
     if (k >= 0.5) audio.thunder?.(to, { power: k });
     kick(0.16 * k, { tight: true, at: to });
@@ -246,7 +246,7 @@ export function create(S) {
    */
   function wave(at, { reach = 80, life = 0, power = 1, kind = 'dust' } = {}) {
     const k = clamp(power, 0.2, 3), wet = kind === 'water', air = wet ? AIRS.water : AIRS.dust;
-    const secs = life || 1.6 + reach / 70, y = ground(at[0], at[2], at[1]), tall = clamp(reach * 0.07 * k ** 0.5, 1.5, 34);
+    const secs = life || 1.6 + reach / 70, y = ground(at[0], at[2], at[1]), tall = clamp(reach * 0.09 * k ** 0.5, 1.5, 40);
     media.add(BODY.ring, [at[0], y, at[2]], { radius: reach, height: tall, life: secs * 1.6, colour: air.colour, thick: air.thick * (0.75 + 0.35 * k), rise: 0.03, wane: 0.45 });
     // The grit the front throws up as it passes, in three rings one after another.
     for (let ring = 0; ring < 3; ring++) {
@@ -283,7 +283,7 @@ export function create(S) {
 
     if (wet) {
       // Into water: a white dome of spray, a tower of it, steam, and no fire.
-      media.add(BODY.ball, [at[0], y + R * 0.15, at[2]], { radius: R * 0.8, life: 3 + 2 * big, colour: AIRS.water.colour, thick: 0.8, swell: 0.4, lift: R * 0.2, wane: 0.3 });
+      media.add(BODY.ball, [at[0], y + R * 0.15, at[2]], { radius: R * 0.9, life: 3 + 2 * big, colour: AIRS.water.colour, thick: 0.5, swell: 0.4, lift: R * 0.2, wane: 0.3 });
       column(foot, { radius: R * 0.34, height: R * 3.4, life: 9 + 7 * big, kind: 'steam', rise: R * 2.2 + 16, cap: 0.25 });
       motes.burst(KIND.drop, Math.round(clamp(260 * k, 80, 1500)), up, { spread: 12 + 7 * Math.sqrt(R), up: 16 + 8 * Math.sqrt(R), cone: 0.35, radius: R * 0.4, size: 0.22 + R * 0.01, vary: 1, life: 3, colour: [0.84, 0.92, 0.98], alpha: 0.9, drag: 0.35, fall: 15, floor: y });
       wave(foot, { reach: R * 4, power: 0.8 + k * 0.4, kind: 'water' });
@@ -315,7 +315,7 @@ export function create(S) {
     fx.ring([at[0], y + 0.6, at[2]], { from: R * 0.15, to: R * 3, life: 0.5 + 0.25 * big, width: 1.2 + 1.6 * k, colour: fx.HUES.white, power: 2.6 });
     fx.shockwave(up, { reach: R * 6, life: 0.7 + 0.35 * big, strength: clamp(0.8 * k ** 0.5, 0.45, 1.9) });
     const near = V.dist(at, earAt());
-    fx.flash(clamp((0.16 + 0.2 * k) / (1 + (near / (R * 7)) ** 2), 0, 0.6));
+    fx.flash(clamp((0.14 + 0.14 * k) / (1 + (near / (R * 7)) ** 2), 0, 0.4));
     kick(clamp(R / 30, 0.25, 2.6), { at });
   }
 
@@ -361,10 +361,13 @@ export function create(S) {
       coming.length = 0;
       media.clear();
       debris.clear();
+      motes.clear();
       shake.trauma = 0;
     },
   };
   fx.equip(rig);
+  let shown = true;
+  const seen = (r) => ({ draw: (...a) => { if (shown) r.draw(...a); } });
 
   return {
     name: 'fx',
@@ -379,11 +382,14 @@ export function create(S) {
       audio.tick?.(dt);
     },
     eye,
-    renderers: { solids: [debris], veils: [scars, media], overlays: [motes] },
+    renderers: { solids: [seen(debris)], veils: [seen(scars), seen(media)], overlays: [seen(motes)] },
     check: {
       ...rig, chunks: debris, going, coming,
       /** How many passes of its own the track has drawn, in all: it must not grow while nothing is going on. */
       get drawn() { return motes.stats.draws + media.stats.passes + debris.stats.draws + scars.stats.passes; },
+      /** Whether the track draws at all: turned off by tools/unbound/fx/cost.mjs, to weigh the drawing by itself. */
+      get shown() { return shown; },
+      set shown(on) { shown = !!on; },
       get live() { return { motes: motes.live, bolts: motes.bolts, air: media.live, chunks: debris.live, going: going.length, scars: scars.all.length }; },
     },
   };
