@@ -238,7 +238,8 @@ export async function create(S) {
     swung(attack);
   }
   // The fight's own word for it (docs/unbound/controls.md): the blow that was warned of is on its way.
-  const swung = (attack) => bus.emit('strike', { c: body(), attack });
+  let due = -1;
+  const swung = (attack) => { due = -1; bus.emit('strike', { c: body(), attack }); };
 
   // What its open strike touches, by the posed body itself.
   function strikes(A) {
@@ -318,10 +319,14 @@ export async function create(S) {
         if (alight) stats.lit++;
         blast({ at: [x, y, z], radius: F.burn, damage: 0, fling: 0, by: body(), kind: 'fire', fell: true, scorch: true, fire: alight, shock: false, startle: breathBurns === 0, fx: false, sound: false, heavy: false });
         breathBurns++;
-        if (blazeOf !== m.attack || !blaze) {
+        // A standing fire is a wall of flame taller than a house, and blinding from inside: it is
+        // carried where the breath strikes clear of the eye, and put out where the eye is in it,
+        // so that whoever is burnt still sees what comes next. (The picture and the ear only.)
+        if (V.dist(S.game.camera.sample(1).pos, [x, y, z]) < F.blind) quench();
+        else if (blazeOf !== m.attack || !blaze) {
           quench();
           blazeOf = m.attack;
-          blaze = fx.fire([x, y, z], { radius: F.burn * 0.7, life: F.linger + F.breath, power: 1.1 }) ?? null;
+          blaze = fx.fire([x, y, z], { radius: F.blaze, life: F.linger + F.breath, power: 0.9 }) ?? null;
           stats.fires++;
         } else { blaze.at[0] = x; blaze.at[1] = y; blaze.at[2] = z; }
         // What it has passed over still flickers for a moment behind the fire that is carried.
@@ -363,6 +368,7 @@ export async function create(S) {
   function warned(attack, warn, data = {}) {
     stats.windups++;
     const lands = time.now + warn;
+    due = lands;
     bus.emit('beasts:windup', { attack, warn, lands, tick: time.ticks, ...data });
     bus.emit('windup', { c: body(), lands, attack, at: data.at ?? null });
   }
@@ -399,8 +405,8 @@ export async function create(S) {
       swung('crash');
       if (fallen && !e.wet) {
         const C = D.crash, r = C.radius * k;
-        fx.debris(e.at, { n: Math.round(70 * k), speed: 30 * k, size: 1.5, kind: 'earth', up: 0.72, radius: r * 0.3, life: 12 });
-        fx.debris(e.at, { n: Math.round(36 * k), speed: 24 * k, size: 1.1, kind: 'rock', up: 0.8, radius: r * 0.22, life: 12 });
+        fx.debris(e.at, { n: Math.round(46 * k), speed: 30 * k, size: 0.85, kind: 'earth', up: 0.72, radius: r * 0.3, life: 10 });
+        fx.debris(e.at, { n: Math.round(14 * k), speed: 24 * k, size: 0.7, kind: 'rock', up: 0.8, radius: r * 0.22, life: 10 });
         fx.column(e.at, { radius: r * 0.7, height: r * 1.3, life: C.dust, kind: 'dust', rise: 9 + 8 * k, cap: 0.05, thick: 0.55 });
         fx.wave(e.at, { reach: r * 2.6, power: 0.8 + 0.5 * k, kind: 'dust' });
         fx.shockwave(e.at, { reach: r * 4, life: 0.8, strength: 0.9 * k });
@@ -627,10 +633,14 @@ export async function create(S) {
       }
       flash = Math.max(0, flash - dt / 0.22);
     },
-    // On the wing the eye is told where it is, and leans a little to keep it in the picture.
+    // On the wing the eye is told where it is, and leans a little to keep it in the picture: more
+    // while a blow of its own is on the way. Controls is asked first and names whichever one of
+    // its many bodies was last struck; the animal is one, and it is the whole of it that is kept.
     aim(opts) {
-      if (opts.foe || mind.mode !== 'engage' || player.form !== 'bird' || V.dist(m.pos, player.middle()) > 420) return;
-      opts.foe = { pos: [...m.pos], phase: m.act?.name === 'swoop' && (m.act.phase === 'stoop' || m.act.phase === 'dive') ? 'stoop' : 'fight' };
+      if (mind.mode !== 'engage' || player.form !== 'bird' || V.dist(m.pos, player.middle()) > 420) return;
+      if (opts.foe && !parts.some((p) => V.dist(combat.middle(p.c), opts.foe.pos) < 0.5)) return;
+      const coming = time.now <= due || (m.act?.name === 'swoop' && (m.act.phase === 'stoop' || m.act.phase === 'dive'));
+      opts.foe = { pos: [...m.pos], phase: coming ? 'stoop' : 'fight' };
     },
     after() {
       const fighting = mind.mode === 'engage' && m.arrived;

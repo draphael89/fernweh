@@ -58,7 +58,11 @@ export default async (kit) => {
     const put = (name, e) => ev.push({ name, tick: S.time.ticks, ...e });
     S.bus.on('beasts:windup', (e) => { lastOf[e.attack] = { tick: S.time.ticks, warn: e.warn }; put('windup', { attack: e.attack, warn: e.warn }); });
     S.bus.on('beasts:open', (e) => put('open', { attack: e.attack }));
-    for (const n of ['slam', 'crashed', 'falling', 'death', 'staggered', 'hit']) S.bus.on('beasts:' + n, (e) => put(n, { part: e?.part, dealt: e?.dealt }));
+    for (const n of ['slam', 'crashed', 'falling', 'death', 'staggered', 'hit']) S.bus.on('beasts:' + n, (e) => put(n, { part: e?.part, dealt: e?.dealt, kind: e?.kind ?? null, by: e?.by ? (e.by === S.player.combatant ? 'player' : e.by.kind) : null }));
+    // The fight's own words (docs/unbound/controls.md), which the eye and a dodge read of any foe.
+    S.bus.on('windup', (e) => { if (e.c?.kind === 'dragon') put('fight-windup', { attack: e.attack, lands: e.lands, now: S.time.now, known: !!S.combat.of(e.c) }); });
+    S.bus.on('strike', (e) => { if (e.c?.kind === 'dragon') put('fight-strike', { attack: e.attack }); });
+    S.bus.on('controls:dodge', (e) => put('dodge', { form: e.form, safe: e.safe }));
     S.bus.on('hurt', (e) => {
       if (e.hit.name !== NAME && e.hit.by?.kind !== 'dragon') return;
       let w = null;
@@ -76,6 +80,7 @@ export default async (kit) => {
   const put = (d, up, act, { turn = Math.PI, y = null, bearing = 0 } = {}) => evaluate(`(() => { const S = ${S}, b = __fernweh.debug.traveller.body(), h = (b.heading ?? b.yaw) + ${bearing}, f = S.player.feet(); const x = f[0] + Math.sin(h) * ${d}, z = f[2] - Math.cos(h) * ${d}; return ${B}.place({ x, y: ${y === null ? `Math.max(S.terrain.height(x, z), 0) + ${up}` : y}, z, yaw: h + ${turn} }, '${act}'); })()`);
   const wizard = async (at = HOME) => { await kit.stand(at); await step(10); await tap('Digit3'); await step(40); await whole(); };
 
+  const quietBefore = (await told('fight-windup')).length + (await told('fight-strike')).length;
   // A blow of the judge's own, in its name and with no warning: the measure must see that.
   await wizard();
   await evaluate(`(() => { const S = ${S}; S.combat.damage(S.player.combatant, { amount: 1, kind: 'bite', name: ${JSON.stringify(D.name)} }); return true; })()`);
@@ -134,6 +139,25 @@ export default async (kit) => {
   for (const name of ['bite', 'tail', 'breath', 'strafe', 'swoop', 'slam']) {
     const g = gaps[name];
     claim(`its ${name} is announced at least ${WARNING} s before it can hurt`, g.open !== null && g.open >= WARNING * 120 && (g.hurt === null || g.hurt >= g.open), g.open === null ? `no warning and opening seen (${JSON.stringify(g)})` : `${r2(g.open / 120)} s from the warning to the first tick it could hurt${g.hurt === null ? '' : `; it took ${r1(g.dealt)} from a wizard who stood there, ${r2(g.hurt / 120)} s after the warning`}`);
+  }
+  // The dodge (X, docs/unbound/controls.md) is safe for a third of a second: pressed in the
+  // warning, a little before the jaws can close, it is not bitten. Nothing of the dragon's knows
+  // of the dodge: its bite goes through combat.damage(), which the dodge's safety turns away.
+  {
+    await wizard();
+    const t0 = await ticks();
+    await put(32, 14, 'bite');
+    let w = null;
+    for (let i = 0; i < 600 && !w; i += 2) { await step(2); w = (await told('windup', t0)).find((e) => e.attack === 'bite') ?? null; }
+    const press = w ? w.tick + Math.round(w.warn * 120) - 10 : 0;
+    const before = await kit.me();
+    if (w) { await step(Math.max(0, press - (await ticks()))); await tap('KeyX'); await step(150); }
+    const dodged = (await told('dodge', t0))[0] ?? null, bitten = w ? (await told('hurt', w.tick)).filter((e) => e.of === 'bite') : [], after = await kit.me();
+    const opened = w ? (await told('open', w.tick)).find((e) => e.attack === 'bite') ?? null : null;
+    claim('X pressed in the warning of its bite: the jaws close and take nothing', !!w && !!dodged && !!opened && bitten.length === 0 && after.hp === before.hp,
+      w ? `X ${r2((press - w.tick) / 120)} s after the warning, ${dodged ? `safe ${r2(dodged.safe)} s` : 'no dodge made'}; the bite opened ${opened ? r2((opened.tick - w.tick) / 120) : '?'} s after it; health ${Math.round(before.hp)} to ${Math.round(after.hp)}, moved ${r1(Math.hypot(after.x - before.x, after.z - before.z))} m` : 'no bite came');
+    control('the same bite waited for with no key is not escaped', gaps.bite.dealt > 0, `${r1(gaps.bite.dealt)} taken`);
+    await rest();
   }
   claim('the bite, the tail and the breath each hurt a wizard who stands and waits for them', gaps.bite.dealt > 0 && gaps.tail.dealt > 0 && gaps.breath.dealt > 0, `bite ${r1(gaps.bite.dealt)} (it says ${D.bite.damage}), tail ${r1(gaps.tail.dealt)} (${D.tail.damage}), a tick of fire ${r1(gaps.breath.dealt)} (${D.fire.dps * D.fire.every})`);
 
@@ -337,6 +361,55 @@ export default async (kit) => {
   for (let i = 0; i < 2400 && !arrived; i += 30) { await step(30); const now = await dragon(); if (now.arrived) arrived = now; }
   claim('and it arrives', !!arrived, arrived ? `${Math.round(Math.hypot(arrived.pos[0] - HOME.x, arrived.pos[2] - HOME.z))} m off, ${r1((arrived.tick - called.tick) / 120)} s after the call` : 'not within 20 s');
   await rest();
+
+  // ---- a cataclysm: nothing of the dragon's knows of the spells, and one wounds it all the same
+  console.log('  A cataclysm');
+  {
+    const SP = `${U}.tracks.spells?.check`;
+    const N = await evaluate(`${SP}?.SPELLS?.starfall ?? null`);
+    if (claim('the spells track is there, with Starfall on 5', !!N && N.key === 'Digit5', N ? `${N.name}: it never falls nearer than ${N.near} m, ${N.warn} s of warning` : 'no spells track, or no Starfall')) {
+      await evaluate(`${B}.reborn(), true`);
+      const wait = Math.round((N.warn + N.gap * (N.n - 1) + N.beat + 1.5) * 120);
+      const over = (x, z, act = 'hang') => evaluate(`${B}.place({ x: ${x}, y: Math.max(${S}.terrain.height(${x}, ${z}), 0) + 30, z: ${z}, yaw: 0 }, '${act}')`);
+      const spellHits = async (since) => (await told('hit', since)).filter((e) => e.kind === 'spell' && e.by === 'player');
+      let cast = null, heading = 0, refused = [];
+      // Control: the same scene and the same ticks with no key. It hangs where the eye looks, and nothing reaches it.
+      for (heading of [0, 1.571, 3.142, 4.712, 0.785, 2.356, 3.927, 5.498]) {
+        await wizard({ ...HOME, heading }); await alone(700);
+        const there = [HOME.x + Math.sin(heading) * N.near, HOME.z - Math.cos(heading) * N.near];
+        await over(there[0], there[1]);
+        const c0 = await ticks(), hp0 = await hp();
+        await step(wait);
+        const idle = { hits: (await told('hit', c0)).length, lost: hp0 - (await hp()) };
+        // The cast: 5, with the wizard's eye on the ground ahead. The spell says where it will fall, and the dragon is hung there in the warning.
+        await wizard({ ...HOME, heading });
+        const t0 = await ticks(), now0 = await evaluate(`${S}.time.now`), acts0 = await evaluate(`${SP}.acts`);
+        await tap('Digit5'); await step(3);
+        const a = await evaluate(`${SP}.act`);
+        if (!a) { refused.push(`${r1(heading)} rad: "${await kit.said()}"`); await rest(); continue; }
+        await over(a.at[0], a.at[2]);
+        const h0 = await hp();
+        await step(wait);
+        const hits = await spellHits(t0), clicks = ((await last())?.at ?? -1) >= now0;
+        cast = { a, idle, hits, lost: h0 - (await hp()), far: Math.hypot(a.at[0] - HOME.x, a.at[2] - HOME.z), acts: (await evaluate(`${SP}.acts`)) - acts0, clicks, first: hits.length ? hits[0].tick - t0 : null };
+        break;
+      }
+      claim('Starfall, cast with 5 by the wizard at the ground under it, wounds it: through S.blast, with no blow of the hand and no code of the dragon\'s', !!cast && cast.acts === 1 && cast.hits.length >= 1 && cast.lost > 0 && !cast.clicks,
+        cast ? `cast ${Math.round(cast.far)} m off; ${cast.hits.length} of its blows reached the dragon (kind "spell", by the caster), ${cast.hits.map((e) => `${Math.round(e.dealt)} on the ${e.part}`).join(', ')}; health down ${Math.round(cast.lost)} of ${D.hp}; the first ${r2(cast.first / 120)} s after the key` : `not cast: ${refused.join('; ')}`);
+      control('hung in the same place for as long with no key, nothing reaches it', !!cast && cast.idle.hits === 0 && cast.idle.lost === 0, cast ? `${cast.idle.hits} hits, health down ${r1(cast.idle.lost)} in ${r1(wait / 120)} s` : 'no cast to set it beside');
+      claim('and nothing is hurt before the spell\'s own warning is over', !!cast && cast.first >= N.warn * 120 - 2, cast ? `${r2(cast.first / 120)} s, of ${N.warn} s` : '');
+      await rest();
+    }
+  }
+
+  // ---- the fight's own words for its blows
+  {
+    const mine = await told('windup'), fight = await told('fight-windup'), opens = (await told('open')).length + (await told('slam')).length + (await told('crashed')).length, strikes = await told('fight-strike');
+    const late = fight.filter((e) => !(e.lands > e.now + 0.45));
+    claim('every warning of its own was also sent as the fight\'s `windup`, with the body it comes from and when it lands, and every blow as its `strike`', mine.length >= 8 && fight.length === mine.length && late.length === 0 && strikes.length === opens,
+      `${fight.length} of ${mine.length} warnings, each landing at least ${r2(Math.min(...fight.map((e) => e.lands - e.now)))} s on; ${strikes.length} of ${opens} blows; the eye's own lookup (combat.of) knows the body in ${fight.filter((e) => e.known).length} of them`);
+    control('before it had done anything, none had been sent', quietBefore === 0, `${quietBefore} seen before the first scene`);
+  }
 
   // ---- the whole check: nothing of it hurt without its warning
   const all = (await told('hurt')).filter((e) => e.tick !== forgedAt);

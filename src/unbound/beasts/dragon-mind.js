@@ -51,7 +51,7 @@ export const DRAGON = {
   // The breath. On the ground the place it will burn is fixed `lock` s before the fire comes, and the fire then creeps
   // after you at `track` m/s (slower than a walk). `core`: the share of the flame's width that burns. `past`: m the fire
   // runs on along the ground it strikes. `burn`: the round of ground each step of it blackens, `clearOf` m short of held ground.
-  fire: { warn: 1, lock: 0.8, dps: 36, every: 0.25, burnEvery: 0.22, burn: 9, track: 1.5, trackAir: 0.42, near: 34, far: 88, core: 0.55, past: 5, clearOf: 3, wild: 130, linger: 5, breath: 3 },
+  fire: { warn: 1, lock: 0.8, dps: 36, every: 0.25, burnEvery: 0.22, burn: 9, track: 1.5, trackAir: 0.42, near: 34, far: 88, core: 0.55, past: 5, clearOf: 3, wild: 130, linger: 5, breath: 3, blaze: 4, blind: 15 },
   strafe: { height: 38, lead: 46, speed: 50, warn: 1.1, run: 2.7, from: 260 },
   swoop: { reach: 8, damage: 30, knock: 18, lift: 6, stagger: 0.4, above: 100, from: 260 },
   slam: { radius: 15, damage: 22, fling: 16, warn: 0.55, least: 12 },   // struck down: it hurts who it falls on, if it fell faster than `least` m/s
