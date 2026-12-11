@@ -42,6 +42,9 @@ export function createPlayer({ game, time, bus, combat, fx, terrain }) {
   let fallen = null;
   let shiftedAt = -99, shifts = 0, hurtAt = -99;
   let engaged = false, handAt = -99;
+  // The bodies as they were before track 3 made them quick: no command carries `agile`. For a
+  // check's control and nothing else (tools/unbound/controls.mjs sets it; play never does).
+  let plain = false;
   // What the horse and the bird were doing a tick ago, to tell a spring, a roll and a landing by.
   const was = { form: '', spring: 0, spin: 0, aloft: false };
 
@@ -204,17 +207,27 @@ export function createPlayer({ game, time, bus, combat, fx, terrain }) {
       // F on foot is what it is on hooves: take wing.
       if (cmd.transform && shift('bird')) return;
       const look = opts.look || [0, 0], L = traveller.look;
-      // The mouse turns the eyes, and A and D step aside: the eyes are never turned by the feet
-      // while a hand or a foe has them.
-      const byHand = Math.abs(look[0]) + Math.abs(look[1]) > 0.5 || !!cmd.lookX || !!cmd.lookY;
-      if (byHand) handAt = time.now;
-      L.yaw += look[0] * AIM.turn + (cmd.lookX || 0) * dt * 2.6;
-      L.pitch = clamp(L.pitch - look[1] * AIM.tilt - (cmd.lookY || 0) * dt * 1.8, -1.2, 1.05);
       const s = legs.man.state, wasAloft = !s.onGround && !s.swimming, falling = -s.vy;
-      legs.update(dt, cmd.agile ? cmd : { ...cmd, agile: WIZARD }, L.yaw, opts.blockers || []);
-      // With no mouse and no one to face, the eyes come round behind a run so the keys alone can steer.
-      const quick = clamp((legs.speed - 3) / 6);
-      if (time.now - handAt > AIM.follow && !engaged && quick > 0 && s.onGround && s.dodge <= 0) L.yaw += wrap(legs.heading - L.yaw) * Math.min(1, dt * 1.4 * quick);
+      if (plain) {
+        // The wizard of the walking skeleton, kept for the check's control: A and D turn the eyes
+        // unless the pointer is held, and it comes down from the sky at a drift, unsteered.
+        const strafe = opts.locked || cmd.lookX ? cmd.x : 0;
+        L.yaw += look[0] * 0.0024 + (cmd.lookX || 0) * dt * 2.6 + (opts.locked || cmd.lookX ? 0 : cmd.x * dt * 2.2);
+        L.pitch = clamp(L.pitch - look[1] * 0.002 - (cmd.lookY || 0) * dt * 1.8, -1.2, 1.05);
+        legs.update(dt, { ...cmd, x: strafe, agile: null }, L.yaw, opts.blockers || []);
+        if (!s.onGround && s.vy < -11) s.vy = -11;
+      } else {
+        // The mouse turns the eyes, and A and D step aside: the eyes are never turned by the feet
+        // while a hand or a foe has them.
+        const byHand = Math.abs(look[0]) + Math.abs(look[1]) > 0.5 || !!cmd.lookX || !!cmd.lookY;
+        if (byHand) handAt = time.now;
+        L.yaw += look[0] * AIM.turn + (cmd.lookX || 0) * dt * 2.6;
+        L.pitch = clamp(L.pitch - look[1] * AIM.tilt - (cmd.lookY || 0) * dt * 1.8, -1.2, 1.05);
+        legs.update(dt, cmd.agile ? cmd : { ...cmd, agile: WIZARD }, L.yaw, opts.blockers || []);
+        // With no mouse and no one to face, the eyes come round behind a run so the keys alone can steer.
+        const quick = clamp((legs.speed - 3) / 6);
+        if (time.now - handAt > AIM.follow && !engaged && quick > 0 && s.onGround && s.dodge <= 0) L.yaw += wrap(legs.heading - L.yaw) * Math.min(1, dt * 1.4 * quick);
+      }
       for (const [name, data] of legs.man.drain()) {
         if (name === 'step' || name === 'jump' || name === 'land' || name === 'splash') game.audio.event(name, data || {});
         if (name === 'dodge') dodged('wizard', { air: data.air, dir: [data.x, 0, data.z] });
@@ -328,13 +341,16 @@ export function createPlayer({ game, time, bus, combat, fx, terrain }) {
     /** Whether the view is keeping a foe in the picture (set by the controls track each tick). */
     get engaged() { return engaged; },
     set engaged(on) { engaged = !!on; },
+    /** For a check's control only: the bodies as they were before they were made quick (no `agile`). */
+    get plain() { return plain; },
+    set plain(on) { plain = !!on; },
 
     // ---- for the root only
     // Every command that reaches a body carries its numbers. While fallen or staggered the hands
     // are taken: the body does nothing it was not already doing, bar the bird struck down, which
     // folds its wings and tumbles.
     input(cmd) {
-      const f = formNow(), tune = TUNE[f];
+      const f = formNow(), tune = plain ? null : TUNE[f];
       if (!fallen && !combat.staggered(me)) return cmd.agile || !tune ? cmd : { ...cmd, agile: tune };
       const still = { ...cmd, x: 0, y: 0, flap: false, dive: false, jump: false, run: false, crouch: false, transform: false, sing: false, rollLeft: false, rollRight: false, agile: tune };
       if (fallen && f === 'bird') Object.assign(still, { dive: true, rollRight: !flight.state.spinDir });
