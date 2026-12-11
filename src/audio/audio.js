@@ -607,6 +607,22 @@ export function createAudio(options = {}) {
     isMuted: () => muted,
     setPaused,
     dispose,
+    // Voices made elsewhere join the world's mix here (Unbound's: src/unbound/fx/sound.js, which
+    // this layer may not import). make({ ctx, noise, buses, voices, duck }) is called at once if
+    // sound is running and what it returns is handed back; null if it is not. Nothing in the game
+    // itself calls this.
+    voice(make) {
+      if (!graph || disposed || typeof make !== 'function') return null;
+      try {
+        return make({
+          ctx: graph.ctx, noise: graph.noise, buses: graph.buses, voices: graph.voices,
+          duck: (level, seconds) => duck(graph.ctx.currentTime, level, seconds),
+        });
+      } catch (err) {
+        if (!event.warned) { console.warn('[audio] voice failed', err); event.warned = true; }
+        return null;
+      }
+    },
     // Debug / test read-out (not part of the game interface).
     _debug() {
       if (!graph) return { started: false };
