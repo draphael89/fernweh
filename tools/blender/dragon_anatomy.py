@@ -302,33 +302,33 @@ def limb_param(P, pts, radii):
 
 # Along the head: (u, top, mouth line, half width, upper exponent, lower exponent).
 SKULL_ROWS = [
-    (-0.050, 0.070, -0.064, 0.074, 2.0, 2.2),
-    (0.000, 0.088, -0.066, 0.092, 2.0, 2.3),
-    (0.060, 0.106, -0.064, 0.112, 2.1, 2.5),
-    (0.125, 0.118, -0.058, 0.120, 2.2, 2.6),
-    (0.190, 0.110, -0.052, 0.110, 2.3, 2.6),
-    (0.250, 0.086, -0.048, 0.092, 2.4, 2.6),
-    (0.320, 0.068, -0.046, 0.078, 2.5, 2.7),
-    (0.400, 0.059, -0.046, 0.069, 2.5, 2.7),
-    (0.460, 0.057, -0.045, 0.065, 2.4, 2.7),
-    (0.505, 0.050, -0.047, 0.057, 2.2, 2.6),
-    (0.535, 0.030, -0.052, 0.040, 2.0, 2.4),
-    (0.553, 0.004, -0.050, 0.016, 2.0, 2.2),
+    (-0.050, 0.074, -0.066, 0.082, 2.0, 2.2),
+    (0.000, 0.096, -0.068, 0.106, 2.0, 2.3),
+    (0.060, 0.116, -0.066, 0.130, 2.0, 2.4),          # widest: the jaw's muscles
+    (0.125, 0.128, -0.058, 0.132, 2.0, 2.4),          # the brow
+    (0.190, 0.108, -0.050, 0.110, 2.0, 2.3),
+    (0.250, 0.076, -0.046, 0.084, 1.9, 2.3),          # the dip before the snout
+    (0.320, 0.058, -0.044, 0.066, 1.9, 2.3),
+    (0.400, 0.055, -0.044, 0.059, 1.9, 2.3),
+    (0.460, 0.064, -0.044, 0.060, 2.0, 2.3),          # the nose stands up again
+    (0.505, 0.060, -0.046, 0.055, 2.0, 2.3),
+    (0.535, 0.037, -0.052, 0.039, 2.0, 2.2),
+    (0.553, 0.006, -0.050, 0.016, 2.0, 2.2),
 ]
 # The lower jaw: (u, its upper edge, its lower edge, half width, exponents). At rest the mouth stands a little open.
 JAW_ROWS = [
-    (0.030, -0.040, -0.110, 0.070, 2.2, 2.0),
-    (0.080, -0.062, -0.128, 0.098, 2.4, 2.1),
-    (0.150, -0.068, -0.124, 0.100, 2.6, 2.2),
-    (0.230, -0.066, -0.110, 0.086, 2.6, 2.2),
-    (0.320, -0.066, -0.100, 0.072, 2.6, 2.2),
-    (0.410, -0.068, -0.096, 0.062, 2.6, 2.2),
-    (0.480, -0.072, -0.096, 0.054, 2.4, 2.1),
-    (0.520, -0.078, -0.096, 0.040, 2.2, 2.0),
+    (0.030, -0.040, -0.118, 0.076, 2.2, 2.0),
+    (0.080, -0.062, -0.142, 0.108, 2.4, 2.1),         # the jaw's angle, deep
+    (0.150, -0.068, -0.132, 0.106, 2.6, 2.2),
+    (0.230, -0.066, -0.112, 0.084, 2.6, 2.2),
+    (0.320, -0.066, -0.098, 0.066, 2.6, 2.2),
+    (0.410, -0.068, -0.094, 0.057, 2.6, 2.2),
+    (0.480, -0.072, -0.098, 0.052, 2.4, 2.1),         # the chin
+    (0.520, -0.078, -0.098, 0.040, 2.2, 2.0),
     (0.538, -0.084, -0.092, 0.016, 2.0, 2.0),
 ]
 EYE = (0.176, 0.046, 0.089)           # u, n, x of the eye's middle
-EYE_R = 0.0200
+EYE_R = 0.0225
 
 
 def head_stations(rows):
@@ -351,10 +351,10 @@ def build_skull(h):
     F.apply(sdf.Loft(head_stations(SKULL_ROWS), per=12), 0.0)
     for side in (1, -1):
         # the brow: a heavy ridge over the eye, running back into the horn's root
-        limb(F, [H(0.262, 0.078, 0.052 * side), H(0.185, 0.106, 0.097 * side), H(0.085, 0.128, 0.094 * side), H(0.010, 0.118, 0.082 * side)],
-             [0.016, 0.031, 0.035, 0.036], 0.022)
+        limb(F, [H(0.268, 0.074, 0.050 * side), H(0.196, 0.104, 0.104 * side), H(0.090, 0.132, 0.106 * side), H(0.010, 0.122, 0.090 * side)],
+             [0.016, 0.036, 0.042, 0.040], 0.022)
         # the cheek: the muscle that shuts the jaw
-        lump(F, H(0.070, -0.004, 0.094 * side), (0.078, 0.050, 0.036), 0.030, long_axis=HU)
+        lump(F, H(0.066, -0.006, 0.108 * side), (0.086, 0.058, 0.042), 0.030, long_axis=HU)
         # the ridge under the eye, running forward along the upper lip
         limb(F, [H(0.110, 0.012, 0.112 * side), H(0.240, -0.004, 0.090 * side), H(0.400, -0.010, 0.066 * side)], [0.018, 0.014, 0.010], 0.018)
         # the nostril's mound
@@ -362,7 +362,7 @@ def build_skull(h):
     # the ridge down the middle of the snout
     limb(F, [H(0.150, 0.118), H(0.270, 0.086), H(0.420, 0.064), H(0.500, 0.058)], [0.022, 0.016, 0.012, 0.010], 0.020)
     for side in (1, -1):
-        ball(F, H(EYE[0], EYE[1], EYE[2] * side), EYE_R * 1.22, 0.010, "subtract")
+        ball(F, H(EYE[0], EYE[1], EYE[2] * side), EYE_R * 1.30, 0.012, "subtract")
         lump(F, H(0.500, 0.050, 0.046 * side), (0.016, 0.008, 0.007), 0.006, long_axis=HU + HN * 0.3, mode="subtract")
     return F
 
@@ -372,7 +372,7 @@ def build_jaw(h):
     F = sdf.Field(h, lo, hi)
     F.apply(sdf.Loft(head_stations(JAW_ROWS), per=12), 0.0)
     for side in (1, -1):
-        lump(F, H(0.085, -0.094, 0.086 * side), (0.060, 0.040, 0.026), 0.024, long_axis=HU)       # the jaw's angle
+        lump(F, H(0.085, -0.100, 0.094 * side), (0.066, 0.046, 0.030), 0.024, long_axis=HU)       # the jaw's angle
     # the tongue's bed: the floor of the mouth is hollowed between the tooth rows
     lump(F, H(0.300, -0.058), (0.215, 0.016, 0.050), 0.012, long_axis=HU, mode="subtract")
     return F
@@ -461,53 +461,58 @@ def spike(base, tip, r, n=6, bend=None, rows=4, squash=1.0, up=(0, 0, 1)):
 
 # The great horns: paths in the head's own measures (u, n, x), root to tip, and their root's radius.
 HORNS = [
-    ([(0.050, 0.106, 0.074), (-0.090, 0.176, 0.104), (-0.290, 0.228, 0.136), (-0.490, 0.236, 0.150), (-0.640, 0.196, 0.150)], 0.039),
-    ([(0.020, 0.046, 0.104), (-0.090, 0.050, 0.150), (-0.220, 0.036, 0.186), (-0.330, 0.004, 0.204)], 0.026),
-    ([(0.030, -0.012, 0.108), (-0.050, -0.030, 0.146), (-0.130, -0.058, 0.168)], 0.018),
+    ([(0.050, 0.110, 0.080), (-0.100, 0.190, 0.116), (-0.310, 0.250, 0.152), (-0.530, 0.262, 0.166), (-0.700, 0.214, 0.160)], 0.046),
+    ([(0.020, 0.046, 0.112), (-0.100, 0.052, 0.166), (-0.240, 0.034, 0.206), (-0.360, -0.004, 0.224)], 0.030),
 ]
 
 
 def horn_meshes():
-    """(V, F, along, radius at root) for each horn of the left side."""
+    """(V, F, along, radius at root) for each horn of the left side: ringed where it grows, smooth at the point."""
     out = []
     for path, r in HORNS:
-        pts = bezier([H(*p) for p in path], 7)
+        pts = bezier([H(*p) for p in path], 11)
         t = np.linspace(0, 1, len(pts))
-        radii = r * (1 - t ** 1.25) * (1 + 0.07 * np.cos(t * len(pts) * 2.2)) + 0.0012
-        V, F, u = tube(pts, radii, n=9, squash=0.86, up=HN)
+        rings = 0.5 + 0.5 * np.cos(t * len(pts) * 2.6)
+        radii = r * (1 - t ** 1.3) * (1 + 0.16 * rings * (1 - t) ** 0.7) + 0.0012
+        V, F, u = tube(pts, radii, n=10, squash=0.84, up=HN)
         out.append((V, F, u, r))
     return out
 
 
 def small_spikes():
-    """Lesser spikes of the left side of the head and jaw: (base, tip, radius, bone)."""
+    """Lesser spikes of the left side of the head and jaw: (base, tip, radius, bone). A crest of
+    four running back from the brow, each shorter than the last; a frill of three at the jaw's
+    angle, swept back; a barb under the chin; and the horn on the nose."""
     out = []
-    for k in range(4):                                  # behind the brow
-        u = 0.140 - 0.040 * k
-        out.append((H(u, 0.128 + 0.004 * k, 0.094 - 0.004 * k), H(u - 0.075, 0.170 + 0.012 * k, 0.106), 0.0125, "head"))
-    for k in range(5):                                  # along the jaw's lower edge
-        u = 0.070 + 0.072 * k
-        out.append((H(u, -0.118 + 0.006 * k, 0.086 - 0.012 * k), H(u - 0.050, -0.165 + 0.010 * k, 0.104 - 0.012 * k), 0.0115 - 0.001 * k, "jaw"))
-    out.append((H(0.500, -0.094, 0.020), H(0.470, -0.140, 0.026), 0.011, "jaw"))       # under the chin
-    out.append((H(0.455, 0.058, 0.0), H(0.405, 0.108, 0.0), 0.015, "head"))            # on the snout (the midline, made once)
+    for k in range(4):
+        u = 0.130 - 0.044 * k
+        reach = 0.105 - 0.020 * k
+        out.append((H(u, 0.132 + 0.003 * k, 0.104 - 0.005 * k), H(u - reach, 0.180 + 0.004 * k, 0.128 - 0.002 * k), 0.0150 - 0.0018 * k, "head"))
+    for k in range(3):
+        u = 0.060 + 0.046 * k
+        reach = 0.150 - 0.036 * k
+        out.append((H(u, -0.112 + 0.004 * k, 0.108 - 0.008 * k), H(u - reach, -0.150 + 0.008 * k, 0.168 - 0.022 * k), 0.0185 - 0.0030 * k, "jaw"))
+    out.append((H(0.492, -0.096, 0.022), H(0.446, -0.150, 0.030), 0.0125, "jaw"))     # under the chin
+    out.append((H(0.462, 0.062, 0.0), H(0.400, 0.128, 0.0), 0.0185, "head"))          # on the nose (the midline, made once)
     return out
 
 
 def teeth():
-    """(base, tip, radius, bone) for the left side's teeth, upper and lower."""
+    """(base, tip, radius, bone) for the left side's teeth. Not a row of pickets: a great fang
+    near the front of each jaw, lesser ones between with gaps, and nothing at the back where the
+    lips close over."""
     out = []
-    upper = [(0.522, 0.060), (0.490, 0.044), (0.455, 0.052), (0.418, 0.036), (0.382, 0.044), (0.346, 0.032),
-             (0.310, 0.038), (0.276, 0.028), (0.244, 0.032), (0.214, 0.024), (0.186, 0.026), (0.160, 0.020)]
+    upper = [(0.526, 0.026), (0.494, 0.078), (0.452, 0.030), (0.416, 0.052), (0.376, 0.024), (0.340, 0.038),
+             (0.300, 0.020), (0.262, 0.026)]
     for u, length in upper:
         w, low = table([(r[0], r[3], r[2]) for r in SKULL_ROWS], u)
-        x = w * 0.80
-        out.append((H(u, low + 0.010, x), H(u - 0.010, low - length, x * 1.02), 0.0105 + length * 0.10, "head"))
-    lower = [(0.506, 0.050), (0.472, 0.034), (0.436, 0.042), (0.400, 0.030), (0.364, 0.036), (0.328, 0.028),
-             (0.292, 0.032), (0.258, 0.024), (0.226, 0.026), (0.196, 0.020)]
+        x = w * 0.82
+        out.append((H(u, low + 0.012, x), H(u - 0.012 - 0.22 * length, low - length, x * 1.06), 0.0100 + length * 0.135, "head"))
+    lower = [(0.512, 0.022), (0.470, 0.062), (0.432, 0.022), (0.396, 0.038), (0.356, 0.018), (0.318, 0.026), (0.280, 0.016)]
     for u, length in lower:
         w, top = table([(r[0], r[3], r[1]) for r in JAW_ROWS], u)
-        x = w * 0.74
-        out.append((H(u, top - 0.008, x), H(u - 0.006, top + length, x * 0.98), 0.0095 + length * 0.10, "jaw"))
+        x = w * 0.78
+        out.append((H(u, top - 0.010, x), H(u - 0.008 - 0.18 * length, top + length, x * 1.04), 0.0092 + length * 0.135, "jaw"))
     return out
 
 

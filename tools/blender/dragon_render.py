@@ -169,9 +169,11 @@ def material(name, kind):
     rough = nt.nodes.new("ShaderNodeAttribute")
     rough.attribute_name = "Rough"
     nt.links.new(col.outputs["Color"], bsdf.inputs["Base Color"])
-    bsdf.inputs["Specular IOR Level"].default_value = 0.12
+    # Matte, as the game draws it: no metal, almost no gloss, so the sky is not mirrored in the hide.
+    bsdf.inputs["Metallic"].default_value = 0.0
+    bsdf.inputs["Specular IOR Level"].default_value = 0.02
     if kind == "sail":
-        bsdf.inputs["Roughness"].default_value = 0.6
+        bsdf.inputs["Roughness"].default_value = 0.9
         bsdf.inputs["Subsurface Weight"].default_value = 0.0
         tr = nt.nodes.new("ShaderNodeBsdfTranslucent")
         mul = nt.nodes.new("ShaderNodeMixRGB")
@@ -191,7 +193,7 @@ def material(name, kind):
         bsdf.inputs["Emission Strength"].default_value = 2.0
         bsdf.inputs["Roughness"].default_value = 0.08
     else:
-        bsdf.inputs["Roughness"].default_value = {"horn": 0.35, "tooth": 0.25, "mouth": 0.3}.get(kind, 0.48)
+        bsdf.inputs["Roughness"].default_value = {"horn": 0.62, "tooth": 0.45, "mouth": 0.55}.get(kind, 0.85)
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return m
 

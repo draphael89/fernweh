@@ -19,12 +19,16 @@ and the hurtboxes are, src/render/hero-clips.js plays the clips, tools/dragon-ch
 the file (against matrices Blender evaluated, with --proof), tools/blender/dragon_render.py
 renders it for the eye.
 
-Material ids (extra.x): 0 hide, 1 sail, 2 horn, 3 eye, 4 mouth, 5 tooth. extra.y: on hide, how
-much the point is a belly plate; on horn and tooth, root to tip; on a sail, how far it bellies
-in the air. extra.zw: on hide, sixteen bits of the run along the body from the tail's tip
-(performance.hide.along metres at full scale; performance.hide.throat is where the throat begins
-and ends, for the furnace's glow); on a sail and an eye, a place on it. Colours are stored as
-square roots; alpha is baked occlusion.
+Material ids (extra.x): 0 hide, 1 sail, 2 horn, 3 eye, 4 mouth, 5 tooth. extra.y: on hide, up to
+a half how strongly scales are laid there, above a half how much the point is a belly plate; on
+horn and tooth, root to tip; on a sail, how thin it is (it bellies and lets the sun through by
+it). extra.zw: on hide, how far round the trunk (0 the back, 1 the belly) and how big the scales
+are there. `loom` (two floats a vertex, the file's optional attribute): on hide, metres along
+the body from the tail's tip and metres round it, which the shader lays its rows of scales, the
+saddle and the tail's rings on (limbs run from 960 m on, so they are never taken for the trunk);
+on a sail, from the bones out to the free edge and across the panel; on an eye, a place on it.
+performance.hide.throat is where the throat begins and ends along the body, for the furnace's
+glow. Colours are stored as square roots; alpha is baked occlusion.
 
 Bones (69): root; chest, waist, hips; neck1..neck6, head, jaw; tail1..tail10; thigh, shin, hock,
 foot and arm, forearm, paw (.L/.R); humerus, radius, hand, thumb and f1a..f4c (.L/.R) in each
@@ -36,19 +40,34 @@ Hurtboxes (performance.hurtboxes) are capsules along bones, radius in metres at 
 and at its tail: head, neck2, neck4, neck6, chest, waist, hips, tail2, tail4, tail6, tail8,
 humerus and radius (.L/.R), thigh (.L/.R), arm (.L/.R). The head is the one to make count.
 
-Clips (30 a second): glide, flap, hover, dive and stand loop; fire, bite, tailswipe, hit, death
-and land play once. They stay in place (the game moves the dragon); the root carries only a
-beat's bob, a lunge's reach, the hover's rearing and the death's tumble. fire, bite, tailswipe,
-hit, death and land begin in the hover's pose and the first four return to it; land ends as
-stand begins; death ends limp and holds while the game drops it. Events, in frames:
-  flap, hover { down, up }                 fire { windup, active, recover }
-  bite, tailswipe { windup, active, hit, recover }     death { limp }     land { touch }
-Curves, a value a frame: air (how hard the wings press down: the sails belly with it) and fire
-(the furnace: climbs 0 to 1 through the fire clip's wind-up, 1 while it breathes).
+Clips (30 a second): glide, flap, hover, dive, fall and stand loop; stoop, fire, bite, tailswipe,
+hit, death, crash and land play once. They stay in place (the game moves the dragon): the root
+carries only a beat's bob, a lunge's reach, the hover's rearing, the tail swipe's whole turn, the
+roll onto its back and, in crash, the last metres down. stoop, fire, bite, tailswipe, hit, death
+and land begin in the hover's pose; fire, bite, tailswipe and hit return to it.
+  stoop      rears and tips over into the dive: ends as dive begins (the game noses it down
+             from `active`).
+  tailswipe  coils, then turns the whole body once round its own height; the tail crosses in
+             front at `hit`.
+  death      thrown back, rolls onto its back: ends as fall begins. fall rocks and flutters
+             while the game drops it (and turns it, if it likes).
+  crash      for when it reaches the ground: the game sets the origin at standing height over
+             the ground (pos.y = ground height - performance.ground) and the clip carries it
+             down onto its back, throws it up once and leaves it still.
+  land       ends as stand begins; stand is mantled (wings raised and half open): no wing joint
+             goes under the ground in either (tools/dragon-check.mjs holds them to it).
+Events, in frames:
+  flap, hover { down, up }       stoop { windup, active }       fire { windup, active, recover }
+  bite, tailswipe { windup, active, hit, recover }     death { limp }     crash { touch, still }
+  land { touch }
+Curves, a value a frame: air (how hard the wings press down: the sails belly with it), fire (the
+furnace in the throat: climbs 0 to 1 through the fire clip's wind-up, 1 while it breathes) and
+breath (fire leaving the mouth: 1 between fire's `active` and `recover`; src/render/dragon-fire.js
+draws it and dragon-pose.js dragonBreath says what it burns).
 
 header.performance = {
   format: "hero-clips-1", fps, sockets: { mouth: "mouth" }, ground: metres,
-  hurtboxes: [{ bone, radius: [at head, at tail] }], hide: { along, throat: [from, to] },
+  hurtboxes: [{ bone, radius: [at head, at tail] }], hide: { throat: [from, to] },
   clips: { name: { frames, fps, loop, bones: [index into header.bones], rot: base64 of int16
            (frames x bones x 4: x y z w, each / 32767), pos: [[x, y, z] a frame] for root if it
            moves, events: { name: frame }, curves: { name: [value a frame] } } } }
@@ -207,10 +226,10 @@ def build_trim():
         left.append(rigid(V, F, paint.horn(u), u, "horn", "head", "horn"))
     for base, tip, r, bone in A.small_spikes():
         V, F, u = A.spike(base, tip, r, n=6, bend=(tip - base)[[0, 2, 1]] * np.array([0, 0.12, -0.12]))
-        (middle if abs(base[0]) < 1e-9 else left).append(rigid(V, F, paint.horn(u, 0.5), u, "horn", bone, "spike"))
+        (middle if abs(base[0]) < 1e-9 else left).append(rigid(V, F, paint.horn(u, 0.8), u, "horn", bone, "spike"))
     for base, tip, r, bone in A.teeth():
         V, F, u = A.spike(base, tip, r, n=6, bend=A.HU * -0.006)
-        col = paint.blend(paint.TOOTH * 0.70, paint.TOOTH, sdf.smoothstep(0.0, 0.35, u))
+        col = paint.blend(paint.TOOTH * 0.42, paint.TOOTH, sdf.smoothstep(0.0, 0.42, u))
         left.append(rigid(V, F, col, u, "tooth", bone, "tooth"))
     c = A.H(A.EYE[0], A.EYE[1], A.EYE[2])
     V, F = A.sphere(c, A.EYE_R)

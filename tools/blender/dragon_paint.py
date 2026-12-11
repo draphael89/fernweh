@@ -23,9 +23,9 @@ CRIMSON = np.array([0.235, 0.024, 0.016])
 VERMILION = np.array([0.400, 0.062, 0.020])
 WINE = np.array([0.046, 0.010, 0.014])
 GOLD = np.array([0.560, 0.360, 0.150])
-HORN_ROOT = np.array([0.330, 0.270, 0.200])
-HORN_TIP = np.array([0.022, 0.018, 0.018])
-TOOTH = np.array([0.700, 0.620, 0.440])
+HORN_ROOT = np.array([0.060, 0.040, 0.034])
+HORN_TIP = np.array([0.560, 0.470, 0.330])
+TOOTH = np.array([0.640, 0.540, 0.360])
 FLESH = np.array([0.260, 0.030, 0.030])
 EYE = np.array([1.000, 0.560, 0.070])
 LIMB_AT = 80.0          # studio units added to a limb's run, so it can never be taken for the trunk's
@@ -110,6 +110,18 @@ def head(P, N, jaw):
         crown = smoothstep(0.10, 0.62, up) * smoothstep(1.0, 0.45, across)
         col = blend(blend(CRIMSON, VERMILION, 0.30 * smoothstep(0.2, -0.5, up)), WINE * 1.15, 0.92 * crown)
     col = col * (0.93 + 0.14 * sdf.value_noise(P, 0.05, 9))[:, None]
+    # the lips: a dark line where the jaws meet, and the socket's shade round the eye
+    n = (P - A.SKULL) @ A.HN
+    if jaw:
+        edge = A.table([(r[0], r[1]) for r in rows], u)[:, 0]
+        lip = smoothstep(0.026, 0.004, edge - n) * smoothstep(0.02, 0.07, u)
+    else:
+        edge = A.table([(r[0], r[2]) for r in rows], u)[:, 0]
+        lip = smoothstep(0.030, 0.005, n - edge) * smoothstep(0.02, 0.07, u)
+        eye = A.H(A.EYE[0], A.EYE[1], A.EYE[2])
+        gap = np.linalg.norm(np.stack([np.abs(P[:, 0]), P[:, 1], P[:, 2]], 1) - eye, axis=1)
+        lip = np.maximum(lip, 0.85 * smoothstep(A.EYE_R * 2.4, A.EYE_R * 1.15, gap))
+    col = blend(col, WINE * 0.9, 0.80 * lip)
     col = blend(col, FLESH * (0.6 + 0.5 * smoothstep(0.45, 0.05, u))[:, None], mouth)
     hu, hg = A.head_param(P)
     s_skull = A.throat_span()[1]
@@ -119,8 +131,10 @@ def head(P, N, jaw):
 
 
 def horn(along, dark=0.0):
-    """Root to tip: weathered bone, ringed with growth, going to black at the point."""
+    """Root to tip: dark where it grows out of the hide, ringed with growth, worn to pale bone
+    toward the point. dark: 0 a great horn .. 1 dark all the way (claws, the tail's blade)."""
     along = np.asarray(along, float)
-    t = smoothstep(0.30, 1.0, along) ** 1.3
-    rings = 0.80 + 0.20 * np.cos(along * 58.0) ** 2
-    return blend(HORN_ROOT * (1 - 0.7 * dark), HORN_TIP, np.clip(t + dark * 0.45, 0, 1)) * rings[:, None]
+    t = smoothstep(0.16, 0.85, along) ** 1.2
+    rings = 0.78 + 0.22 * np.cos(along * 58.0) ** 2
+    pale = blend(HORN_ROOT, HORN_TIP, t)
+    return blend(pale, HORN_ROOT * 0.85, dark) * rings[:, None]

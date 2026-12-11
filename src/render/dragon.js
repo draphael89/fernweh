@@ -1,29 +1,39 @@
 // The great dragon: built, rigged and animated in Blender (tools/blender/dragon.py), posed from
-// its clips (dragon-pose.js) and lit as scaled hide, horn and sails the sun shines through.
+// its clips (dragon-pose.js) and drawn in the world's own matte language: crimson hide in lapped
+// rows of scales with a wine saddle and gold belly plates, bone horns, and sails the sun shines
+// through. Its breath is dragon-fire.js.
 //
-// A solid for renderer.solids. It draws view.dragon (the state dragon-pose.js describes), or the
-// state set on it with dragon.state = {...}; with neither it draws nothing.
-//   const dragon = await Dragon.load(gl); renderer.solids.push(dragon);
-//   dragon.mouth(state) -> { pos, dir } in the world, for fire; dragon.hurtboxes(state) -> capsules.
+// A solid for renderer.solids, with an overlay for its fire. It draws view.dragon (the state
+// dragon-pose.js describes), or the state set on it with dragon.state = {...}; with neither it
+// draws nothing.
+//   const dragon = await Dragon.load(gl);
+//   renderer.solids.push(dragon); renderer.overlays.push(dragon.fire);
+//   dragon.mouth(state) -> { pos, dir } in the world; dragon.hurtboxes(state) -> capsules.
 //
 // For whoever builds the fight (nothing in the game calls this yet):
-//   state    { pos, quat, clip, time, from, mix, aimAt | aim, aimWeight, fire, hurt, scale }; the
-//            head of dragon-pose.js says what each is. The game moves pos and quat; clips stay put.
-//   clips    glide, flap, hover, dive, stand (loops); fire, bite, tailswipe, hit, death, land
-//            (once). Seconds and events are in dragon.body.rig.clips[name]: { seconds, loop, events }.
-//            fire { windup 0, active 1.0, recover 2.8 }; bite { windup, active 0.63, hit 0.73,
-//            recover 0.9 }; tailswipe { windup, active, hit, recover }; death { limp 1.8 };
-//            land { touch 1.6 }. Read them from the file, not from this comment.
+//   state    { pos, quat, clip, time, from, mix, aimAt | aim, aimWeight, fire, breath,
+//            breathSince, breathEnded, vel, clock, hurt, scale }; the head of dragon-pose.js says
+//            what each is. The game moves pos and quat; clips stay put.
+//   clips    glide, flap, hover, dive, fall, stand (loops); stoop, fire, bite, tailswipe, hit,
+//            death, crash, land (once). Seconds and events are in dragon.body.rig.clips[name]:
+//            { seconds, loop, events }. stoop { windup 0, active 0.62 } ends as dive begins;
+//            fire { windup 0, active 1.0, recover 2.8 }; bite { windup, active 0.62, hit 0.74,
+//            recover 0.9 }; tailswipe { windup, active 0.8, hit 1.3, recover 1.75 } (the whole
+//            body turns once; the tail crosses in front at hit); death { limp 0.9 } ends as
+//            fall begins; crash { touch 0, still 1.5 } wants pos.y at standing height over the
+//            ground; land { touch 1.6 } ends as stand begins. Read them from the file, not here.
 //   fire     leaves from the bone `mouth` (a socket between the front teeth with no skin):
 //            dragon.mouth(state) gives its place and the way it points. aimAt brings it onto a
 //            world point (to about a tenth of a degree, within 72 degrees of where the clip looks).
-//            Left out, state.fire follows the fire clip's own curve and lights the throat.
+//            Left out, state.fire (the furnace in the throat) and state.breath (fire leaving the
+//            mouth) follow the fire clip's own curves. The flame, its smoke and its light on the
+//            world are dragon.fire; what it burns is dragonBreath(dragon.body, state).cone.
 //   hurt     dragon.hurtboxes(state) -> [{ bone, a, b, ra, rb }]: capsules in the world along
 //            head, neck2/4/6, chest, waist, hips, tail2/4/6/8, humerus and radius (.L/.R),
 //            thigh (.L/.R), arm (.L/.R). state.hurt flashes the whole body.
-//   ground   dragon.body.rig.ground is how far below pos its soles stand (about -9.1 m).
+//   ground   dragon.body.rig.ground is how far below pos its soles stand (about -9.2 m).
 // The same answers without GL (for rules and tests): makeDragon(header), poseDragon,
-// dragonMouth, dragonHurtboxes in dragon-pose.js. tools/dragon-check.mjs judges the file.
+// dragonMouth, dragonHurtboxes, dragonBreath in dragon-pose.js. tools/dragon-check.mjs judges the file.
 import { program } from '../gl/gl.js';
 import { COMMON } from '../shaders/common.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';

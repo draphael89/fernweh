@@ -12,14 +12,20 @@
 //     aimAt: [x, y, z],      // optional: a world point the mouth is brought to bear on
 //     aim: [x, y, z],        // or: a world direction the head turns toward
 //     aimWeight: 0..1,       // how much of that turn it makes (default 1)
-//     fire: 0..1, hurt: 0..1, scale: 1 }   // for the shader: the furnace lit, a blow's flash
-// Left out, `fire` follows the clip's own curve (the fire clip climbs to 1 through its wind-up).
+//     fire: 0..1,            // optional: the furnace in the throat (left out: the clip's own curve)
+//     breath: 0..1, breathSince, breathEnded,   // optional: fire leaving the mouth (see dragonBreath)
+//     vel: [x, y, z],        // optional: its speed, metres a second, so its fire is left behind it
+//     clock: seconds,        // optional: the fire's own clock (left out: `time`)
+//     hurt: 0..1, scale: 1 } // a blow's flash; its size
 // Clips stay in place: the game moves `pos` and `quat`. Only a beat's bob, a lunge's reach, the
-// body's own attitude (rearing to hover, settling to land) and the death's tumble are in the
-// clips. hover, fire, bite, tailswipe, hit and land all begin in the hover; death ends limp and
-// holds; land ends as stand begins. Each clip's events (seconds) are in rig.clips[name].events:
-// fire { windup, active, recover }, bite and tailswipe { windup, active, hit, recover },
-// death { limp }, land { touch }, flap and hover { down, up }.
+// body's own attitude (rearing to hover, settling to land), the tail swipe's whole turn, the roll
+// onto its back and crash's last metres down are in the clips. stoop, fire, bite, tailswipe, hit,
+// death and land all begin in the hover. stoop ends as dive begins; death ends as fall begins
+// (fall loops while the game drops it); crash is for the ground, with pos.y at standing height
+// over it (ground height - rig.ground), and ends still; land ends as stand begins. Each clip's
+// events (seconds) are in rig.clips[name].events: stoop { windup, active }, fire { windup,
+// active, recover }, bite and tailswipe { windup, active, hit, recover }, death { limp },
+// crash { touch, still }, land { touch }, flap and hover { down, up }.
 import { compileRig, makePose, makeSolved, sampleClip, mixPoses, solve, boneReach } from './hero-clips.js';
 import { Q, V, clamp } from '../core/math.js';
 

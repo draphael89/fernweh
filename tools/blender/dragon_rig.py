@@ -63,11 +63,11 @@ def body_bones(names):
 
 # What can be struck: (bone, radius at its head, radius at its tail), metres.
 HURTBOXES = [
-    ("head", 1.5, 0.9), ("neck2", 1.5, 1.3), ("neck4", 1.2, 1.1), ("neck6", 1.1, 1.2),
-    ("chest", 3.4, 2.6), ("waist", 2.9, 2.6), ("hips", 2.6, 2.2),
-    ("tail2", 1.7, 1.4), ("tail4", 1.2, 1.0), ("tail6", 0.9, 0.7), ("tail8", 0.6, 0.4),
-    ("humerus.L", 1.0, 0.8), ("radius.L", 0.8, 0.6), ("humerus.R", 1.0, 0.8), ("radius.R", 0.8, 0.6),
-    ("thigh.L", 1.5, 1.0), ("thigh.R", 1.5, 1.0), ("arm.L", 1.3, 0.9), ("arm.R", 1.3, 0.9),
+    ("head", 1.7, 0.9), ("neck2", 2.2, 1.8), ("neck4", 1.4, 1.2), ("neck6", 1.1, 1.2),
+    ("chest", 4.0, 3.2), ("waist", 3.3, 3.0), ("hips", 3.0, 2.6),
+    ("tail2", 2.1, 1.7), ("tail4", 1.4, 1.0), ("tail6", 0.9, 0.7), ("tail8", 0.6, 0.4),
+    ("humerus.L", 1.3, 1.1), ("radius.L", 0.9, 0.7), ("humerus.R", 1.3, 1.1), ("radius.R", 0.9, 0.7),
+    ("thigh.L", 1.7, 1.2), ("thigh.R", 1.7, 1.2), ("arm.L", 1.5, 1.0), ("arm.R", 1.5, 1.0),
 ]
 
 
