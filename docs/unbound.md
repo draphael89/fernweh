@@ -1,9 +1,10 @@
 # Unbound
 
 Unbound is a second way into the same world: the mode that holds the god powers and the fighting.
-"Take wing" stays the calm journey. It is never given the powers. It may one day be given the
-prettier world, and that is the owner's call at the merge, not a track's: while the tracks are
-being built, everything new stays behind the flag (rule 3 below).
+"Take wing" stays the calm journey. It is never given the powers. It is given the bigger and
+lusher world, as the owner was told when the work began: the far lands and the denser planting
+are in both modes ("The world both modes share", below). Everything else new stays behind the
+flag (rule 3 below).
 
 This page is the contract for the seven tracks that build Unbound side by side. It says what is
 there now, what each track is handed, which files are whose, and the rules that keep seven
@@ -575,10 +576,35 @@ Each of these has one owner. The other track reads what the owner offers and doe
 | Wizards who are not the player | track 2 (combat): their minds and their attacks. The rival and the duel are already its files (`src/hunt/**`) | Their bodies are track 3's code and nobody else's: the owner has decided that they use the same body code and the same command interface as the player. Track 2 hands such a wizard commands of the shape the player's hands make and does not move it any other way; if the body code cannot yet run a second wizard, that is an "Asked of others" to track 3. Track 7 does not make wizards: its living world is animals, weather and fire |
 | Soft framing: where the eye leans | track 3 (controls), in `src/sim/camera.js` and its own `aim` hook | Track 2's `aim` hook leans the eye to the nearest foe within 14 m today. Tracks are asked in order and controls is asked first, so the moment track 3 writes `opts.focus` itself, combat's lean stands down (it returns when a focus is already set). Track 2 says which foe matters (`tracks.combat.check.foes`, the `windup` event); it does not place the eye |
 | The player's health, falling and rising | track 3 (`PLAYER` in `services/player.js`) | Track 2 owns what takes health (`combat.damage`, how hard each foe hits) and the bar that shows it. It tunes its blows against the player's 100; if the fight needs the player's own numbers changed, that is an "Asked of others" to track 3 |
-| How vast the land is: its relief, the 4 km summit | track 5 (world), in `land()` behind `LUSH` | See below: the height of the land is assumed in files of three owners |
+| How vast the land is: its relief, the 4 km summit | track 5 (world), in `src/world/provinces.js` | Built, in both modes: see "The world both modes share" |
 
-**The summit and the land's height.** A summit of 4 km is not one number. Today's land is taken
-to stand under about 3 km, and that is written into these places:
+**The world both modes share.** Two pieces of track 5 are not behind the flag.
+
+- *The far lands* (`src/world/provinces.js`). Past 19 km from the middle of the map (`HOME_RADIUS`)
+  a second generator raises ranges with summits of 5 to 6.6 km and a volcano (`homeVolcano`),
+  full by `FAR_FULL`. Inside 19 km every texel is written by the old generator alone:
+  `npm run check:far` reads the height map back and finds 0 of 30000 words changed at three
+  texel sizes, on seeds 42 and 7, and a summit of 6582 m in sight of the wake (28 km off, 13
+  degrees above the eye). No placed landmark moved: 239 placements on seed 42 and 294 on seed 7
+  keep their x and z; those past about 20 km stand at a new height because the ground under them
+  is higher. The bird's ceiling is now 4.3 km or 1.9 km over the ground, whichever is higher
+  (`src/sim/flight.js`), which near home is the old ceiling.
+- *The lusher land* (`src/render/vegetation.js`, `plant-meshes.js`, `assets/foliage.js`, the
+  plant and impostor shaders): woods that gather into groves, an understory, tussock and flower
+  rings, crowns shaped in Blender (`tools/blender/foliage.py`). It moves no animal and no
+  landmark. Judged blind on 16 pairs of pictures from the same eye, the new planting was picked
+  11 times, the old once (a wood at night, where the closed canopy hides the stars) and 4 were
+  called the same. In the bench scenes it costs no frame time that could be measured.
+
+With both in, what the calm game does is what it did: `node tools/hunt-parity.mjs --base <a copy
+without them> --sim` says `same` on all twelve legs. `--sim` leaves out the picture, which was
+meant to change, and the three counts of what was drawn (`nodes`, `trees`, `grass`: there is more
+land in view and there are more trees). Rule 3's comparison for every other track is made
+against a copy that already has this world.
+
+**The summit and the land's height.** A summit of 4 km is not one number. The home land is taken
+to stand under about 3 km, and that was written into these places (track 5 raised its own for
+the far lands; `provinces.js` holds the two ceilings, `HOME_CEILING` and `LAND_CEILING`):
 
 | Where | What it assumes | Whose |
 |---|---|---|
@@ -632,9 +658,8 @@ through `S.game`.
    `node tools/hunt-parity.mjs --base <dir>`, where `<dir>` is an untouched copy of the commit
    you branched from (`git archive <that commit> | tar -x -C <dir>`, outside the repo). Every
    leg must say `same`; the `page errors` leg alone is known to flake on a refused WebSocket.
-   This holds for the prettier world too (track 5): build it behind the flag, on one constant of
-   your own in a file you own (`LUSH`, equal to `UNBOUND` today), so that giving it to Take wing
-   later is the owner's one-line change and not a rewrite.
+   The one exception is the world of track 5, which both modes share ("The world both modes
+   share"): compare against a copy that already has it.
 4. **One place for each thing.** Hits go through `combat.damage()`. Explosions go through
    `S.blast()`. Keys go through `keys.bind()`. Land changes go through `terrain` or
    `src/world/edits.js`. Chance comes from `S.rng(name)`. Time comes from `S.time`. No
@@ -717,7 +742,7 @@ These are settled. Build to them.
 | 2 combat | one attack a body; wolves and bears with wind-ups, against the wizard and the horse; attack tokens; the health bar and the foe's | eagles against the bird (nothing can reach the bird yet); a bird's attack that lands from a level pass flown by hand (its talons reach the ground only from under some 8 m); blocks, combos; foes with ranged attacks; wizards as foes |
 | 3 controls | instant shifting on the ground and in the air; the wizard on foot; health, a fall and rising again (`PLAYER`) | the dodge (`X`); a body called up in the air that answers the hands before it lands; the soft framing of a foe (track 2's lean stands in for it); aim that feels good on each body; a fall of the wizard's own (it only doubles over); anything for the dolphin but leaving the sea; touch and gamepad |
 | 4 fx | sparks, rings, world lights, shock rings, impact frames, built on the game's own particles and sounds | effects and sounds made for Unbound; from the ground the explosion is mostly dust and reads thin |
-| 5 world | the stub only | all of it: the 4 km summit seen from the home bay (not measured yet; "The summit and the land's height" says what stands in its way), lusher land |
+| 5 world | the far lands and the lusher land, in both modes ("The world both modes share"); `npm run check:far` | nothing of its own under the flag: `src/unbound/world/` is still the stub |
 | 6 beasts | the stub only | all of it |
 | 7 living | the stub only; animals are combatants through `S.combat` | all of it |
 

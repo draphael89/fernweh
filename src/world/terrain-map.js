@@ -5,6 +5,7 @@ import { IceMap } from './ice-map.js';
 import { program, texture, target, bindTarget, fullscreen } from '../gl/gl.js';
 import { TERRAIN_GEN_FS, LAND_GLSL } from '../shaders/terrain-gen.js';
 import { EDITS_ON, edits, editedLand, storageKey, firstDraw } from './edits.js';
+import { farLand, farOnly, landParts, pointParts, FAR_FROM, LAND_CEILING } from './provinces.js';
 import { COMMON } from '../shaders/common.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
 import { WORLD_GLSL } from '../shaders/world.js';
@@ -65,12 +66,15 @@ void main() {
   float best = -4000.0;
   float baseH = max(h0, 0.0);
   float t = step_ * 1.25;
+  // The march ends once the ray is over all the land there is. About home that is 3 km; a ray
+  // that can come to the far lands must clear theirs.
+  float lid = length(p) + min(24000.0, (${LAND_CEILING}.0 - baseH) / max(rise, 1e-4)) > ${FAR_FROM}.0 ? ${LAND_CEILING}.0 : 3000.0;
   for (int i = 0; i < 36; i++) {
     float lod = max(float(uLevel), log2(max(t * 0.045, 2.0) / 2.0));
     float h = max(terrainAt(p + dir * t, lod).x, 0.0);
     best = max(best, h - t * rise - baseH);
     t += max(step_ * 1.25, t * 0.25);
-    if (t > 24000.0 || baseH + t * rise > 3000.0) break;
+    if (t > 24000.0 || baseH + t * rise > lid) break;
   }
   oShade = vec2(best, ao);
 }`;
@@ -185,12 +189,18 @@ export class TerrainMap {
     this.seed = seed >>> 0;
     this.carved = this.seed === 42;     // off only to judge what the cut does
     this.gen = program(gl, 'terrain-gen', null, TERRAIN_GEN_FS);
+    // The far lands have a generator of their own, which writes nothing about home: there the
+    // land is made by the one above, its source untouched, and so is the same land to the
+    // last bit (src/world/provinces.js). Each generator has its twin.
+    const farMaker = (name, land) => program(gl, name, null, farOnly(TERRAIN_GEN_FS.replace(LAND_GLSL, () => land), '  oData = land(p, texel);'));
+    this.far = new Map([[this.gen, farMaker('terrain-gen-far', farLand(LAND_GLSL))]]);
     // The same generator with the list of edits laid over the land, made only when the
     // address asks for it (src/world/edits.js).
     if (EDITS_ON) {
       const t0 = performance.now();
       this.genEdited = program(gl, 'terrain-gen-edited', null, TERRAIN_GEN_FS.replace(LAND_GLSL, () => editedLand(LAND_GLSL)));
       edits.compileMs = performance.now() - t0;
+      this.far.set(this.genEdited, farMaker('terrain-gen-far-edited', editedLand(farLand(LAND_GLSL))));
       // What this world has had done to it is in the land from its first frame. Whatever is
       // placed by the seed asks query(), which answers for the land as it was made.
       edits.attach(gl, texture);
@@ -238,7 +248,14 @@ export class TerrainMap {
     // The edited generator's first draws, into each kind of store it fills: the sheet a level is
     // made on, the row that answers a query and a window collision reads. Each is written again,
     // as far as it will be read, before anything reads it.
-    if (EDITS_ON) firstDraw(gl, () => [this.nextHeightTarget, this.queryTarget, this.fine.target].forEach((dest) => this.generate(dest, [0, 0], TEXEL0, this.genEdited)));
+    // So with the far lands' generators, which home's own first draws never reach.
+    const first = (by) => firstDraw(gl, () => [this.nextHeightTarget, this.queryTarget, this.fine.target].forEach((dest) => {
+      bindTarget(gl, dest);
+      by.use({ uSeed: this.seed, uMode: 0, uOrigin: [0, 0], uTexel: TEXEL0, uPoints: this.points }, edits.uniforms);
+      fullscreen(gl);
+    }));
+    if (EDITS_ON) first(this.genEdited);
+    for (const by of this.far.values()) first(by);
     this.shadeCursor = 0;
     this.keyDir = [0, 1, 0];
   }
@@ -248,11 +265,47 @@ export class TerrainMap {
     return this.genEdited && edits.count ? this.genEdited : this.gen;
   }
 
-  generate(dest, origin, texel, by = this.maker()) {
+  generate(dest, origin, texel, by = this.maker(), first = false) {
+    bindTarget(this.gl, dest);
+    this.lay(by, origin, texel, [0, 0, dest.w, dest.h], first);
+  }
+
+  // Makes the land on the texels `box` ([i, j, wide, high]) of whatever is bound, a grid whose
+  // corner is at `origin`: home with `by`, then the far lands over it with the twin of `by`,
+  // which leaves home's texels as they are. `first` makes the land as it was before the far
+  // lands rose: home's own generator on every texel.
+  lay(by, origin, texel, box, first = false) {
     const { gl } = this;
-    bindTarget(gl, dest);
-    by.use({ uSeed: this.seed, uMode: 0, uOrigin: origin, uTexel: texel, uPoints: this.points }, edits.uniforms);
-    fullscreen(gl);
+    const uniforms = { uSeed: this.seed, uMode: 0, uOrigin: origin, uTexel: texel, uPoints: this.points };
+    const parts = first ? { home: box, far: false } : landParts(origin, texel, box);
+    gl.enable(gl.SCISSOR_TEST);
+    if (parts.home) {
+      by.use(uniforms, edits.uniforms);
+      gl.scissor(...parts.home);
+      fullscreen(gl);
+    }
+    if (parts.far) {
+      this.far.get(by).use(uniforms, edits.uniforms);
+      gl.scissor(...box);
+      fullscreen(gl);
+    }
+    gl.disable(gl.SCISSOR_TEST);
+  }
+
+  // The land at a row of points, already in uPoints, into the row that is bound. `first` asks
+  // for the land as it was before the far lands rose: home's own generator, everywhere.
+  ask(by, texel, points, first = false) {
+    const { gl } = this;
+    const uniforms = { uSeed: this.seed, uMode: 1, uOrigin: [0, 0], uTexel: texel, uPoints: this.points };
+    const parts = first ? { home: true, far: false } : pointParts(points);
+    if (parts.home) {
+      by.use(uniforms, edits.uniforms);
+      fullscreen(gl);
+    }
+    if (parts.far) {
+      this.far.get(by).use(uniforms, edits.uniforms);
+      fullscreen(gl);
+    }
   }
 
   // The texels of one level whose samples lie within `pad` metres of a rectangle of the
@@ -286,9 +339,11 @@ export class TerrainMap {
       const texel = TEXEL0 * 2 ** l;
       steps.push({ order: 0, name: `height ${l}`, run: () => {
         if (!this.centers[l]) return 0;
+        const box = this.texelsOf(l, rect, texel);
+        if (!box) return 0;
         bindTarget(gl, this.heightTargets[l]);
-        this.maker().use({ uSeed: this.seed, uMode: 0, uOrigin: [this.clip[l * 4], this.clip[l * 4 + 1]], uTexel: texel, uPoints: this.points }, edits.uniforms);
-        return within(this.texelsOf(l, rect, texel), () => fullscreen(gl));
+        this.lay(this.maker(), [this.clip[l * 4], this.clip[l * 4 + 1]], texel, box);
+        return box[2] * box[3];
       } });
     }
     for (let l = LEVELS - 1; l >= 0; l--) {
@@ -350,17 +405,8 @@ export class TerrainMap {
     gl.bindTexture(gl.TEXTURE_2D, this.nextHeight.tex);
     gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x, z, Math.max(dx, 0), Math.max(dz, 0), w, h);
     bindTarget(gl, this.nextHeightTarget);
-    this.maker().use({ uSeed: this.seed, uMode: 0, uOrigin: origin, uTexel: texel, uPoints: this.points }, edits.uniforms);
-    gl.enable(gl.SCISSOR_TEST);
-    if (dx) {
-      gl.scissor(dx > 0 ? w : 0, 0, Math.abs(dx), SIZE);
-      fullscreen(gl);
-    }
-    if (dz) {
-      gl.scissor(x, dz > 0 ? h : 0, w, Math.abs(dz));
-      fullscreen(gl);
-    }
-    gl.disable(gl.SCISSOR_TEST);
+    if (dx) this.lay(this.maker(), origin, texel, [dx > 0 ? w : 0, 0, Math.abs(dx), SIZE]);
+    if (dz) this.lay(this.maker(), origin, texel, [x, dz > 0 ? h : 0, w, Math.abs(dz)]);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.height.tex);
     gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, level, 0, 0, SIZE, SIZE);
@@ -397,9 +443,9 @@ export class TerrainMap {
   }
 
   // Non-blocking height query via PBO + fence; resolves asynchronously in update().
-  queryAsync(list, texel, onDone, now = false) {
+  queryAsync(list, texel, onDone, now = false, first = false) {
     if (!list.length) { onDone([]); return; }
-    this.queryQueue.push({ list: list.slice(), texel, now, onDone, at: 0, out: [] });
+    this.queryQueue.push({ list: list.slice(), texel, now, first, onDone, at: 0, out: [] });
   }
 
   pollQueries(immediate = false) {
@@ -426,7 +472,7 @@ export class TerrainMap {
       while (this.queryQueue.length) {
         const req = this.queryQueue.shift();
         const rest = req.at ? req.list.slice(req.at) : req.list;
-        const rows = this.query(rest, req.texel, req.now);
+        const rows = this.query(rest, req.texel, req.now, req.first);
         for (const r of rows) req.out.push(r);
         if (req.out.length >= req.list.length) req.onDone(req.out);
       }
@@ -445,8 +491,7 @@ export class TerrainMap {
       gl.bindTexture(gl.TEXTURE_2D, this.points.tex);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, part.length, 1, gl.RG, gl.FLOAT, input);
       bindTarget(gl, this.queryTarget, part.length, 1);
-      (req.now ? this.maker() : this.gen).use({ uSeed: this.seed, uMode: 1, uOrigin: [0, 0], uTexel: req.texel, uPoints: this.points }, edits.uniforms);
-      fullscreen(gl);
+      this.ask(req.now ? this.maker() : this.gen, req.texel, part, req.first);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.pbo);
       gl.bufferData(gl.PIXEL_PACK_BUFFER, QUERY_MAX * 16, gl.STREAM_READ);
       gl.readPixels(0, 0, part.length, 1, gl.RGBA, gl.FLOAT, 0);
@@ -458,8 +503,10 @@ export class TerrainMap {
 
   // Synchronous height queries, for placing things. Returns [{h, ridge, temp, moist}].
   // The answer is for the land as it was made, whatever has been done to it since: what the
-  // seed places must stand where it always stood. `now` asks for the land as it is.
-  query(list, texel = 8, now = false) {
+  // seed places must stand where it always stood. `now` asks for the land as it is. `first`
+  // asks for the land as it was before the far lands rose (src/world/provinces.js): what was
+  // placed about home was chosen on that land, and is chosen on it still.
+  query(list, texel = 8, now = false, first = false) {
     const { gl } = this;
     const out = [];
     for (let at = 0; at < list.length; at += QUERY_MAX) {
@@ -471,8 +518,7 @@ export class TerrainMap {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, part.length, 1, gl.RG, gl.FLOAT, input);
       bindTarget(gl, this.queryTarget);
       gl.viewport(0, 0, part.length, 1);
-      (now ? this.maker() : this.gen).use({ uSeed: this.seed, uMode: 1, uOrigin: [0, 0], uTexel: texel, uPoints: this.points }, edits.uniforms);
-      fullscreen(gl);
+      this.ask(now ? this.maker() : this.gen, texel, part, first);
       const data = new Float32Array(part.length * 4);
       gl.readPixels(0, 0, part.length, 1, gl.RGBA, gl.FLOAT, data);
       for (let i = 0; i < part.length; i++) {
@@ -653,8 +699,9 @@ export class TerrainMap {
   // actual 2 m terrain texels once when choosing a foundation, so the choice is
   // independent of the swimmer's approach. Consume the sampler before the next read.
   // `made` reads the land as it was made, as what the seed places is laid; it differs only
-  // once something has been cut (src/world/edits.js).
-  readBedPatch(x, z, made = false) {
+  // once something has been cut (src/world/edits.js). `first` reads it as it was before the far
+  // lands rose (src/world/provinces.js).
+  readBedPatch(x, z, made = false, first = false) {
     const { gl, fine } = this, size = fine.size, texel = fine.texel;
     const x0 = (Math.round(x / texel) - size / 2) * texel;
     const z0 = (Math.round(z / texel) - size / 2) * texel;
@@ -662,13 +709,13 @@ export class TerrainMap {
     const iz = Math.round((z0 - this.clip[1]) / texel - 0.5);
     const data = this.footingPixels ??= new Float32Array(size * size * 4);
     const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), asMade = made && edits.count > 0;
-    if (!asMade && this.centers[0] && ix >= 0 && iz >= 0 && ix + size <= SIZE && iz + size <= SIZE) {
+    if (!asMade && !first && this.centers[0] && ix >= 0 && iz >= 0 && ix + size <= SIZE && iz + size <= SIZE) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.heightTargets[0].fb);
       gl.readPixels(ix, iz, size, size, gl.RGBA, gl.FLOAT, data);
     } else {
       // Explicit remote queries and teleports can precede a clipmap recenter.
       const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), viewport = gl.getParameter(gl.VIEWPORT);
-      this.generate(fine.target, [x0 - texel / 2, z0 - texel / 2], texel, asMade ? this.gen : this.maker());
+      this.generate(fine.target, [x0 - texel / 2, z0 - texel / 2], texel, asMade ? this.gen : this.maker(), first);
       gl.readPixels(0, 0, size, size, gl.RGBA, gl.FLOAT, data);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
       gl.viewport(...viewport);
