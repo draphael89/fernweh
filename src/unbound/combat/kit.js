@@ -43,6 +43,7 @@ export function createKit(S, bolts, actor) {
     /** @type {{ until: number, met: Map<any, number>, began: number } | null} */
     rush: null,
     slam: false,
+    rebound: 0,
     air: { top: 0, up: false },
     /** @type {Map<any, number>} */
     ridden: new Map(),
@@ -184,8 +185,8 @@ export function createKit(S, bolts, actor) {
     fx.particles('feather', 14, n.pos, { spread: 9, up: 4, size: 0.3, life: 1.2, alpha: 0.85, drag: 1.2, fall: 1.4 });
     fx.light(V.add(at, [0, 2, 0]), { colour: fx.HUES.gold, power: 26, reach: B.radius * 3, life: 0.5 });
     fx.shockwave(at, { reach: B.radius * 3, life: 0.6, strength: 0.9 });
-    // The bird is thrown back up off what it struck.
-    actor.push(0, B.bounce, 0);
+    // The bird is thrown back up off what it struck: a shove a tick for a few ticks, up and on.
+    st.rebound = B.bounce.ticks;
     told(B.name, 'lands', { at, hits: done.hits.length });
     return rec;
   }
@@ -200,7 +201,7 @@ export function createKit(S, bolts, actor) {
       bolts.spawn({
         by: actor.c, who: actor.who, kind: 'dart', from: V.add(V.mad(n.pos, right, k * 0.7), [0, -0.3, 0]),
         dir: V.norm([down[0] + right[0] * k * 0.09, down[1] + 0.12 - Math.abs(k) * 0.03, down[2] + right[2] * k * 0.09]),
-        speed: (Y.speed + n.speed * 0.5) * swift(), life: Y.range / (Y.speed * swift()), radius: 1.1, homing: mark ? { c: mark, turn: Y.turn * homes() } : null,
+        speed: (Y.speed + n.speed * 0.5) * swift(), life: (Y.range * 1.4) / (Y.speed * swift()), radius: Y.radius, homing: mark ? { c: mark, turn: Y.turn * homes() } : null,
         hue: fx.HUES.white, size: 0.8, light: i === 0 ? 3 : 0,
         hit: { amount: Y.damage * rec.m, kind: 'melee', name: Y.name, knock: Y.knock, stagger: Y.stagger },
         onHit: (res) => tally(rec, res),
@@ -508,7 +509,7 @@ export function createKit(S, bolts, actor) {
     if (form !== st.formWas) {
       // Another body: what the last one was in the middle of is let go.
       st.charge?.lit?.end();
-      Object.assign(st, { charge: null, bomb: null, rush: null, slam: false, held: 0, formWas: form });
+      Object.assign(st, { charge: null, bomb: null, rush: null, slam: false, rebound: 0, held: 0, formWas: form });
       st.ward.on = false;
       st.air = { top: actor.feet()[1], up: !actor.grounded() };
     }
@@ -529,6 +530,7 @@ export function createKit(S, bolts, actor) {
 
     if (form === 'bird') {
       const B = T.bird.bomb;
+      if (st.rebound > 0) { st.rebound--; const f = actor.facing(); actor.push(f[0] * B.bounce.on, B.bounce.up, f[2] * B.bounce.on); }
       if (st.bomb) {
         const n = actor.nose(), near = combat.sphere(n.pos, B.near, actor.who).find((f) => combat.hostile(f.c, actor.c));
         if (now > st.bomb.until) { st.bomb = null; told(B.name, 'lapsed'); }

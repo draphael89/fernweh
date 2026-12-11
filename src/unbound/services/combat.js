@@ -66,7 +66,9 @@ export function createCombat({ game, time, bus, fx, audio }) {
       x: 0, y: 0, z: 0, staggerUntil: 0, safeUntil: 0, native: null,
       onHit: spec.onHit ?? null, onDeath: spec.onDeath ?? null, push: spec.push ?? null,
       // open: what it takes of a hit just now (over 1 while it is spent and can be punished).
-      // block(hit): a guard of its own, asked before every hit: { scale, firm, reflect, parry } or null.
+      // block(hit): a guard of its own, asked before every hit: { scale, firm, steady, reflect, parry } or null.
+      //   scale: the share of the blow taken. steady: it is not staggered. firm: nor thrown far (a quarter).
+      //   reflect: a thing in flight is turned back whole. parry: seconds whoever struck is left reeling.
       // aloft(): whether it is off the ground (a body in the air takes more).
       open: 1, block: spec.block ?? null, aloft: spec.aloft ?? null,
     };
@@ -116,6 +118,13 @@ export function createCombat({ game, time, bus, fx, audio }) {
     natives.set(n.id, c);
     all.set(c.id, c);
     return c;
+  }
+
+  // One animal made a combatant now, wherever it is and however lately it was born (the life
+  // sim's own search does not find an animal until its next step).
+  function adopt(n) {
+    if (!n || n === life.player || n.guest || !n.alive || n.gone) return null;
+    return natives.get(n.id) ?? adapt(n);
   }
 
   // The animals near a place are made combatants.
@@ -210,7 +219,7 @@ export function createCombat({ game, time, bus, fx, audio }) {
       const f = target.native && flung.get(target.native.id);
       if (f) { f.by = hit.by ?? null; f.met.clear(); }
     }
-    if (hit.stagger && !guard?.firm) target.staggerUntil = Math.max(target.staggerUntil, time.now + hit.stagger);
+    if (hit.stagger && !guard?.firm && !guard?.steady) target.staggerUntil = Math.max(target.staggerUntil, time.now + hit.stagger);
     // A blow met in the moment the guard went up is turned on whoever struck it.
     if (guard?.parry && hit.by && hit.by !== target && !hit.bolt) hit.by.staggerUntil = Math.max(hit.by.staggerUntil, time.now + guard.parry);
     const killed = left <= 0;
@@ -268,6 +277,8 @@ export function createCombat({ game, time, bus, fx, audio }) {
      * @param {number} x @param {number} z @param {number} r
      */
     reach,
+    /** Makes a combatant of one animal of the living world at once, and returns it. @param {any} native */
+    adopt,
     /** @param {string | number} id */
     get: (id) => all.get(id) ?? null,
     /** The combatant an animal of the living world is, if it is near enough to be one. @param {any} native */

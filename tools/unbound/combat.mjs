@@ -57,15 +57,29 @@ export default async (kit) => {
   // An animal put relative to the way the body faces: `ahead` metres on and `right` metres to the side.
   const put = (sp, ahead, right = 0, size = 1) => evaluate(`(() => { const l = ${S}.life, b = ${S}.player.body(), h = b.heading ?? b.yaw, f = ${S}.player.feet();
     const x = f[0] + Math.sin(h) * ${ahead} + Math.cos(h) * ${right}, z = f[2] - Math.cos(h) * ${ahead} + Math.sin(h) * ${right};
-    const c = l.spawn('${sp}', x, z, { size: ${size}, hunger: 0.4 }); c.heading = h + Math.PI; ${S}.combat.reach(x, z, 4); return c.id; })()`);
+    const c = l.spawn('${sp}', x, z, { size: ${size}, hunger: 0.4 }); c.heading = h + Math.PI; ${S}.combat.adopt(c); return c.id; })()`);
   const seen = (id) => evaluate(`(() => { const l = ${S}.life, c = l.creatures.find((o) => o.id === ${id}); if (!c) return null; const cc = ${S}.combat.of(c), f = ${S}.player.feet();
     return { alive: c.alive && !c.gone, health: c.health, hp: cc ? cc.hp : c.health * 60, maxHp: cc?.maxHp ?? 0, x: c.x, y: c.y, z: c.z, far: Math.hypot(c.x - f[0], c.z - f[2]), up: ${S}.combat.flight(c)?.h ?? 0, state: c.state, anim: c.anim }; })()`);
   const body = async (digit, wait = 30) => { await tap(`Digit${digit}`); await step(wait); };
-  const ground = async (digit) => { await kit.stand(); await step(20); await quiet(); await body(digit); };
+  // Stood on the open ground in a body, alone, every move ready again (the longest wait is 5.5 s).
+  const ground = async (digit) => { await kit.stand(); await step(20); await quiet(); await body(digit); await step(700); await quiet(); };
   const press = (x = 640, y = 360) => mouse('mousePressed', x, y, 'left', 1);
   const release = (x = 640, y = 360) => mouse('mouseReleased', x, y, 'left', 0);
   // The bird put on the wing over the open ground, level.
-  const wing = async (up, speed = 45, at = PLAIN) => { await kit.wing(at, up, speed); await step(2); if ((await kit.me()).form !== 'bird') await body(1, 2); await kit.wing(at, up, speed); await step(2); };
+  const wing = async (up, speed = 45, at = PLAIN) => { await kit.wing(at, up, speed); await step(2); if ((await kit.me()).form !== 'bird') await body(1, 2); await kit.wing(at, 60, speed); await step(700); await quiet(); await kit.wing(at, up, speed); await step(2); };
+
+  const mine = (since, where = 'true') => told('hit', since, `e.mine && (${where})`);
+  const moves = async (since) => (await told('attack', since)).map((e) => e.move);
+  const distinct = (hits) => new Set(hits.map((h) => h.target)).size;
+  const places = async (ids) => { const out = []; for (const id of ids) out.push(await seen(id)); return out; };
+  const thrown = (a, b) => a.map((p, i) => (p && b[i] ? Math.hypot(b[i].x - p.x, b[i].z - p.z) : 0));
+
+  // A scratch probe, for whoever is tuning: COMBAT_PROBE=/abs/path.mjs, `export default async (kit, h) => {}`.
+  if (process.env.COMBAT_PROBE) {
+    await open();
+    await (await import(process.env.COMBAT_PROBE)).default(kit, { C, open, told, ticks, check, quiet, put, seen, body, ground, press, release, wing, mine, moves, places, thrown, distinct });
+    return;
+  }
 
   // ------------------------------------------------------------------------------------------
   if (want('smoke')) {
@@ -90,5 +104,265 @@ export default async (kit) => {
     errors('every move of every body');
   }
 
-  void [told, ticks, seen, r1];
+  // ------------------------------------------------------------------------------------------
+  if (want('wizard')) {
+    console.log('  The wizard on foot');
+    await open();
+    // Bolt, bolt, lance.
+    await ground(3);
+    let t0 = await ticks();
+    for (let i = 0; i < 3; i++) { await click(); await step(46); }
+    await step(150);
+    for (let i = 0; i < 2; i++) { await click(); await step(46); }
+    const row = await moves(t0);
+    claim('the left button: a bolt, a bolt, and the third a lance', row.slice(0, 3).join(' ') === 'Bolt Bolt Lance', row.join(', '));
+    kit.control('after a pause the row begins again: the next two are bolts', row.slice(3).join(' ') === 'Bolt Bolt', row.slice(3).join(', '));
+
+    // The orb: the button held, then let go.
+    await ground(3);
+    await put('bear', 40, -2.5); await put('bear', 40, 2.5);
+    await step(4);
+    t0 = await ticks();
+    await click(); await step(60);
+    const tapped = await check('c.last');
+    await ground(3);
+    await put('bear', 40, -2.5); await put('bear', 40, 2.5);
+    await step(4);
+    t0 = await ticks();
+    await press(); await step(150);
+    const gathering = await check('c.kit.charge');
+    await kit.shot('combat-orb-gathers');
+    await release(); await step(8);
+    await kit.shot('combat-orb-flies');
+    await step(40);
+    await kit.shot('combat-orb-bursts');
+    await step(40);
+    const orb = await check('c.last'), orbHits = await mine(t0);
+    claim('held, the button gathers an orb, and let go it bursts between two bears: both are hit at once', gathering > 0.8 && orb.move === 'Arc orb' && distinct(orbHits) === 2, `gathered ${r1(gathering)} s; ${orb.move}: ${distinct(orbHits)} bears hit, ${Math.round(orb.dealt)} dealt`);
+    kit.control('the same button tapped at the same two throws a bolt, which hits one at most', tapped.move === 'Bolt' && tapped.hits <= 1, `${tapped.move}: ${tapped.hits} hit`);
+
+    // The nova.
+    await ground(3);
+    const far = await put('wolf', 22);
+    await step(2);
+    await tap('KeyG'); await step(6);
+    const novaFar = await check('c.last'), farWolf = await seen(far);
+    await ground(3);
+    const near = await put('wolf', 3.2);
+    await step(2);
+    const was = await places([near]);
+    await tap('KeyG'); await step(20);
+    const novaNear = await check('c.last'), up = (await seen(near)).up;
+    await kit.shot('combat-nova');
+    await step(80);
+    claim('G on the ground: a nova throws up the wolf beside the wizard', novaNear.move === 'Shock nova' && novaNear.hits === 1 && up > 0.5, `${novaNear.hits} hit for ${Math.round(novaNear.dealt)}, ${r1(up)} m off the ground, moved ${r1(thrown(was, await places([near]))[0])} m`);
+    kit.control('the same nova with the wolf 22 m off touches nothing', novaFar.move === 'Shock nova' && novaFar.hits === 0 && farWolf.health > 0.99, `${novaFar.hits} hit`);
+
+    // The meteor slam: out of the bird, in the air.
+    const fall = async (slam) => {
+      await quiet(); await wing(34, 30);
+      const under = [await put('wolf', 14, -2), await put('wolf', 16, 2), await put('wolf', 18, 0)];
+      await step(2);
+      const t = await ticks();
+      await tap('Digit3'); await step(12);
+      if (slam) { await tap('KeyG'); await step(6); }
+      const armed = await check('c.kit.slam');
+      if (slam) { await step(60); await kit.shot('combat-slam-falls'); }
+      let down = 0;
+      for (; down < 1500 && (await kit.me()).clear > 0.05; down += 6) await step(6);
+      await step(4);
+      if (slam) await kit.shot('combat-slam-lands');
+      await step(50);
+      if (slam) await kit.shot('combat-slam-after');
+      const hits = await mine(t), landed = await told('move', t, `e.phase === 'lands'`);
+      return { armed, hits, landed, dead: (await places(under)).filter((w) => w && !w.alive).length, fell: r1(down / 120) };
+    };
+    const plain = await fall(false), slammed = await fall(true);
+    claim('1 then 3 then G: the wizard comes out of the bird in the air, and its fall is a blow that kills what it lands among', slammed.armed && slammed.landed.length === 1 && distinct(slammed.hits) >= 2 && slammed.dead >= 1, `armed, ${slammed.fell} s falling, ${distinct(slammed.hits)} wolves hit, ${slammed.dead} dead`);
+    kit.control('the same fall without G hurts nothing', !plain.armed && plain.hits.length === 0 && plain.dead === 0, `${plain.hits.length} hits`);
+
+    // The ward.
+    const bite = async (how) => {
+      await ground(3);
+      const t = await ticks();
+      await put('wolf', 9);
+      let wind = null, struck = null, down = false;
+      for (let i = 0; i < 500 && !struck; i++) {
+        await step(2);
+        wind = wind ?? (await told('windup', t))[0] ?? null;
+        const left = wind ? wind.lands - (await evaluate(`${S}.time.now`)) : 9;
+        if (wind && !down && (how === 'held' || (how === 'timed' && left < 0.12))) { await kit.key('KeyY', true); down = true; }
+        struck = (await told('strike', t))[0] ?? null;
+      }
+      const ward = await check('c.kit.ward.on');
+      if (down) await kit.shot(`combat-ward-${how}`);
+      await step(4);
+      if (down) await kit.key('KeyY', false);
+      await step(10);
+      const reeling = await evaluate(`(() => { const c = ${S}.life.creatures.find((o) => o.sp === 'wolf' && !o.gone), cc = c && ${S}.combat.of(c); return !!cc && ${S}.combat.staggered(cc); })()`);
+      return { taken: 100 - (await kit.me()).hp, struck, ward, reeling };
+    };
+    const bare = await bite('none'), held = await bite('held'), timed = await bite('timed');
+    const W = await check('c.ATTACKS.wizard.ward'), bites = await check('c.FOES.wolf.hit');
+    kit.control('unwarded, a wolf\'s bite takes what it says', Math.abs(bare.taken - bites) < 0.5, `${r1(bare.taken)} taken (it says ${bites})`);
+    claim('Y held: the ward takes most of the bite', held.ward && Math.abs(held.taken - bites * W.soak) < 0.5, `${r1(held.taken)} taken`);
+    claim('Y raised in the moment before the bite: nothing is taken, and the wolf reels', timed.ward && timed.taken === 0 && timed.struck?.parried && timed.reeling, `${r1(timed.taken)} taken, parried: ${timed.struck?.parried}, the wolf reeling: ${timed.reeling}`);
+    errors('the wizard');
+  }
+
+  // ------------------------------------------------------------------------------------------
+  if (want('horse')) {
+    console.log('  The horse');
+    await open();
+    await ground(2);
+    let t0 = await ticks();
+    for (let i = 0; i < 3; i++) { await click(); await step(66); }
+    const whiffs = await moves(t0);
+    await ground(2);
+    const bear = await put('bear', 5);
+    await step(2);
+    t0 = await ticks();
+    for (let i = 0; i < 3; i++) { await click(); await step(i === 2 ? 14 : 66); }
+    await kit.shot('combat-rearing-slam');
+    const row = await moves(t0), rowHits = await mine(t0, `e.target === ${bear}`);
+    claim('the hooves, three in a row on a bear: the third is the rearing slam, and the heaviest', row.join(' ') === 'Hooves Hooves Rearing slam' && rowHits.length === 3 && rowHits[2].dealt > rowHits[0].dealt * 1.4 && rowHits[2].heavy, `${row.join(', ')}: ${rowHits.map((h) => Math.round(h.dealt)).join(', ')}`);
+    kit.control('three blows at nothing are three plain blows: a miss breaks the row', whiffs.join(' ') === 'Hooves Hooves Hooves', whiffs.join(', '));
+
+    // The charge.
+    const run = async (charge) => {
+      await ground(2);
+      const pack = [await put('wolf', 16, -1.5), await put('wolf', 19, 1.5), await put('wolf', 23, 0), await put('wolf', 27, -1)];
+      await step(2);
+      const t = await ticks(), me0 = await kit.me(), was = await places(pack);
+      if (charge) await tap('KeyG');
+      await step(150);
+      if (charge) await kit.shot('combat-charge');
+      await step(450);
+      const me1 = await kit.me(), hits = await mine(t), hurt = await told('hurt', t);
+      await step(60);
+      return { ran: Math.hypot(me1.x - me0.x, me1.z - me0.z), hits, hurt, flung: thrown(was, await places(pack)), last: await check('c.last') };
+    };
+    const still = await run(false), charged = await run(true);
+    claim('G: the horse charges with no rein touched, and the pack it meets is thrown aside', charged.ran > 25 && distinct(charged.hits.filter((h) => h.move === 'Charge')) >= 2 && Math.max(...charged.flung) > 5, `${r1(charged.ran)} m run, ${distinct(charged.hits.filter((h) => h.move === 'Charge'))} wolves ridden down for ${charged.hits.filter((h) => h.move === 'Charge').map((h) => Math.round(h.dealt)).join(', ')}, thrown ${charged.flung.map(r1).join(', ')} m`);
+    kit.control('with no key the horse stands, hurts nothing, and the pack bites it', still.ran < 2 && still.hits.length === 0 && still.hurt.length > 0, `${r1(still.ran)} m, ${still.hits.length} hits, bitten ${still.hurt.length} times`);
+    claim('and through the charge it is hard to hurt', charged.hurt.every((h) => h.dealt < 13 * 0.5), charged.hurt.length ? `bitten for ${charged.hurt.map((h) => r1(h.dealt)).join(', ')}` : 'not bitten at all');
+
+    // The rear kick.
+    await ground(2);
+    const front = await put('wolf', 4);
+    await step(2);
+    await tap('KeyY'); await step(8);
+    const ahead = await check('c.last'), frontWolf = await seen(front);
+    await ground(2);
+    const behind = await put('wolf', -4.2);
+    await step(2);
+    const was = await places([behind]);
+    await tap('KeyY'); await step(14);
+    await kit.shot('combat-rear-kick');
+    await step(60);
+    const kicked = await check('c.last');
+    claim('Y: both hind hooves at the wolf behind', kicked.move === 'Rear kick' && kicked.hits === 1 && thrown(was, await places([behind]))[0] > 4, `${Math.round(kicked.dealt)} dealt, thrown ${r1(thrown(was, await places([behind]))[0])} m`);
+    kit.control('the same kick does not reach a wolf in front', ahead.move === 'Rear kick' && ahead.hits === 0 && frontWolf.health > 0.99, `${ahead.hits} hit`);
+    errors('the horse');
+  }
+
+  // ------------------------------------------------------------------------------------------
+  if (want('bird')) {
+    console.log('  The bird');
+    await open();
+    const A = await check('c.ATTACKS.bird');
+    // A level pass flown by hand: put on the wing once, a long way short of the wolf, and flown from there.
+    const pass = async ({ up, strike, shot = false }) => {
+      await quiet(); await wing(up, 44);
+      const wolf = await put('wolf', 170);
+      await step(2);
+      const t = await ticks();
+      let clicks = 0, least = Infinity, high = 0;
+      for (let i = 0; i < 700; i += 6) {
+        const w = await seen(wolf), me = await kit.me();
+        least = Math.min(least, w.far);
+        high = Math.max(high, me.clear);
+        if (strike && w.far < A.range - 6 && w.far > 6 && clicks < 6) { await click(); clicks++; if (shot && clicks === 1) { await step(3); await kit.shot('combat-talons-level-pass'); } }
+        await step(clicks ? 46 : 6);
+        if (w.far > least + 40) break;
+      }
+      const w = await seen(wolf);
+      return { hits: await mine(t, `e.target === ${wolf}`), clicks, health: w.health, alive: w.alive, high, least };
+    };
+    const flown = await pass({ up: 26, strike: true, shot: true }), idle = await pass({ up: 26, strike: false }), tooHigh = await pass({ up: 95, strike: true });
+    claim('a level pass flown by hand from 26 m up: the talons stoop on the wolf below and land', flown.hits.length >= 1 && flown.high > 18, `${flown.clicks} clicks, ${flown.hits.length} landed for ${flown.hits.map((h) => Math.round(h.dealt)).join(', ')}; never lower than ${r1(flown.high)} m... ${flown.alive ? `its health ${flown.health.toFixed(2)}` : 'dead'}`);
+    kit.control('the same pass with the button not pressed takes nothing', idle.hits.length === 0 && idle.health > 0.99, `health ${idle.health.toFixed(2)}`);
+    kit.control('the same clicks from 95 m up reach nothing', tooHigh.clicks > 0 && tooHigh.hits.length === 0 && tooHigh.health > 0.99, `${tooHigh.clicks} clicks, health ${tooHigh.health.toFixed(2)}`);
+
+    // The gale.
+    const blow = async (up) => {
+      await quiet(); await wing(up, 40);
+      const pack = [await put('wolf', 16, -3), await put('wolf', 20, 0), await put('wolf', 18, 3)];
+      await step(2);
+      const t = await ticks(), was = await places(pack);
+      await tap('KeyG'); await step(16);
+      if (up < 50) await kit.shot('combat-gale');
+      await step(110);
+      return { hits: await mine(t, `e.move === 'Gale'`), flung: thrown(was, await places(pack)), last: await check('c.last') };
+    };
+    const gale = await blow(12), galeHigh = await blow(120);
+    claim('G in level flight: a gale beaten down at a pack throws it about', distinct(gale.hits) >= 2 && Math.max(...gale.flung) > 5, `${distinct(gale.hits)} wolves, thrown ${gale.flung.map(r1).join(', ')} m`);
+    kit.control('the same gale from 120 m up reaches nothing', galeHigh.hits.length === 0, `${galeHigh.hits.length} hit`);
+
+    // The dive-bomb. A hand aims its dive at the pack; the script cannot, so it flies the dive once
+    // alone to learn where it comes down, and then stands the pack there for the same dive again.
+    const dive = async ({ arm, at }) => {
+      await quiet(); await wing(170, 40);
+      const t = await ticks();
+      const pack = at ? await evaluate(`[[0, 0], [5, 3], [-4, 5], [3, -6]].map(([dx, dz]) => { const S = ${S}, c = S.life.spawn('wolf', ${at[0]} + dx, ${at[1]} + dz, { size: 1, hunger: 0.4 }); S.combat.adopt(c); return c.id; })`) : [];
+      await kit.key('ShiftLeft', true);
+      let armed = false, pressed = false, lowest = 999, low = null, burst = null, speed = 0;
+      for (let i = 0; i < 900 && !burst; i += 4) {
+        await step(4);
+        const me = await kit.me(), b = await evaluate(`(() => { const b = ${S}.player.body(); return { pitch: b.pitch, speed: b.speed }; })()`);
+        if (me.clear < lowest) { lowest = me.clear; low = [me.x, me.z]; }
+        if (arm && !pressed && b.pitch < A.bomb.pitch - 0.1 && b.speed > A.bomb.speed + 2) {
+          await tap('KeyG'); await step(2);
+          pressed = true;
+          armed = await check('c.kit.bomb');
+          if (armed) await kit.shot('combat-bomb-armed');
+        }
+        burst = (await told('move', t, `e.phase === 'lands'`))[0] ?? null;
+        speed = Math.max(speed, b.speed);
+        if (me.clear < 11.5 || me.clear > lowest + 6) break;
+      }
+      await step(4);
+      burst = burst ?? (await told('move', t, `e.phase === 'lands'`))[0] ?? null;
+      await kit.key('ShiftLeft', false);
+      if (burst) await kit.shot('combat-bomb-lands');
+      if (!burst) await kit.hold('KeyW', 90);
+      await step(56);
+      const after = await kit.me();
+      if (burst) await kit.shot('combat-bomb-after');
+      await step(60);
+      const ends = await places(pack);
+      return { armed, burst, lowest, low, speed, hits: await mine(t), dead: ends.filter((w) => w && !w.alive).length, after };
+    };
+    const scout = await dive({ arm: false, at: null });
+    const dived = await dive({ arm: false, at: scout.low }), bombed = await dive({ arm: true, at: scout.low });
+    claim('G in a dive arms the stoop, and it goes off at the ground: the pack there is struck and the bird is thrown back up', bombed.armed && !!bombed.burst && distinct(bombed.hits) >= 2 && bombed.after.clear > bombed.lowest + 8 && bombed.after.form === 'bird', `armed at speed, burst ${r1(bombed.lowest)} m up at ${Math.round(bombed.speed)} m/s; ${distinct(bombed.hits)} wolves struck for ${bombed.hits.map((h) => Math.round(h.dealt)).join(', ')}, ${bombed.dead} dead; half a second on the bird is ${r1(bombed.after.clear)} m up`);
+    kit.control('the same dive over the same pack without G strikes nothing', !dived.burst && dived.hits.length === 0 && dived.lowest < 14, `${dived.hits.length} hits, down to ${r1(dived.lowest)} m`);
+
+    // The feather storm.
+    const storm = async (up) => {
+      await quiet(); await wing(up, 40);
+      const pack = [await put('wolf', 40, -5), await put('wolf', 46, 5)];
+      await step(2);
+      const t = await ticks();
+      await tap('KeyY'); await step(10);
+      const flying = (await check('c.bolts')).length;
+      if (up < 50) await kit.shot('combat-feather-storm');
+      await step(140);
+      return { flying, hits: await mine(t, `e.move === 'Feather storm'`), pack: await places(pack) };
+    };
+    const feathers = await storm(20), feathersHigh = await storm(260);
+    claim('Y: a storm of feathers that find two wolves', feathers.flying >= 4 && distinct(feathers.hits) === 2, `${feathers.flying} in flight, ${feathers.hits.length} struck home on ${distinct(feathers.hits)} wolves`);
+    kit.control('loosed from 260 m up they find nothing', feathersHigh.hits.length === 0, `${feathersHigh.hits.length} hits`);
+    errors('the bird');
+  }
 };

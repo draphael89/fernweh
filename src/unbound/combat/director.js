@@ -79,8 +79,7 @@ export function createDirector(S, { foes, rivals, rivalView }) {
         if (sp === 'eagle') { c.y = c.py = c.alt = Math.max(terrain.height(px, pz), 0) + 70 + 8 * i; }
         st.sent.push(c.id);
         // What the director sends is as hard as the round asks.
-        combat.reach(px, pz, 4);
-        const cc = combat.of(c);
+        const cc = combat.adopt(c);
         if (cc && tough > 1) { cc.maxHp *= tough; cc.hp = cc.maxHp; }
         foes.send(c);
       }

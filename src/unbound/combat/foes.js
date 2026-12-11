@@ -35,12 +35,24 @@ export function createFoes(S) {
     return Math.hypot(f[0] - c.x, f[2] - c.z) - me.radius - Math.max(0.35, c.S.length * 0.36 * (c.size ?? 1));
   };
   const reachable = () => player.alive && player.form !== 'dolphin' && time.now >= peaceUntil;
-  const make = (c, sp) => ({ id: c.id, phase: 'chase', t: 0, sp, side: c.id % 2 ? 1 : -1, move: '', n: 0, lands: 0, went: -9, rest: 0, chargeAt: time.now + 1.5, dir: 0, v: [0, 0, 0], struck: false, alpha: (c.size ?? 1) >= 1.2 });
+  function make(c, sp) {
+    const foe = { id: c.id, phase: 'chase', t: 0, sp, side: c.id % 2 ? 1 : -1, move: '', n: 0, lands: 0, went: -9, rest: 0, chargeAt: time.now + 1.5, dir: 0, v: [0, 0, 0], struck: false, firmUntil: 0, alpha: (c.size ?? 1) >= 1.2 };
+    const cc = combat.adopt(c), F = FOES[sp];
+    // Its poise: a light blow does not stagger it, and one that does leaves it firm for a while after.
+    if (cc) cc.block = (hit) => {
+      const now = time.now, firm = F.heavy ? { firm: true } : { steady: true };
+      if (now < foe.firmUntil) return firm;
+      if ((hit.stagger ?? 0) < F.poise) return { steady: true };
+      foe.firmUntil = now + hit.stagger + F.firm;
+      return null;
+    };
+    return foe;
+  }
   function release(c, foe) {
     if (foe) foes.delete(foe.id);
     if (!c) return;
     const cc = combat.of(c);
-    if (cc) cc.open = 1;
+    if (cc) { cc.open = 1; cc.block = null; }
     if (c.sp === 'eagle' && c.alive) { life.setState(c, 'calm'); c.target = 0; c.cool = 20; }
   }
 
@@ -74,13 +86,7 @@ export function createFoes(S) {
       life.away(c, f[0], f[2], c.S.run);
       return;
     }
-    let foe = foes.get(c.id);
-    if (!foe) {
-      if (!reachable()) return;
-      foes.set(c.id, foe = make(c, c.sp));
-    }
-    if (foe.phase === 'flee') return;
-    if ((hit.stagger ?? 0) >= F.poise && (foe.phase === 'windup' || foe.phase === 'close' || foe.phase === 'leap' || foe.phase === 'rush' || foe.phase === 'stoop')) spent(c, foe, F, F.recover * 0.45, true);
+    if (!foes.has(c.id) && reachable()) foes.set(c.id, make(c, c.sp));
   });
   // A pack that has lost half its number, or its leader, breaks.
   bus.on('death', ({ target }) => {
@@ -141,7 +147,8 @@ export function createFoes(S) {
     const cc = combat.of(c);
     if (foe.phase === 'windup' || foe.phase === 'close' || foe.phase === 'leap') turnAt = time.now + rng.range(...F.turn ?? [0.4, 0.8]) * (broken ? 0.6 : 1);
     Object.assign(foe, { phase: 'recover', t: 0, rest });
-    if (cc) cc.open = F.open ?? 1;
+    // Spent by a blow of its own it is open; knocked out of one it has only lost the blow.
+    if (cc) cc.open = broken ? 1 : F.open ?? 1;
     if (broken) bus.emit('combat:broken', { c, foe });
   }
 
@@ -397,7 +404,7 @@ export function createFoes(S) {
       let best = null, most = -Infinity;
       for (const o of ctx.ring) {
         const c = life.byId.get(o.id);
-        if (!c || o.phase !== 'chase' || combat.flight(c) || combat.staggered(combat.of(c) ?? {})) continue;
+        if (!c || o.phase !== 'chase' || combat.of(c)?.aloft() || combat.staggered(combat.of(c) ?? {})) continue;
         const gap = gapTo(c);
         if (gap > FOES.wolf.stand + 9) continue;
         const behind = Math.abs(wrap(bearingTo(f[0], f[2], c.x, c.z) - ctx.face));
@@ -415,7 +422,7 @@ export function createFoes(S) {
       if (!c || !c.alive || c.gone) { release(c, foe); if (foe.phase === 'windup' || foe.phase === 'close' || foe.phase === 'leap') turnAt = ctx.now + 0.4; continue; }
       const cc = combat.of(c);
       // Thrown through the air or reeling, it does nothing of its own.
-      if (combat.flight(c) || (cc && combat.staggered(cc))) {
+      if (cc?.aloft() || (cc && combat.staggered(cc))) {
         if (foe.phase === 'windup' || foe.phase === 'close' || foe.phase === 'leap' || foe.phase === 'rush' || foe.phase === 'stoop') spent(c, foe, F, F.recover * 0.45, true);
         if (foe.sp !== 'eagle') { c.want = 0; c.speed = Math.min(c.speed, 1); }
         continue;

@@ -16,9 +16,9 @@ export const ATTACKS = {
     // G in level flight: the wings beaten down at the ground, and a gale of it that throws a pack about.
     gale: { name: 'Gale', cool: 3, range: 38, half: 0.8, drop: 0.6, damage: 12, knock: 18, lift: 7, stagger: 1.1 },
     // G in a dive: the stoop is armed, and goes off where the bird meets the ground or a foe.
-    bomb: { name: 'Dive-bomb', cool: 2.2, pitch: -0.24, speed: 48, armed: 3.5, low: 10, near: 8, radius: 15, base: 22, perSpeed: 0.55, most: 78, fling: 9, lift: 15, bounce: 62 },
+    bomb: { name: 'Dive-bomb', cool: 2.2, pitch: -0.24, speed: 48, armed: 3.5, low: 11, near: 8, radius: 15, base: 22, perSpeed: 0.55, most: 78, fling: 9, lift: 15, bounce: { ticks: 10, up: 12, on: 15 } },
     // Y: a storm of feathers that find their own marks.
-    volley: { name: 'Feather storm', cool: 5.5, darts: 6, range: 85, half: 0.95, drop: 0.3, damage: 11, speed: 105, turn: 5, knock: 4, stagger: 0.3 },
+    volley: { name: 'Feather storm', cool: 5.5, darts: 6, range: 85, half: 0.95, drop: 0.3, damage: 11, speed: 62, turn: 9, radius: 1.5, knock: 4, stagger: 0.3 },
   },
   // On hooves. The forehooves brought down just ahead; the third of three is the whole horse.
   horse: {
@@ -26,7 +26,7 @@ export const ATTACKS = {
     combo: [1, 1.1, 1.7], gap: 1.3, third: { radius: 6.8, lift: 12, knock: 14, stagger: 1.1, heavy: true },
     // G: the charge. For a few seconds it runs flat out whatever the reins say, is hard to hurt
     // and cannot be staggered, and whatever it meets is thrown aside.
-    charge: { name: 'Charge', cool: 5, time: 2.4, soak: 0.4, ahead: 2.0, radius: 3.6, base: 16, perSpeed: 1.0, most: 54, knock: 16, lift: 9, stagger: 1.0, again: 0.9 },
+    charge: { name: 'Charge', cool: 5.5, time: 3.4, soak: 0.4, ahead: 2.0, radius: 3.6, base: 16, perSpeed: 1.0, most: 54, knock: 16, lift: 9, stagger: 1.0, again: 0.9 },
     // At a gallop, with no key at all, what is ridden through is ridden down.
     trample: { speed: 13, ahead: 1.6, radius: 2.3, base: 6, perSpeed: 0.5, most: 26, knock: 9, lift: 4, stagger: 0.5, again: 1.1 },
     // Y: both hind hooves at whatever is behind. Wolves flank; this is for them.
@@ -58,10 +58,14 @@ export const FLOW = {
 
 // How each hunter comes for the player. Distances are the gap between the two bodies.
 // The top of a row is its plain strike, which the foundation's check holds it to (hit, windup).
+// poise: a blow must stagger for at least this long to stagger it at all. firm: once staggered,
+// nothing staggers it again until this long after it has its feet back (and the heavy are then
+// hardly moved either), so nothing can be held reeling for ever. open: what it takes of a blow
+// while it is spent after a blow of its own.
 export const FOES = {
   wolf: {
     notice: 95, lose: 150, close: 2.4, windup: 0.7, recover: 0.95, lunge: 9, reach: 3.4, arc: 1.15, hit: 13, knock: 5, stagger: 0,
-    poise: 0.25, voice: 'growl', ring: 3.2, open: 1.2,
+    poise: 0.25, firm: 1.5, voice: 'growl', ring: 3.2, open: 1.2,
     // A pack: they stand off in a ring about you and come in by turns, the one behind you first.
     stand: 8.5, turn: [0.35, 0.9], drift: 0.22, breaks: 0.5, fled: 45,
     // From the ring, a leap: longer warned, harder, and it carries the wolf past you if you step aside.
@@ -69,7 +73,7 @@ export const FOES = {
   },
   bear: {
     notice: 70, lose: 120, close: 3.2, windup: 1.0, recover: 1.45, lunge: 7, reach: 4.2, arc: 1.25, hit: 28, knock: 11, stagger: 0.3,
-    poise: 0.5, voice: 'roar', ring: 4.6, open: 1.5,
+    poise: 0.5, firm: 4, heavy: true, voice: 'roar', ring: 4.6, open: 1.5,
     order: ['swipe', 'swipe', 'slam'],
     // Both paws brought down: all the ground about its front. Slow to come and slow to rise from.
     slam: { windup: 1.35, ahead: 2.8, radius: 6.4, hit: 38, knock: 15, lift: 6, stagger: 0.45, recover: 2.2, commit: 0.6 },
@@ -78,7 +82,7 @@ export const FOES = {
   },
   eagle: {
     notice: 320, lose: 560, windup: 0.9, recover: 2.0, reach: 4.4, hit: 16, knock: 15, stagger: 0.2,
-    poise: 0.2, voice: 'cry', ring: 5, open: 1.5,
+    poise: 0.2, firm: 1.5, voice: 'cry', ring: 5, open: 1.5,
     above: 38, off: 70, climb: 20, sink: 26, stoop: 72, turn: 1.15, time: 2.1, away: 34, again: 1.4, most: 3,
   },
 };
