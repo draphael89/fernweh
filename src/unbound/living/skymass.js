@@ -4,16 +4,21 @@
 //
 // Each is a volume standing at a place in the world, marched through with the same noise and lit
 // by the same sun, sky and haze as the game's own clouds (src/shaders/clouds.js), so that it sits
-// in the picture as weather and not as an effect. It is a veil: drawn over the finished scene and
-// then filtered with it. Each mass is held in a few upright drums (its rain, its body, its crown);
-// a mass none of whose drums is in the picture is left out, and when none is left there is no pass
-// at all. What is drawn is drawn only within the part of the picture the drums cover.
+// in the picture as weather and not as an effect. It is a veil: laid over the finished scene and
+// then filtered with it.
+//
+// What it costs is kept down in three ways (tools/unbound/living/cost.mjs measures it). Each mass
+// is held in a few upright drums (its rain, its body, its crown); a mass none of whose drums is in
+// the picture is left out, and when none is left there is no pass at all. The march is made into
+// a picture of half the size, as the game's own clouds are, and only within the part of it the
+// drums cover. That picture is then laid over the whole one by a join that asks of each texel how
+// far off the scene is there, so that a ridge or a branch in front of a storm keeps its own edge.
 //
 // A mass: { kind, seed, x, y, z, r, tall, density, lean: [x, z], glow, dark, crown, rain, boil, flash: [x, y, z, power] }
 //   kind 0  a storm cell: (x, y, z) the middle of its flat underside, r the reach of its body
 //           (the anvil spreads wider), tall from the underside to the top. Rain hangs under it.
 //   kind 1  a column: (x, y, z) its foot, r the reach of its umbrella, tall its height.
-import { program, fullscreen } from '../../gl/gl.js';
+import { program, texture, target, destroyTarget, destroyTexture, bindTarget, fullscreen } from '../../gl/gl.js';
 import { clamp } from '../../core/math.js';
 import { COMMON } from '../../shaders/common.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../../shaders/atmosphere.js';
@@ -51,6 +56,8 @@ export function drumsOf(m) {
   out.push([m.x + lx * crown * 0.5725, m.z + lz * crown * 0.5725, wide + lean * crown * 0.4275, m.y + H * 0.62, m.y + H]);
   return out;
 }
+
+const NOTHING = new Float32Array([0, 0, 0, 0]), NOWHERE = new Float32Array([1e9, 1e9, 0, 0]);
 
 // A drum as eight-sided, for asking whether and where it is in the picture: its corners, as
 // they lie from the eye.
@@ -104,7 +111,7 @@ ${FROXEL_LOOKUP_GLSL}
 uniform sampler3D uCloudBody;
 uniform sampler3D uCloudDetail;
 uniform sampler2D uSceneDist;
-uniform vec2 uUvScale;
+uniform vec2 uFullSize;           // the whole picture, in its texels
 uniform vec3 uCamRight, uCamUp, uCamFwd;
 uniform vec2 uTan, uJitter;
 uniform float uFrame, uTime, uNight;
@@ -116,8 +123,8 @@ uniform vec4 uMassD[${MASSES}];   // how far its crown has spread (0 to 1), how 
 uniform vec4 uMassF[${MASSES}];   // a fire inside it: where, and how bright
 uniform vec4 uDrumA[${MASSES * DRUMS}];   // the drums that hold it: the middle (x, z), the reach, and no more
 uniform vec4 uDrumB[${MASSES * DRUMS}];   // from what height to what height
-in vec2 vUv;
-out vec4 oColor;
+layout(location = 0) out vec4 oColor;   // their light, and how much of what is behind they hide
+layout(location = 1) out vec2 oDist;    // how far off the nearest of them begins, and how far this ray was let go
 
 float hgPhase(float c, float g) {
   float g2 = g * g;
@@ -228,11 +235,20 @@ bool spanOf(int i, vec3 ro, vec3 rd, out float t0, out float t1) {
 }
 
 void main() {
-  vec2 ndc = vUv * 2.0 - 1.0 - uJitter;
+  // One texel here stands for four of the whole picture: the ray goes through the middle of them.
+  ivec2 low = ivec2(gl_FragCoord.xy), full = low * 2, last = ivec2(uFullSize) - 1;
+  vec2 uv = min((vec2(full) + 1.0) / uFullSize, vec2(1.0));
+  vec2 ndc = uv * 2.0 - 1.0 - uJitter;
   vec3 rd = normalize(uCamFwd + uCamRight * ndc.x * uTan.x + uCamUp * ndc.y * uTan.y);
   vec3 ro = uCamPos;
-  float scene = abs(texture(uSceneDist, vUv * uUvScale).r);
+  // How far the ray may go: to the farthest of the four on one texel and the nearest on the
+  // next, like a chequerboard, so that wherever the scene has an edge the join finds a neighbour
+  // that was marched to this side of it and another to that.
+  float s0 = abs(texelFetch(uSceneDist, min(full, last), 0).r), s1 = abs(texelFetch(uSceneDist, min(full + ivec2(1, 0), last), 0).r);
+  float s2 = abs(texelFetch(uSceneDist, min(full + ivec2(0, 1), last), 0).r), s3 = abs(texelFetch(uSceneDist, min(full + ivec2(1, 1), last), 0).r);
+  float scene = ((low.x + low.y) & 1) == 0 ? max(max(s0, s1), max(s2, s3)) : min(min(s0, s1), min(s2, s3));
   float jitter = ign(gl_FragCoord.xy, mod(uFrame, 8.0));
+  float front = 1e9;
 
   bool dayKey = uSunDir.y > -0.06;
   vec3 key = dayKey ? uSunDir : uMoonDir;
@@ -261,7 +277,7 @@ void main() {
     // is then caught in a share of the frames, and the filter makes a soft edge of it, not dashes.
     float t = t0 + stride * jitter, tEmpty = t0;
     vec3 light = vec3(0.0);
-    float through = 1.0, weighted = 0.0;
+    float through = 1.0, weighted = 0.0, began = 1e9;
     vec3 keyLow = dayKey ? sunLight(A.y) : uMoonLight * 1.4;
     vec3 keyHigh = dayKey ? sunLight(A.y + B.x) : uMoonLight * 1.65;
     bool inside = false;
@@ -321,6 +337,7 @@ void main() {
         // And what burns at its foot.
         lit += vec3(1.0, 0.3, 0.06) * C.w * 30.0 * exp(-hc * 8.0);
         float step_ = exp(-d * sigma * dt);
+        began = min(began, t);
         light += through * lit * (1.0 - step_);
         weighted += through * (1.0 - step_) * t;
         through *= step_;
@@ -329,16 +346,51 @@ void main() {
     }
     float cover = 1.0 - through;
     if (cover < 0.004) continue;
+    front = min(front, began);
     // The air between here and there, as it lies on everything else at that distance.
     vec3 inScatter, trans;
-    sampleFroxelAerial(vUv, weighted / cover, inScatter, trans);
+    sampleFroxelAerial(uv, weighted / cover, inScatter, trans);
     light = light * trans + inScatter * cover;
     total = light + total * through;
     clear *= through;
     any = true;
   }
-  if (!any) discard;
-  oColor = vec4(total, 1.0 - clear);
+  oColor = any ? vec4(total, 1.0 - clear) : vec4(0.0);
+  oDist = vec2(front, scene);
+}`;
+
+// The half-size picture laid over the whole one: each texel takes of the four about it most from
+// those whose rays were let go as far as the scene lies here (src/shaders/clouds.js joins the
+// game's own clouds so).
+const JOIN_FS = `
+uniform sampler2D uSceneDist;
+uniform sampler2D uLowColor;
+uniform sampler2D uLowDist;
+uniform vec2 uLowSize;
+out vec4 oColor;
+void main() {
+  float scene = abs(texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r);
+  ivec2 size = ivec2(uLowSize);
+  vec2 p = gl_FragCoord.xy * 0.5 - 0.5;
+  ivec2 c = ivec2(floor(p));
+  vec2 f = p - vec2(c);
+  vec4 sum = vec4(0.0);
+  float total = 0.0;
+  float want = log(clamp(scene, 1.0, 50000.0));
+  for (int j = 0; j <= 1; j++) for (int i = 0; i <= 1; i++) {
+    ivec2 q = clamp(c + ivec2(i, j), ivec2(0), size - 1);
+    float w = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y) + 0.002;
+    vec2 d = texelFetch(uLowDist, q, 0).rg;
+    w /= 0.04 + abs(log(clamp(d.y, 1.0, 50000.0)) - want);
+    vec4 s = texelFetch(uLowColor, q, 0);
+    // A mass that begins beyond this surface cannot lie over it.
+    if (d.x > scene * 1.08) s = vec4(0.0);
+    sum += s * w;
+    total += w;
+  }
+  vec4 veil = sum / total;
+  if (veil.a < 0.002) discard;
+  oColor = veil;
 }`;
 
 export class SkyMass {
@@ -347,6 +399,9 @@ export class SkyMass {
     this.gl = gl;
     this.renderer = renderer;
     this.program = program(gl, 'living-skymass', null, FS);
+    this.join = program(gl, 'living-skymass-join', null, JOIN_FS);
+    /** @type {{ color: any, dist: any, target: any, w: number, h: number } | null} the half-size picture */
+    this.low = null;
     /** @type {any[]} */
     this.masses = [];
     this.A = new Float32Array(MASSES * 4);
@@ -401,21 +456,59 @@ export class SkyMass {
     });
     this.drawn = list.length;
     this.rect = rect;
-    // Only the part of the picture they cover, and a little over for the picture's own jitter.
+    // Only the part of the picture they cover, and a little over for the picture's own jitter:
+    // in the whole picture's texels, and in the half-size one's.
     const post = this.renderer.post, w = post.viewW, h = post.viewH;
     const x0 = clamp(Math.floor((rect[0] * 0.5 + 0.5) * w) - 2, 0, w), y0 = clamp(Math.floor((rect[1] * 0.5 + 0.5) * h) - 2, 0, h);
     const x1 = clamp(Math.ceil((rect[2] * 0.5 + 0.5) * w) + 2, 0, w), y1 = clamp(Math.ceil((rect[3] * 0.5 + 0.5) * h) + 2, 0, h);
     if (x1 <= x0 || y1 <= y0) { this.drawn = 0; return; }
+    const low = this.size(post), lw = low.target.vw, lh = low.target.vh;
+    const a0 = clamp((x0 >> 1) - 1, 0, lw), b0 = clamp((y0 >> 1) - 1, 0, lh), a1 = clamp(((x1 + 1) >> 1) + 1, 0, lw), b1 = clamp(((y1 + 1) >> 1) + 1, 0, lh);
+
+    // The march, at half size.
+    bindTarget(gl, low.target);
+    gl.disable(gl.BLEND);
+    gl.clearBufferfv(gl.COLOR, 0, NOTHING);
+    gl.clearBufferfv(gl.COLOR, 1, NOWHERE);
     gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(x0, y0, x1 - x0, y1 - y0);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.scissor(a0, b0, a1 - a0, b1 - b0);
     this.program.use(frame, this.renderer.froxels.uniforms, {
-      uSceneDist: dist, uMassCount: list.length, uMassA: this.A, uMassB: this.B, uMassC: this.C, uMassD: this.D, uMassF: this.F,
+      uSceneDist: dist, uFullSize: [w, h], uMassCount: list.length, uMassA: this.A, uMassB: this.B, uMassC: this.C, uMassD: this.D, uMassF: this.F,
       uDrumA: this.drumA, uDrumB: this.drumB,
     });
     fullscreen(gl);
+
+    // And laid over the scene, which is left bound as it was found for the veils that follow.
+    bindTarget(gl, post.scene.target);
+    gl.scissor(x0, y0, x1 - x0, y1 - y0);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.join.use({ uSceneDist: dist, uLowColor: low.color, uLowDist: low.dist, uLowSize: [lw, lh] });
+    fullscreen(gl);
     gl.disable(gl.BLEND);
     gl.disable(gl.SCISSOR_TEST);
+  }
+
+  // The half-size picture, made anew when the whole one changes size, and its part in use.
+  size(post) {
+    const { gl } = this;
+    const w = Math.max(1, Math.ceil(post.width / 2)), h = Math.max(1, Math.ceil(post.height / 2));
+    if (!this.low || this.low.w !== w || this.low.h !== h) {
+      this.free();
+      const color = texture(gl, { w, h, format: 'rgba16f', filter: 'nearest' });
+      const dist = texture(gl, { w, h, format: 'rg32f', filter: 'nearest' });
+      this.low = { color, dist, target: target(gl, [color, dist]), w, h };
+    }
+    this.low.target.vw = Math.min(w, Math.ceil(post.viewW / 2));
+    this.low.target.vh = Math.min(h, Math.ceil(post.viewH / 2));
+    return this.low;
+  }
+
+  free() {
+    if (!this.low) return;
+    destroyTarget(this.gl, this.low.target);
+    destroyTexture(this.gl, this.low.color);
+    destroyTexture(this.gl, this.low.dist);
+    this.low = null;
   }
 }

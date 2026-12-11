@@ -108,6 +108,7 @@ export function create(S) {
     check: { help, hazards, voice, storms, animals, director, skymass, abroad },
     dispose() {
       voice.dispose();
+      skymass.free();
       game.living.fire.held = null;
     },
   };
