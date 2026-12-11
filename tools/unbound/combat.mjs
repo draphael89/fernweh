@@ -45,7 +45,7 @@ export default async (kit) => {
       S.bus.on('hit', (e) => note('hit', { target: idOf(e.target), mine: e.hit.by === S.player.combatant, dealt: e.dealt, killed: e.killed, kind: e.hit.kind, move: e.hit.name, air: e.air, heavy: !!e.hit.heavy, open: e.target.open ?? 1 }));
       S.bus.on('attack', (e) => note('attack', { form: e.form, move: e.move, shifted: e.shifted }));
       for (const n of ['fallen', 'respawn', 'shift', 'combat:omen', 'combat:fight', 'combat:calm', 'combat:broke', 'combat:broken', 'combat:slipped', 'combat:sky', 'combat:tell']) S.bus.on(n, (e) => note(n, { cast: e?.cast, lands: e?.lands, won: e?.won, total: e?.total }));
-      S.bus.on('combat:move', (e) => { if (e.actor.player) note('move', { move: e.move, phase: e.phase }); });
+      S.bus.on('combat:move', (e) => note(e.actor.player ? 'move' : 'rmove', { move: e.move, phase: e.phase }));
       const hs = S.time.hitstop; window.__frozen = 0; S.time.hitstop = (n) => { __frozen++; return hs.call(S.time, n); };
       return true; })()`);
   };
@@ -622,7 +622,7 @@ export default async (kit) => {
     const w = await warned(t), mineHits = await mine(t);
     const seized = (await told('hurt', t, `e.kind === 'seized' && ['wolf', 'bear', 'eagle'].includes(e.what)`)).length;
     if (process.env.COMBAT_DEBUG) console.log(`      blows: ${mineHits.map((h) => `${h.move ?? h.kind} ${Math.round(h.dealt)}${h.open > 1 ? ' open' : ''}${h.air ? ' air' : ''}`).join(', ')}`);
-    return { time: s.now - began, fought: first === null ? 0 : s.now - first, taken: (await told('hurt', t)).reduce((a, h) => a + h.dealt, 0), unwarned: w.unwarned + seized, seized, fell: (await told('fallen', t)).length > 0, hp: s.hp,
+    return { time: s.now - began, fought: first === null ? 0 : s.now - first, taken: (await told('hurt', t)).reduce((a, h) => a + h.dealt, 0), hardest: Math.max(0, ...(await told('hurt', t)).map((h) => h.dealt)), unwarned: w.unwarned + seized, seized, fell: (await told('fallen', t)).length > 0, hp: s.hp,
       dealt: mineHits.reduce((a, h) => a + h.dealt, 0), kills: (await told('death', t, `e.mine && ${JSON.stringify(ids)}.includes(e.id)`)).length, seizedBy: (await told('hurt', t, `e.kind === 'seized'`)).map((e) => e.what).join(','), broke: (await told('combat:broke', t)).length, sky: (await told('combat:sky', t)).length, frozen: await evaluate('__frozen'), t };
   };
   // Dead: told so on the bus. (An animal that has only wandered out of the world is not beaten.)
@@ -793,24 +793,28 @@ export default async (kit) => {
     claim('a rival wizard stands against a wizard who only stands: it shows each cast before it lets it go, and its casts hurt', id !== null && tells.length >= 2 && hurts.length >= 1 && Math.min(...gaps) >= 0.4, `${tells.length} casts shown (${[...new Set(tells.map((o) => o.cast))].join(', ')}); ${hurts.length} blows landed for ${hurts.map((h) => Math.round(h.dealt)).join(', ')}, the soonest ${r1(Math.min(...gaps))} s after it was shown`);
     claim('nothing of a rival\'s takes more than a third of the player\'s health in one touch', hurts.length >= 1 && most <= 34, `the hardest took ${Math.round(most)}`);
     claim('it is drawn: a model of its own, loaded', ready === true && !!stood, `ready: ${ready}; it is ${stood?.form}, '${stood?.name}', health ${Math.round(stood?.hp ?? 0)} of ${Math.round(stood?.maxHp ?? 0)}`);
-    // A hand on the keys against it: the wizard's, which wards, must win; the horse's and the bird's are printed.
+    // A hand on the keys against it: the wizard's, which wards, must win. The rest are printed
+    // when asked for (COMBAT_RIVAL_FIGHTS=1): the wizard's plain hand, the horse's, the bird's.
     await check('c.clear()');
     const duels = {};
-    for (const [form, digit] of [['wizard', 3], ['horse', 2], ['bird', 1]]) {
-      if (form !== 'wizard' && !process.env.COMBAT_RIVAL_FIGHTS) continue;
+    for (const [form, digit, skill] of [['wizard', 3, true], ['wizard', 3, false], ['horse', 2, true], ['bird', 1, true]]) {
+      if ((form !== 'wizard' || !skill) && !process.env.COMBAT_RIVAL_FIGHTS) continue;
       await risen();
       if (form === 'bird') { await quiet(); await wing(30, 42); } else await ground(digit);
       at = await ahead(form === 'bird' ? 120 : 20);
       await check(`c.rival(${at[0]}, ${at[1]})`);
-      const r = await fight({ over: async (s) => s.rivals.length === 0, skill: true, most: 120, shot: form === 'wizard' ? [{ at: 3, name: 'combat-rival-fight' }] : null });
+      const r = await fight({ over: async (s) => s.rivals.length === 0, skill, most: 120, shot: form === 'wizard' && skill ? [{ at: 3, name: 'combat-rival-fight' }] : null });
       const left = (await check('c.rivals')).filter((o) => o.alive).length;
-      duels[form] = { ...r, won: !r.fell && left === 0 };
-      console.log(`    TABLE ${form.padEnd(6)} rival        wards/rolls ${!r.fell && left === 0 ? 'won ' : r.fell ? 'FELL' : 'none'} in ${r1(r.fought).toFixed(1).padStart(5)} s  taken ${String(Math.round(r.taken)).padStart(3)}  dealt ${String(Math.round(r.dealt)).padStart(3)}`);
+      if (skill) duels[form] = { ...r, won: !r.fell && left === 0 };
+      console.log(`    TABLE ${form.padEnd(6)} rival        ${skill ? 'wards/rolls' : 'plain hand '} ${!r.fell && left === 0 ? 'won ' : r.fell ? 'FELL' : 'none'} in ${r1(r.fought).toFixed(1).padStart(5)} s  taken ${String(Math.round(r.taken)).padStart(3)}  dealt ${String(Math.round(r.dealt)).padStart(3)}  hardest blow taken ${Math.round(r.hardest)}`);
       await check('c.clear()');
     }
-    claim('the wizard beats a rival wizard, by a hand on the keys that wards, and is hurt doing it', duels.wizard.won && duels.wizard.taken > 0 && duels.wizard.fought >= 4, `${r1(duels.wizard.fought)} s, ${Math.round(duels.wizard.dealt)} dealt, ${Math.round(duels.wizard.taken)} taken${duels.wizard.fell ? ', and fell' : ''}`);
-    // It takes wing after a bird, and on the wing too a cast is shown before it lands.
-    await risen(); await quiet(); await wing(40, 42);
+    claim('the wizard beats a rival wizard, by a hand on the keys that wards; it is hurt doing it, and by no one touch for more than a third of its health', duels.wizard.won && duels.wizard.taken > 0 && duels.wizard.fought >= 4 && duels.wizard.hardest <= 34, `${r1(duels.wizard.fought)} s, ${Math.round(duels.wizard.dealt)} dealt, ${Math.round(duels.wizard.taken)} taken, the hardest touch ${Math.round(duels.wizard.hardest)}${duels.wizard.fell ? ', and fell' : ''}`);
+    errors('the rival on foot');
+    // It takes wing after a bird, and on the wing too a cast is shown before it is let go.
+    // (A page of its own, so that it is the same whatever was fought before it.)
+    await open();
+    await quiet(); await wing(40, 42);
     at = await ahead(90);
     await check(`c.rival(${at[0]}, ${at[1]})`);
     t0 = await ticks();
@@ -826,8 +830,9 @@ export default async (kit) => {
     }
     for (const k of ['KeyD', 'KeyW', 'KeyS']) await kit.key(k, false);
     const airTells = (await told('combat:tell', t0)).filter((o) => o.cast === 'talons' || o.cast === 'feathers'), airHurts = (await told('hurt', t0)).filter((h) => String(h.by).startsWith('rival'));
-    const airGaps = airHurts.map((h) => { const w = airTells.filter((o) => o.now <= h.now).pop(); return w ? h.now - w.now : 0; });
-    claim('it takes wing after a bird, and on the wing too it shows each cast at least 0.4 s before it lands', flown !== null && airTells.length >= 1 && airGaps.every((g) => g >= 0.4) && Math.max(0, ...airHurts.map((h) => h.dealt)) <= 34, `on the wing ${flown === null ? 'never' : `after ${r1(flown)} s`}; ${airTells.length} casts shown (${[...new Set(airTells.map((o) => o.cast))].join(', ')}); ${airHurts.length} landed${airHurts.length ? ` for ${airHurts.map((h) => Math.round(h.dealt)).join(', ')}, the soonest ${r1(Math.min(...airGaps))} s after it was shown` : ''}`);
+    const shownBefore = (e) => { const w = airTells.filter((o) => o.now <= e.now).pop(); return w ? e.now - w.now : 0; };
+    const letGo = (await told('rmove', t0, `e.phase === 'swing'`)).filter((e) => e.move === 'Talons' || e.move === 'Feather storm'), goGaps = letGo.map(shownBefore), airGaps = airHurts.map(shownBefore);
+    claim('it takes wing after a bird, and on the wing too it shows each cast at least 0.4 s before it lets it go', flown !== null && airTells.length >= 1 && letGo.length >= 1 && goGaps.every((g) => g >= 0.4) && airGaps.every((g) => g >= 0.4) && Math.max(0, ...airHurts.map((h) => h.dealt)) <= 34, `on the wing ${flown === null ? 'never' : `after ${r1(flown)} s`}; ${airTells.length} casts shown (${[...new Set(airTells.map((o) => o.cast))].join(', ')}), ${letGo.length} let go, the soonest ${letGo.length ? r1(Math.min(...goGaps)) : '?'} s after it was shown; ${airHurts.length} landed${airHurts.length ? ` for ${airHurts.map((h) => Math.round(h.dealt)).join(', ')}` : ''}`);
     await check('c.clear()');
     kit.control('with no rival made there is none, and nothing of one is told', (await check('c.rivals.length')) === 0, `${await check('c.rivals.length')} rivals`);
     errors('the rival');

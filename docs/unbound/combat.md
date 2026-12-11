@@ -104,17 +104,17 @@ Seconds are from the first blow or wind-up to the end. "Taken" is of the player'
 | Wizard | three wolves | 4.4 s, 13 taken | 4.9 s, 0 |
 | Wizard | bear | 8.4 s, 60 taken | 8.3 s, 32 |
 | Wizard | eagle | 3.3 s, 18 taken | 2.7 s, 0 |
-| Wizard | rival wizard | | 8.1 s, 62 |
+| Wizard | rival wizard | 43.5 s, 117 taken | 8.1 s, 62 |
 | Horse | wolf | 2.6 s, 0 taken | (the same hand again) 1.6 s, 0 |
 | Horse | three wolves | 0.3 s, 0 taken | 13.3 s, 51 |
 | Horse | bear | 26.6 s, 94 taken | 29.1 s, 94 |
 | Horse | eagle | 2.0 s, 18 taken | 15.6 s, 54 |
-| Horse | rival wizard | | fell in 24.3 s, 76 dealt |
+| Horse | rival wizard | | fell in 43.7 s, 163 dealt of 170 |
 | Bird | wolf | one pass, 0 taken | one pass, 0 |
 | Bird | three wolves | 19.1 s, 18 taken | 7.4 s, 0 |
 | Bird | bear | 30.0 s, 18 taken | 29.3 s, 0 |
 | Bird | eagle | 6.9 s, 36 taken | 9.6 s, 0 |
-| Bird | rival wizard | | 38.4 s, 0 |
+| Bird | rival wizard | | 5.9 s, 0 |
 
 Read plainly:
 
@@ -128,6 +128,11 @@ Read plainly:
 - **The bird** kills a lone wolf in one pass that spends its feather storm (48) and one rake
   (22), so its time reads as nothing. Everything bigger takes it 20 to 40 s, because the sky
   answers. Across tunings its fight with a bear has run from 16 s to 96 s.
+- **The rival** is a fight for the ward: the hand that wards wins in 8 s and takes 62; the plain
+  hand wins too, but in 43 s, taking 117 (more than a whole bar: it mends between blows). The
+  hardest single touch in either was 30. The horse's and the bird's rows with it move a great
+  deal from run to run (the horse fell in 24 s having dealt 76 in one, and in 44 s having dealt
+  163 in another; the bird won in 38 s in one and 6 s in another).
 - A pack counts as beaten when it breaks (two of three dead, the last running).
 - In all 24 fights nothing hurt the player that had not warned at least 0.4 s before.
 
@@ -166,16 +171,18 @@ and mouse, a control for every claim.
 - **director**: calm, an omen before anything stands there, a fight won by the hand, calm again;
   and the third fight, another wizard, is sent the same way.
 - **rival**: it shows each cast before it lets it go (0.9 s was the soonest), its casts hurt,
-  nothing of it takes more than a third of the player's health in one touch (27 the hardest),
-  the wizard's hand beats it and is hurt doing it, and it takes wing after a bird and warns there
-  too (a rake of 25 landed 0.6 s after it was shown). `COMBAT_RIVAL_FIGHTS=1` also prints the
-  horse's and the bird's fights with it.
+  nothing of it takes more than a third of the player's health in one touch (27 the hardest
+  against a wizard who stands, 30 in the duel), the wizard's hand that wards beats it and is
+  hurt doing it, and it takes wing after a bird and shows its casts there too (two shown, two
+  let go, the sooner 0.6 s after; a rake landed for 25). `COMBAT_RIVAL_FIGHTS=1` also prints the
+  wizard's plain hand, the horse's and the bird's fights with it.
 
 ## What does not work, or was left out
 
 - **One rival, one way.** There is one rival wizard in the waves, not the two, the wizard with
   wolves, or the wizard in the sky that the builder's table had: only the single fight on foot is
-  proved won. The horse loses to it (it fell in 24 s having dealt 76 of 170). When a horse does
+  proved won, by one hand (the wizard's that wards), and it is the third fight every player
+  meets. The horse loses to it (above). When a horse does
   connect it can kill it inside a second: the charge throws it (25), and a rival in the air (1.5
   times) that is also spent (1.3 times) takes 51 from the hooves and 66 from the rear kick. The
   two multipliers together want a cap. A rival wards 3 bolts in 10 (it was 5, and bolting it cost
