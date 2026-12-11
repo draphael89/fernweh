@@ -93,7 +93,8 @@ void main() {
   }
   // Breathed straight at the eye, the whole jet stacks into one ball that hides the animal
   // behind it. So its far, cooling body thins there and leaves the furnace at the mouth.
-  vThin = smoothstep(0.80, 0.97, -dot(uDir, normalize(uRoot))) * smoothstep(0.12, 0.60, tau);
+  // (A tongue is a quarter of the way out at a tenth of its life: the thinning is by where it is.)
+  vThin = smoothstep(0.80, 0.97, -dot(uDir, normalize(uRoot))) * smoothstep(0.03, 0.22, tau);
   vRel = at + (a * corner.x * stretch + b * corner.y) * size;
   vUv = c[gl_VertexID % 6];
   vLong = stretch;
@@ -148,7 +149,10 @@ void main() {
   // Fire: white only at the mouth and down the very middle of the jet, then gold, a long body
   // of orange, and a dull red where it tears into the air.
   float heat = pow(1.0 - tau, 1.5) * (0.30 + 0.45 * core + 0.25 * body) + 0.55 * core * body * (1.0 - smoothstep(0.0, 0.5, tau));
-  float a = body * smoothstep(0.0, 0.03, tau) * (1.0 - smoothstep(0.66, 1.0, tau)) * soft * (1.0 - 0.78 * vThin);
+  // Seen down its length the tongues lie one behind another and would add up to a white ball:
+  // there each is counted cooler and dimmer, so the body stays orange and only the mouth is white.
+  heat *= 1.0 - 0.35 * vThin;
+  float a = body * smoothstep(0.0, 0.03, tau) * (1.0 - smoothstep(0.66, 1.0, tau)) * soft * (1.0 - 0.64 * vThin);
   if (a < 0.004) discard;
   vec3 col = mix(vec3(0.50, 0.022, 0.002), vec3(1.0, 0.16, 0.012), smoothstep(0.0, 0.22, heat));
   col = mix(col, vec3(1.0, 0.40, 0.045), smoothstep(0.18, 0.50, heat));
@@ -156,7 +160,7 @@ void main() {
   col = mix(col, vec3(1.0, 0.92, 0.70), smoothstep(0.80, 1.05, heat));
   // Thick enough to be a body of fire and not a haze: what is behind it is mostly hidden, so
   // it keeps its colour instead of adding up to white.
-  float gain = 1.7 + 4.0 * heat + 22.0 * heat * heat * heat;
+  float gain = (1.7 + 4.0 * heat + 22.0 * heat * heat * heat) * (1.0 - 0.62 * vThin);
   oColor = vec4(col * a * gain * uPower, a * mix(0.55, 0.30, clamp(heat, 0.0, 1.0)) * uPower);
 }`;
 

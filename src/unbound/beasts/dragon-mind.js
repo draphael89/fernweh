@@ -701,8 +701,10 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
             if (m.pos[1] <= g + D.stand) this.land(g, wet);
           } else if (this.phase === 'lie') {
             // The ground is cut from under it: it settles into its crater. In the sea it sinks.
+            // (Far from the player the land is known only roughly: as they come near and it is
+            // known better, the body is laid on the ground that is there, up or down.)
             if (this.wet) { m.pos[1] -= 2.6 * dt; if (m.pos[1] < -46) { m.mode = 'gone'; return true; } }
-            else if (m.pos[1] > g + D.stand) m.pos[1] = Math.max(g + D.stand, m.pos[1] - 16 * dt);
+            else m.pos[1] += clamp(g + D.stand - m.pos[1], -16 * dt, 16 * dt);
           }
           return false;
         },
