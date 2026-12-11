@@ -212,7 +212,7 @@ export async function create(S) {
   }
 
   // ------------------------------------------------------------ harm
-  const stats = { burns: 0, spared: 0, hurts: 0, windups: 0, deaths: 0, called: 0, lit: 0 };
+  const stats = { burns: 0, spared: 0, hurts: 0, windups: 0, deaths: 0, called: 0, lit: 0, fires: 0 };
   let fireTick = 0, burnTick = 0, breathBurns = 0;
   /** @type {{ plan: any, at: number[] } | null} */
   let grave = null;
@@ -235,7 +235,10 @@ export async function create(S) {
     if (opened === A) return;
     opened = A;
     bus.emit('beasts:open', { attack, tick: time.ticks });
+    swung(attack);
   }
+  // The fight's own word for it (docs/unbound/controls.md): the blow that was warned of is on its way.
+  const swung = (attack) => bus.emit('strike', { c: body(), attack });
 
   // What its open strike touches, by the posed body itself.
   function strikes(A) {
@@ -260,6 +263,17 @@ export async function create(S) {
       }
     }
   }
+
+  // What its breath leaves on the ground is one fire, carried along with it and left burning
+  // where the breath stopped; off water, one cloud of steam (docs/unbound/fx.md: a fire is two
+  // bodies of air and there are ten in all, so never one to each step of it).
+  /** @type {{ at: number[], end: () => void } | null} */
+  let blaze = null;
+  /** @type {{ at: number[] } | null} */
+  let steam = null;
+  /** @type {any} */
+  let blazeOf = null, steamOf = null;
+  const quench = () => { blaze?.end(); blaze = null; };
 
   // Its breath: whoever is in the body of the fire, and the ground the fire reaches.
   function burns(dt) {
@@ -286,10 +300,15 @@ export async function create(S) {
       burnTick = F.burnEvery;
       const [x, y, z] = met.at;
       if (met.kind !== 'land') {
+        quench();
         fx.particles('drop', 26, [x, y + 0.5, z], { spread: 7, up: 9, size: 0.6, life: 1.6, colour: [0.9, 0.94, 1], alpha: 0.6, drag: 0.8, fall: 6, radius: F.burn * 0.5 });
-        fx.air?.([x, y, z], { radius: F.burn, height: 26, life: 4, kind: 'steam', rise: 7 });
+        if (steamOf !== m.attack) {
+          steamOf = m.attack;
+          steam = fx.column([x, y, z], { radius: F.burn, height: 34, life: 6, kind: 'steam', rise: 8, cap: 0.1 }) ?? null;
+        } else if (steam) { steam.at[0] = x; steam.at[2] = z; }
       } else if (heldAt(x, z, F.burn + F.clearOf)) {
-        // Held ground is not burnt: the fire breaks on it.
+        // Held ground is not burnt: the fire breaks on it, and none is left standing there.
+        quench();
         stats.spared++;
         fx.particles('spark', 10, [x, y + 0.6, z], { spread: 6, up: 5, size: 0.1, life: 0.5, colour: fx.HUES.gold, glow: 2.6, drag: 2, fall: 8, radius: 3 });
       } else {
@@ -299,10 +318,14 @@ export async function create(S) {
         if (alight) stats.lit++;
         blast({ at: [x, y, z], radius: F.burn, damage: 0, fling: 0, by: body(), kind: 'fire', fell: true, scorch: true, fire: alight, shock: false, startle: breathBurns === 0, fx: false, sound: false, heavy: false });
         breathBurns++;
-        fx.fire?.([x, y, z], { radius: F.burn * 0.7, life: F.linger, power: 1 });
+        if (blazeOf !== m.attack || !blaze) {
+          quench();
+          blazeOf = m.attack;
+          blaze = fx.fire([x, y, z], { radius: F.burn * 0.7, life: F.linger + F.breath, power: 1.1 }) ?? null;
+          stats.fires++;
+        } else { blaze.at[0] = x; blaze.at[1] = y; blaze.at[2] = z; }
+        // What it has passed over still flickers for a moment behind the fire that is carried.
         fx.particles('flame', 16, [x, y + 0.8, z], { spread: 5, up: 6, size: 2.6, life: 1.1, colour: fx.HUES.ember, alpha: 0.85, grow: 2.6, glow: 3, drag: 1.4, fall: -2.5, radius: F.burn * 0.6 });
-        fx.particles('dust', 7, [x, y + 2.5, z], { spread: 3, up: 7, size: 4.5, vary: 0.7, life: 3.6, colour: fx.HUES.smoke, alpha: 0.42, grow: 2, drag: 0.8, fall: -1.8, radius: F.burn * 0.5 });
-        fx.light([x, y + 3, z], { colour: fx.HUES.ember, power: 9, reach: 46, life: 0.9 });
       }
     }
   }
@@ -321,19 +344,27 @@ export async function create(S) {
     fx.ring(on, { from: r, to: r * 1.03, life, width: clamp(r * 0.04, 0.25, 1), colour: fx.HUES.ember, power: 2.4 });
   }
   const voice = (name, size = 1, range = 2600) => audio.at(name, m.pos, { size, sp: 'bear' }, range);
-  function dust(at, strength) {
-    const k = near(at, 30, 500);
+  // Its weight come down on the ground: dust at its feet, and from a hard landing a front of it
+  // running out along the ground, clods thrown, and the thud of it heard from where it fell.
+  function dust(at, strength, bare = false) {
+    const k = near(at, 30, 500), wet = terrain.wet(at[0], at[2]);
     fx.particles('dust', 60 * strength, [at[0], at[1] + 0.6, at[2]], { spread: 16 + 10 * strength, up: 3, size: 2.8, vary: 0.8, life: 2.6, colour: fx.HUES.dust, alpha: 0.5, grow: 2.4, drag: 1.1, fall: 0.2, radius: 9, flat: true });
-    if (k > 0) {
-      fx.shake(0.9 * strength * k, { tight: strength < 0.7 });
-      audio.play('thud', { strength: clamp(0.25 + 0.75 * strength * k, 0.1, 1) });
+    if (strength >= 0.6 && !bare) {
+      fx.wave(at, { reach: 30 + 26 * strength, power: 0.5 + 0.5 * strength, kind: wet ? 'water' : 'dust' });
+      if (!wet) fx.debris(at, { n: Math.round(14 * strength), speed: 9 + 8 * strength, size: 0.5 + 0.3 * strength, kind: 'earth', up: 0.6, radius: 7, life: 6 });
     }
+    audio.thud(at, { size: 2.5 + 2.5 * strength, hard: 14 + 26 * strength });
+    if (k > 0) fx.shake(0.9 * strength * k, { tight: strength < 0.7 });
   }
 
-  // Every blow of its own is said before it can land: what, and how long from now.
+  // Every blow of its own is said before it can land: what, and how long from now. It is said
+  // twice: in its own words, and as the fight's `windup` (docs/unbound/controls.md), which the
+  // eye and a dodge read of any foe.
   function warned(attack, warn, data = {}) {
     stats.windups++;
-    bus.emit('beasts:windup', { attack, warn, lands: time.now + warn, tick: time.ticks, ...data });
+    const lands = time.now + warn;
+    bus.emit('beasts:windup', { attack, warn, lands, tick: time.ticks, ...data });
+    bus.emit('windup', { c: body(), lands, attack, at: data.at ?? null });
   }
 
   // Its end, as it is seen and heard: the cry, the marked ground, the crash.
@@ -357,15 +388,23 @@ export async function create(S) {
       const held = heldAt(e.at[0], e.at[2], D.crash.radius), k = clamp(e.fell / 60, D.crash.least, 1);
       // What died on the ground only settles: no blow, no crater.
       const fallen = e.fell >= D.crash.onGround * 2;
+      // Into the sea it is the blast's own tower of spray. On land it is no bomb: the ground is
+      // broken and thrown, and the dust of it stands over the place and runs out along the ground.
       const done = fallen ? quake(e.at, {
         radius: D.crash.radius * k, damage: D.crash.damage * k, fling: D.crash.fling * k, heavy: true,
-        crater: grave?.plan?.ok && !e.wet ? grave.plan : null, fell: !held, scorch: false,
+        crater: grave?.plan?.ok && !e.wet ? grave.plan : null, fell: !held, scorch: false, fx: !!e.wet,
       }) : { crater: null };
       grave = null;
-      dust(e.at, fallen ? 1 : 0.5);
-      if (fallen) {
-        fx.debris?.(e.at, { n: 40, speed: 26, size: 1.3, kind: 'earth', up: 0.7, radius: 14 });
-        fx.air?.(e.at, { radius: 26, height: 70, life: 9, kind: e.wet ? 'steam' : 'dust', rise: 12 });
+      dust(e.at, fallen ? 1 : 0.5, true);
+      swung('crash');
+      if (fallen && !e.wet) {
+        const C = D.crash, r = C.radius * k;
+        fx.debris(e.at, { n: Math.round(70 * k), speed: 30 * k, size: 1.5, kind: 'earth', up: 0.72, radius: r * 0.3, life: 12 });
+        fx.debris(e.at, { n: Math.round(36 * k), speed: 24 * k, size: 1.1, kind: 'rock', up: 0.8, radius: r * 0.22, life: 12 });
+        fx.column(e.at, { radius: r * 0.7, height: r * 1.3, life: C.dust, kind: 'dust', rise: 9 + 8 * k, cap: 0.05, thick: 0.55 });
+        fx.wave(e.at, { reach: r * 2.6, power: 0.8 + 0.5 * k, kind: 'dust' });
+        fx.shockwave(e.at, { reach: r * 4, life: 0.8, strength: 0.9 * k });
+        if (done.crater) audio.collapse(e.at, { seconds: 3.2, strength: 0.7 + 0.5 * k });
       }
       bus.emit('beasts:death', { at: e.at, crater: done.crater, wet: e.wet });
       S.say(`${D.name} is dead`, 5);
@@ -420,7 +459,8 @@ export async function create(S) {
       // It hurts who it falls on only if it fell from a height.
       quake(e.at, { radius: D.slam.radius, damage: D.slam.damage * hard, fling: D.slam.fling * hard, fell: !held, scorch: false, heavy: false, fx: false, sound: hard > 0 });
       dust(e.at, 1);
-      fx.debris?.(e.at, { n: 18, speed: 17, size: 0.8, kind: 'earth', up: 0.6, radius: 8 });
+      swung('slam');
+      if (!terrain.wet(e.at[0], e.at[2])) fx.column(e.at, { radius: D.slam.radius * 0.8, height: 22, life: 5, kind: 'dust', rise: 7, cap: 0.05, thick: 0.4 });
       fx.shockwave(e.at, { reach: 120, life: 0.7, strength: 0.8 });
     } else if (name === 'rights') voice('roar', 0.7);
     else ends(name, e, under);
