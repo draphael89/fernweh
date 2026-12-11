@@ -10,7 +10,8 @@
 //   1b. The cloud veil is not drawn at all with no storm in the picture, and what its march asks
 //      with one in it is held to a bar: counted (readings of the noise to a pixel of the picture),
 //      not timed, so a busy machine cannot change it. tools/unbound/living/cost.mjs times it.
-//   3. Herds near a bolt run, live, and gather again; herds near a fight run.
+//   3. Herds near a bolt run, live, and gather again; herds near a fight run. A blast's own blows
+//      are not heard a second time as a fight's.
 //   4. Left alone, the director starts storms of its own with calm between them, never two that
 //      can strike at once.
 //   5. Nothing of it touches held ground: no bolt, no fire, and no answer to K.
@@ -28,7 +29,7 @@ export default async (kit) => {
   // Everything the living world says on the bus, with the tick it was said on; and what the
   // blast service and the player's own health said beside it.
   const LISTEN = `(() => { const b = ${S}.bus, t = ${S}.time, r = (v) => Math.round(v * 100) / 100, st = ${L}.storms; window.__living = []; window.__heavy = 0;
-    for (const n of ['living:omen', 'living:landed', 'living:bolt', 'living:storm', 'living:act', 'living:fright']) b.on(n, (e) => { __heavy = Math.max(__heavy, st.heavy().length); __living.push({ tick: t.ticks, name: n, at: e && e.at ? e.at.map(r) : null, id: e ? e.id ?? null : null, phase: e ? e.phase ?? null : null, aimed: e ? e.aimed ?? null : null, storm: e ? e.storm ?? null : null }); });
+    for (const n of ['living:omen', 'living:landed', 'living:bolt', 'living:storm', 'living:act', 'living:fright']) b.on(n, (e) => { __heavy = Math.max(__heavy, st.heavy().length); __living.push({ tick: t.ticks, name: n, at: e && e.at ? e.at.map(r) : null, id: e ? e.id ?? null : null, phase: e ? e.phase ?? null : null, aimed: e ? e.aimed ?? null : null, storm: e ? e.storm ?? null : null, far: e ? e.far ?? null : null, dry: e ? e.dry ?? null : null }); });
     b.on('blast', (e) => __living.push({ tick: t.ticks, name: 'blast', at: e.at.map(r), kind: e.blast.kind, hits: e.hits.length }));
     b.on('hurt', (e) => __living.push({ tick: t.ticks, name: 'hurt', dealt: e ? e.dealt ?? null : null }));
     return true; })()`;
@@ -156,6 +157,14 @@ export default async (kit) => {
     const swing = await evaluate(`${U}.tracks.combat.check.last`), ran = await herd(oxen.id, at), told = await evaluate(`${L}.animals.tally`);
     const fright = (await heard()).find((e) => e.name === 'living:fright' && e.tick >= t);
     claim('a blow landed in a fight sends the herd that heard it running, and all but the one struck unhurt', body === 'wizard' && swing?.hits >= 1 && !!fright && told.frights > frights && ran.flee >= ran.n * 0.6 && ran.n >= idle.n - 1, `the wizard's bolt struck one of them for ${swing?.dealt}; ${ran.flee} of ${ran.n} running half a second later`);
+    // A blast's own blows are not the fight's: the blast has frightened for itself (here that
+    // is turned off, so that whatever fright is told could only be the herds' own hearing).
+    await step(240);
+    const where = await herd(oxen.id, at), f1 = await evaluate(`${L}.animals.tally.frights`), t1 = await ticks();
+    const struck = await evaluate(`${S}.blast({ at: [${where.x}, ${S}.terrain.height(${where.x}, ${where.z}), ${where.z}], radius: ${Math.ceil(where.spread * 2 + 20)}, damage: 0.01, kind: 'check', startle: false, scorch: false, fell: false, fire: false, shock: false, fx: false, sound: false, heavy: false }).hits.length`);
+    await step(6);
+    const told1 = (await heard()).filter((e) => e.name === 'living:fright' && e.tick >= t1), f2 = await evaluate(`${L}.animals.tally.frights`);
+    claim('a blast\'s own blows are not heard as a fight\'s: it has frightened for itself', struck >= 1 && told1.length === 0 && f2 === f1, `${struck} of the herd struck by a blast with its own fright turned off; ${f2 - f1} frights told after it (the fight's blow above is the control)`);
   }
 
   // ---- 1. drawn, and travelling
@@ -229,6 +238,11 @@ export default async (kit) => {
   claim('and leaves quiet between them: a calm, and no bolt landing in it', rests.length >= 1 && rests.every((q) => (q.to - q.from) / 120 >= PACE.calm[0] - 0.1) && inCalm.length === 0, `${rests.map((q) => Math.round((q.to - q.from) / 120)).join(', ')} s of calm (no less than ${PACE.calm[0]} s); ${inCalm.length} bolts in it, ${landed.length} outside it`);
   const order = bolts.map((e) => e.storm).filter((id, i, all) => i === 0 || all[i - 1] !== id);
   claim('never two storms that can strike at once', await evaluate('__heavy') === 1 && new Set(order).size === order.length, `at most ${await evaluate('__heavy')} at any event; bolts from storms ${order.join(', then ')}`);
+  // Track 4 keeps 64 scars for the whole world: only a bolt near the player may spend one.
+  const fell = log.filter((e) => e.name === 'living:bolt' && e.dry), off = fell.filter((e) => e.far > STORM.bolt.near);
+  const marks = await evaluate(`(${U}.tracks.fx.check.scars.all ?? []).map((s) => [s.x, s.z])`);
+  const marked = (e) => marks.some((m) => Math.hypot(m[0] - e.at[0], m[1] - e.at[2]) < 4);
+  claim(`no bolt that fell more than ${STORM.bolt.near} m from the player left a scar`, off.length >= 3 && !off.some(marked) && marks.length <= fell.length - off.length, `${off.length} dry bolts beyond ${STORM.bolt.near} m, ${off.filter(marked).length} of them marked; ${fell.length - off.length} fell nearer, and the world has ${marks.length} scars (the called bolt's mark, above, is the control)`);
   const reach = STORM.bolt.radius + STORM.bolt.clear;
   const near = await evaluate(`(() => { const t = ${S}.terrain, o = ${JSON.stringify(bolts.map((e) => e.at))}; let within = 0, least = 1e9; for (const a of o) { if (t.held(a[0], a[2], ${reach} - 1).length) within++; let lo = 0, hi = 3000; if (t.held(a[0], a[2], hi).length) { while (hi - lo > 1) { const m = (lo + hi) / 2; if (t.held(a[0], a[2], m).length) hi = m; else lo = m; } least = Math.min(least, hi); } } return { within, least }; })()`);
   const tally = (await state()).tally, hurts = log.filter((e) => e.name === 'hurt');

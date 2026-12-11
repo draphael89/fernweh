@@ -27,7 +27,10 @@ by then and takes nothing; one who only walks is about 5 m off and still takes s
 from 1.4 km off so that it is seen from there. The rest is track 4's: thunder in `S.audio.thunder`
 (late by its distance, written to `S.audio.log`), the black mark (`S.fx.scorch` through the blast,
 a scar that needs no fire map), flames under their own smoke where the ground caught (`S.fx.fire`)
-and smoke alone where it did not (`S.fx.column`). Track 4's `S.fx.arc` was run in the bolt's place
+and smoke alone where it did not (`S.fx.column`). Only a bolt within 400 m of the player leaves
+the mark (`STORM.bolt.near`): track 4 keeps 64 scars for the whole world and saves them with it,
+and a storm left to itself threw 58 dry bolts farther off than that in 450 s, which would have
+pushed the black of the player's own craters out of the list unseen. Track 4's `S.fx.arc` was run in the bolt's place
 on 2026-12-11 and looked at from 110 m and 1.4 km: far off it is the stronger, a broad bright
 band; near, the band is some 3 m wide and shows the joints of its ribbon as dark notches. So the
 storm kept its own line. Track 4's thunder sounds four at once and no more, so bolts that are
@@ -36,7 +39,9 @@ that finds no voice free is heard in the living world's own thunder instead.
 
 **Herds answer.** A blast frightens for itself (`S.blast` calls the life sim's `quake`). Added
 here: a blow landed in a fight sends the grazing herds within 80 m of it running as one
-(`animals.js`, `sim.fright()`). When the fear leaves them they drift together and graze again,
+(`animals.js`, `sim.fright()`). A blast's own blows are not heard a second time: they were, until
+track 1's check showed what came of it (a cataclysm's thirty dead each sent the herds about them
+bolting, and aurochs in flight gored a wolf that stood beyond the spell's reach). When the fear leaves them they drift together and graze again,
 which is the life sim's own doing.
 
 **A director.** `director.js` paces what happens as calm, omen, spectacle and aftermath, and says
@@ -111,8 +116,9 @@ the room they always had).
 - A bolt beside the eye is a thin white broken line, a light on the ground and a white frame.
   It has no broad glow about the line itself (track 4's arc has, but see above).
 - The game keeps one fire map 1.5 km across. A bolt within 400 m of the player moves it, so that
-  it can set fire; fires far off then go out. Bolts farther off and outside the map leave their
-  scar and their smoke but set nothing alight.
+  it can set fire; fires far off then go out. A bolt farther off fells its trees and stands its
+  smoke up (within 2.6 km) but leaves no black mark and, outside the map, sets nothing alight:
+  fly to where a far bolt fell and the ground is as it was.
 - Whether a near bolt's thunder is heard was read from `S.audio.log` and not listened to: in a
   stepped page the game's clock outruns the sound's, track 4's four voices fill, and `heard` is
   false for some. In play the storm's bolts leave about three ringing at once.
@@ -188,6 +194,11 @@ under 0.2 ms; the rest is the march).
      voice. A voice that let the nearest win would be better than either.
    - `S.fx.fire` of radius 5 is right from 40 m; from a kilometre off its lit smoke reads as one
      yellow flame 60 m tall.
+   - Scars: 64 are kept for the world, the oldest dropped first, and all are saved. A kind that
+     is dropped before the others and not saved would let a far bolt mark the ground. And the
+     row "a minute on nothing is left but the scar" in `tools/unbound/fx.mjs` counts every scar
+     in the world (`after.scars === 1`); it failed on this branch while far bolts still left
+     theirs, and would be safer counting the scars at its own blast.
 3. **Lead (foundation), `S.blast`**: `life.quake()` under a blast frightens wolves, bears and birds
    as well as herds, every one within 120 m, and `S.blast` skips scorch and fire only for water,
    not for rain. Both are fine for a bolt; said here in case a spell wants otherwise.

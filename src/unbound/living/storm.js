@@ -210,7 +210,7 @@ export function createStorms(S, help, hazards, voice) {
       if (burning) fx.fire?.(foot, { radius: 5, life: 9, power: 0.8 });
       else fx.column?.(foot, { radius: 5, height: 70, life: 12, kind: 'smoke', rise: 9, cap: 0.1 });
     }
-    bus.emit('living:bolt', { at, storm: cell.id, hits: told.hits.length, killed: told.killed, felled: told.felled, lit: burning, aimed: !!p.aimed });
+    bus.emit('living:bolt', { at, far: d, dry, storm: cell.id, hits: told.hits.length, killed: told.killed, felled: told.felled, lit: burning, aimed: !!p.aimed });
     return told;
   }
 
