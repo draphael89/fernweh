@@ -113,6 +113,79 @@ claim('loops close without a jump', worstSeam < 1.6, `worst seam ${worstSeam.toF
 claim('landing and standing, no wing joint is under the ground', wingBones.length >= 30 && lowestWing > rig.ground, `lowest ${(lowestWing - rig.ground).toFixed(2)} m over the ground (${lowestAt})`);
 claim('nothing leaps between frames', worstStep < 12, `fastest joint ${worstStep.toFixed(2)} m a frame (${stepAt})`);
 
+// Struck, dying, falling and brought down, no part of it passes through another. A picture shows
+// this from one side only, so it is measured: between the middle lines of bones, and across each
+// sail from finger to finger at every joint. (The file before this one put a forepaw 2.2 m from
+// the middle of its own jaw as it fell, crossed one wing through the other, and a hind leg
+// through a sail: all three fail here.) Lying, its tail and legs rest on its own sails, so
+// those two are not asked of the crash.
+{
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const clamp01 = (x) => Math.min(Math.max(x, 0), 1);
+  // The least distance between two straight pieces.
+  const between = (p1, q1, p2, q2) => {
+    const d1 = sub(q1, p1), d2 = sub(q2, p2), r = sub(p1, p2), a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r), c = dot(d1, r), b = dot(d1, d2);
+    let s = 0, t = 0;
+    if (a > 1e-9 && e > 1e-9) {
+      const den = a * e - b * b;
+      s = den > 1e-9 ? clamp01((b * f - c * e) / den) : 0;
+      t = (b * s + f) / e;
+      if (t < 0) { t = 0; s = clamp01(-c / a); } else if (t > 1) { t = 1; s = clamp01((b - c) / a); }
+    } else if (a > 1e-9) s = clamp01(-c / a);
+    else if (e > 1e-9) t = clamp01(f / e);
+    return Math.hypot(...sub([p1[0] + d1[0] * s, p1[1] + d1[1] * s, p1[2] + d1[2] * s], [p2[0] + d2[0] * t, p2[1] + d2[1] * t, p2[2] + d2[2] * t]));
+  };
+  const has = (n) => rig.byName[n] !== undefined;
+  const piece = (n) => { const i = rig.byName[n]; return [[solved.heads[i * 3], solved.heads[i * 3 + 1], solved.heads[i * 3 + 2]], boneReach(rig, solved, i)]; };
+  const HEAD = ['head', 'jaw'].filter(has);
+  const LIMBS = ['L', 'R'].flatMap((sd) => ['arm', 'forearm', 'paw', 'thigh', 'shin', 'hock', 'foot'].map((n) => `${n}.${sd}`)).filter(has);
+  const TAIL = [3, 4, 5, 6, 7, 8, 9, 10].map((k) => `tail${k}`).filter(has);
+  const wingOf = (sd) => ['radius', 'hand', 'thumb', ...[1, 2, 3, 4].flatMap((f) => ['a', 'b', 'c'].map((j) => `f${f}${j}`))].map((n) => `${n}.${sd}`).filter(has);
+  const sailsOf = (sd) => [1, 2, 3].flatMap((f) => ['a', 'b', 'c'].map((j) => [`f${f}${j}.${sd}`, `f${f + 1}${j}.${sd}`])).filter(([x, y]) => has(x) && has(y)).map(([x, y]) => [piece(x)[1], piece(y)[1]]);
+  // The nearest of each kind in the pose that is solved.
+  const nearest = () => {
+    const out = { headLimb: Infinity, wingWing: Infinity, tailWing: Infinity, limbSail: Infinity };
+    const wings = { L: wingOf('L').map(piece), R: wingOf('R').map(piece) }, sails = { L: sailsOf('L'), R: sailsOf('R') };
+    const head = HEAD.map(piece), limbs = LIMBS.map(piece), tail = TAIL.map(piece);
+    for (const h of head) for (const l of limbs) out.headLimb = Math.min(out.headLimb, between(...h, ...l));
+    for (const x of wings.L) for (const y of [...wings.R, ...sails.R]) out.wingWing = Math.min(out.wingWing, between(...x, ...y));
+    for (const x of wings.R) for (const y of sails.L) out.wingWing = Math.min(out.wingWing, between(...x, ...y));
+    for (const t of tail) for (const y of [...wings.L, ...wings.R, ...sails.L, ...sails.R, ...limbs]) out.tailWing = Math.min(out.tailWing, between(...t, ...y));
+    for (const x of [...head, ...limbs]) for (const y of [...sails.L, ...sails.R]) out.limbSail = Math.min(out.limbSail, between(...x, ...y));
+    return out;
+  };
+  const LEAST = { headLimb: 3.5, wingWing: 1.5, tailWing: 1.5, limbSail: 1.5 };
+  const worst = { headLimb: [Infinity, ''], wingWing: [Infinity, ''], tailWing: [Infinity, ''], limbSail: [Infinity, ''] };
+  for (const name of ['hit', 'death', 'fall', 'crash']) {
+    const clip = rig.clips[name];
+    if (!clip) continue;
+    for (let f = 0; f <= clip.frames; f++) {
+      sampleClip(rig, name, f / clip.fps, pose);
+      solve(rig, pose, solved);
+      const n = nearest();
+      for (const k of name === 'crash' ? ['headLimb', 'wingWing'] : Object.keys(worst)) if (n[k] < worst[k][0]) worst[k] = [n[k], `${name} at ${(f / clip.fps).toFixed(2)}s`];
+    }
+  }
+  const says = (k) => `${worst[k][0].toFixed(2)} m (${worst[k][1]})`;
+  claim('struck, dying, falling and brought down, no limb of it comes to its own head', worst.headLimb[0] >= LEAST.headLimb, `the nearest a leg's middle line comes to the head's or the jaw's: ${says('headLimb')}; ${LEAST.headLimb} m is the least allowed`);
+  claim('and neither wing crosses the other', worst.wingWing[0] >= LEAST.wingWing, `the nearest a bone of one wing comes to a bone or a sail of the other: ${says('wingWing')}; ${LEAST.wingWing} m is the least allowed`);
+  claim('and in the air neither its tail nor a leg goes through a sail', worst.tailWing[0] >= LEAST.tailWing && worst.limbSail[0] >= LEAST.limbSail, `the tail's nearest to a wing or a leg ${says('tailWing')}; a leg's or the head's nearest to a sail ${says('limbSail')}; ${LEAST.tailWing} m is the least allowed`);
+  // The control: one wing swung at the shoulder right over the back and through the other, a
+  // little at a time, must be found crossing it on the way.
+  const lean = new Float32Array(rig.count * 4), shoulder = rig.byName['humerus.R'];
+  let found = Infinity, foundAt = 0;
+  if (shoulder !== undefined && rig.clips.fall) {
+    sampleClip(rig, 'fall', 0.5, pose);
+    for (let turn = 0.02; turn < 3.1; turn += 0.02) {
+      lean.set([0, 0, Math.sin(turn / 2), Math.cos(turn / 2)], shoulder * 4);
+      solve(rig, pose, solved, lean);
+      const d = nearest().wingWing;
+      if (d < found) { found = d; foundAt = turn; }
+    }
+  }
+  claim('control: one wing swung over the back and through the other is found crossing it', found < LEAST.wingWing * 0.5, `${found.toFixed(2)} m between them, ${Math.round(foundAt * 180 / Math.PI)} degrees round`);
+}
+
 // Mixing two poses half and half lies between them, and mixing all the way gives the other.
 sampleClip(rig, 'glide', 0.5, pose);
 sampleClip(rig, 'flap', 0.5, other);

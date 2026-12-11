@@ -114,6 +114,8 @@ export default async (kit) => {
   // ---- every attack is announced
   console.log('  Every attack is announced before it can hurt');
   const gaps = {};
+  // The eye (docs/unbound/controls.md): what it has framed, how much of the lean it asks, and how far off the dragon's body is over the ground.
+  const EYE = `(() => { const k = ${U}.tracks.controls.check, c = ${B}.parts.find((p) => p.group === 'body'), f = ${S}.player.feet(); return { framed: k.framed, give: k.give, off: c ? Math.hypot(c.at[0] - f[0], c.at[2] - f[2]) : null }; })()`;
   // One attack: the scene set, then the ticks from its warning to the first tick it could hurt,
   // and to the first hurt if the player stood there for it.
   async function attack(name, { d, up, act = name, opens = name, most = 600, turn = Math.PI, into = null }) {
@@ -121,14 +123,22 @@ export default async (kit) => {
     const t0 = await ticks();
     if (into) await evaluate(into); else await put(d, up, act, { turn });
     let w = null, o = null;
+    // What the controls' eye holds (track 3's own handle), before the warning and at every look between it and the blow.
+    const eye = { before: await evaluate(EYE), looks: 0, held: 0, winding: 0, far: null, give: 0 };
     for (let i = 0; i < most && !o; i += 6) {
       await step(6);
       w ??= (await told('windup', t0)).find((e) => e.attack === name) ?? null;
       if (w) o = (await told(opens === 'slam' ? 'slam' : opens === 'crash' ? 'crashed' : 'open', w.tick)).find((e) => opens === 'slam' || opens === 'crash' || e.attack === opens) ?? null;
+      if (w && !o) {
+        const e = await evaluate(EYE);
+        eye.looks++;
+        eye.far ??= e.off;
+        if (e.framed?.kind === 'dragon') { eye.held++; eye.give = Math.max(eye.give, e.give); if (e.framed.winding) eye.winding++; }
+      }
     }
     await step(140);
     const hurt = w ? (await told('hurt', w.tick)).find((e) => e.of === name) ?? null : null;
-    gaps[name] = { warn: w?.warn ?? null, at: w?.tick ?? null, open: w && o ? o.tick - w.tick : null, hurt: w && hurt ? hurt.tick - w.tick : null, dealt: hurt?.dealt ?? 0 };
+    gaps[name] = { warn: w?.warn ?? null, at: w?.tick ?? null, open: w && o ? o.tick - w.tick : null, hurt: w && hurt ? hurt.tick - w.tick : null, dealt: hurt?.dealt ?? 0, eye };
     await rest();
     return gaps[name];
   }
@@ -138,9 +148,51 @@ export default async (kit) => {
   await attack('strafe', { d: 320, up: 120, opens: 'fire', most: 3000 });
   await attack('swoop', { d: 200, up: 120, opens: 'swoop', most: 2400 });
   await attack('slam', { d: 70, up: 30, opens: 'slam', into: `(() => { const S = ${S}, f = S.player.feet(); ${B}.place({ x: f[0] + 70, y: S.terrain.height(f[0] + 70, f[2]) + 30, z: f[2], yaw: -Math.PI / 2 }, 'circle'); return ${B}.mind.stagger(); })()` });
+  // ---- struck down: how it lies on the ground that is there, and how it gets up off it
+  // (measured here, claimed below with the other rows of the ground). A second body, posed from
+  // the same state but neither laid to the ground nor propped off it, is the control of both.
+  await evaluate(`(async () => {
+    const P = await import('/src/render/dragon-pose.js'), H = await import('/src/render/hero-mesh.js');
+    const bare = P.makeDragon(H.parseHero(await (await fetch('/assets/dragon.hero')).arrayBuffer()).header), t = ${S}.terrain;
+    const ground = (x, z) => Math.max(t.height(x, z), 0);
+    // (layDragon is asked once so the bare body knows what height the lying pose means for each part.)
+    window.__bare = () => { const st = ${B}.mind.state(); P.layDragon(bare, st, ground); P.poseDragon(bare, st); return P.dragonGround(bare, st, ground); };
+    return true;
+  })()`);
+  const down = { lay: null, bare: null, leg: Infinity, legAt: '', bareLeg: Infinity, looks: 0 };
+  {
+    await wizard();
+    await evaluate(`(() => { const S = ${S}, f = S.player.feet(); ${B}.place({ x: f[0] + 70, y: S.terrain.height(f[0] + 70, f[2]) + 30, z: f[2], yaw: -Math.PI / 2 }, 'circle'); return ${B}.mind.stagger(); })()`);
+    for (let i = 0; i < 1800; i += 3) {
+      await step(3);
+      const s = await dragon();
+      if (s.act !== 'down') { if (down.looks) break; continue; }
+      if (s.phase === 'lie' && s.time > 3 && !down.lay) { down.lay = { ...(await evaluate(`${B}.onGround`)), laid: s.lay }; down.bare = await evaluate('window.__bare()'); }
+      if (s.phase === 'rise' || s.phase === 'up') {
+        const g = await evaluate(`${B}.onGround`), b = await evaluate('window.__bare()');
+        down.looks++;
+        if (g.leg < down.leg) { down.leg = g.leg; down.legAt = `${r1(s.time)} s into ${s.clip}`; }
+        down.bareLeg = Math.min(down.bareLeg, b.leg);
+      }
+    }
+    await rest();
+  }
+
   for (const name of ['bite', 'tail', 'breath', 'strafe', 'swoop', 'slam']) {
     const g = gaps[name];
     claim(`its ${name} is announced at least ${WARNING} s before it can hurt`, g.open !== null && g.open >= WARNING * 120 && (g.hurt === null || g.hurt >= g.open), g.open === null ? `no warning and opening seen (${JSON.stringify(g)})` : `${r2(g.open / 120)} s from the warning to the first tick it could hurt${g.hurt === null ? '' : `; it took ${r1(g.dealt)} from a wizard who stood there, ${r2(g.hurt / 120)} s after the warning`}`);
+  }
+  // The eye on foot. Its warnings go out as the fight's `windup`, and the controls' eye leans to
+  // whatever is winding up within its reach (SOFT.far, over the ground, to the body's middle) and
+  // in front of the look. Nothing of the dragon's turns the eye on foot: this is track 3's doing.
+  {
+    const reach = await evaluate(`${U}.tracks.controls.check.TUNE.SOFT.far`);
+    const said = (n) => { const e = gaps[n].eye; return `${n} from ${e.far === null ? '?' : Math.round(e.far)} m: ${e.winding} of ${e.looks} looks`; };
+    const inside = ['bite', 'tail'].filter((n) => gaps[n].eye.far !== null && gaps[n].eye.far < reach), outside = ['breath', 'strafe', 'swoop', 'slam'].filter((n) => !(gaps[n].eye.far < reach));
+    claim('on foot the eye frames it as it winds up to bite and to swing its tail: held as the one winding up at every look from the warning to the blow', inside.length === 2 && inside.every((n) => gaps[n].eye.looks >= 8 && gaps[n].eye.winding === gaps[n].eye.looks && gaps[n].eye.give > 0.5),
+      `${['bite', 'tail'].map(said).join('; ')}; the lean asked ${r2(Math.min(...['bite', 'tail'].map((n) => gaps[n].eye.give)))} of its most; the eye reaches ${reach} m`);
+    control('before the warning the eye held nothing as winding up', ['bite', 'tail'].every((n) => !gaps[n].eye.before.framed?.winding), ['bite', 'tail'].map((n) => `${n}: ${gaps[n].eye.before.framed ? `${gaps[n].eye.before.framed.kind}, winding ${gaps[n].eye.before.framed.winding}` : 'nothing framed'}`).join('; '));
+    control(`and from beyond the eye's ${reach} m it frames nothing of it, though the warning was sent (asked of track 3, docs/unbound/beasts.md)`, outside.length >= 2 && outside.every((n) => gaps[n].eye.winding === 0), outside.map(said).join('; '));
   }
   // The dodge (X, docs/unbound/controls.md) is safe for a third of a second: pressed in the
   // warning, a little before the jaws can close, it is not bitten. Nothing of the dragon's knows
@@ -274,16 +326,24 @@ export default async (kit) => {
     await step(40);
     control('with the button not pressed it loses nothing to the wizard', (await hp()) === h0, `its health ${r1(await hp())} after 40 ticks`);
     const t0 = await ticks();
-    await click(); await step(8);
-    let saw = await last();
-    const hit = (await told('hit', t0))[0];
-    claim('the wizard wounds it with the left button', saw?.form === 'wizard' && saw.hits === 1 && (await hp()) < h0 && !!hit, `${r1(h0 - await hp())} taken, on the ${hit?.part} (worth ${D.parts[hit?.part]})`);
+    // The bolt is thrown, not struck (src/unbound/combat/kit.js bolt(), bolts.js): it leaves the hand
+    // for whichever of the dragon's bodies is nearest the middle of the picture and flies there at
+    // ATTACKS.wizard.speed, so the wound comes some ticks after the button, and no later than the
+    // flight to the dragon's own middle would take.
+    const speed = await evaluate(`${U}.tracks.combat.check.ATTACKS.wizard.speed`), off = await evaluate(`(() => { const f = ${S}.player.feet(), p = ${B}.state.pos; return Math.hypot(p[0] - f[0], p[2] - f[2]); })()`);
+    await click();
+    let saw = null;
+    for (let i = 0; i < 120 && !((saw = await last())?.form === 'wizard' && saw.hits >= 1); i++) await step(1);
+    const hit = (await told('hit', t0))[0], flew = hit ? hit.tick - t0 : null, most = Math.ceil(off / speed * 120) + 8;
+    claim('the wizard wounds it with the left button: the bolt is thrown, and lands in the time its flight takes', saw?.form === 'wizard' && saw.hits === 1 && (await hp()) < h0 && !!hit && flew >= 2 && flew <= most,
+      `${r1(h0 - await hp())} taken, on the ${hit?.part} (worth ${D.parts[hit?.part]}), ${flew} ticks after the button; the dragon's middle is ${Math.round(off)} m off and a bolt flies ${speed} m a second, so ${most} ticks at most`);
     h0 = await hp();
     await kit.stand({ x: HOME.x, z: HOME.z + 150, heading: 0 }); await step(10);
     await tap('Digit3'); await step(40);
-    await click(); await step(8);
+    const reach = await evaluate(`${U}.tracks.combat.check.ATTACKS.wizard.range`);
+    await click(); await step(160);
     saw = await last();
-    control('a bolt from 180 m off takes nothing from it', saw?.form === 'wizard' && saw.hits === 0 && (await hp()) === h0, `${saw?.hits} hit, its health ${r1(await hp())}`);
+    control('a bolt from 180 m off takes nothing from it', saw?.form === 'wizard' && saw.hits === 0 && (await hp()) === h0, `${saw?.hits} hit in 160 ticks (a bolt flies ${reach} m), its health ${r1(await hp())}`);
   }
   await rest();
   // the bird: a pass along its flank, begun out of reach
@@ -327,11 +387,12 @@ export default async (kit) => {
   claim('it dies when its health is gone, by the bird\'s own talons', !p.alive && p.saw?.killed >= 1 && !!dying, `health ${p.h0} before the blow, ${r1(p.h1)} after; killed: ${p.saw?.killed}`);
   const top = await dragon();
   // How it lies: its lowest part against the ground under that part, and how far under the ground
-  // the middle of any part of it is. (Its soles say nothing once it is on its back.)
+  // the middle of any part of it is. (Its soles say nothing once it is down on its breast: every
+  // part of what can be struck is asked.)
   const lying = () => evaluate(`(() => { const t = ${S}.terrain; let low = Infinity, sunk = Infinity;
     for (const q of ${B}.parts) { const over = q.at[1] - Math.max(t.height(q.at[0], q.at[2]), 0); low = Math.min(low, over - q.r); sunk = Math.min(sunk, over); }
     return { low, sunk }; })()`);
-  const onGround = (l) => l.low > -3 && l.low < 1 && l.sunk > -1.5;
+  const onGround = (l) => l.low > -1 && l.low < 1 && l.sunk > 0;
   const aloft = await lying();
   // The player is set down out of the way of it, and watches.
   await kit.stand(HOME); await step(4);
@@ -364,6 +425,17 @@ export default async (kit) => {
   claim('and comes to rest on the ground', lies.mode === 'dead' && !later.alive && onGround(after) && later.speed === 0 && Math.hypot(later.pos[0] - lies.pos[0], later.pos[1] - lies.pos[1], later.pos[2] - lies.pos[2]) < 0.3,
     `its lowest part ${r1(after.low)} m from the ground under it, no part's middle more than ${r1(Math.max(0, -after.sunk))} m under the ground; still for two seconds, ${later.clip}; the player ${Math.round(Math.hypot(later.pos[0] - (await kit.me()).x, later.pos[2] - (await kit.me()).z))} m off`);
   control('hanging in the air it does not pass for lying on the ground', !onGround(aloft), `its lowest part ${r1(aloft.low)} m over the ground`);
+  // Laid to the ground that is there (the crater its own crash cut, or the hillside): every bone
+  // of its neck, tail, wings and legs ends as high over the ground under it as the lying pose
+  // has it over level ground. The bare body is the same pose not laid to anything.
+  const fits = await evaluate(`${B}.onGround`), bare = await evaluate('window.__bare()');
+  claim('dead, it is laid to the ground that is there: no bone of it under the ground, each as high over it as the pose has it over level ground', fits.low > 0 && fits.off < 0.5,
+    `the lowest end of a bone ${r2(fits.low)} m over the ground (${fits.lowest}); the worst ${r2(fits.off)} m from where the pose means it (${fits.worst})`);
+  control('the same pose not laid to that ground is not: parts of it are under the ground or well over it', bare.low < 0 || bare.off > 1, `its lowest ${r2(bare.low)} m (${bare.lowest}), its worst ${r2(bare.off)} m off (${bare.worst})`);
+  claim('struck down it lies the same way, on the ground that is there', !!down.lay && down.lay.laid === 1 && down.lay.low > 0 && down.lay.off < 0.5,
+    down.lay ? `the lowest end of a bone ${r2(down.lay.low)} m over the ground (${down.lay.lowest}); the worst ${r2(down.lay.off)} m from where the pose means it (${down.lay.worst}); not laid, ${r2(down.bare.off)} m (${down.bare.worst})` : 'it never lay');
+  claim('and it gets up with its legs on the ground, not in it', down.looks > 20 && down.leg > 0.1, `the lowest a leg bone's end comes to the ground as it gets up and leaves it: ${r2(down.leg)} m over (${down.legAt}), at ${down.looks} looks`);
+  control('the same getting up with nothing keeping its legs out of the ground puts them under it', down.bareLeg < -0.3, `${r2(down.bareLeg)} m`);
   const dead = await evaluate(`${S}.combat.all().filter((c) => c.kind === 'dragon' && c.alive).length`);
   claim('dead, nothing of it is left to strike or be struck', dead === 0 && !(await evaluate(`${B}.state.attack`)), `${dead} living bodies of it in S.combat`);
 

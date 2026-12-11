@@ -12,17 +12,19 @@
 //     aimAt: [x, y, z],      // optional: a world point the mouth is brought to bear on
 //     aim: [x, y, z],        // or: a world direction the head turns toward
 //     aimWeight: 0..1,       // how much of that turn it makes (default 1)
+//     lean,                  // optional: on the ground, the turns that fit it to the ground there is (layDragon, weighLean, propDragon); it looks at nothing then
 //     fire: 0..1,            // optional: the furnace in the throat (left out: the clip's own curve)
 //     breath: 0..1, breathSince, breathEnded,   // optional: fire leaving the mouth (see dragonBreath)
 //     vel: [x, y, z],        // optional: its speed, metres a second, so its fire is left behind it
 //     clock: seconds,        // optional: the fire's own clock (left out: `time`)
 //     hurt: 0..1, scale: 1 } // a blow's flash; its size
 // Clips stay in place: the game moves `pos` and `quat`. Only a beat's bob, a lunge's reach, the
-// body's own attitude (rearing to hover, settling to land), the tail swipe's whole turn, the roll
-// onto its back and crash's last metres down are in the clips. stoop, fire, bite, tailswipe, hit,
+// body's own attitude (rearing to hover, settling to land), the tail swipe's whole turn, the tip
+// onto one shoulder as it dies and crash's last metres down are in the clips. stoop, fire, bite, tailswipe, hit,
 // death and land all begin in the hover. stoop ends as dive begins; death ends as fall begins
 // (fall loops while the game drops it); crash is for the ground, with pos.y at standing height
-// over it (ground height - rig.ground), and ends still; land ends as stand begins. Each clip's
+// over it (ground height - rig.ground), and ends lying on its breast and one shoulder, every part
+// of it laid on level ground (layDragon lays it to ground that is not level); land ends as stand begins. Each clip's
 // events (seconds) are in rig.clips[name].events: stoop { windup, active }, fire { windup,
 // active, recover }, bite and tailswipe { windup, active, hit, recover }, death { limp },
 // crash { touch, still }, land { touch }, flap and hover { down, up }.
@@ -32,6 +34,22 @@ import { Q, V, clamp } from '../core/math.js';
 const NECK = ['neck1', 'neck2', 'neck3', 'neck4', 'neck5', 'neck6', 'head'];
 const SHARE = [0.08, 0.12, 0.15, 0.17, 0.17, 0.16, 0.15];     // of the turn toward the aim, root to skull
 const MAX_TURN = 1.25;                                          // radians the neck will bring the head round
+
+// A body lying on the ground: its chains, root to tip, and how far each bone of one may be tipped
+// from how the clip leaves it (radians). A chain that hangs from another comes after it.
+const CHAINS = (() => {
+  const run = (names, most) => names.map((n) => [n, most]);
+  const out = [run(['waist', 'hips'], 0.16), run(NECK, 0.24), run(Array.from({ length: 10 }, (_, k) => `tail${k + 1}`), 0.14)];
+  for (const s of ['L', 'R']) {
+    const fingers = [1, 2, 3, 4].flatMap((f) => ['a', 'b', 'c'].map((j) => `f${f}${j}.${s}`));
+    out.push([[`humerus.${s}`, 0.6], ...run([`radius.${s}`, `hand.${s}`, `thumb.${s}`, ...fingers], 0.5)]);
+    out.push(run([`thigh.${s}`, `shin.${s}`, `hock.${s}`, `foot.${s}`], 0.6));
+    out.push(run([`arm.${s}`, `forearm.${s}`, `paw.${s}`], 0.6));
+  }
+  return out.flat();
+})();
+// Getting up, what its legs may not put under the ground, and how near the ground each may come (m).
+const LEGS = ['L', 'R'].flatMap((s) => [[`thigh.${s}`, 0.9], [`shin.${s}`, 0.6], [`hock.${s}`, 0.4], [`foot.${s}`, 0.2], [`arm.${s}`, 0.7], [`forearm.${s}`, 0.45], [`paw.${s}`, 0.2]]);
 
 export function makeDragon(header) {
   const rig = compileRig(header);
@@ -46,13 +64,111 @@ export function makeDragon(header) {
 const turned = (state, v) => (state.quat ? Q.rotate(state.quat, v) : v);
 const place = (state, p) => V.add(state.pos, V.scale(turned(state, p), state.scale ?? 1));
 
+// Lays a lying body to the ground that is there. The clip leaves every part of it at its own
+// height over level ground (rig.ground under its origin), and the ground it has fallen on is a
+// crater's bowl or a hillside: so each bone of each chain, root to tip, is tipped about a level
+// axis until its far end is as high over the ground under it as the clip had it over level
+// ground, by no more than the chain allows. groundAt(x, z): the ground's height in the world.
+// Returns the turns in full; weighLean makes them in part, and the result is state.lean. The
+// buffer is this dragon's own and is written again by the next call.
+export function layDragon(d, state, groundAt, clip = 'crash') {
+  const { rig } = d, s = state.scale ?? 1;
+  const L = d.lying ??= { pose: makePose(rig), solved: makeSolved(rig), lean: new Float32Array(rig.count * 4), clear: [], clip: '' };
+  sampleClip(rig, clip, rig.clips[clip].seconds, L.pose);
+  if (L.clip !== clip) {
+    solve(rig, L.pose, L.solved);
+    L.clear = CHAINS.map(([name]) => (rig.byName[name] === undefined ? 0 : boneReach(rig, L.solved, rig.byName[name])[1] - rig.ground));
+    L.clip = clip;
+  }
+  const lean = L.lean, heads = L.solved.heads;
+  const inward = state.quat ? [-state.quat[0], -state.quat[1], -state.quat[2], state.quat[3]] : null;
+  lean.fill(0);
+  CHAINS.forEach(([name, most], k) => {
+    const i = rig.byName[name];
+    if (i === undefined) return;
+    solve(rig, L.pose, L.solved, lean);
+    const a = place(state, [heads[i * 3], heads[i * 3 + 1], heads[i * 3 + 2]]), b = place(state, boneReach(rig, L.solved, i));
+    const v = V.sub(b, a), long = V.len(v), level = Math.hypot(v[0], v[2]);
+    if (level < 1e-4 * long) return;
+    const want = Math.asin(clamp((groundAt(b[0], b[2]) + L.clear[k] * s - a[1]) / long, -1, 1));
+    const by = clamp(want - Math.atan2(v[1], level), -most, most);
+    if (Math.abs(by) < 1e-4) return;
+    // About the level axis square to the bone: a turn the right way round lifts its far end.
+    const axis = [-v[2] / level, 0, v[0] / level];
+    lean.set(Q.axis(inward ? Q.rotate(inward, axis) : axis, by), i * 4);
+  });
+  return lean;
+}
+
+// Turns made in part: `from` (or none) by `weight` 0..1 into `out`, which may be `from` itself.
+export function weighLean(from, weight, out) {
+  for (let o = 0; o < out.length; o += 4) {
+    const w = from ? from[o + 3] : 0;
+    if (w === 0 || weight <= 0) { out[o] = out[o + 1] = out[o + 2] = out[o + 3] = 0; continue; }
+    const sign = w < 0 ? -weight : weight, x = from[o] * sign, y = from[o + 1] * sign, z = from[o + 2] * sign, ww = 1 + (Math.abs(w) - 1) * weight;
+    const n = 1 / Math.hypot(x, y, z, ww);
+    out[o] = x * n; out[o + 1] = y * n; out[o + 2] = z * n; out[o + 3] = ww * n;
+  }
+  return out;
+}
+
+// Getting up off the ground, its legs are carried from lying sprawled to standing by a cross-fade
+// that knows nothing of the ground: so each bone of a leg, hip to toe, whose far end the pose
+// would put under the ground is tipped up until it is not. `lean` (state.lean as it stands, one
+// turn a bone) is added to in place and returned; the pose is the one poseDragon makes of `state`.
+export function propDragon(d, state, groundAt, lean) {
+  const { rig, solved } = d, s = state.scale ?? 1, heads = solved.heads;
+  const pose = sampled(d, state);
+  const inward = state.quat ? [-state.quat[0], -state.quat[1], -state.quat[2], state.quat[3]] : null;
+  for (const [name, clear] of LEGS) {
+    const i = rig.byName[name];
+    if (i === undefined) continue;
+    solve(rig, pose, solved, lean);
+    const a = place(state, [heads[i * 3], heads[i * 3 + 1], heads[i * 3 + 2]]), b = place(state, boneReach(rig, solved, i));
+    const v = V.sub(b, a), long = V.len(v), level = Math.hypot(v[0], v[2]);
+    const short = groundAt(b[0], b[2]) + clear * s - b[1];
+    if (short <= 0 || level < 1e-4 * long) continue;
+    const by = Math.min(Math.asin(clamp((b[1] + short - a[1]) / long, -1, 1)) - Math.atan2(v[1], level), 1.3);
+    if (by < 1e-4) continue;
+    const axis = [-v[2] / level, 0, v[0] / level], o = i * 4;
+    const turn = Q.axis(inward ? Q.rotate(inward, axis) : axis, by);
+    lean.set(lean[o + 3] === 0 && lean[o] === 0 && lean[o + 1] === 0 && lean[o + 2] === 0 ? turn : Q.mul(turn, [lean[o], lean[o + 1], lean[o + 2], lean[o + 3]]), o);
+  }
+  return lean;
+}
+
+// How a posed body sits on the ground (poseDragon first): the lowest far end of any bone of its
+// chains over the ground under it, the same of its legs alone, and, once layDragon has been asked
+// for this body, how far the worst end is from the height the lying pose means it to have (m).
+export function dragonGround(d, state, groundAt) {
+  const { rig, solved } = d, s = state.scale ?? 1, legs = new Set(LEGS.map(([n]) => n));
+  const out = { low: Infinity, lowest: '', leg: Infinity, off: 0, worst: '' };
+  CHAINS.forEach(([name], k) => {
+    const i = rig.byName[name];
+    if (i === undefined) return;
+    const e = place(state, boneReach(rig, solved, i)), over = e[1] - groundAt(e[0], e[2]);
+    if (over < out.low) { out.low = over; out.lowest = name; }
+    if (legs.has(name)) out.leg = Math.min(out.leg, over);
+    const off = d.lying ? Math.abs(over - d.lying.clear[k] * s) : 0;
+    if (off > out.off) { out.off = off; out.worst = name; }
+  });
+  return out;
+}
+
+function sampled(d, state) {
+  const { rig, a, b } = d;
+  const pose = sampleClip(rig, state.clip, state.time, a);
+  const mix = state.from ? clamp(state.mix ?? 1) : 1;
+  return mix < 1 ? mixPoses(sampleClip(rig, state.from.clip, state.from.time, b), a, mix, a) : pose;
+}
+
 // Poses the skeleton for a state; returns what hero-clips' solve() wrote (matrices in model space).
 export function poseDragon(d, state) {
-  const { rig, a, b, solved, lean } = d;
-  let pose = sampleClip(rig, state.clip, state.time, a);
-  const mix = state.from ? clamp(state.mix ?? 1) : 1;
-  if (mix < 1) pose = mixPoses(sampleClip(rig, state.from.clip, state.from.time, b), a, mix, a);
+  const { rig, solved, lean } = d;
+  const pose = sampled(d, state);
   d.curves = pose.curves;
+  // On the ground where it fell or getting up from it, it is fitted to the ground and looks at nothing.
+  if (state.lean) return solve(rig, pose, solved, state.lean);
   const weight = state.aim || state.aimAt ? clamp(state.aimWeight ?? 1) : 0;
   if (weight <= 0) return solve(rig, pose, solved);
   // Where the head points as the clip leaves it, then the least turn that brings it onto the aim.

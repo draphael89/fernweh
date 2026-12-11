@@ -43,17 +43,20 @@ humerus and radius (.L/.R), thigh (.L/.R), arm (.L/.R). The head is the one to m
 Clips (30 a second): glide, flap, hover, dive, fall and stand loop; stoop, fire, bite, tailswipe,
 hit, death, crash and land play once. They stay in place (the game moves the dragon): the root
 carries only a beat's bob, a lunge's reach, the hover's rearing, the tail swipe's whole turn, the
-roll onto its back and, in crash, the last metres down. stoop, fire, bite, tailswipe, hit, death
+tip onto one shoulder as it dies and, in crash, the last metres down. stoop, fire, bite, tailswipe, hit, death
 and land begin in the hover's pose; fire, bite, tailswipe and hit return to it.
   stoop      rears and tips over into the dive: ends as dive begins (the game noses it down
              from `active`).
   tailswipe  coils, then turns the whole body once round its own height; the tail crosses in
              front at `hit`.
-  death      thrown back, rolls onto its back: ends as fall begins. fall rocks and flutters
-             while the game drops it (and turns it, if it likes).
+  death      thrown back, then gone limp and tipping breast first over one shoulder: ends as
+             fall begins. fall rocks and flutters, wings torn up over the back, neck and legs
+             hanging, while the game drops it (and turns it, if it likes).
   crash      for when it reaches the ground: the game sets the origin at standing height over
              the ground (pos.y = ground height - performance.ground) and the clip carries it
-             down onto its back, throws it up once and leaves it still.
+             down onto its breast and one shoulder, throws it up once and leaves it lying: neck
+             and tail along the ground, wings fallen open, no part under level ground by more
+             than a hand (the game lays it to the ground it really has: dragon-pose.js).
   land       ends as stand begins; stand is mantled (wings raised and half open): no wing joint
              goes under the ground in either (tools/dragon-check.mjs holds them to it).
 Events, in frames:
@@ -220,7 +223,7 @@ def rigid(V, F, col, rough, mat, bone, name, loom=None):
 
 
 def build_trim():
-    """What grows out of the hide, left side and midline: horns, spikes, teeth, eyes, claws, tongue, the tail's blade."""
+    """What grows out of the hide, left side and midline: horns, spikes, teeth, eyes, claws, tongue."""
     left, middle = [], []
     for V, F, u, _ in A.horn_meshes():
         left.append(rigid(V, F, paint.horn(u), u, "horn", "head", "horn"))
@@ -241,9 +244,29 @@ def build_trim():
         left.append(rigid(V, F, paint.horn(u, 0.75), u, "horn", f"{bone}.L", "claw"))
     V, F, u = A.tongue()
     middle.append(rigid(V, F, paint.blend(paint.FLESH, paint.FLESH * 1.5, u), 0.4, "mouth", "jaw", "tongue"))
-    V, F, u = A.tail_blade()
-    middle.append(rigid(V, F, paint.horn(0.55 + 0.45 * u, 1.0), u, "horn", "tail9", "tailblade"))
     return left, middle
+
+
+def build_fluke(skin):
+    """The tail's fluke. It is the tail's own end, so every ring of it is bound as the tail's
+    skin beside it is (and, past the skin's end, as its last ring is): where the tail bends the
+    fluke bends with it, and the two do not part."""
+    V, F, along, out, top = A.tail_blade()
+    tailward = np.where(skin.V[:, 1] > 2.0)[0]
+    ys = skin.V[tailward, 1]
+    weights = {name: np.zeros(len(V)) for name in skin.weights}
+    for y in np.unique(V[:, 1]):
+        near = tailward[np.abs(ys - y) < 0.035]
+        if not len(near):
+            near = tailward[np.abs(ys - ys.max()) < 0.035]
+        mine = V[:, 1] == y
+        for name, w in skin.weights.items():
+            weights[name][mine] = w[near].mean()
+    weights = {name: w for name, w in weights.items() if w.max() > 0.02}
+    total = sum(weights.values())
+    weights = {name: w / total for name, w in weights.items()}
+    # a horn's sheen is the second byte: dull along the rib, a little more toward the worn edge
+    return Part(V, F, paint.fluke(along, out, top), 0.10 + 0.35 * out, MAT["horn"], weights=weights, name="fluke")
 
 
 def build_spines(skin):
@@ -451,7 +474,7 @@ def main():
     arm = make_rig(bones)
     log("weighting the skin")
     skin.weights = heat_weights(skin, arm, names)
-    parts = [skin] + head + middle + build_spines(skin) + left + [wing.mirrored(p, Part) for p in left]
+    parts = [skin] + head + middle + build_spines(skin) + [build_fluke(skin)] + left + [wing.mirrored(p, Part) for p in left]
     if not FAST:
         log("tracing occlusion")
         occlusion(parts, reach=0.42)

@@ -5,10 +5,11 @@ player, not the game's, so the two check each other).
 
     blender -b --factory-startup --python-exit-code 1 --python tools/blender/dragon_render.py -- --out DIR
         [--hero PATH] [--views side,front34,rear34,top,front,head,under] [--clip NAME --t SECONDS]
-        [--strip CLIP:N[:VIEW]] [--size 960x540] [--clay] [--samples 32]
+        [--strip CLIP:N[:VIEW]] [--size 960x540] [--clay] [--samples 32] [--ground]
 
 --views renders stills and joins them into turnaround.png; --strip renders N poses across a clip
-from one view into strip-CLIP.png, read left to right, top to bottom.
+from one view into strip-CLIP.png, read left to right, top to bottom. --ground lays level ground
+where the file says a standing dragon's soles are (for the clips that end on it).
 """
 import base64
 import json
@@ -40,6 +41,7 @@ SIZE = [int(v) for v in arg("--size", "960x540").split("x")]
 CLAY = "--clay" in ARGS
 SAMPLES = arg("--samples", 32)
 COLS = arg("--cols", 0)
+GROUND = "--ground" in ARGS
 
 # name: (azimuth from the front toward the dragon's left, elevation, distance, target in Blender metres, lens mm)
 CAMERAS = {
@@ -54,6 +56,17 @@ CAMERAS = {
     "body": (75, 10, 60, (0, 0, -1), 50),
     "ground": (55, 6, 165, (0, 2, 5), 50),
     "fight": (20, -6, 190, (0, 0, 0), 35),
+    # for what lies on the ground
+    "down34": (40, 30, 100, (0, 4, -7), 50),
+    "downrear": (150, 26, 100, (0, 6, -7), 50),
+    "downright": (-55, 24, 100, (0, 4, -7), 50),
+    "low": (78, 4, 90, (0, 4, -6), 50),
+    "lowfront": (12, 5, 80, (0, -4, -6), 50),
+    "above": (0, 88, 120, (0, 6, 0), 50),
+    "headlow": (-40, 9, 34, (-3, -19, -8), 50),
+    "tailend": (140, 24, 30, (0, 33, -1), 50),
+    "tailtop": (180, 70, 34, (0, 32, -1), 50),
+    "far": (62, 8, 420, (0, 6, 0), 50),
 }
 
 
@@ -315,6 +328,17 @@ def main():
     header, h = load_hero(HERO)
     scene, cam = stage()
     obj = build(header, h)
+    if GROUND:
+        z = header["performance"]["ground"]
+        mesh = bpy.data.meshes.new("ground")
+        mesh.from_pydata([(-400, -400, z), (400, -400, z), (400, 400, z), (-400, 400, z)], [], [(0, 1, 2, 3)])
+        earth = bpy.data.materials.new("ground")
+        earth.use_nodes = True
+        bsdf = earth.node_tree.nodes["Principled BSDF"]
+        bsdf.inputs["Base Color"].default_value = (0.30, 0.27, 0.22, 1)
+        bsdf.inputs["Roughness"].default_value = 0.95
+        mesh.materials.append(earth)
+        scene.collection.objects.link(bpy.data.objects.new("ground", mesh))
     if VIEWS:
         set_pose(obj, header, h, CLIP, T)
         paths = []
