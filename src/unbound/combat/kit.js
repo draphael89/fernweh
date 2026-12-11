@@ -18,6 +18,9 @@ import { clamp, lerp, wrap, V } from '../../core/math.js';
 import { ATTACKS, FLOW } from './tune.js';
 
 const BUFFER = 0.22;      // a press this long before a move is ready is not lost
+// The lightning from an orb, a nova or a slam to each thing it struck (fx.arc): kept under the
+// power at which every one of them would thunder and flash the whole picture.
+const ARC = 0.4;
 
 /**
  * @param {any} S the shared services
@@ -134,7 +137,6 @@ export function createKit(S, bolts, actor) {
       if (share < 1) {
         const far = V.dist(n.pos, at), steps = Math.max(4, Math.round(far / 3));
         for (let i = 1; i <= steps; i++) fx.particles(i % 3 ? 'spark' : 'feather', 1, V.lerp(n.pos, at, i / steps), { spread: 1.5, up: 0.3, size: i % 3 ? 0.1 : 0.22, life: 0.3 + 0.2 * (i / steps), colour: fx.HUES.white, glow: 2.4, drag: 2.5, fall: 0.4 });
-        fx.arc?.(n.pos, at, { power: 0.5, life: 0.18, branches: 0 });
         // A little of the stoop is the bird's own: it is carried toward the mark.
         if (actor.clear() > 14) { const to = V.norm(V.sub(at, n.pos)); actor.push(to[0] * 12, to[1] * 9, to[2] * 12); }
       }
@@ -156,8 +158,8 @@ export function createKit(S, bolts, actor) {
     // Where the wind meets the ground, and what it does there.
     const reach = Math.min(G.range * 0.6, Math.max(actor.clear(), 2) / Math.max(-down[1], 0.25));
     const p = V.mad(n.pos, down, reach), at = [p[0], ground(p[0], p[2]) + 0.3, p[2]];
-    fx.wave?.(at, { reach: 22, life: 0.7, power: 1, kind: 'dust' });
-    fx.vortex?.(V.lerp(n.pos, at, 0.5), { radius: 5, height: reach, life: 0.5, power: 0.8, kind: 'wind' });
+    fx.wave(at, { reach: 22, life: 0.7, power: 1, kind: 'dust' });
+    fx.vortex(V.lerp(n.pos, at, 0.5), { radius: 5, height: reach, life: 0.5, power: 0.8, kind: 'wind' });
     fx.ring(at, { from: 1.5, to: 20, life: 0.55, width: 1.4, colour: fx.HUES.white, power: 1.3, soft: 1 });
     fx.particles('dust', 30, at, { spread: 17, up: 2.2, size: 1.3, vary: 0.8, life: 1.2, colour: fx.HUES.dust, alpha: 0.32, grow: 2.2, drag: 1.3, fall: 0.3, flat: true, radius: 3, cx: n.dir[0] * 9, cz: n.dir[2] * 9 });
     fx.particles('leaf', 16, at, { spread: 13, up: 5, size: 0.22, life: 1.5, drag: 1, fall: 2.5, radius: 3 });
@@ -175,9 +177,9 @@ export function createKit(S, bolts, actor) {
     const p = why?.c ? combat.middle(why.c) : V.mad(n.pos, n.dir, 5);
     const at = [p[0], why?.c ? p[1] : ground(p[0], p[2]) + 0.4, p[2]];
     const done = burst(rec, at, { radius: B.radius, damage: Math.min(B.most, B.base + B.perSpeed * n.speed), fling: B.fling, lift: B.lift, heavy: true });
-    fx.wave?.(at, { reach: B.radius * 2.2, life: 0.9, power: 1.4, kind: 'dust' });
-    fx.debris?.(at, { n: 26, speed: 15, size: 0.4, kind: 'earth', up: 13, life: 1.8 });
-    fx.column?.(at, { radius: 5, height: 20, life: 2.4, kind: 'dust', rise: 9 });
+    fx.wave(at, { reach: B.radius * 2.2, life: 0.9, power: 1.4, kind: 'dust' });
+    fx.debris(at, { n: 26, speed: 15, size: 0.4, kind: 'earth', up: 0.75, life: 7 });
+    fx.column(at, { radius: 5, height: 20, life: 2.4, kind: 'dust', rise: 9 });
     fx.ring(at, { from: 1, to: B.radius * 1.5, life: 0.5, width: 1.6, colour: fx.HUES.white, power: 2.6 });
     fx.ring(at, { from: 0.5, to: B.radius, life: 0.8, width: 2.6, colour: fx.HUES.gold, power: 1.5, soft: 1 });
     fx.particles('dust', 44, at, { spread: 22, up: 9, size: 1.5, vary: 0.8, life: 1.7, colour: fx.HUES.earth, alpha: 0.5, grow: 2.2, drag: 0.9, fall: 5, radius: B.radius * 0.3 });
@@ -230,8 +232,8 @@ export function createKit(S, bolts, actor) {
     fx.ring(low, { from: 0.8, to: r, life: 0.26, width: 0.5, colour: fx.HUES.gold, power: third ? 2.2 : 1.3 });
     if (third) {
       fx.ring(low, { from: 0.5, to: r * 1.5, life: 0.5, width: 1.4, colour: fx.HUES.white, power: 1.6, soft: 1 });
-      fx.wave?.(low, { reach: r * 2, life: 0.6, power: 1, kind: 'dust' });
-      fx.debris?.(low, { n: 14, speed: 9, size: 0.3, kind: 'earth', up: 8, life: 1.3 });
+      fx.wave(low, { reach: r * 2, life: 0.6, power: 1, kind: 'dust' });
+      fx.debris(low, { n: 14, speed: 9, size: 0.3, kind: 'earth', up: 0.65, life: 5 });
       fx.shockwave(low, { reach: 30, life: 0.45, strength: 0.5 });
     }
     fx.shake(third ? 0.5 : 0.22, { tight: !third });
@@ -366,8 +368,8 @@ export function createKit(S, bolts, actor) {
       fx.particles('dust', 22, at, { spread: 15, up: 5, size: 1.2, vary: 0.8, life: 1.4, colour: fx.HUES.earth, alpha: 0.42, grow: 2, drag: 1, fall: 4, radius: r * 0.3 });
       fx.light(V.add(at, [0, 1.5, 0]), { colour: hue(), power: 30 + 30 * k, reach: r * 5, life: 0.7 });
       fx.shockwave(at, { reach: r * 3.5, life: 0.55, strength: 0.5 + 0.5 * k });
-      fx.debris?.(at, { n: 10 + 14 * k, speed: 12, size: 0.3, kind: 'earth', up: 10, life: 1.5 });
-      for (const h of done.hits.slice(0, 4)) fx.arc?.(at, combat.middle(h.c), { power: 0.8, life: 0.2, branches: 1 });
+      fx.debris(at, { n: 10 + 14 * k, speed: 12, size: 0.3, kind: 'earth', up: 0.7, life: 6 });
+      for (const h of done.hits.slice(0, 4)) fx.arc(at, combat.middle(h.c), { power: ARC, life: 0.2, branches: 1 });
       told(O.name, 'lands', { at, hits: done.hits.length, k });
     };
     bolts.spawn({
@@ -385,7 +387,7 @@ export function createKit(S, bolts, actor) {
     const N = T.wizard.nova, rec = begin(N.name), at = actor.middle(), feet = actor.feet();
     for (const f of combat.sphere(at, N.radius, actor.who)) {
       land(rec, f.c, { amount: N.damage, kind: 'spell', name: N.name, from: [at[0], at[1] - 1, at[2]], knock: N.knock, lift: N.lift, stagger: N.stagger });
-      fx.arc?.(at, combat.middle(f.c), { power: 0.7, life: 0.2, branches: 1 });
+      fx.arc(at, combat.middle(f.c), { power: ARC, life: 0.2, branches: 1 });
     }
     const low = [feet[0], feet[1] + 0.2, feet[2]];
     fx.ring(low, { from: 0.5, to: N.radius, life: 0.3, width: 0.8, colour: fx.HUES.white, power: 2.6 });
@@ -409,10 +411,10 @@ export function createKit(S, bolts, actor) {
     const k = clamp(fallen / 30);
     fx.ring(at, { from: 1, to: r * 1.7, life: 0.5, width: 1.8, colour: fx.HUES.white, power: 3.2 });
     fx.ring(at, { from: 0.5, to: r * 1.1, life: 0.9, width: 3, colour: hue(), power: 2, soft: 1 });
-    fx.wave?.(at, { reach: r * 2.4, life: 1, power: 1.2 + k, kind: 'dust' });
-    fx.debris?.(at, { n: 20 + 30 * k, speed: 14 + 8 * k, size: 0.45, kind: 'rock', up: 14, life: 2 });
-    fx.column?.(at, { radius: r * 0.4, height: 14 + 30 * k, life: 3, kind: 'dust', rise: 10 });
-    for (const h of done.hits.slice(0, 5)) fx.arc?.(V.add(at, [0, 1, 0]), combat.middle(h.c), { power: 1, life: 0.25, branches: 2 });
+    fx.wave(at, { reach: r * 2.4, life: 1, power: 1.2 + k, kind: 'dust' });
+    fx.debris(at, { n: 20 + 30 * k, speed: 14 + 8 * k, size: 0.45, kind: 'rock', up: 0.8, life: 9 });
+    fx.column(at, { radius: r * 0.4, height: 14 + 30 * k, life: 3, kind: 'dust', rise: 10 });
+    for (const h of done.hits.slice(0, 5)) fx.arc(V.add(at, [0, 1, 0]), combat.middle(h.c), { power: ARC, life: 0.25, branches: 2 });
     fx.particles('spark', 110, at, { spread: 22, up: 13, size: 0.16, life: 1.1, colour: hue(), glow: 3.6, drag: 0.9, fall: 10, radius: r * 0.2 });
     fx.particles('dust', 44, at, { spread: 20, up: 10, size: 1.5, vary: 0.8, life: 1.8, colour: fx.HUES.earth, alpha: 0.5, grow: 2.2, drag: 0.8, fall: 6, radius: r * 0.3 });
     fx.particles('dust', 30, at, { spread: 28, up: 1.5, size: 2, vary: 0.7, life: 1.6, colour: fx.HUES.dust, alpha: 0.3, grow: 2.4, drag: 1, fall: 0.2, radius: r * 0.4, flat: true });

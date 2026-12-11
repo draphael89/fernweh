@@ -90,7 +90,7 @@ export function createDirector(S, { foes, rivals, rivalView }) {
     audio.play('omen', {});
     fx.light(where, { colour: wave.rival ? fx.HUES.ember : fx.HUES.blood, power: 22, reach: 90, life: D.omen + 0.6, rise: D.omen });
     fx.ring([st.at[0], st.at[1] + 0.3, st.at[2]], { from: 26, to: 2, life: D.omen, width: 0.9, colour: wave.rival ? fx.HUES.ember : fx.HUES.blood, power: 3 });
-    fx.column?.(where, { radius: 3, height: 26, life: D.omen + 1.5, kind: wave.rival ? 'ash' : 'dust', rise: 7 });
+    fx.column(where, { radius: 3, height: 26, life: D.omen + 1.5, kind: wave.rival ? 'ash' : 'dust', rise: 7 });
     if (wave.rival) rivalView.warm();
     bus.emit('combat:omen', { wave, at: st.at, lands: time.now + D.omen });
     return true;

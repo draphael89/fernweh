@@ -12,8 +12,9 @@
 //   bird      talons from a level pass flown by hand, gale, dive-bomb, feather storm
 //   wolves    a pack takes turns, never more than two at once, and breaks when half are dead
 //   bear      swipe, slam and charge each warned; it is hurt more while it is spent
-//   eagle     an eagle warns, stoops and hurts the bird; a roll slips it; the bird kills it
+//   eagle     an eagle warns, stoops and hurts the bird; a roll (X) in time slips it, one too soon does not
 //   sky       talons struck from the sky bring an eagle down on the bird
+//   hold      the world stands still only for a great blow the player dealt, took, or stood near
 //   hud       health, the moves of the body, the foe's bar and state, the marks over the world
 //   director  calm, an omen, a fight, calm again; nothing is sent on a stepped page unasked
 //   rival     a wizard who is not the player: warned casts, hurt, killed
@@ -44,7 +45,7 @@ export default async (kit) => {
       S.bus.on('death', (e) => note('death', { id: idOf(e.target), sp: e.target.native?.sp ?? e.target.kind, mine: e.hit?.by === S.player.combatant, kind: e.hit?.kind }));
       S.bus.on('hit', (e) => note('hit', { target: idOf(e.target), mine: e.hit.by === S.player.combatant, dealt: e.dealt, killed: e.killed, kind: e.hit.kind, move: e.hit.name, air: e.air, heavy: !!e.hit.heavy, open: e.target.open ?? 1 }));
       S.bus.on('attack', (e) => note('attack', { form: e.form, move: e.move, shifted: e.shifted }));
-      for (const n of ['fallen', 'respawn', 'shift', 'combat:omen', 'combat:fight', 'combat:calm', 'combat:broke', 'combat:broken', 'combat:slipped', 'combat:sky', 'combat:tell']) S.bus.on(n, (e) => note(n, { cast: e?.cast, lands: e?.lands, won: e?.won, total: e?.total }));
+      for (const n of ['fallen', 'respawn', 'shift', 'controls:dodge', 'combat:omen', 'combat:fight', 'combat:calm', 'combat:broke', 'combat:broken', 'combat:slipped', 'combat:sky', 'combat:tell']) S.bus.on(n, (e) => note(n, { cast: e?.cast, lands: e?.lands, won: e?.won, total: e?.total }));
       S.bus.on('combat:move', (e) => note(e.actor.player ? 'move' : 'rmove', { move: e.move, phase: e.phase }));
       const hs = S.time.hitstop; window.__frozen = 0; S.time.hitstop = (n) => { __frozen++; return hs.call(S.time, n); };
       return true; })()`);
@@ -161,10 +162,13 @@ export default async (kit) => {
     claim('G on the ground: a nova throws up the wolf beside the wizard', novaNear.move === 'Shock nova' && novaNear.hits === 1 && up > 0.5, `${novaNear.hits} hit for ${Math.round(novaNear.dealt)}, ${r1(up)} m off the ground, moved ${r1(thrown(was, await places([near]))[0])} m`);
     kit.control('the same nova with the wolf 22 m off touches nothing', novaFar.move === 'Shock nova' && novaFar.hits === 0 && farWolf.health > 0.99, `${novaFar.hits} hit`);
 
-    // The meteor slam: out of the bird, in the air.
-    const fall = async (slam) => {
+    // The meteor slam: out of the bird, in the air. The wizard comes out of the bird with the
+    // bird's pace, so the fall is flown once alone to learn how far on it comes down (a hand
+    // would judge it by eye), and the pack is stood there for the same fall again.
+    const fall = async (slam, carry = null) => {
       await quiet(); await wing(34, 30);
-      const under = [await put('wolf', 14, -2), await put('wolf', 16, 2), await put('wolf', 18, 0)];
+      const from = await kit.me();
+      const under = carry === null ? [] : [await put('wolf', carry - 2, -2), await put('wolf', carry, 2), await put('wolf', carry + 2, 0)];
       await step(2);
       const t = await ticks();
       await tap('Digit3'); await step(12);
@@ -177,11 +181,11 @@ export default async (kit) => {
       if (slam) await kit.shot('combat-slam-lands');
       await step(50);
       if (slam) await kit.shot('combat-slam-after');
-      const hits = await mine(t), landed = await told('move', t, `e.phase === 'lands'`);
-      return { armed, hits, landed, dead: (await places(under)).filter((w) => w && !w.alive).length, fell: r1(down / 120) };
+      const hits = await mine(t), landed = await told('move', t, `e.phase === 'lands'`), to = await kit.me();
+      return { armed, hits, landed, dead: (await places(under)).filter((w) => w && !w.alive).length, fell: r1(down / 120), carried: Math.hypot(to.x - from.x, to.z - from.z) };
     };
-    const plain = await fall(false), slammed = await fall(true);
-    claim('1 then 3 then G: the wizard comes out of the bird in the air, and its fall is a blow that kills what it lands among', slammed.armed && slammed.landed.length === 1 && distinct(slammed.hits) >= 2 && slammed.dead >= 1, `armed, ${slammed.fell} s falling, ${distinct(slammed.hits)} wolves hit, ${slammed.dead} dead`);
+    const scouted = await fall(false), plain = await fall(false, scouted.carried), slammed = await fall(true, scouted.carried);
+    claim('1 then 3 then G: the wizard comes out of the bird in the air, and its fall is a blow that kills what it lands among', slammed.armed && slammed.landed.length === 1 && distinct(slammed.hits) >= 2 && slammed.dead >= 1, `armed, ${slammed.fell} s falling and ${r1(slammed.carried)} m carried on, ${distinct(slammed.hits)} wolves hit for ${slammed.hits.map((h) => Math.round(h.dealt)).join(', ')}, ${slammed.dead} dead`);
     kit.control('the same fall without G hurts nothing', !plain.armed && plain.hits.length === 0 && plain.dead === 0, `${plain.hits.length} hits`);
 
     // The ward.
@@ -494,16 +498,19 @@ export default async (kit) => {
         if (!e) break;
         if (wind && !shot && how === 'cruise' && e.phase === 'windup') { await step(70); await kit.shot('combat-eagle-warns'); shot = true; }
         if (e.phase === 'stoop') nearest = Math.min(nearest, e.far);
-        if (how === 'roll' && e.phase === 'stoop' && e.far < 34 && !rolled) { await tap('KeyQ'); rolled = true; }
+        // X is the roll, and safe for 0.42 s: pressed as the stoop arrives it is still safe when
+        // the blow comes; pressed a full roll too soon, the safe moment is spent before it.
+        if ((how === 'roll' && e.phase === 'stoop' && e.far < 15 && !rolled) || (how === 'early' && e.phase === 'stoop' && e.far < 46 && !rolled)) { await tap('KeyX'); rolled = true; if (how === 'roll') { await step(4); await kit.shot('combat-eagle-rolled'); } }
         strike = await firstOf('strike', t);
       }
       if (how === 'cruise') await kit.shot('combat-eagle-strikes');
       await step(30);
-      return { id, wind, strike, rolled, w: await warned(t), slipped: (await told('combat:slipped', t)).length };
+      return { id, wind, strike, rolled, w: await warned(t), slipped: (await told('combat:slipped', t)).length, dodges: (await told('controls:dodge', t)).length, safe: await evaluate(`${U}.tracks.controls.check.TUNE.SAFE.bird`) };
     };
-    const cruise = await sortie('cruise'), roll = await sortie('roll');
+    const cruise = await sortie('cruise'), roll = await sortie('roll'), early = await sortie('early');
     claim('an eagle sent at a bird that flies straight on: it cries its warning, stoops, and strikes', !!cruise.wind && cruise.strike?.lands && cruise.w.hurt.length === 1 && cruise.w.least >= 0.9, `warned ${r1(cruise.w.least)} s before it struck, ${Math.round(cruise.w.taken)} taken`);
-    kit.control('the same eagle, and the bird rolls (Q) as it comes in: it goes by', roll.rolled && roll.strike && !roll.strike.lands && roll.slipped === 1 && roll.w.hurt.length === 0, `the blow landed: ${roll.strike?.lands}, slipped: ${roll.slipped}, ${Math.round(roll.w.taken)} taken`);
+    claim('the same eagle, and the bird rolls (X) as the stoop arrives: the blow comes while the roll is still safe, and finds nothing', roll.rolled && roll.dodges === 1 && roll.strike && !roll.strike.lands && roll.slipped === 1 && roll.w.hurt.length === 0, `1 roll paid for; the blow landed: ${roll.strike?.lands}, slipped: ${roll.slipped}, ${Math.round(roll.w.taken)} taken`);
+    kit.control('the same roll made too soon (X when the stoop is still 46 m off): its safe moment is spent before the blow, and the eagle strikes', early.rolled && early.dodges === 1 && early.strike?.lands && early.slipped === 0 && early.w.hurt.length === 1, `safe for ${early.safe} s; the blow landed: ${early.strike?.lands}, ${Math.round(early.w.taken)} taken`);
     errors('the eagle');
   }
 
@@ -536,12 +543,25 @@ export default async (kit) => {
   }
 
   // ------------------------------------------------------------------------------------------
-  // A hand on the keys that fights: it turns the eye and the body with A and D (and W and S on the wing),
-  // rides with W and Shift, and presses the three moves when they would reach. It reads where
-  // things are, as eyes do, and touches nothing but the keys and the mouse.
+  // A hand on the keys and the mouse that fights. On foot the mouse turns the eyes: a headless
+  // browser will not hold the pointer, so the eyes are turned as tools/unbound/controls.mjs turns
+  // them, by the left button pressed, drawn across and let go (which is also a press of the
+  // attack, so it is done while the bolt is still coming back to the hand when it can be). On
+  // hooves the keys ask a way relative to the eyes, which come round behind the run; on the wing
+  // A and D bank and W and S pitch. It reads where things are, as eyes do, and touches nothing
+  // but the keys and the mouse.
   const wrap = (a) => ((((a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
   const lim = (v, a, b) => Math.min(b, Math.max(a, v));
   const bot = { held: new Set(), out: false };
+  // The eyes turned by `rad` with the mouse: the left button down, drawn across, let go (0.004 rad a pixel, src/main.js).
+  const drag = async (rad) => {
+    const dx = Math.round(lim(rad / 0.004, -260, 260)), x0 = 640 - Math.round(dx / 2), n = Math.max(1, Math.ceil(Math.abs(dx) / 90));
+    if (!dx) return;
+    await mouse('mouseMoved', x0, 300);
+    await mouse('mousePressed', x0, 300, 'left', 1);
+    for (let i = 1; i <= n; i++) await mouse('mouseMoved', Math.round(x0 + (dx * i) / n), 300, 'left', 1);
+    await mouse('mouseReleased', x0 + dx, 300, 'left', 0);
+  };
   const hands = async (want) => {
     for (const k of [...bot.held]) if (!want.has(k)) { await kit.key(k, false); bot.held.delete(k); }
     for (const k of want) if (!bot.held.has(k)) { await kit.key(k, true); bot.held.add(k); }
@@ -550,7 +570,7 @@ export default async (kit) => {
   const sense = (ids = []) => evaluate(`(() => { const S = ${S}, c = ${C}, p = S.player, b = p.body(), m = p.middle(), k = c.kit, foes = c.foes, f = p.feet();
     for (const id of ${JSON.stringify(ids)}) { const a = S.life.byId.get(id); if (a && a.alive && !a.gone && !foes.some((o) => o.id === id)) foes.push({ id, sp: a.sp, phase: 'calm', move: '', t: 0, lands: 0, far: Math.hypot(a.x - f[0], a.z - f[2]), x: a.x, y: a.y, z: a.z, hp: S.combat.of(a)?.hp ?? 1 }); }
     const eye = p.aim(10).dir;
-    return { form: p.form, hp: p.hp, alive: p.alive, x: m[0], y: m[1], z: m[2], yaw: b.heading ?? b.yaw, look: Math.atan2(eye[0], -eye[2]), pitch: b.pitch ?? 0, speed: b.speed ?? 0, clear: p.clear(), now: S.time.now, tick: S.time.ticks,
+    return { form: p.form, hp: p.hp, alive: p.alive, x: m[0], y: m[1], z: m[2], yaw: b.heading ?? b.yaw, look: Math.atan2(eye[0], -eye[2]), eyes: S.game.traveller.look.yaw, wind: p.wind, pitch: b.pitch ?? 0, speed: b.speed ?? 0, clear: p.clear(), now: S.time.now, tick: S.time.ticks,
       foes, cool: k.cooling, ward: k.ward, rush: k.rush, rivals: c.rivals.filter((r) => r.alive) }; })()`);
   // One beat of the hand: what it holds and what it presses, for what it sees. `skill`: it wards and rolls too.
   const act = async (s, skill) => {
@@ -559,37 +579,48 @@ export default async (kit) => {
     const live = marks.filter((f) => f.phase !== 'flee'), all = live.length ? live : marks;
     if (!all.length || !s.alive) return hands(want);
     const d3 = (f) => Math.hypot(f.x - s.x, f.y - s.y, f.z - s.z), flat = (f) => Math.hypot(f.x - s.x, f.z - s.z);
-    // On foot and on hooves A and D turn the eye, and the body follows it when it moves: a bolt
-    // goes the way the eye looks, so the wizard aims by the eye. Hooves fall where the body
-    // faces, so the horse steers by the body. On the wing the two are one.
     const brg = (f) => wrap(Math.atan2(f.x - s.x, -(f.z - s.z)) - s.yaw);
     const t = all.reduce((a, b) => (d3(a) < d3(b) ? a : b)), far = flat(t);
-    const eyed = wrap(Math.atan2(t.x - s.x, -(t.z - s.z)) - s.look), off = s.form === 'wizard' ? eyed : brg(t);
+    // `eyed`: how far the mark is off the picture (where a bolt goes). `asked`: off the eyes themselves.
+    const eyed = wrap(Math.atan2(t.x - s.x, -(t.z - s.z)) - s.look), asked = wrap(Math.atan2(t.x - s.x, -(t.z - s.z)) - s.eyes), off = s.form === 'wizard' ? eyed : brg(t);
     const coming = (f) => (f.phase === 'windup' || f.phase === 'tell') && f.lands - s.now < 0.2 && f.lands - s.now > -0.04;
     // An eagle is struck at when it is in reach: as it comes in, and as it beats away.
     const reachable = (f) => f.sp !== 'eagle' || d3(f) < 9;
     if (s.form === 'wizard') {
-      if (off > 0.1) want.add('KeyD'); else if (off < -0.1) want.add('KeyA');
-      if (skill && s.ward.energy > 0.25 && all.some((f) => (f.sp === 'eagle' ? f.phase === 'stoop' && d3(f) < 20 : f.sp === 'rival' ? (f.phase === 'tell' || f.phase === 'cast') && f.lands - s.now < 0.12 && f.lands - s.now > -0.6 : coming(f) && f.far < 7))) want.add('KeyY');
+      const warding = skill && s.ward.energy > 0.25 && all.some((f) => (f.sp === 'eagle' ? f.phase === 'stoop' && d3(f) < 20 : f.sp === 'rival' ? (f.phase === 'tell' || f.phase === 'cast') && f.lands - s.now < 0.12 && f.lands - s.now > -0.6 : coming(f) && f.far < 7));
+      // The eyes are brought onto the mark with the mouse. Not while the ward is up (the button
+      // is the bolt's), and while the bolt is in the hand only when it would go wide anyway.
+      if (Math.abs(asked) > 0.05 && !warding && !s.ward.on && (s.cool.attack > 0.26 || Math.abs(eyed) > 0.22)) await drag(asked);
+      if (warding) want.add('KeyY');
       else if (s.ward.on) { /* let it go first */ }
       else if (s.cool.heavy === 0 && all.some((f) => f.far < 4.5 && Math.abs(f.y - s.y) < 4)) await tap('KeyG');
       // At a rival it throws while the rival is throwing or spent: one that is only walking may turn a bolt back.
-      else if (s.cool.attack === 0 && Math.abs(off) < 0.22 && d3(t) < 66 && (t.sp !== 'rival' || t.phase === 'cast' || t.phase === 'rest')) await click();
-      if (far > 55 && Math.abs(off) < 0.5) want.add('KeyW');
+      else if (s.cool.attack === 0 && Math.abs(eyed) < 0.22 && Math.abs(asked) < 0.22 && d3(t) < 66 && (t.sp !== 'rival' || t.phase === 'cast' || t.phase === 'rest')) await click();
+      if (far > 55 && Math.abs(asked) < 0.5) want.add('KeyW');
     } else if (s.form === 'horse') {
-      // It steers by where the body points (the eye, which the keys turn, runs a little ahead of
-      // the body and so turns it in tighter), and it stands to trade blows once it is close.
-      if (off > 0.12) want.add('KeyD'); else if (off < -0.12) want.add('KeyA');
+      // The keys ask a way relative to the eyes, and the eyes come round behind the run: the
+      // nearest of the eight ways the keys can ask is held. A horse that is asked to go only goes
+      // faster, so the hand lets go in time to be standing when it gets there, and stands to
+      // strike. (The eagle is waited for: it comes to the horse.)
+      const facing = Math.abs(off) < 0.7, close = t.far < 3.6, waits = t.sp === 'eagle' && t.phase !== 'recover';
       const behind = all.find((f) => f.far < 4.2 && Math.abs(brg(f)) > 2.2 && reachable(f));
       if (behind && s.cool.special === 0) await tap('KeyY');
-      else if (s.cool.heavy === 0 && !s.rush && far > 9 && far < 40 && Math.abs(off) < 0.25 && (t.sp !== 'eagle' || t.phase === 'recover')) await tap('KeyG');
+      else if (s.cool.heavy === 0 && !s.rush && far > 12 && far < 40 && Math.abs(off) < 0.25 && Math.abs(asked) < 0.4 && !waits) await tap('KeyG');
       else if (s.cool.attack === 0 && skill && t.sp === 'eagle' && t.phase === 'stoop' && d3(t) < 11 && Math.abs(off) < 0.8) await click();
-      else if (s.cool.attack === 0 && t.far < 3.8 && Math.abs(off) < 0.7 && reachable(t)) await click();
-      // At a rival, which will not stand, it gallops only when it is well lined up.
-      if (!s.rush && t.far > 2.6 && Math.abs(off) < 1 && (t.sp !== 'eagle' || t.phase === 'recover')) { want.add('KeyW'); if (t.far > 9 && (t.sp !== 'rival' || Math.abs(off) < 0.4)) want.add('ShiftLeft'); }
+      else if (s.cool.attack === 0 && close && facing && reachable(t)) await click();
+      if (!s.rush && !waits && !(close && facing)) {
+        const stop = 2.4 + (s.speed * s.speed) / 14;
+        if (far > stop || (close && !facing && s.speed < 3)) {
+          const w = Math.abs(asked);
+          if (w < 1.18) want.add('KeyW'); else if (w > 1.96) want.add('KeyS');
+          if (w > 0.39 && w < 2.75) want.add(asked > 0 ? 'KeyD' : 'KeyA');
+          if (far > 30 && w < 0.4 && Math.abs(off) < 0.4) want.add('ShiftLeft');
+        }
+      }
     } else if (s.form === 'bird') {
       const air = t.sp === 'eagle' || (t.sp === 'rival' && t.y - s.y > -12);
-      if (skill && all.some((f) => f.sp === 'eagle' && f.phase === 'stoop' && d3(f) < 34)) await tap('KeyQ');
+      // The roll is the dodge (X), and safe for under half a second: it is made as the stoop arrives, not before.
+      if (skill && s.wind >= 0.3 && all.some((f) => f.sp === 'eagle' && f.phase === 'stoop' && d3(f) < 16)) await tap('KeyX');
       // Over what walks it flies on a way before it turns back: a turn begun at once only circles.
       if (!air) { if (bot.out && far > 95) bot.out = false; else if (!bot.out && far < 20) bot.out = true; }
       const turn = !air && bot.out ? 0 : off;
@@ -615,14 +646,14 @@ export default async (kit) => {
       if ((await told('fallen', t)).length || await over(s)) break;
       await act(s, skill);
       await step(6);
-      if (process.env.COMBAT_DEBUG && i % 10 === 0) console.log(`      ${r1(s.now - began)} s  hp ${Math.round(s.hp)}  clear ${r1(s.clear)}  ${[...s.foes, ...s.rivals.map((r) => ({ sp: 'rival', phase: r.mode, far: Math.hypot(r.x - s.x, r.z - s.z), y: r.y, hp: r.hp }))].map((f) => `${f.sp}:${f.phase} far ${Math.round(f.far)} dy ${Math.round(f.y - s.y)} hp ${Math.round(f.hp)}`).join(' | ')}  v ${Math.round(s.speed)} body ${r1(wrap(Math.atan2((s.foes[0]?.x ?? 0) - s.x, -((s.foes[0]?.z ?? 0) - s.z)) - s.yaw))} eye ${r1(wrap(Math.atan2((s.foes[0]?.x ?? 0) - s.x, -((s.foes[0]?.z ?? 0) - s.z)) - s.look))}  cool ${r1(s.cool.attack)}/${r1(s.cool.heavy)}/${r1(s.cool.special)} held ${[...bot.held].join('+')}`);
+      if (process.env.COMBAT_DEBUG && i % 10 === 0) console.log(`      ${r1(s.now - began)} s  hp ${Math.round(s.hp)}  clear ${r1(s.clear)}  ${[...s.foes, ...s.rivals.map((r) => ({ sp: 'rival', phase: r.mode, far: Math.hypot(r.x - s.x, r.z - s.z), y: r.y, hp: r.hp }))].map((f) => `${f.sp}:${f.phase} far ${Math.round(f.far)} dy ${Math.round(f.y - s.y)} hp ${Math.round(f.hp)}`).join(' | ')}  v ${Math.round(s.speed)} body ${r1(wrap(Math.atan2((s.foes[0]?.x ?? 0) - s.x, -((s.foes[0]?.z ?? 0) - s.z)) - s.yaw))} eye ${r1(wrap(Math.atan2((s.foes[0]?.x ?? 0) - s.x, -((s.foes[0]?.z ?? 0) - s.z)) - s.look))} asked ${r1(wrap(Math.atan2((s.foes[0]?.x ?? 0) - s.x, -((s.foes[0]?.z ?? 0) - s.z)) - s.eyes))} wind ${r1(s.wind)}  cool ${r1(s.cool.attack)}/${r1(s.cool.heavy)}/${r1(s.cool.special)} held ${[...bot.held].join('+')}`);
       if (shot && first !== null && shots < shot.length && s.now - first > shot[shots].at) { await kit.shot(shot[shots].name); shots++; }
     }
     await hands(new Set());
     const w = await warned(t), mineHits = await mine(t);
     const seized = (await told('hurt', t, `e.kind === 'seized' && ['wolf', 'bear', 'eagle'].includes(e.what)`)).length;
     if (process.env.COMBAT_DEBUG) console.log(`      blows: ${mineHits.map((h) => `${h.move ?? h.kind} ${Math.round(h.dealt)}${h.open > 1 ? ' open' : ''}${h.air ? ' air' : ''}`).join(', ')}`);
-    return { time: s.now - began, fought: first === null ? 0 : s.now - first, taken: (await told('hurt', t)).reduce((a, h) => a + h.dealt, 0), hardest: Math.max(0, ...(await told('hurt', t)).map((h) => h.dealt)), unwarned: w.unwarned + seized, seized, fell: (await told('fallen', t)).length > 0, hp: s.hp,
+    return { time: s.now - began, fought: first === null ? 0 : s.now - first, taken: (await told('hurt', t)).reduce((a, h) => a + h.dealt, 0), struck: (await told('hurt', t, `e.kind !== 'seized'`)).reduce((a, h) => a + h.dealt, 0), hardest: Math.max(0, ...(await told('hurt', t)).map((h) => h.dealt)), unwarned: w.unwarned + seized, seized, fell: (await told('fallen', t)).length > 0, hp: s.hp,
       dealt: mineHits.reduce((a, h) => a + h.dealt, 0), kills: (await told('death', t, `e.mine && ${JSON.stringify(ids)}.includes(e.id)`)).length, seizedBy: (await told('hurt', t, `e.kind === 'seized'`)).map((e) => e.what).join(','), broke: (await told('combat:broke', t)).length, sky: (await told('combat:sky', t)).length, frozen: await evaluate('__frozen'), t };
   };
   // Dead: told so on the bus. (An animal that has only wandered out of the world is not beaten.)
@@ -665,22 +696,44 @@ export default async (kit) => {
     const plain = rows.filter((r) => !r.skill), by = (form) => plain.filter((r) => r.form === form);
     for (const [form] of FORMS) {
       const mine2 = by(form), wins = mine2.filter((r) => r.won);
-      claim(`the ${form}, by a plain hand: it kills a wolf, a pack of three and a bear, and they hurt it`, ['wolf', 'three wolves', 'bear'].every((n) => mine2.find((r) => r.name === n)?.won) && mine2.some((r) => r.taken > 0), mine2.map((r) => `${r.name}: ${r.won ? `${r1(r.fought)} s` : r.fell ? 'fell' : 'not killed'}, ${Math.round(r.taken)} taken`).join('; '));
+      claim(`the ${form}, by a plain hand: it kills a wolf, a pack of three and a bear, and they hurt it`, ['wolf', 'three wolves', 'bear'].every((n) => mine2.find((r) => r.name === n)?.won) && mine2.some((r) => r.struck > 0), mine2.map((r) => `${r.name}: ${r.won ? `${r1(r.fought)} s` : r.fell ? 'fell' : 'not killed'}, ${Math.round(r.taken)} taken`).join('; '));
       void wins;
     }
     // The bounds are of the fights that are hard for every body: the pack, the bear, the eagle.
     // (A lone wolf dies to any body in a breath: the bird's one pass spends its feather storm and a rake on it.)
     const hard = plain.filter((r) => (r.name === 'three wolves' || r.name === 'bear') && r.won), times = hard.map((r) => r.fought);
     claim('no body is useless: each beats a pack and a bear by a plain hand, none in more than two minutes', hard.length === 6 && Math.max(...times) <= 120, `slowest ${r1(Math.max(...times))} s (${hard.map((r) => `${r.form} ${r.name} ${r1(r.fought)} s`).join(', ')})`);
-    const bears = plain.filter((r) => r.name === 'bear'), cost = FORMS.map(([form]) => [form, by(form).filter((r) => r.name !== 'wolf').reduce((a, r) => a + r.taken, 0)]);
-    claim('and none makes it nothing: a bear takes every body at least 5 seconds, and each body is hurt (30 or more in all) across its pack, its bear and its eagle', bears.length === 3 && bears.every((r) => r.fought >= 5) && cost.every(([, n]) => n >= 30), `bear: ${bears.map((r) => `${r.form} ${r1(r.fought)} s`).join(', ')}; taken: ${cost.map(([f, n]) => `${f} ${Math.round(n)}`).join(', ')}`);
-    claim('the bird kills an eagle, and the eagle hurts the bird', !!plain.find((r) => r.form === 'bird' && r.name === 'eagle')?.won && plain.find((r) => r.form === 'bird' && r.name === 'eagle').taken > 0, `${r1(plain.find((r) => r.form === 'bird' && r.name === 'eagle').fought)} s, ${Math.round(plain.find((r) => r.form === 'bird' && r.name === 'eagle').taken)} taken`);
+    const bears = plain.filter((r) => r.name === 'bear'), cost = FORMS.map(([form]) => [form, by(form).filter((r) => r.name !== 'wolf').reduce((a, r) => a + r.struck, 0)]);
+    claim('and none makes it nothing: a bear takes every body at least 5 seconds, and each body is hurt by its foes (30 or more in all) across its pack, its bear and its eagle', bears.length === 3 && bears.every((r) => r.fought >= 5) && cost.every(([, n]) => n >= 30), `bear: ${bears.map((r) => `${r.form} ${r1(r.fought)} s`).join(', ')}; taken from foes: ${cost.map(([f, n]) => `${f} ${Math.round(n)}`).join(', ')}`);
+    claim('the bird kills an eagle, and the eagle hurts the bird', !!plain.find((r) => r.form === 'bird' && r.name === 'eagle')?.won && plain.find((r) => r.form === 'bird' && r.name === 'eagle').struck > 0, `${r1(plain.find((r) => r.form === 'bird' && r.name === 'eagle').fought)} s, ${Math.round(plain.find((r) => r.form === 'bird' && r.name === 'eagle').struck)} taken from it`);
     claim('in all of it, nothing hurt the player that had not warned 0.4 s before', rows.every((r) => r.unwarned === 0), `${rows.reduce((a, r) => a + r.unwarned, 0)} unwarned blows in ${rows.length} fights`);
     const packs = rows.filter((r) => r.name === 'three wolves' && r.won);
     claim('a pack of three that loses two breaks, and the last of it runs', packs.length >= 5 && packs.every((r) => (r.broke >= 1 && r.kills === 2) || r.kills === 3), packs.map((r) => `${r.form}: ${r.kills} killed, broke ${r.broke}`).join('; '));
     const skilled = rows.filter((r) => r.skill), better = skilled.filter((r) => { const p = plain.find((o) => o.form === r.form && o.name === r.name); return r.taken < p.taken; }).length;
     kit.control('a hand that also wards (the wizard) and rolls (the bird) takes less in those fights than one that does not', rows.filter((r) => r.skill && r.form !== 'horse').reduce((a, r) => a + r.taken, 0) < plain.filter((r) => r.form !== 'horse').reduce((a, r) => a + r.taken, 0), `plain: ${Math.round(plain.filter((r) => r.form !== 'horse').reduce((a, r) => a + r.taken, 0))} taken in all; warding and rolling: ${Math.round(rows.filter((r) => r.skill && r.form !== 'horse').reduce((a, r) => a + r.taken, 0))} (less in ${better} fights)`);
     errors('the fights');
+  }
+
+  // ------------------------------------------------------------------------------------------
+  if (want('hold')) {
+    console.log('  What holds the world still');
+    await open();
+    await ground(3);
+    // A bear is big enough that its death holds the world. Killed three ways: by no one (a
+    // storm, a fall) far off, by no one near by, and by the player's own blow from far off.
+    const kill = (far, mine) => evaluate(`(() => { const S = ${S}, f = S.player.feet(), c = S.life.spawn('bear', f[0] + ${far}, f[2], { size: 1, hunger: 0.4 }), cc = S.combat.adopt(c), was = __frozen;
+      const done = S.combat.damage(cc, { amount: 1e5, kind: 'storm', quiet: true${mine ? ', by: S.player.combatant' : ''} });
+      return { killed: done.killed, held: __frozen - was, ticks: S.time.held, far: ${far}, big: cc.maxHp }; })()`);
+    const farOff = await kill(300, false);
+    await step(40);
+    const near = await kill(30, false);
+    await step(40);
+    const own = await kill(300, true);
+    await step(40);
+    claim('a bear killed 300 m off by no one (a storm, a fall) does not hold the world still', farOff.killed && farOff.held === 0 && farOff.ticks === 0, `killed: ${farOff.killed}, the world held ${farOff.held} times`);
+    kit.control('the same death 30 m from the player holds it', near.killed && near.held === 1 && near.ticks > 0, `held ${near.held} time, ${near.ticks} ticks`);
+    kit.control('and so does the same death 300 m off when it is the player\'s own blow', own.killed && own.held === 1 && own.ticks > 0, `held ${own.held} time, ${own.ticks} ticks`);
+    errors('the hold');
   }
 
   // ------------------------------------------------------------------------------------------
@@ -818,7 +871,6 @@ export default async (kit) => {
     at = await ahead(90);
     await check(`c.rival(${at[0]}, ${at[1]})`);
     t0 = await ticks();
-    await kit.key('KeyD', true);
     let flown = null;
     for (let i = 0; i < 30 * 20; i++) {
       await step(6);
@@ -826,9 +878,11 @@ export default async (kit) => {
       if (!r || (await kit.me()).hp < 40) break;
       if (r.form === 'bird' && flown === null) flown = (await ticks() - t0) / 120;
       const p = await kit.me();
+      // It flies on and weaves a little: a second and a half to one hand, the same to the other.
+      await kit.key('KeyD', i % 60 < 15); await kit.key('KeyA', i % 60 >= 30 && i % 60 < 45);
       await kit.key('KeyW', p.clear < 30); await kit.key('KeyS', p.clear > 60);
     }
-    for (const k of ['KeyD', 'KeyW', 'KeyS']) await kit.key(k, false);
+    for (const k of ['KeyD', 'KeyA', 'KeyW', 'KeyS']) await kit.key(k, false);
     const airTells = (await told('combat:tell', t0)).filter((o) => o.cast === 'talons' || o.cast === 'feathers'), airHurts = (await told('hurt', t0)).filter((h) => String(h.by).startsWith('rival'));
     const shownBefore = (e) => { const w = airTells.filter((o) => o.now <= e.now).pop(); return w ? e.now - w.now : 0; };
     const letGo = (await told('rmove', t0, `e.phase === 'swing'`)).filter((e) => e.move === 'Talons' || e.move === 'Feather storm'), goGaps = letGo.map(shownBefore), airGaps = airHurts.map(shownBefore);

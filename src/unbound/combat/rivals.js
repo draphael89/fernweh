@@ -156,8 +156,16 @@ export function createRivals(S, bolts) {
     }
     audio.charge();
     bus.emit('combat:tell', { rival: r, cast, lands: r.lands });
+    // And as every foe tells a blow (docs/unbound.md): the eye and the dodge's side read this.
+    bus.emit('windup', { c: r.c, foe: null, rival: r, lands: r.lands, move: cast });
   }
-  const open = (r, rest, wide = 1.3) => { Object.assign(r, { mode: 'rest', t: 0, rest }); r.c.open = wide; };
+  // Spent: the cast is let go (or broken), and it is open. Said as a strike is, without `lands`:
+  // what it threw is still in the air.
+  const open = (r, rest, wide = 1.3) => {
+    if (r.mode === 'tell' || r.mode === 'cast') bus.emit('strike', { c: r.c, foe: null, rival: r, move: r.cast });
+    Object.assign(r, { mode: 'rest', t: 0, rest });
+    r.c.open = wide;
+  };
 
   // ------------------------------------------------------------ the mind on foot
   function afoot(r, dt) {

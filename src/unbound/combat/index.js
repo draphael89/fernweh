@@ -74,24 +74,6 @@ export function create(S) {
       director.step(dt);
       if (player.alive && player.sinceHurt > FLOW.mend.after) player.heal(FLOW.mend.rate * dt);
     },
-    // The eye is never locked to anything. On the ground it is told of the foe that is about to
-    // strike, and leans a little that way if it is near (src/sim/camera.js follow(), `focus`).
-    aim(opts) {
-      if (opts.focus || player.form === 'bird' || player.form === 'dolphin') return;
-      const f = player.feet();
-      let best = null, least = 14;
-      for (const foe of foes.list()) {
-        if (foe.sp === 'eagle') continue;
-        const gap = foe.far - (foe.phase === 'windup' || foe.phase === 'leap' || foe.phase === 'rush' ? 6 : 0);
-        if (gap < least) { least = gap; best = foe.c; }
-      }
-      for (const r of rivals.list) {
-        if (!r.c.alive) continue;
-        const gap = Math.hypot(r.c.x - f[0], r.c.z - f[2]) * 0.5 - (r.mode === 'tell' ? 6 : 0);
-        if (gap < least) { least = gap; best = r.c; }
-      }
-      if (best) opts.focus = { x: best.x, y: best.y, z: best.z };
-    },
     after() { view.after(); },
     view(picture, alpha) {
       rivals.view(picture, alpha);

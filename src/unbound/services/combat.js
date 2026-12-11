@@ -17,6 +17,7 @@ const GRAVITY = 24;
 // A body struck while it is off the ground takes this much more: what was launched is there to be hit again.
 export const JUGGLE = 1.4;
 const BIG = 150;                 // health: what has this much is big enough that its death stops the world a moment
+const FELT = 60;                 // m: the world is held only for what the player did, took, or stood this near
 // A thrown body that meets another hurts both, and one that comes down from high is hurt by the ground.
 const THROWN = { fast: 7, perSpeed: 1.1, most: 18, give: 0.55, fallFrom: 2.2, perMetre: 2, fallMost: 24 };
 
@@ -48,6 +49,8 @@ export function createCombat({ game, time, bus, fx, audio }) {
   /** @type {((o: any) => void)[]} */
   const posers = [];
   let nextId = 1, sinceSync = 99;
+  // Where the player was at the last step: a blow far from there is not theirs to feel.
+  let px = 0, pz = 0;
 
   const middle = (c) => [c.x, c.y + c.height * 0.5, c.z];
   // How far a point lies from a combatant's capsule (less than nothing: inside it).
@@ -183,7 +186,7 @@ export function createCombat({ game, time, bus, fx, audio }) {
         if (fell > THROWN.fallFrom && n.S.realm === 'land') {
           const at = [n.x, n.y + 0.2, n.z];
           fx.particles('dust', 10 + fell * 2, at, { spread: 5 + fell * 0.5, up: 1.6, size: 0.9, life: 1.1, colour: fx.HUES.dust, alpha: 0.55, grow: 1.6, drag: 1.8, fall: 0.4, flat: true, radius: 1 });
-          fx.debris?.(at, { n: 6, speed: 5 + fell * 0.4, size: 0.25, kind: 'earth', up: 4, life: 1.2 });
+          fx.debris(at, { n: 6, speed: 5 + fell * 0.4, size: 0.25, kind: 'earth', up: 0.5, life: 5 });
           if (me?.alive) damage(me, { amount: Math.min(THROWN.fallMost, (fell - THROWN.fallFrom) * THROWN.perMetre), by: f.by, kind: 'fall', stagger: 0.7 });
           else audio.play('thud', { strength: clamp(0.25 + fell / 20, 0.2, 0.8) });
         }
@@ -231,7 +234,12 @@ export function createCombat({ game, time, bus, fx, audio }) {
       audio.hit(told.at, { heavy: !!hit.heavy, killed, kind: hit.kind });
     }
     // The world is held still for the heaviest only: a heavy blow, or the death of something big.
-    if (hit.heavy || (killed && target.maxHp >= BIG)) time.hitstop(hit.heavy ? 9 : 5);
+    // And only where the player is there to feel it: a blow they dealt or took, or one that fell
+    // near them. (A bear killed by a storm a kilometre off must not stop the player's game.)
+    if (hit.heavy || (killed && target.maxHp >= BIG)) {
+      const felt = hit.by?.team === 'player' || target.team === 'player' || Math.hypot(told.at[0] - px, told.at[2] - pz) <= FELT;
+      if (felt) time.hitstop(hit.heavy ? 9 : 5);
+    }
     target.onHit?.(hit, told);
     bus.emit('hit', told);
     if (killed) {
@@ -284,7 +292,7 @@ export function createCombat({ game, time, bus, fx, audio }) {
     /** @param {string | number} id */
     get: (id) => all.get(id) ?? null,
     /** The combatant an animal of the living world is, if it is near enough to be one. @param {any} native */
-    of: (native) => natives.get(native?.id) ?? null,
+    of: (native) => natives.get(native?.id) ?? (native && all.get(native.id) === native ? native : null),
     all: () => [...all.values()],
     get count() { return all.size; },
     /** Whether two would fight: of different sides, and neither a grazing animal. @param {any} a @param {any} b */
@@ -360,7 +368,8 @@ export function createCombat({ game, time, bus, fx, audio }) {
     pose(fn) { posers.push(fn); return () => { const i = posers.indexOf(fn); if (i >= 0) posers.splice(i, 1); }; },
 
     // ---- for the root only
-    step(dt, px, pz) {
+    step(dt, x, z) {
+      px = x; pz = z;
       if ((sinceSync += 1) >= 8) { sinceSync = 0; sync(px, pz); }
       if (flung.size) fly(dt);
     },

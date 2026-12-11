@@ -288,8 +288,8 @@ export function createFoes(S) {
         c.speed = 2;
         strike(c, foe, lands, { amount: L.hit, knock: L.knock, lift: L.lift, stagger: L.stagger, heavy: true, from: at });
         fx.ring(at, { from: 0.8, to: L.radius, life: 0.3, width: 1, colour: fx.HUES.white, power: 2 });
-        fx.wave?.(at, { reach: L.radius * 2, life: 0.7, power: 1, kind: 'dust' });
-        fx.debris?.(at, { n: 16, speed: 9, size: 0.35, kind: 'earth', up: 9, life: 1.4 });
+        fx.wave(at, { reach: L.radius * 2, life: 0.7, power: 1, kind: 'dust' });
+        fx.debris(at, { n: 16, speed: 9, size: 0.35, kind: 'earth', up: 0.7, life: 6 });
         fx.particles('dust', 30, at, { spread: 13, up: 5, size: 1.2, vary: 0.8, life: 1.3, colour: fx.HUES.earth, alpha: 0.42, grow: 2, drag: 1.2, fall: 2.5, radius: 2 });
         fx.shake(lands ? 0.3 : 0.5);
         audio.play('thud', { strength: 1 });
@@ -360,9 +360,9 @@ export function createFoes(S) {
         // It hangs and cries, and a light burns on it: this is the one that is coming.
         fx.ring(at, { from: F.ring, to: 0.5, life: F.windup, width: 0.5, colour: fx.HUES.blood, power: 4, lie: 'wheel', yaw: bearingTo(c.x, c.z, m[0], m[2]) });
         fx.light(at, { colour: fx.HUES.blood, power: 9, reach: 30, life: F.windup + 0.3, rise: F.windup * 0.6 });
-        fx.arc?.(at, m, { power: 0.3, life: F.windup, branches: 0 });
         audio.at(F.voice, at, { size: 0.8, sp: 'eagle' }, 700);
-        bus.emit('windup', { c, foe, lands: foe.lands, move: 'stoop' });
+        // Told with the time it will strike: the end of the warning and the way it has to come.
+        bus.emit('windup', { c, foe, lands: foe.lands + Math.max(0, V.dist(at, m) - F.reach) / F.stoop, move: 'stoop' });
       }
       return;
     }
@@ -395,10 +395,10 @@ export function createFoes(S) {
       const a = [c.px, c.py, c.pz], ab = V.sub(at, a), l2 = V.dot(ab, ab) || 1, t = clamp(V.dot(V.sub(m, a), ab) / l2);
       const near = V.dist(m, V.mad(a, ab, t)) - me.radius;
       if (near < F.reach) {
-        // A bird in a roll is not there to be struck.
-        const slipped = player.form === 'bird' && !!S.game.flight.state.spinDir;
-        strike(c, foe, !slipped, { amount: F.hit, knock: F.knock, lift: 2, stagger: F.stagger, from: at });
-        if (slipped) bus.emit('combat:slipped', { c, foe });
+        // A body in the safe moment of its dodge (the bird's roll, a roll or a spring on the
+        // ground) is not there to be struck: the blow is dealt, and the dodge turns it to nothing.
+        const res = strike(c, foe, true, { amount: F.hit, knock: F.knock, lift: 2, stagger: F.stagger, from: at });
+        if (res?.blocked && player.alive) bus.emit('combat:slipped', { c, foe });
         return away(c, foe, F);
       }
       if (foe.t > F.time || (foe.t > 0.3 && V.dot(to, foe.v) < 0 && far > 9)) { strike(c, foe, false, {}); return away(c, foe, F); }
