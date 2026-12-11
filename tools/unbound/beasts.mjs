@@ -114,6 +114,8 @@ export default async (kit) => {
   // ---- every attack is announced
   console.log('  Every attack is announced before it can hurt');
   const gaps = {};
+  // The eye (docs/unbound/controls.md): what it has framed, how much of the lean it asks, and how far off the dragon's body is over the ground.
+  const EYE = `(() => { const k = ${U}.tracks.controls.check, c = ${B}.parts.find((p) => p.group === 'body'), f = ${S}.player.feet(); return { framed: k.framed, give: k.give, off: c ? Math.hypot(c.at[0] - f[0], c.at[2] - f[2]) : null }; })()`;
   // One attack: the scene set, then the ticks from its warning to the first tick it could hurt,
   // and to the first hurt if the player stood there for it.
   async function attack(name, { d, up, act = name, opens = name, most = 600, turn = Math.PI, into = null }) {
@@ -121,14 +123,22 @@ export default async (kit) => {
     const t0 = await ticks();
     if (into) await evaluate(into); else await put(d, up, act, { turn });
     let w = null, o = null;
+    // What the controls' eye holds (track 3's own handle), before the warning and at every look between it and the blow.
+    const eye = { before: await evaluate(EYE), looks: 0, held: 0, winding: 0, far: null, give: 0 };
     for (let i = 0; i < most && !o; i += 6) {
       await step(6);
       w ??= (await told('windup', t0)).find((e) => e.attack === name) ?? null;
       if (w) o = (await told(opens === 'slam' ? 'slam' : opens === 'crash' ? 'crashed' : 'open', w.tick)).find((e) => opens === 'slam' || opens === 'crash' || e.attack === opens) ?? null;
+      if (w && !o) {
+        const e = await evaluate(EYE);
+        eye.looks++;
+        eye.far ??= e.off;
+        if (e.framed?.kind === 'dragon') { eye.held++; eye.give = Math.max(eye.give, e.give); if (e.framed.winding) eye.winding++; }
+      }
     }
     await step(140);
     const hurt = w ? (await told('hurt', w.tick)).find((e) => e.of === name) ?? null : null;
-    gaps[name] = { warn: w?.warn ?? null, at: w?.tick ?? null, open: w && o ? o.tick - w.tick : null, hurt: w && hurt ? hurt.tick - w.tick : null, dealt: hurt?.dealt ?? 0 };
+    gaps[name] = { warn: w?.warn ?? null, at: w?.tick ?? null, open: w && o ? o.tick - w.tick : null, hurt: w && hurt ? hurt.tick - w.tick : null, dealt: hurt?.dealt ?? 0, eye };
     await rest();
     return gaps[name];
   }
@@ -141,6 +151,18 @@ export default async (kit) => {
   for (const name of ['bite', 'tail', 'breath', 'strafe', 'swoop', 'slam']) {
     const g = gaps[name];
     claim(`its ${name} is announced at least ${WARNING} s before it can hurt`, g.open !== null && g.open >= WARNING * 120 && (g.hurt === null || g.hurt >= g.open), g.open === null ? `no warning and opening seen (${JSON.stringify(g)})` : `${r2(g.open / 120)} s from the warning to the first tick it could hurt${g.hurt === null ? '' : `; it took ${r1(g.dealt)} from a wizard who stood there, ${r2(g.hurt / 120)} s after the warning`}`);
+  }
+  // The eye on foot. Its warnings go out as the fight's `windup`, and the controls' eye leans to
+  // whatever is winding up within its reach (SOFT.far, over the ground, to the body's middle) and
+  // in front of the look. Nothing of the dragon's turns the eye on foot: this is track 3's doing.
+  {
+    const reach = await evaluate(`${U}.tracks.controls.check.TUNE.SOFT.far`);
+    const said = (n) => { const e = gaps[n].eye; return `${n} from ${e.far === null ? '?' : Math.round(e.far)} m: ${e.winding} of ${e.looks} looks`; };
+    const inside = ['bite', 'tail'].filter((n) => gaps[n].eye.far !== null && gaps[n].eye.far < reach), outside = ['breath', 'strafe', 'swoop', 'slam'].filter((n) => !(gaps[n].eye.far < reach));
+    claim('on foot the eye frames it as it winds up to bite and to swing its tail: held as the one winding up at every look from the warning to the blow', inside.length === 2 && inside.every((n) => gaps[n].eye.looks >= 8 && gaps[n].eye.winding === gaps[n].eye.looks && gaps[n].eye.give > 0.5),
+      `${['bite', 'tail'].map(said).join('; ')}; the lean asked ${r2(Math.min(...['bite', 'tail'].map((n) => gaps[n].eye.give)))} of its most; the eye reaches ${reach} m`);
+    control('before the warning the eye held nothing as winding up', ['bite', 'tail'].every((n) => !gaps[n].eye.before.framed?.winding), ['bite', 'tail'].map((n) => `${n}: ${gaps[n].eye.before.framed ? `${gaps[n].eye.before.framed.kind}, winding ${gaps[n].eye.before.framed.winding}` : 'nothing framed'}`).join('; '));
+    control(`and from beyond the eye's ${reach} m it frames nothing of it, though the warning was sent (asked of track 3, docs/unbound/beasts.md)`, outside.length >= 2 && outside.every((n) => gaps[n].eye.winding === 0), outside.map(said).join('; '));
   }
   // The dodge (X, docs/unbound/controls.md) is safe for a third of a second: pressed in the
   // warning, a little before the jaws can close, it is not bitten. Nothing of the dragon's knows
@@ -274,16 +296,20 @@ export default async (kit) => {
     await step(40);
     control('with the button not pressed it loses nothing to the wizard', (await hp()) === h0, `its health ${r1(await hp())} after 40 ticks`);
     const t0 = await ticks();
-    await click(); await step(8);
-    let saw = await last();
+    // The bolt is thrown, not struck: it has the way to the dragon to fly (track 2's ATTACKS.wizard.speed).
+    await click();
+    let saw = null;
+    for (let i = 0; i < 120 && !((saw = await last())?.form === 'wizard' && saw.hits >= 1); i += 4) await step(4);
+    const flew = (await ticks()) - t0;
     const hit = (await told('hit', t0))[0];
-    claim('the wizard wounds it with the left button', saw?.form === 'wizard' && saw.hits === 1 && (await hp()) < h0 && !!hit, `${r1(h0 - await hp())} taken, on the ${hit?.part} (worth ${D.parts[hit?.part]})`);
+    claim('the wizard wounds it with the left button', saw?.form === 'wizard' && saw.hits === 1 && (await hp()) < h0 && !!hit, `${r1(h0 - await hp())} taken, on the ${hit?.part} (worth ${D.parts[hit?.part]}), ${flew} ticks after the button`);
     h0 = await hp();
     await kit.stand({ x: HOME.x, z: HOME.z + 150, heading: 0 }); await step(10);
     await tap('Digit3'); await step(40);
-    await click(); await step(8);
+    const reach = await evaluate(`${U}.tracks.combat.check.ATTACKS.wizard.range`);
+    await click(); await step(160);
     saw = await last();
-    control('a bolt from 180 m off takes nothing from it', saw?.form === 'wizard' && saw.hits === 0 && (await hp()) === h0, `${saw?.hits} hit, its health ${r1(await hp())}`);
+    control('a bolt from 180 m off takes nothing from it', saw?.form === 'wizard' && saw.hits === 0 && (await hp()) === h0, `${saw?.hits} hit in 160 ticks (a bolt flies ${reach} m), its health ${r1(await hp())}`);
   }
   await rest();
   // the bird: a pass along its flank, begun out of reach
