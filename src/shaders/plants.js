@@ -79,8 +79,8 @@ void main() {
     // A wood is all ages: a few old giants stand over the canopy and young growth fills under it.
     float age = fract(r.w * 53.7 + r2.y * 7.13);
     float old = smoothstep(0.90, 0.99, age) * smoothstep(0.25, 0.7, density);
-    float young = (1.0 - smoothstep(0.0, 0.26, age)) * smoothstep(0.2, 0.6, density);
-    scale *= (1.0 + 0.52 * old) * (1.0 - 0.5 * young);
+    float young = (1.0 - smoothstep(0.0, 0.2, age)) * smoothstep(0.2, 0.6, density);
+    scale *= (1.0 + 0.52 * old) * (1.0 - 0.45 * young);
     float mixk = r2.x;
     vec3 col;
     if (species == 0) col = mix(vec3(0.020, 0.062, 0.030), vec3(0.058, 0.108, 0.030), mixk);
@@ -143,7 +143,9 @@ void main() {
     } else if (species == 7) {
       // Old oaks are the big trees of a wood; the young ones stand slimmer.
       scale *= 1.04 + 0.2 * old;
-      aspect *= mix(0.86, 1.12, smoothstep(0.7, 1.3, scale));
+      // (Spread goes by the cell's own number, not by the height worked out above: what is
+      // written to one sheet must not lean on sums made for another.)
+      aspect *= 0.86 + 0.26 * r.w;
     } else if (species == 8) {
       scale *= 0.92 + 0.14 * r2.x;
       aspect = 0.9 + 0.3 * r.y;
@@ -259,7 +261,7 @@ void main() {
     leaf = mix(leaf, mix(vec3(0.52, 0.14, 0.02), vec3(0.66, 0.36, 0.03), r2.z), b.steppe * step(r.y, 0.7));
     vec3 col = leaf;
     float scale = 1.0;
-    if (species == 0) scale = mix(0.7, 1.55, r.w * r.w) * (1.0 + 0.3 * edge);
+    if (species == 0) scale = mix(0.7, 1.4, r.w * r.w) * (1.0 + 0.2 * edge);
     else if (species == 1) {
       scale = mix(0.6, 1.5, r.w);
       col = leaf * vec3(1.15, 1.12, 1.0);
@@ -268,10 +270,9 @@ void main() {
       col = mix(vec3(0.050, 0.130, 0.022), vec3(0.135, 0.215, 0.032), r2.x);
       col = mix(col, vec3(0.40, 0.17, 0.035), b.steppe * 0.85);
     } else {
-      // What is in flower goes by the stand: gorse, heather or dog rose, and a white thorn here and there.
+      // What is in flower goes by the stand: gorse, heather or dog rose.
       float k = gnoise(wp / 120.0 + 17.0) + (r2.y - 0.5) * 0.5;
       col = k > 0.18 ? vec3(0.86, 0.62, 0.03) : k < -0.2 ? vec3(0.50, 0.16, 0.46) : vec3(0.84, 0.36, 0.48);
-      col = mix(col, vec3(0.90, 0.86, 0.80), step(0.86, r2.x));
       col = mix(col, vec3(0.90, 0.42, 0.55), b.blossom * 0.8);
       col = mix(col, r2.x > 0.5 ? vec3(0.70, 0.10, 0.03) : vec3(0.84, 0.42, 0.03), b.steppe);
       scale = mix(0.6, 1.4, r.w);
@@ -293,11 +294,12 @@ void main() {
   float stand = meadowStand(wp, t.x, n2);
   density *= mix(0.51, 0.98, stand);
   if (r.z > density * thin) return;
-  bool fine = uCell < 0.8, tussock = uCell > 2.5;
+  bool fine = uCell < 0.8, tussock = uCell > 2.0;
   float wood = treeStands(wp, t, steep, b);
   // Under a closed canopy the far tussocks are never seen from above.
   if (tussock && r.x < wood * 0.85) return;
-  float flowers = max(flowerPatch(wp, b) * smoothstep(3.0, 8.0, t.x), grove.z * smoothstep(0.0, 0.5, gnoise(wp / 3.0 + 4.0)) * 0.5) * (fine ? 0.5 : 1.0);
+  // Thick in their patches, and a scatter of them through every meadow.
+  float flowers = max(flowerPatch(wp, b) * smoothstep(3.0, 8.0, t.x) * (fine ? 1.0 : 1.5) + 0.05 * (1.0 - b.desert) * (1.0 - b.frost), grove.z * smoothstep(0.0, 0.5, gnoise(wp / 3.0 + 4.0)) * 0.5) * (fine ? 0.5 : 1.0);
   // Mostly ankle to knee; lusher in patches, short on dry or high ground.
   float lush = smoothstep(-0.35, 0.45, gnoise(wp / 19.0)) * 0.7 + smoothstep(-0.2, 0.6, gnoise(wp / 5.0 + 9.0)) * 0.3;
   float tall = mix(0.55, 1.2, r.w) * (0.71 + 0.45 * lush + 0.35 * stand) * (1.0 - b.desert * 0.35) * (1.0 - b.steppe * 0.2) * (1.0 - 0.4 * smoothstep(line - 200.0, line + 200.0, t.x));
@@ -369,6 +371,8 @@ bool place(out Placed o) {
   if (uGroup > 0.5) {
     float d = distance(vec3(wp.x, aA.y, wp.y), uCamPos);
     fade = 1.0 - smoothstep(uOuter * 0.72, uOuter, d + jitter * 4.0);
+    // A thicket the eye is all but inside gives way, so it never fills the view with one lump.
+    if (uGroup > 1.5) fade *= smoothstep(1.6, 5.0, d);
     if (fade < 0.015) return false;
   } else {
     // Smooth overlapping screen-door crossfade between adjacent tree rings (negative = complementary incoming side).

@@ -134,9 +134,9 @@ const unpack = (text, Kind) => {
   for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
   return new Kind(bytes.buffer);
 };
-function hull(b, name, mat = MAT.BLOB, seed = 0) {
+function hull(b, name, mat = MAT.BLOB, seed = 0, shrink = 1, about = [0, 0, 0], dim = 1) {
   const v = unpack(FOLIAGE[name].v, Float32Array), index = unpack(FOLIAGE[name].i, Uint16Array);
-  const at = (k) => ({ p: [v[k * 7], v[k * 7 + 1], v[k * 7 + 2]], n: [v[k * 7 + 3], v[k * 7 + 4], v[k * 7 + 5]], shade: v[k * 7 + 6], uv: [v[k * 7] * 0.9 + seed, v[k * 7 + 2] * 0.9 + v[k * 7 + 1] * 0.6] });
+  const at = (k) => ({ p: [0, 1, 2].map((a) => about[a] + (v[k * 7 + a] - about[a]) * shrink), n: [v[k * 7 + 3], v[k * 7 + 4], v[k * 7 + 5]], shade: v[k * 7 + 6] * dim, uv: [v[k * 7] * 0.9 + seed, v[k * 7 + 2] * 0.9 + v[k * 7 + 1] * 0.6] });
   for (let t = 0; t < index.length; t += 3) {
     const A = at(index[t]), B = at(index[t + 1]), C = at(index[t + 2]);
     b.tri(A.p, B.p, C.p, A.n, B.n, C.n, A.shade, B.shade, C.shade, mat, A.uv, B.uv, C.uv);
@@ -769,10 +769,10 @@ export function grassTuft() {
     const axis = [Math.cos(angle), 0, Math.sin(angle)];
     const across = [-axis[2], 0, axis[0]];
     const normal = V.norm([axis[0] * 0.3, 1, axis[2] * 0.3]);
-    for (let blade = 0; blade < 2; blade++) {
-      const root = V.mad(V.scale(axis, out), across, (blade - 0.5) * 0.42);
+    for (let blade = 0; blade < 3; blade++) {
+      const root = V.mad(V.scale(axis, out), across, (blade - 1) * 0.36);
       root[1] = -0.04;
-      const width = rng.range(0.13, 0.2);
+      const width = rng.range(0.1, 0.15);
       const tip = V.mad(V.mad(root, across, rng.range(-0.25, 0.25)), axis, rng.range(0.1, 0.4));
       tip[1] += rng.range(0.42, 0.8);
       const id = rng.range(0.02, 0.96);
@@ -782,7 +782,7 @@ export function grassTuft() {
   }
   for (let k = 0; k < 3; k++) {
     const a = rng() * TAU, r = rng.range(0.2, 1.1);
-    bloom(b, [Math.cos(a) * r, rng.range(0.5, 0.72), Math.sin(a) * r], 0.19, rng() * TAU);
+    bloom(b, [Math.cos(a) * r, rng.range(0.5, 0.72), Math.sin(a) * r], 0.15, rng() * TAU);
   }
   return b.data;
 }
@@ -889,8 +889,9 @@ function thicket() {
     const a = i * 2.1 + 0.3;
     b.tube([[[0, -0.25, 0], 0.07], [[Math.cos(a) * 0.4, 0.55, Math.sin(a) * 0.4], 0.04], [[Math.cos(a) * 0.75, 1.15, Math.sin(a) * 0.75], 0.015]], 3, 0.4, MAT.BARK, 0.6);
   }
-  hull(b, 'thicket', MAT.BLOB, 151);
-  lumps.forEach(([x, y, z, r]) => b.leafCrown([x, y, z], [r * 1.08, r * 0.88, r * 1.08], 5, 0.66, heart, rng, MAT.BROAD, 0.92));
+  // The skin is the shade inside; the sprays over it are what the eye meets.
+  hull(b, 'thicket', MAT.BLOB, 151, 0.86, [0, 0.7, 0], 0.72);
+  lumps.forEach(([x, y, z, r]) => b.leafCrown([x, y, z], [r * 1.1, r * 0.92, r * 1.1], 14, 0.7, heart, rng, MAT.BROAD, 0.82));
   return b.data;
 }
 
@@ -900,9 +901,11 @@ function sapling() {
   const rng = createRng(157);
   const heart = [0, 2.2, 0];
   b.tube([[[0, -0.25, 0], 0.07], [[0.05, 1.3, 0.03], 0.045], [[0.0, 3.0, -0.04], 0.012]], 3, 0.5, MAT.BARK, 0.7);
+  // All leaf: one stands at arm's length often enough that a lump would show its faces.
   [[0.05, 2.9, 0, 0.62], [0.5, 2.25, 0.2, 0.66], [-0.45, 2.0, -0.25, 0.68], [0.0, 1.6, 0.5, 0.56]].forEach(([x, y, z, r], i) => {
-    b.clump([x, y, z], r * 0.82, 0.9, 0, heart, 157 + i * 3, MAT.BLOB, 0.6);
-    b.leafCrown([x, y, z], [r * 1.1, r, r * 1.1], 4, 0.6, heart, rng, MAT.BROAD, 0.9);
+    b.tube([[[0.03, y - 0.5, 0.01], 0.022], [[x, y, z], 0.008]], 3, 0.5, MAT.BARK, 0.7);
+    b.leafCrown([x, y, z], [r * 0.55, r * 0.5, r * 0.55], 4, 0.62, heart, rng, MAT.BROAD, 0.3);
+    b.leafCrown([x, y, z], [r * 1.1, r, r * 1.1], i === 0 ? 12 : 10, 0.6, heart, rng, MAT.BROAD, 0.75);
   });
   return b.data;
 }

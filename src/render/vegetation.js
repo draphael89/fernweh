@@ -33,7 +33,7 @@ const GRASS_RINGS = [
 // Thickets, saplings, bracken and flowering bushes: the wood's edge and floor, and heath on the open hill.
 const UNDER_RING = { n: 12, cell: 4.2, inner: 0, outer: 170, lod: 0, under: true, margin: 40, ceiling: 280 };
 // Tussocks that carry the meadow out past the blades, so it has a grain from the air.
-const FAR_GRASS_RING = { n: 20, cell: 2.6, inner: 40, outer: 300, lod: 0, grass: true, far: true, margin: 60, ceiling: 380 };
+const FAR_GRASS_RING = { n: 24, cell: 2.2, inner: 34, outer: 260, lod: 0, grass: true, far: true, margin: 60, ceiling: 380 };
 const CLEAR = { uClear: 1 };
 const NONE = [];
 // Says only which is nearer: a whole number, where the difference would be a new one each time.
