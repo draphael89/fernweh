@@ -129,10 +129,14 @@ Read plainly:
   (22), so its time reads as nothing. Everything bigger takes it 20 to 40 s, because the sky
   answers. Across tunings its fight with a bear has run from 16 s to 96 s.
 - **The rival** is a fight for the ward: the hand that wards wins in 8 s and takes 62; the plain
-  hand wins too, but in 43 s, taking 117 (more than a whole bar: it mends between blows). The
-  hardest single touch in either was 30. The horse's and the bird's rows with it move a great
-  deal from run to run (the horse fell in 24 s having dealt 76 in one, and in 44 s having dealt
-  163 in another; the bird won in 38 s in one and 6 s in another).
+  hand wins too, but in 43 s, taking 117. That is more than a whole bar: health comes back at 2.5
+  a second once nothing has hurt the player for 7 s (`FLOW.mend`), and the rival's rests are long
+  enough for it. The hardest single touch in either was 30. The horse's and the bird's rows with
+  it are printed only when asked for, and they depend on what was fought before them on the same
+  page (the check is stepped and seeded, so the same run always gives the same rows): with only
+  the wizard's duel before them the horse fell in 24 s having dealt 76 and the bird won in 38 s;
+  with the plain-hand duel added before them the horse fell in 44 s having dealt 163 and the
+  bird won in 6 s. Read them as "the horse loses, the bird wins", not as times.
 - A pack counts as beaten when it breaks (two of three dead, the last running).
 - In all 24 fights nothing hurt the player that had not warned at least 0.4 s before.
 
