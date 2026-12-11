@@ -68,9 +68,11 @@ void main() {
   int kind = int(aExtra.x * 255.0 + 0.5);
   vec3 p = aPos;
   if (kind == 1) {
-    // A sail bellies between its fingers; the second byte is how far this point may go.
+    // A sail bellies between its fingers; the second byte is how far this point may go. It has
+    // two faces a hand apart, and the under one (the third byte) looks the other way: it goes
+    // where the upper one goes.
     float air = uAir[aPos.x > 0.0 ? 0 : 1];
-    p += aNormal * (air * aExtra.y * 1.9);
+    p += aNormal * (air * aExtra.y * 1.9 * (aExtra.z > 0.5 ? -1.0 : 1.0));
   }
   mat4 skin = skinMatrix();
   vRel = uOffset + uBody * (skin * vec4(p, 1.0)).xyz;
@@ -203,17 +205,27 @@ void main() {
     float lit = trunk ? smoothstep(up - 0.30, up, min(uFire * 1.5, 1.0) * 1.3 - 0.05) * smoothstep(-0.30, 0.12, up) * uFire : 0.0;
     glow += vec3(1.0, 0.30, 0.045) * lit * (plate * (0.50 + 2.4 * seam) + 0.10 * line * (1.0 - plate));
   } else if (vKind == 1) {
-    // A sail. vLoom: x from the bones out to the free edge, y across the panel between two fingers.
+    // A sail. vLoom: x from the bones out to the free edge, y across the panel from one finger
+    // to the next (behind the arm: from the flank to the last finger).
     thin = pow(clamp(vMask, 0.0, 1.0), 1.1);
     top = vRestN.y * facing > 0.0;
-    float lines = (vLoom.y + 0.045 * sin(vLoom.x * 6.0 + vLoom.y * 9.0)) * 5.0;
-    float lw = fwidth(lines);
-    float d1 = abs(fract(lines + 0.5) - 0.5), d2 = abs(fract(lines * 2.0) - 0.5) * 0.5;
-    float v1 = (1.0 - smoothstep(0.018, 0.018 + lw, d1)) * smoothstep(0.02, 0.18, vLoom.x);
-    float v2 = (1.0 - smoothstep(0.010, 0.010 + lw, d2)) * smoothstep(0.42, 0.62, vLoom.x) * 0.7;
-    veins = max(v1, v2) * (1.0 - smoothstep(0.90, 0.98, vLoom.x)) * (1.0 - smoothstep(0.25, 0.8, lw));
+    // Skin, not boards. It is thick and dark where it is rooted on a bone and thins to a paler
+    // middle that the light comes through; and its veins do not run the length of the panel:
+    // each leaves a finger at a third of a right angle and keeps that slant as the panel widens
+    // (in this map, log x less a share of the way in from the finger is constant along it), a
+    // few great ones with fine ones between, thinner and fainter the farther from the bone.
+    float side = min(vLoom.y, 1.0 - vLoom.y);           // 0 on a finger, 0.5 in the middle of the panel
+    float rooted = max(1.0 - smoothstep(0.0, 0.17, side), 1.0 - smoothstep(0.0, 0.10, vLoom.x));
+    float middle = smoothstep(0.10, 0.46, side) * smoothstep(0.10, 0.55, vLoom.x);
+    float fan = (log(max(vLoom.x, 0.02)) - 0.70 * side) * 4.6 + 0.45 * sin(vRest.x * 0.37 + vRest.z * 0.23);
+    float lw = fwidth(fan);
+    float d1 = abs(fract(fan) - 0.5), d2 = abs(fract(fan * 3.0 + 0.37) - 0.5) / 3.0;
+    float v1 = (1.0 - smoothstep(0.0, mix(0.034, 0.008, smoothstep(0.0, 0.34, side)) + lw, d1)) * (1.0 - smoothstep(0.08, 0.42, side));
+    float v2 = (1.0 - smoothstep(0.0, 0.006 + lw, d2)) * (1.0 - smoothstep(0.02, 0.20, side)) * 0.5;
+    veins = max(v1, v2) * smoothstep(0.06, 0.20, vLoom.x) * (1.0 - smoothstep(0.90, 0.98, vLoom.x)) * (1.0 - smoothstep(0.25, 0.8, lw));
     float blotch = 0.5 + 0.25 * sin(vRest.x * 0.83 + 1.7 * sin(vRest.z * 0.61)) + 0.25 * sin(vRest.z * 1.9 + vRest.x * 1.3);
-    albedo *= (0.86 + 0.28 * blotch) * (1.0 - 0.30 * veins);
+    albedo *= (0.94 + 0.12 * blotch) * (1.0 - 0.15 * veins) * mix(1.0, 0.66, rooted) * (1.0 + 0.20 * middle);
+    thin = clamp(thin * (1.0 - 0.40 * rooted) + 0.20 * middle, 0.0, 1.0);
     if (top) albedo *= vec3(0.62, 0.50, 0.56);         // the upper side is the darker
     rough = 0.90;
     ao = 1.0;
@@ -264,7 +276,7 @@ void main() {
     float most = max(through.r, max(through.g, through.b));
     vec3 tint = through / max(most, 1e-3) * smoothstep(0.0, 3.0, most);
     vec3 skin = mix(vec3(0.30, 0.012, 0.006), vec3(1.0, 0.30, 0.045), thin * (0.55 + 0.45 * toSun));
-    col += tint * skin * pow(behind, 0.7) * (0.06 + 0.94 * thin) * (1.0 - 0.75 * veins) * (top ? 0.45 : 0.80);
+    col += tint * skin * pow(behind, 0.7) * (0.06 + 0.94 * thin) * (1.0 - 0.45 * veins) * (top ? 0.45 : 0.80);
   }
   // Its own breath lights it from the mouth outward.
   if (uFlameA.w > 0.0) {

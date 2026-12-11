@@ -79,6 +79,41 @@ def sail_colour(u, v, edge):
     return c * (1 - e[:, None]) + np.outer(e, SAIL_EDGE)
 
 
+# Half the skin's thickness, studio units, by the bones and at the free edge (16 cm thinning to
+# 11 cm in the whole): enough that a wing seen edge-on is a dark line of skin and not nothing.
+THICK = (0.0065, 0.0045)
+
+
+def two_faced(p, out, Part):
+    """A sail drawn as one sheet has no edge: seen edge-on it is not there. This gives the sheet
+    p its two faces, half the skin's thickness either side of where it was, and a hem round
+    its border joining them. out: 0 by the bones .. 1 at the free edge, a value a vertex. The
+    under face is marked in the first of the two free bytes (1), for the shader that bellies the
+    sail along its normals: the under face's point the other way."""
+    n = len(p.V)
+    half = (THICK[0] + (THICK[1] - THICK[0]) * np.clip(out, 0, 1))[:, None]
+    V = np.concatenate([p.V + p.N * half, p.V - p.N * half])
+    under = p.F[:, ::-1] + n
+    # the hem: across every edge the sheet has only one triangle on, turned so the whole is one closed skin
+    way = {}
+    for a, b, c in p.F.tolist():
+        for e in ((a, b), (b, c), (c, a)):
+            way[e] = way.get(e, 0) + 1
+    hem = []
+    for (a, b), count in way.items():
+        if (b, a) not in way:
+            hem += [(b, a, a + n), (b, a + n, b + n)]
+    F = np.concatenate([p.F, under, np.array(hem, np.int64)])
+    twice = lambda x: np.concatenate([x, x])
+    uv = np.zeros((2 * n, 2))
+    uv[n:, 0] = 1.0
+    weights = {name: twice(np.broadcast_to(np.asarray(w, float), (n,))) for name, w in p.weights.items()}
+    # The two faces' normals are the sheet's own and its opposite, hem or no hem: the air moves
+    # both faces of a point by the same step, and the hem is shaded round from one to the other.
+    return Part(V, F, twice(p.col), twice(p.rough), int(p.mat[0]), N=np.concatenate([p.N, -p.N]), weights=weights, uv=uv,
+                loom=twice(p.loom), name=p.name)
+
+
 def sails(Part, MAT):
     parts = []
     nu, nv = 26, 13
@@ -97,7 +132,7 @@ def sails(Part, MAT):
         w = R.summed(R.scaled(R.finger_weights(k, ss, "L"), 1 - blend), R.scaled(R.finger_weights(k + 1, ss, "L"), blend))
         p = Part(V, F, sail_colour(uu, vv, uu), np.sin(math.pi * vv) * uu ** 0.6, MAT["sail"], weights=w,
                  loom=np.stack([uu, vv], 1), name="sail")
-        parts.append(p)
+        parts.append(two_faced(p, uu, Part))
     # behind the arm, from the last finger in to the flank
     # s: 0 at the body, 1 at the last finger; t: 0 along the arm, 1 at the free edge
     s, t = np.linspace(0, 1, 30)[:, None] * np.ones((1, 22)), np.ones((30, 1)) * np.linspace(0, 1, 22)[None, :]
@@ -126,8 +161,8 @@ def sails(Part, MAT):
         R.scaled(R.finger_weights(3, tt * 3.0, "L"), (1 - by_arm) * out),
     )
     edge = np.maximum(tt, 0)
-    parts.append(Part(V, F, sail_colour(tt, ss, edge), np.sin(math.pi * ss) * np.sin(math.pi * tt ** 0.8), MAT["sail"],
-                      weights=w, loom=np.stack([tt, ss], 1), name="sail"))
+    parts.append(two_faced(Part(V, F, sail_colour(tt, ss, edge), np.sin(math.pi * ss) * np.sin(math.pi * tt ** 0.8), MAT["sail"],
+                                weights=w, loom=np.stack([tt, ss], 1), name="sail"), tt, Part))
     # in front of the arm, from before the shoulder to the wrist: it shuts with the elbow
     s, t = np.linspace(0, 1, 18)[:, None] * np.ones((1, 7)), np.ones((18, 1)) * np.linspace(0, 1, 7)[None, :]
     back = at(arm, s * 2.0, ARM_N)
@@ -141,14 +176,14 @@ def sails(Part, MAT):
         R.scaled(R.arm_weights(ss * 2.0, "L"), 1 - lead),
         {"humerus.L": lead * (1 - ss), "radius.L": lead * ss},
     )
-    parts.append(Part(V, F, sail_colour(tt, ss * 0 + 0.5, tt), np.sin(math.pi * ss) * tt * 0.5, MAT["sail"], weights=w,
-                      loom=np.stack([tt, ss], 1), name="sail"))
+    parts.append(two_faced(Part(V, F, sail_colour(tt, ss * 0 + 0.5, tt), np.sin(math.pi * ss) * tt * 0.5, MAT["sail"], weights=w,
+                                loom=np.stack([tt, ss], 1), name="sail"), tt, Part))
     return parts
 
 
 def mirrored(p, Part):
     V = p.V * np.array([-1, 1, 1])
     w = {(k[:-2] + ".R" if k.endswith(".L") else k): v for k, v in p.weights.items()}
-    q = Part(V, p.F[:, ::-1], p.col, p.rough, 0, weights=w, uv=p.uv, loom=p.loom, ao=p.ao, name=p.name)
+    q = Part(V, p.F[:, ::-1], p.col, p.rough, 0, N=p.N * np.array([-1, 1, 1]), weights=w, uv=p.uv, loom=p.loom, ao=p.ao, name=p.name)
     q.mat = p.mat.copy()
     return q

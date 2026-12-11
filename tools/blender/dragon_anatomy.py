@@ -576,7 +576,7 @@ def tail_blade():
     """The tail's end: a fluke the tail itself grows into, not a thing stuck on it. Its midrib is
     the tail going on: it starts inside the tail, stands proud of it as the tail thins, and runs
     to the point. Its vanes swell out of the tail's sides from nothing into a broad leaf and draw
-    in again. Returns V, F, and for every vertex how far along it is (0 root .. 1 point), how far
+    in again; a low crest runs down the rib above and below. Returns V, F, and for every vertex how far along it is (0 root .. 1 point), how far
     out from the rib (0 .. 1 the edge), and whether it is of the upper side."""
     y0, y1 = 2.300, 3.200
     n = 30
@@ -589,9 +589,12 @@ def tail_blade():
         rib = 0.034 * (1 - t) ** 0.8 + 0.004
         w = 0.235 * smoothstep(0.0, 0.42, t) * (1 - smoothstep(0.38, 1.0, t)) ** 0.75 + rib * 0.9
 
+        keel = 0.046 * math.sin(math.pi * smoothstep(0.08, 0.92, t)) ** 0.8      # a low crest down the rib: from the side it is still a blade
+
         def half(x):
-            # the rib's swell, and a vane that thins to its edge
-            return rib * math.exp(-(x / (1.25 * rib)) ** 2) + 0.008 * math.sqrt(max(1 - (x / w) ** 2, 0.0)) + 0.0012
+            # the rib's swell under its crest, and a vane that thins to its edge
+            return (rib * math.exp(-(x / (1.25 * rib)) ** 2) + keel * math.exp(-(x / (0.5 * rib)) ** 2)
+                    + 0.008 * math.sqrt(max(1 - (x / w) ** 2, 0.0)) + 0.0012)
 
         # round the section: over the top from the left edge to the right, and back underneath;
         # the points crowd toward the rib, where the shape is
