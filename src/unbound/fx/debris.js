@@ -16,6 +16,8 @@ import { LIT_AT } from '../../shaders/world-lights.js';
 import { KIND as MOTE } from './motes.js';
 
 const MOST = 640, GRAVITY = 17;
+// How far a piece `s` metres through can be thrown at the most, m.
+const FAR = (s) => 40 + 450 / Math.max(s, 0.3);
 export const STUFF = Object.freeze({ rock: 0, earth: 1, wood: 2, ice: 3 });
 // As dark as the land's own rock and soil (src/shaders/composite.js has its rock at 0.12): a
 // stone as big as a house is seen beside the hill it came out of.
@@ -179,9 +181,13 @@ export function createDebris(gl, S, motes) {
           chunks.splice(old, 1);
         }
         const a = chance() * 6.2831853, lift = Math.min(0.98, up * (0.45 + 0.75 * chance())), flat = Math.sqrt(1 - lift * lift);
-        // A few great ones and many small: the small ones fly furthest, and the greatest fall
-        // near the hole they came out of (a third as fast, a ninth as far).
-        const big = chance() ** 2.6, s = size * (0.4 + 1.9 * big), pace = speed * (0.35 + 0.65 * chance()) * (1.1 - 0.75 * big);
+        // A few great ones and many small: the small ones fly furthest. And however hard it is
+        // thrown, a great piece does not go far: one a metre through may fly 490 m, one 5 m
+        // through 130 m, one 13 m through 75 m (FAR), so that a stone the size of a house is seen
+        // beside the hole it came out of and not beside whoever made the hole. (A smiting's own
+        // stone is thrown at 44 m/s and is under 3 m: this takes nothing from it.)
+        const big = chance() ** 2.6, s = size * (0.4 + 1.9 * big);
+        const pace = Math.min(speed * (0.35 + 0.65 * chance()) * (1.1 - 0.45 * big), Math.sqrt(GRAVITY * FAR(s)));
         const rr = radius * Math.sqrt(chance()), long = stuff === 2 ? 2.4 + 2 * chance() : 1;
         const ax = [chance() - 0.5, chance() - 0.5, chance() - 0.5], al = Math.hypot(ax[0], ax[1], ax[2]) || 1;
         const q = [chance() - 0.5, chance() - 0.5, chance() - 0.5, chance() - 0.5], ql = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
