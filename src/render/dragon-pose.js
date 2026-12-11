@@ -88,3 +88,38 @@ export function dragonHurtboxes(d, state) {
     return { bone: box.bone, a: place(state, a), b: place(state, boneReach(d.rig, d.solved, i)), ra: box.radius[0] * s, rb: box.radius[1] * s };
   });
 }
+
+// The breath's measures at scale 1: how far the fire reaches (metres), its radius at the mouth
+// and how much wider it grows a metre out, how long a puff of it lives (seconds), and how long
+// the last of it hangs in the air once the breath has stopped.
+export const BREATH = { reach: 96, mouth: 0.9, spread: 0.105, life: 1.25, linger: 1.6 };
+
+const reached = (seconds) => 1 - (1 - clamp(seconds / BREATH.life)) ** 2.4;
+
+// The fire at this moment, or null when there is none. Call after poseDragon for the same state.
+//   state.breath       0..1, how hard it breathes. Left out: the clip's own `breath` curve (the
+//                      fire clip breathes between its `active` and `recover` events).
+//   state.breathSince  seconds since this breath began, and
+//   state.breathEnded  seconds since it stopped (below zero while it still breathes). Left out,
+//                      the clip's events give them; with neither, it has breathed a long while.
+// Returns { pos, dir, power, since, ended, reach, front, cone: { a, b, ra, rb } }. The fire's
+// front runs out from the mouth as a breath begins and its tail leaves the mouth as it ends: the
+// cone (a capsule whose radius grows from ra at a to rb at b, in the world) is what burns now.
+export function dragonBreath(d, state) {
+  const clip = d.rig.clips[state.clip], scale = state.scale ?? 1;
+  const timed = clip?.curves.breath && clip.events.active !== undefined && state.breath === undefined;
+  const power = clamp(state.breath ?? d.curves.breath ?? 0);
+  const since = state.breathSince ?? (timed ? state.time - clip.events.active : power > 0 ? 60 : 0);
+  const ended = state.breathEnded ?? (timed && state.time > clip.events.recover ? state.time - clip.events.recover : power > 0 ? -1 : 60);
+  if (since <= 0 || ended > BREATH.linger || (ended < 0 && power <= 0)) return null;
+  const { pos, dir } = dragonMouth(d, state);
+  const reach = BREATH.reach * scale;
+  const front = reach * reached(since), tail = ended > 0 ? reach * reached(ended) : 0;
+  return {
+    pos, dir, power, since, ended, reach, front,
+    cone: {
+      a: V.add(pos, V.scale(dir, tail)), b: V.add(pos, V.scale(dir, front)),
+      ra: BREATH.mouth * scale + BREATH.spread * tail, rb: BREATH.mouth * scale + BREATH.spread * front,
+    },
+  };
+}

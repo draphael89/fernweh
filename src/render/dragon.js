@@ -30,11 +30,12 @@ import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
 import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL } from '../shaders/world.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
 import { HeroMesh, SKIN_GLSL, fetchHero } from './hero-mesh.js';
-import { makeDragon, poseDragon, dragonMouth, dragonHurtboxes } from './dragon-pose.js';
+import { makeDragon, poseDragon, dragonMouth, dragonHurtboxes, dragonBreath, BREATH } from './dragon-pose.js';
+import { DragonFire } from './dragon-fire.js';
 import { V, clamp } from '../core/math.js';
 
 const URL_HERO = new URL('../../assets/dragon.hero', import.meta.url).href;
-const NO_FLAME = [0, 0, 0, 0];
+const NO_FLAME = [0, 0, 0, 0], STILL = [0, 0, 0];
 
 const VS = `
 ${PROJECT_GLSL}
@@ -289,7 +290,8 @@ export class Dragon {
     this.posedFor = null;
     this.basis = new Float32Array(9);
     this.throat = hero.header.performance.hide.throat;
-    this.flame = null;
+    this.jet = null;
+    this.fire = new DragonFire(gl, this);      // an overlay: the breath itself and its light
   }
 
   stateOf(view) {
@@ -298,7 +300,7 @@ export class Dragon {
 
   // Poses the skeleton once for this picture, whichever of the shadow or colour passes asks first.
   prepare(view, state) {
-    if (this.posedFor === view) return;
+    if (this.posedFor === view && this.posedState === state) return;
     const solved = poseDragon(this.body, state);
     this.hero.setBones(solved.matrices);
     const [x, y, z, w] = state.quat ?? [0, 0, 0, 1], s = state.scale ?? 1;
@@ -308,14 +310,37 @@ export class Dragon {
     b[6] = 2 * (x * z + w * y) * s; b[7] = 2 * (y * z - w * x) * s; b[8] = (1 - 2 * (x * x + y * y)) * s;
     const air = clamp(this.body.curves.air ?? 0, -1, 1);
     this.air = [air, air];
+    this.jet = this.jetOf(state, view.camera.pos);
     this.posedFor = view;
+    this.posedState = state;
+  }
+
+  // The breath as the fire overlay and this shader's own firelight want it, or null.
+  jetOf(state, cam) {
+    const b = dragonBreath(this.body, state);
+    if (!b) return null;
+    const scale = state.scale ?? 1;
+    // The last of a breath thins as it hangs; its light goes with it.
+    const strength = b.ended < 0 ? b.power : clamp(1 - b.ended / BREATH.linger);
+    const glow = strength * clamp(b.since / 0.35);
+    const root = V.sub(b.pos, cam), lit = Math.max(b.front * 0.8, 1);
+    return {
+      pos: b.pos, dir: b.dir, reach: b.reach, clock: state.clock ?? state.time ?? 0, since: b.since, ended: b.ended,
+      strength, glow, lit, carry: b.reach * 1.5, vel: state.vel ?? STILL, body: state.pos, size: 52 * scale, scale,
+      flameA: [...root, glow], flameB: [...V.add(root, V.scale(b.dir, lit)), b.reach * 1.5],
+    };
+  }
+
+  // The breath posed for this picture (the fire overlay asks), or null.
+  jetFor(view) {
+    return this.posedFor === view && this.stateOf(view) ? this.jet : null;
   }
 
   render(shader, frame, view, state) {
     this.prepare(view, state);
     shader.use(frame, {
       uBones: this.hero.bones, uOffset: V.sub(state.pos, view.camera.pos), uBody: this.basis, uAir: this.air,
-      uThroat: this.throat, uFlameA: NO_FLAME, uFlameB: NO_FLAME,
+      uThroat: this.throat, uFlameA: this.jet?.flameA ?? NO_FLAME, uFlameB: this.jet?.flameB ?? NO_FLAME,
       uFire: clamp(state.fire ?? this.body.curves.fire ?? 0), uHurt: clamp(state.hurt ?? 0),
     });
     this.hero.draw();

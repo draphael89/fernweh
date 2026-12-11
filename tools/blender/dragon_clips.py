@@ -296,6 +296,7 @@ def fire(t):
     P.add("root", pitch(8 * wind - 7 * out))
     P.root += Vector((0, 0.05 * out - 0.05 * wind, 0.02 * wind))
     P.curves["fire"] = ease(s / 0.95) * (1 - ease((s - FIRE[1]) / 0.45))
+    P.curves["breath"] = bump(s, FIRE[0], FIRE[0] + 0.15, FIRE[1] - 0.05, FIRE[1] + 0.2)
     return P
 
 
