@@ -12,7 +12,7 @@
 // tail, the cone of its breath), each after a warning sent as `beasts:windup`. Its fire blackens
 // and lights the land through S.blast(), and never ground that is held.
 import { Dragon } from '../../render/dragon.js';
-import { makeDragon, poseDragon, dragonMouth, dragonHurtboxes, dragonBreath } from '../../render/dragon-pose.js';
+import { makeDragon, poseDragon, layDragon, dragonMouth, dragonHurtboxes, dragonBreath } from '../../render/dragon-pose.js';
 import { createDragonMind, DRAGON } from './dragon-mind.js';
 import { cry, CRIES } from './voice.js';
 import { clamp, wrap, bearingTo, V, Q } from '../../core/math.js';
@@ -576,9 +576,30 @@ export async function create(S) {
 
   // ------------------------------------------------------------ the picture
   let hidden = false, shownTick = -1, shownAlpha = 0;
+  // Lying where it fell, its neck, tail, wings and legs are laid to the ground that is there: looked
+  // at again every few ticks (the crater is cut under it, it settles, a spell breaks the ground),
+  // and each look is come to by halves, so nothing of it jumps.
+  const LAY = { every: 6, toward: 0.5 };
+  /** @type {Float32Array | null} */
+  let laid = null;
+  let laidAt = -1e9;
+  function lay(s) {
+    if (laid && time.ticks - laidAt < LAY.every) return laid;
+    const fresh = layDragon(rules, s, (x, z) => Math.max(ground(x, z) ?? m.floor, 0));
+    if (!laid || time.ticks - laidAt > LAY.every * 4) laid = Float32Array.from(fresh, (v, i) => (i % 4 === 3 && v === 0 ? 1 : v));
+    else for (let o = 0; o < laid.length; o += 4) {
+      const none = fresh[o + 3] === 0, sign = fresh[o + 3] < 0 ? -1 : 1;
+      let n = 0;
+      for (let c = 0; c < 4; c++) { laid[o + c] += ((none ? (c === 3 ? 1 : 0) : fresh[o + c] * sign) - laid[o + c]) * LAY.toward; n += laid[o + c] * laid[o + c]; }
+      n = 1 / Math.sqrt(n);
+      for (let c = 0; c < 4; c++) laid[o + c] *= n;
+    }
+    laidAt = time.ticks;
+    return laid;
+  }
   const snap = () => {
     const s = mind.state();
-    return { ...s, pos: [...s.pos], vel: [...s.vel], aimAt: s.aimAt ? [...s.aimAt] : null, aim: s.aim ? [...s.aim] : null, rate: m.rate };
+    return { ...s, pos: [...s.pos], vel: [...s.vel], aimAt: s.aimAt ? [...s.aimAt] : null, aim: s.aim ? [...s.aim] : null, rate: m.rate, lean: s.lay > 0 ? lay(s) : null };
   };
   // Between two ticks it is drawn part-way from one to the next, as the bird and the eye are.
   function shown(alpha) {
@@ -682,6 +703,7 @@ export async function create(S) {
           mode: mind.mode, act: m.act?.name ?? null, phase: m.act?.phase ?? null, clip: m.clip, time: m.time, pos: [...m.pos], yaw: m.yaw, pitch: m.pitch,
           speed: m.speed, hp: pool.hp, alive: pool.alive, exposed: m.exposed, enraged: m.enraged, arrived: m.arrived, attack: m.attack?.kind ?? null,
           breathing: !!breath && breath.ended < 0, over: m.pos[1] - Math.max(g, 0), soles: m.pos[1] - D.stand, ground: g, tick: time.ticks,
+          lay: m.lay, roll: m.roll,
         };
       },
       /** A scene: the dragon put somewhere at once, in the fight, doing what is named. */

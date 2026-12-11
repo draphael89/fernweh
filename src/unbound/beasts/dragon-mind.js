@@ -15,7 +15,7 @@
 //   on the land  a round of four: a strafing run that burns a line through where you stand; down
 //                into a low hover within reach of hooves and hands, for a string of bites, tail
 //                sweeps and breath; then it sets down, spent, and that is when to hit it; then up
-// Hurt enough about the head it is staggered: struck out of the air onto its back, and it lies
+// Hurt enough about the head it is staggered: struck out of the air onto its breast, and it lies
 // there exposed until it rights itself. Killed, it rears, goes limp, falls and craters the ground.
 import { clamp, damp, wrap, bearing, bearingTo, smoothstep, V, Q } from '../../core/math.js';
 
@@ -89,6 +89,7 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
     engagedFor: 0, awayFor: 0, round: 0, last: '', spin: 1, wingFor: 9, floor: lair.y,
     /** @type {[string, any][]} */ events: [],
     clock: 0,
+    lying: false, lay: 0,       // on the ground where it fell; and how far it has been laid to that ground (0..1)
   };
   const emit = (name, data = {}) => m.events.push([name, data]);
 
@@ -194,17 +195,20 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
     m.roll = damp(m.roll, 0, 4, dt);
   }
 
-  // Lying, it is laid along the ground that is there: its length takes the slope under its head and
-  // its tail, its breadth the slope under its wings, and in a hollow or over a hump it is set half
-  // way between its middle and its ends, so neither is far under the ground nor far over it.
-  const LIE = { fore: 19, aft: 20, side: 9, most: 0.35 };
+  // Lying, its trunk is laid on the ground under the trunk: it rests on the higher of the ground
+  // under its middle and the ground under its breast and hips (a hollow holds it by its ends, a
+  // hump by its middle), and takes the slope under its length and under its breadth. Its neck,
+  // tail, wings and legs lie beyond that and are laid to their own ground by whoever poses it
+  // (layDragon, src/render/dragon-pose.js), by `lay`.
+  const LIE = { fore: 8, aft: 8, side: 5, most: 0.35 };
   function lain() {
+    m.lying = true;
     const f = fwdOf(m.yaw), r = [Math.cos(m.yaw), Math.sin(m.yaw)];
     const at = (a, b) => floorAt(m.pos[0] + f[0] * a + r[0] * b, m.pos[2] + f[2] * a + r[1] * b);
     const mid = at(0, 0), fore = at(LIE.fore, 0), aft = at(-LIE.aft, 0), left = at(0, -LIE.side), right = at(0, LIE.side);
     const along = (fore * LIE.aft + aft * LIE.fore) / (LIE.fore + LIE.aft);
     return {
-      y: (mid + along) / 2 + D.stand,
+      y: Math.max(mid, along) + D.stand,
       pitch: clamp(Math.atan2(fore - aft, LIE.fore + LIE.aft), -LIE.most, LIE.most),
       roll: clamp(Math.atan2(left - right, 2 * LIE.side), -LIE.most, LIE.most),
     };
@@ -634,7 +638,7 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
       };
     },
 
-    // Staggered: it flinches, falls out of the air onto its back, lies there, and rights itself.
+    // Staggered: it flinches, falls out of the air onto its breast, lies there, and rights itself.
     down() {
       return {
         name: 'down', phase: 'flinch', t: 0,
@@ -811,7 +815,7 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
       return {
         pos: m.pos, quat: Q.euler(m.yaw, m.pitch, m.roll), clip: m.clip, time: m.time,
         from: m.from ? { clip: m.from.clip, time: m.from.time } : null, mix: m.mix,
-        aimAt: m.aimAt, aim: m.aim, aimWeight: m.aimWeight,
+        aimAt: m.aimAt, aim: m.aim, aimWeight: m.aimWeight, lay: m.lay,
         fire: m.fire === undefined ? (m.enraged && (m.clip === 'glide' || m.clip === 'flap' || m.clip === 'hover' || m.clip === 'stand') ? 0.3 : undefined) : m.fire,
         breath: m.jet ? 1 : undefined, breathSince: m.jet ? m.jet.since : undefined, breathEnded: m.jet ? m.jet.ended : undefined,
         vel: m.vel, clock: m.clock, hurt: 0, scale: 1,
@@ -911,7 +915,10 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
       // With no one to fight, what it holds mid-fight is seen through against where they last were.
       const who = T ?? m.lastT ?? { pos: [...m.pos], feet: [m.pos[0], m.floor, m.pos[2]], vel: [0, 0, 0], clear: 0, air: false, ok: false };
       if (T) m.lastT = T;
+      m.lying = false;
       const over = m.act.step(dt, who);
+      // Laid to the ground as it comes to rest on it, and let go of as it gets up.
+      m.lay = clamp(m.lay + (m.lying ? dt / 0.6 : -dt / 0.7));
       animate(dt);
       if (over) {
         const was = m.act.name;
