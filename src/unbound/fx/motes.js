@@ -158,7 +158,7 @@ void main() {
     vec3 n3 = textureLod(uCloudDetail, vec3(vUv * 0.21 + vSeed * 7.0, vSeed * 3.0 + vAge * 0.22), 0.0).rgb;
     float worn = n3.r * 0.6 + n3.g * 0.28 + n3.b * 0.12;
     float body = (1.0 - r2) * (1.0 - r2);
-    float a = smoothstep(0.0, 0.45, body * 1.55 - worn * (0.55 + 0.75 * vAge)) * vTint.a;
+    float a = smoothstep(0.0, 1.0, body * 1.35 - worn * (0.4 + 0.7 * vAge)) * vTint.a;
     a *= smoothstep(0.0, 1.6, behind);
     if (a < 0.004) discard;
     vec3 n = vec3(x, y, sqrt(max(1.0 - r2, 0.0)));

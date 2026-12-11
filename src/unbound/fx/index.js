@@ -233,7 +233,7 @@ export function create(S) {
         } else {
           // Lifted round the wall and flung off the top.
           const y = place[1] + chance() * radius * 0.6, pace = (11 + radius * 0.35) * k ** 0.5, chip = chance() < 0.3;
-          motes.one(chip ? KIND.speck : KIND.smoke, [place[0] + cs * r, y, place[2] + sn * r], [-sn * pace + cs * 2, 7 + 9 * chance() * k, cs * pace + sn * 2], { size: chip ? 0.18 + radius * 0.008 : 1.2 + radius * 0.12, grow: 2.4, life: 2.2, colour: [0.5, 0.44, 0.35], alpha: 0.5, drag: 0.5, fall: 1.5 });
+          motes.one(chip ? KIND.speck : KIND.smoke, [place[0] + cs * r, y, place[2] + sn * r], [-sn * pace + cs * 2, 7 + 9 * chance() * k, cs * pace + sn * 2], { size: chip ? 0.18 + radius * 0.008 : 1.6 + radius * 0.16, grow: 2.4, life: 2.2, colour: [0.36, 0.32, 0.26], alpha: chip ? 1 : 0.4, drag: 0.5, fall: 1.5 });
         }
       }
     }, () => { bend?.end(); lamp?.end(); });

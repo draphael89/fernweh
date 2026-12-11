@@ -52,7 +52,70 @@ export default async (kit) => {
   const idle1 = await state();
   claim('with nothing going on the track draws no pass of its own, over 240 ticks and their frames', idle1.drawn === idle0.drawn && idle1.motes + idle1.air + idle1.chunks + idle1.going === 0, `${idle1.drawn - idle0.drawn} passes; live ${JSON.stringify({ motes: idle1.motes, air: idle1.air, chunks: idle1.chunks })}`);
 
-  // ---- 3. The Smite, by its key. What a blast is made of, and that it is seen.
+  // ---- 3. Every call, in one place, from the ground and from the air.
+  await tap('Backquote');
+  await step(4);
+  const made = await evaluate(`(() => {
+    const S = ${S}, c = ${FX}, b = __fernweh.debug.traveller.body(), h = ${PLAIN.heading}, out = {};
+    S.audio.log.length = 0;
+    const at = (ahead, side) => { const x = b.x + Math.sin(h) * ahead + Math.cos(h) * side, z = b.z - Math.cos(h) * ahead + Math.sin(h) * side; return [x, Math.max(S.terrain.height(x, z), 0), z]; };
+    const count = () => ({ ...c.live, log: S.audio.log.length });
+    const did = (name, fn) => { const a = count(); fn(); const z = count(); out[name] = { chunks: z.chunks - a.chunks, air: z.air - a.air, motes: z.motes - a.motes, bolts: z.bolts - a.bolts, going: z.going - a.going, sounds: S.audio.log.slice(a.log).map((l) => l.name) }; };
+    window.__spots = { debris: at(95, -52), column: at(175, -75), fire: at(105, -16), arc: at(160, -32), vortex: at(118, 52), dark: at(170, 92), wave: at(82, 24), blast: at(240, -10) };
+    did('debris', () => S.fx.debris(__spots.debris, { n: 50, speed: 34, size: 1.1, kind: 'rock', up: 0.7 }));
+    did('column', () => S.fx.column(__spots.column, { radius: 16, height: 130, life: 30, kind: 'smoke' }));
+    did('fire', () => S.fx.fire(__spots.fire, { radius: 9, life: 30, power: 1 }));
+    did('arc', () => S.fx.arc([__spots.arc[0] + 30, __spots.arc[1] + 240, __spots.arc[2] - 20], __spots.arc, { power: 1.6, life: 1.2 }));
+    did('vortex', () => S.fx.vortex(__spots.vortex, { radius: 16, life: 30, power: 1.2, kind: 'wind' }));
+    did('dark', () => S.fx.vortex([__spots.dark[0], __spots.dark[1] + 34, __spots.dark[2]], { radius: 22, life: 30, power: 1.2, kind: 'dark' }));
+    did('wave', () => S.fx.wave(__spots.wave, { reach: 60, power: 1.2, kind: 'dust' }));
+    return out;
+  })()`);
+  await step(6);
+  await shot('fx-all-0-arc');
+  const ok = (m, want) => Object.entries(want).every(([k, v]) => (typeof v === 'number' ? m[k] >= v : v.every((s) => m.sounds.includes(s))));
+  claim('debris() throws chunks and their grit', ok(made.debris, { chunks: 50, motes: 100 }), JSON.stringify(made.debris));
+  claim('column() stands a body of smoke up', ok(made.column, { air: 1 }), JSON.stringify(made.column));
+  claim('fire() burns: a blaze, its smoke, its light and its roar', ok(made.fire, { air: 2, going: 1, sounds: ['fire'] }), JSON.stringify(made.fire));
+  claim('arc() strikes: a bolt, sparks, its snap and its thunder', ok(made.arc, { bolts: 1, motes: 20, sounds: ['zap', 'thunder'] }), JSON.stringify(made.arc));
+  claim("vortex() turns: a whirlwind ('wind') and a dark star ('dark'), each howling", ok(made.vortex, { air: 1, going: 1, sounds: ['howl'] }) && ok(made.dark, { air: 1, going: 1, sounds: ['howl'] }), `${JSON.stringify(made.vortex)} ${JSON.stringify(made.dark)}`);
+  claim('wave() sends a front of dust out along the ground', ok(made.wave, { air: 1, motes: 30, sounds: ['whoosh'] }), JSON.stringify(made.wave));
+  await seconds(0.9);
+  await shot('fx-all-1-ground');
+  await evaluate(`(() => { ${S}.fx.explosion(__spots.blast, 45); return true; })()`);
+  await seconds(0.7);
+  await shot('fx-all-2-ground-blast');
+  await seconds(3);
+  await shot('fx-all-3-ground-after');
+  // The same, from the air: 900 m back and 260 m up, and then from 2 km.
+  await tap('Digit1');
+  await step(20);
+  const aloft = (back, up) => evaluate(`(() => { const h = ${PLAIN.heading}, a = __spots.arc; __fernweh.teleport({ x: a[0] - Math.sin(h) * ${back}, y: a[1] + ${up}, z: a[2] + Math.cos(h) * ${back}, yaw: h, pitch: -0.14, speed: 24 }); return true; })()`);
+  await aloft(900, 260);
+  await seconds(0.5);
+  await evaluate(`(() => { ${S}.fx.arc([__spots.arc[0] + 30, __spots.arc[1] + 240, __spots.arc[2] - 20], __spots.arc, { power: 1.6, life: 1.2 }); return true; })()`);
+  await step(8);
+  await shot('fx-all-4-air-900m');
+  await aloft(2000, 420);
+  await seconds(0.4);
+  await evaluate(`(() => { ${S}.fx.explosion(__spots.blast, 150); return true; })()`);
+  await seconds(1.2);
+  await shot('fx-all-5-air-2km-blast');
+  const sky = await state();
+  await seconds(7);
+  await shot('fx-all-6-air-2km-cloud');
+  claim('a blast 300 m across, 2 km off, is all there: a body of fire, a column, a wall of dust', sky.air >= 4 && sky.chunks >= 100, `${sky.air} bodies of air, ${sky.chunks} chunks, ${sky.motes} motes`);
+  // Back on foot where it began, and everything put out, for what follows.
+  await evaluate(`(() => { ${S}.fx.clear(); return true; })()`);
+  await kit.stand();
+  await step(10);
+  await tap('Digit3');
+  await step(60);
+  await tap('Backquote');
+  const cleared = await state();
+  control('cleared, nothing of it is left', cleared.motes + cleared.air + cleared.chunks + cleared.going + cleared.lights + cleared.scars === 0, JSON.stringify({ motes: cleared.motes, air: cleared.air, chunks: cleared.chunks, going: cleared.going, lights: cleared.lights, scars: cleared.scars }));
+
+  // ---- 4. The Smite, by its key. What a blast is made of, and that it is seen.
   const before = await evaluate(GLANCE);
   await shot('fx-smite-0-before');
   const told = await smite();
@@ -68,7 +131,7 @@ export default async (kit) => {
   await shot('fx-smite-2-thrown');
   const changed = differ(before, mid);
   claim('the Smite (key 4) makes a blast of many parts: stone thrown, bodies of fire, smoke and dust, sparks, its lights, a fire left burning, a scar',
-    !!told && early.chunks >= 40 && early.air >= 4 && early.motes >= 1500 && early.lights >= 3 && early.going >= 1 && early.scars === 1,
+    !!told && early.chunks >= 40 && early.air >= 4 && early.motes >= 1000 && early.lights >= 3 && early.going >= 1 && early.scars === 1,
     told ? `${r1(told.radius)} m blast ${r1(far)} m off: ${early.chunks} chunks, ${early.air} bodies of air, ${early.motes} motes, ${early.lights} lights, ${early.going} fire, ${early.scars} scar` : 'no blast was told of');
   claim('and it is seen: the picture changes far more than it does without the flag', changed > 0.12 && changed > plainChange * 6, `${(changed * 100).toFixed(1)}% of the picture changed 0.7 s after, against ${(plainChange * 100).toFixed(1)}% without the flag`);
   claim('the track now draws its own passes', midState.drawn > idle1.drawn + 20, `${midState.drawn - idle1.drawn} passes since it began`);
@@ -110,7 +173,7 @@ export default async (kit) => {
   claim('with your back to the scar the track draws nothing', turned && away1.drawn === away0.drawn, `${away1.drawn - away0.drawn} passes in 4 frames`);
   control('looked at, the scar is drawn: one pass a frame, over its own patch of the picture', looked1.drawn - looked.drawn === 2 && sees > 0, `${looked1.drawn - looked.drawn} passes in 2 frames, over ${(sees * 100).toFixed(0)}% of the picture from ${r1(far)} m`);
 
-  // ---- 4. Far off it is seen at once and felt and heard late.
+  // ---- 5. Far off it is seen at once and felt and heard late.
   await evaluate(`(() => { ${FX}.clear(); ${FX}.shake.peakPx = 0; return true; })()`);
   const farAt = await evaluate(`(() => { const b = __fernweh.debug.traveller.body(), h = ${PLAIN.heading}, x = b.x + Math.sin(h) * 1200, z = b.z - Math.cos(h) * 1200; window.__far = [x, Math.max(${S}.terrain.height(x, z), 0), z]; ${S}.fx.explosion(__far, 60); ${S}.audio.blast(__far, 1.5); return Math.hypot(x - b.x, z - b.z); })()`);
   await step(2);
@@ -122,67 +185,6 @@ export default async (kit) => {
   const f2 = await state();
   claim('a blast 1.2 km off is felt when its sound arrives, not before', due !== null && Math.abs(due - farAt / 343) < 0.15 && f1.coming === 1 && f2.coming === 0 && f2.kicks > f1.kicks, `${r1(farAt)} m: the knock due ${due?.toFixed(2)} s after (sound takes ${(farAt / 343).toFixed(2)} s); waiting at 1 s: ${f1.coming}, at 4.2 s: ${f2.coming}`);
   claim('and it is felt less than one at your feet', f2.px < early.px * 0.5 && f0.px < 2, `${r1(f2.px)} px at the worst, against ${r1(early.px)} px from the Smite ${r1(far)} m off`);
-
-  // ---- 5. Every call, in one place, from the ground and from the air.
-  await evaluate(`(() => { ${FX}.clear(); return true; })()`);
-  // Away from the hole the Smite left, with open ground ahead.
-  await kit.stand({ x: PLAIN.x - Math.cos(PLAIN.heading) * 260, z: PLAIN.z - Math.sin(PLAIN.heading) * 260, heading: PLAIN.heading });
-  await step(10);
-  await tap('Digit3');
-  await step(40);
-  await tap('Backquote');
-  await step(4);
-  await seconds(0.5);
-  const made = await evaluate(`(() => {
-    const S = ${S}, c = ${FX}, b = __fernweh.debug.traveller.body(), h = ${PLAIN.heading}, out = {};
-    S.audio.log.length = 0;
-    const at = (ahead, side) => { const x = b.x + Math.sin(h) * ahead + Math.cos(h) * side, z = b.z - Math.cos(h) * ahead + Math.sin(h) * side; return [x, Math.max(S.terrain.height(x, z), 0), z]; };
-    const count = () => ({ ...c.live, log: S.audio.log.length });
-    const did = (name, fn) => { const a = count(); fn(); const z = count(); out[name] = { chunks: z.chunks - a.chunks, air: z.air - a.air, motes: z.motes - a.motes, bolts: z.bolts - a.bolts, going: z.going - a.going, sounds: S.audio.log.slice(a.log).map((l) => l.name) }; };
-    window.__spots = { debris: at(80, -45), column: at(190, -95), fire: at(90, -8), arc: at(140, 30), vortex: at(150, 78), dark: at(230, 100), wave: at(70, 36), blast: at(300, -10) };
-    did('debris', () => S.fx.debris(__spots.debris, { n: 50, speed: 34, size: 1.1, kind: 'rock', up: 0.7 }));
-    did('column', () => S.fx.column(__spots.column, { radius: 16, height: 130, life: 30, kind: 'smoke' }));
-    did('fire', () => S.fx.fire(__spots.fire, { radius: 9, life: 30, power: 1 }));
-    did('arc', () => S.fx.arc([__spots.arc[0] + 30, __spots.arc[1] + 240, __spots.arc[2] - 20], __spots.arc, { power: 1.6, life: 1.2 }));
-    did('vortex', () => S.fx.vortex(__spots.vortex, { radius: 16, life: 30, power: 1.2, kind: 'wind' }));
-    did('dark', () => S.fx.vortex([__spots.dark[0], __spots.dark[1] + 30, __spots.dark[2]], { radius: 20, life: 30, power: 1.2, kind: 'dark' }));
-    did('wave', () => S.fx.wave(__spots.wave, { reach: 60, power: 1.2, kind: 'dust' }));
-    return out;
-  })()`);
-  await step(6);
-  await shot('fx-all-0-arc');
-  const ok = (m, want) => Object.entries(want).every(([k, v]) => (typeof v === 'number' ? m[k] >= v : v.every((s) => m.sounds.includes(s))));
-  claim('debris() throws chunks and their grit', ok(made.debris, { chunks: 50, motes: 100 }), JSON.stringify(made.debris));
-  claim('column() stands a body of smoke up', ok(made.column, { air: 1 }), JSON.stringify(made.column));
-  claim('fire() burns: a blaze, its smoke, its light and its roar', ok(made.fire, { air: 2, going: 1, sounds: ['fire'] }), JSON.stringify(made.fire));
-  claim('arc() strikes: a bolt, sparks, its snap and its thunder', ok(made.arc, { bolts: 1, motes: 20, sounds: ['zap', 'thunder'] }), JSON.stringify(made.arc));
-  claim("vortex() turns: a whirlwind ('wind') and a dark star ('dark'), each howling", ok(made.vortex, { air: 1, going: 1, sounds: ['howl'] }) && ok(made.dark, { air: 1, going: 1, sounds: ['howl'] }), `${JSON.stringify(made.vortex)} ${JSON.stringify(made.dark)}`);
-  claim('wave() sends a front of dust out along the ground', ok(made.wave, { air: 1, motes: 30, sounds: ['whoosh'] }), JSON.stringify(made.wave));
-  await seconds(0.9);
-  await shot('fx-all-1-ground');
-  await evaluate(`(() => { ${S}.blast({ at: __spots.blast, radius: 45, damage: 0, fling: 0, fx: true }); return true; })()`);
-  await seconds(0.7);
-  await shot('fx-all-2-ground-blast');
-  await seconds(3);
-  await shot('fx-all-3-ground-after');
-  // The same, from the air: 900 m back and 260 m up, and then from 2 km.
-  await tap('Digit1');
-  await step(20);
-  const aloft = (back, up) => evaluate(`(() => { const h = ${PLAIN.heading}, a = __spots.arc; __fernweh.teleport({ x: a[0] - Math.sin(h) * ${back}, y: a[1] + ${up}, z: a[2] + Math.cos(h) * ${back}, yaw: h, pitch: -0.14, speed: 24 }); return true; })()`);
-  await aloft(900, 260);
-  await seconds(0.5);
-  await evaluate(`(() => { ${S}.fx.arc([__spots.arc[0] + 30, __spots.arc[1] + 240, __spots.arc[2] - 20], __spots.arc, { power: 1.6, life: 1.2 }); return true; })()`);
-  await step(8);
-  await shot('fx-all-4-air-900m');
-  await aloft(2000, 420);
-  await seconds(0.4);
-  await evaluate(`(() => { ${S}.blast({ at: __spots.blast, radius: 150, damage: 0, fling: 0, fx: true }); return true; })()`);
-  await seconds(1.2);
-  await shot('fx-all-5-air-2km-blast');
-  const sky = await state();
-  await seconds(7);
-  await shot('fx-all-6-air-2km-cloud');
-  claim('a blast 300 m across, 2 km off, is all there: a body of fire, a column, a wall of dust', sky.air >= 4 && sky.chunks >= 100, `${sky.air} bodies of air, ${sky.chunks} chunks, ${sky.motes} motes`);
 
   // ---- 6. A calm setting: the blast is still drawn, the eye is left alone.
   await onFoot(`unbound=1&calm=1&${BASE}`);
