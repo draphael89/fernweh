@@ -228,9 +228,9 @@ vec3 impactShift(vec2 p, float texel, vec4 A, vec4 B, vec4 C) {
     float fi = float(i);
     if (fi >= B.w - 0.5) break;
     float a = turn + fi * 2.39996;
-    float out = r * (1.36 + 0.3 * sin(fi * 1.7 + turn * 2.0));
+    float away = r * (1.36 + 0.3 * sin(fi * 1.7 + turn * 2.0));
     float rs = r * (0.16 + 0.05 * sin(fi * 2.3 + turn));
-    vec3 one = pitShift(v - vec2(cos(a), sin(a)) * out, texel, rs, rs * 0.42, rs * 0.15);
+    vec3 one = pitShift(v - vec2(cos(a), sin(a)) * away, texel, rs, rs * 0.42, rs * 0.15);
     s.x += one.x;
     s.yz = max(s.yz, one.yz);
   }
