@@ -16,7 +16,7 @@ command (`cmd.agile`), and a command without them moves the calm game's body to 
 |---|---|---|---|
 | **1 2 3** | Change body at once, on the ground or in the air. The new body keeps the old one's pace and climb and answers the hands at once. In the sea **1** leaves the water on the wing and **2**, **3** rest | the same | the same |
 | **X** dodge | Rolls aside, to the hand that is steering, else away from the foe the eye keeps. Safe for 0.42 s | Springs aside off all four, about 4.4 m, across the way the keys ask, else away from the foe. Safe for 0.34 s | Rolls about 4.6 m the way the keys ask, or back from where it looks. Safe for 0.30 s, and not again for 0.5 s |
-| **Z** | Held: the wings are thrown open. It sheds speed (50 to 18 m/s in 1.25 s), floats, and comes round faster | Bolts: at a gallop (19 m/s) at once. Not again for 2.2 s. Costs no wind | Blinks: 13 m the way the keys ask, or on along the look, as far as the way is open. Safe for 0.22 s, not again for 1.1 s |
+| **Z** | Held: the wings are thrown open. It sheds speed (50 to 18 m/s in 1.25 s), floats, and comes round faster | Bolts: at a gallop at once (18 m/s from a stand, 8 ticks after the press). Not again for 2.2 s. Costs no wind | Blinks: 13 m the way the keys ask, or on along the look, as far as the way is open. Safe for 0.22 s, not again for 1.1 s |
 | **Space** | The game's beat. A fresh press snaps the wings: speed at once, once every 0.8 s | The leap, higher than the calm horse's | The leap. Held while falling it spreads the robes: a glide, sinking 3.6 m/s |
 | **Q E** | The game's own roll. It is the same dodge as X and costs the same | | |
 | **W A S D, Shift, F, the mouse** | The game's own | The game's own. In the air it still answers the rein | The mouse turns the eyes and A, D step aside. In a fight it faces where it looks |
@@ -105,8 +105,11 @@ Writing those rows found a fault, now mended: a wizard falling faster than a han
 
 **The dodge.** A wolf and a bear each wind up at the wizard and at the horse. With no key the
 strike lands (health 100 to 87 from the wolf, to 72 from the bear). With X in the wind-up it
-finds nothing there: the gap is 5.2 to 7.5 m against a reach of 3.4 or 4.2 m, and the dodge's
-safety was already spent when the strike came, so it was the ground covered that saved the body.
+finds nothing there, and the dodge's safety was already spent when the strike came, so it was
+the ground covered that saved the body. The wizard's roll leaves a gap of 6.7 m to the wolf
+(reach 3.4 m) and 7.7 m to the bear (reach 4.2 m). The horse's spring leaves 4.3 m to the wolf
+and 4.6 m to the bear: 0.4 m to spare, the thinnest margin here. If bears come to reach
+further, the spring (`HORSE.spring`, `springFor`) wants lengthening with them.
 The bird's roll puts it 6.9 m aside and is safe while it rolls. X pressed twenty times a second
 for five seconds is 5 dodges on each body, safe 30 to 42% of the time; with the dodge made free
 the same presses are 10 to 14 dodges and safe 60 to 98% of the time. Q on the wing is held to
@@ -120,7 +123,7 @@ again 0.4 s after the drag. On the wing a foe that has struck the bird leans the
 and the bird flies the same line; banked away from, the lean goes.
 
 **What else.** Pace carried across a change; the wizard's fall, glide and landing; each body
-going down and rising; the quicker bird (1.18 rad in three quarters of a second of D against
+going down and rising; the quicker bird (1.17 rad in three quarters of a second of D against
 0.51) and wizard (9.2 m/s against 7.6); the bolt, the blink and the air brake; the press kept a
 moment; the words on the card; the lens kick.
 
@@ -128,9 +131,9 @@ Pictures to look at are taken as the check runs (`controls-*.png` in the check's
 
 ## Not finished, and not proved
 
-- **The mouse as an aim on the wing.** The numbers (`AIM.wing` and below, `BIRD.hold`), the
-  switch in `src/core/input.js` (`mouseAim`) and the camera's side of it (`gaze` in
-  `src/sim/camera.js`) are there and nothing turns them on. On the wing the mouse steers as it
+- **The mouse as an aim on the wing.** The numbers (`AIM.wing` and below), the bird's side of it
+  (`agile.hold` in `src/sim/flight.js`), the switch in `src/core/input.js` (`mouseAim`) and the
+  camera's side of it (`gaze` in `src/sim/camera.js`) are there and nothing turns them on. On the wing the mouse steers as it
   does in the calm game. It is left off because the headless browser refuses to hold the
   pointer, so a check cannot move a mouse on the wing, and a way of aiming nobody has felt or
   measured should not be the default.
@@ -138,7 +141,7 @@ Pictures to look at are taken as the check runs (`controls-*.png` in the check's
   faces where it looks while it steps aside is built and not held by a row.
 - **Nothing of Unbound's can reach the bird yet**, so the bird's roll and the wing's lean are
   proved against a post the check stands up and strikes with, not against a foe that fights.
-- Built, and seen only in play: the horse's higher leap and its wheel on the spot, the bird's
+- Built, and held by no row: the horse's higher leap and its wheel on the spot, the bird's
   snap and sling, the leap asked a moment early or late, the wizard's slide, the pace in the
   lens (a run, a glide, a long fall, the brake), the shake at a landing, the side a dodge takes
   when no key says (away from the foe).
