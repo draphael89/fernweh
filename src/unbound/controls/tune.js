@@ -81,13 +81,15 @@ export const SHIFT = {
 
 // The mouse.
 export const AIM = {
-  turn: 0.0024, tilt: 0.002,    // radians a pixel, across and up (on foot; times the game's sensitivity)
-  wing: 0.0019,                 // and on the wing
+  turn: 0.0024, tilt: 0.002,    // radians a pixel, across and up, on foot
+  hand: 0.6,                    // seconds after the mouse last moved that the view is still the hand's
+  follow: 0.9,                  // on foot with no mouse and no foe: seconds before the view follows the run
+  // The mouse as an aim on the wing (put off the nose, and the bird comes round to it). These are
+  // its numbers; nothing reads them yet (docs/unbound/controls.md, "Not finished").
+  wing: 0.0019,                 // radians a pixel
   yawMost: 1.25, pitchMost: 1.1,     // how far off the nose the aim may be put, and how steep
   steer: 2.6, climb: 3.4,       // how hard the bird comes round to it
   let: 0.02,                    // closer than this to the aim, the bird is on it
-  hand: 0.6,                    // seconds after the mouse last moved that the view is still the hand's
-  follow: 0.9,                  // on foot with no mouse and no foe: seconds before the view follows the run
 };
 
 // The view that keeps a foe in the picture, softly. It turns the picture, never the look.

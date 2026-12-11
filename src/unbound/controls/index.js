@@ -84,7 +84,7 @@ export function create(S) {
       }
       if (keys.held('second')) A.brake = true;
       // A fresh beat of the wings snaps them: a little speed at once, and not again for a moment.
-      if (cmd.flap && !beating && time.now - snapAt >= BIRD.snapEvery) { A.surge = BIRD.snap; snapAt = time.now; }
+      if (cmd.flap && !beating && time.now - snapAt >= BIRD.snapEvery) { A.surge = BIRD.snap; snapAt = time.now; open(FEEL.kick.boost); }
     } else if (form === 'horse') {
       if (want.dodge > 0) {
         const h = traveller.walker.state.heading, across = dir ? dir[0] * Math.cos(h) + dir[1] * Math.sin(h) : 0;
