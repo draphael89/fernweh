@@ -175,7 +175,8 @@ void main() {
 }`;
 
 const MAX_FLAMES = 420;
-const BOLT_VERTS = 6 * 1400;
+const CALM_BOLT_VERTS = 6 * 620;      // what the calm game's bolts are drawn within, as they always were
+const BOLT_VERTS = 6 * 1400;          // room for a bolt that asks to be broken finely (Unbound's storms)
 
 export class Elements {
   constructor(gl) {
@@ -211,8 +212,9 @@ export class Elements {
 
   buildBolts(cam, bolts, ground) {
     let v = 0;
+    const room = bolts.some((b) => b.fine) ? BOLT_VERTS : CALM_BOLT_VERTS;
     const ribbon = (a, b, wa, wb, glow) => {
-      if (v + 6 > BOLT_VERTS) return;
+      if (v + 6 > room) return;
       const ra = V.sub(a, cam), rb = V.sub(b, cam);
       const across = V.norm(V.cross(V.sub(rb, ra), ra));
       const dist = V.len(ra);

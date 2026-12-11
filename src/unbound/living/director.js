@@ -11,7 +11,6 @@
 export const PACE = {
   first: [38, 56],      // seconds of calm before the first omen of a page
   calm: [45, 80],       // and between one thing and the next
-  hasten: 2.5,          // K: how soon the next thing begins
 };
 
 /**
@@ -68,14 +67,6 @@ export function createDirector(S, hazards, voice, acts) {
     /** The acts by name, for the almanac and the check. */
     acts: Object.fromEntries(acts.map((a) => [a.name, a])),
 
-    /** K: whatever is next comes now. Returns what was hurried: 'calm', 'omen' or null. */
-    hasten() {
-      hazards.rules.asked = true;
-      if (d.phase === 'calm') { d.until = Math.min(d.until, d.t + PACE.hasten); return 'calm'; }
-      if (d.phase === 'omen') { d.until = Math.min(d.until, d.t + PACE.hasten); d.act?.hurry?.(); return 'omen'; }
-      if (d.phase === 'aftermath') { d.until = Math.min(d.until, d.t + PACE.hasten); return 'aftermath'; }
-      return null;
-    },
     /** The next thing shall be this one. @param {string} name */
     ask(name) { d.asked = name; },
     /**

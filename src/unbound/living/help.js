@@ -31,8 +31,6 @@ export function createHelp(S) {
     land: (x, z) => terrain.height(x, z),
     /** Dry land. @param {number} x @param {number} z */
     dry: (x, z) => terrain.height(x, z) > 0.6,
-    /** Whether held ground lies within r of a place. @param {number} x @param {number} z @param {number} [r] */
-    held: (x, z, r = 0) => terrain.held(x, z, r).length > 0,
     /**
      * Held ground as the wildfire asks about it (src/life/fire.js, `held`): whether a place is
      * within `margin` of a guard. The guards are asked for once for each half-kilometre square

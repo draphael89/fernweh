@@ -18,7 +18,8 @@ timber for choice, and now and then a player who stands out in the open or flies
 over; there is no other way here to land a blow. The mark is two rings on the ground (or about the
 bird) and a rising light for 1.8 s, and a line and a sound when it is meant for the player. It
 then lands through `S.blast()`: it hurts, throws, fells trees, blackens the ground, can set fire
-and sends every animal within 120 m running. A wizard at a run is 12 m off by then; it reaches 9 m.
+and sends every animal within 120 m running. It reaches 9 m. A wizard who runs is 12 to 13 m off
+by then and takes nothing; one who only walks is about 5 m off and still takes some 55 of the 85.
 
 **Herds answer.** A blast frightens for itself (`S.blast` calls the life sim's `quake`). Added
 here: a blow landed in a fight sends the grazing herds within 80 m of it running as one
@@ -74,6 +75,8 @@ deer herd 90 m from a bolt ran to 199 m and stood together again 28 s later, all
 - To still the living world in your own check: `__fernweh.debug.unbound.tracks.living.check.hazards.rules.still = true`.
   While it is set the director starts nothing and no new bolt is marked, K's included (the check
   has a row for the first; a bolt already marked still lands).
+- Under the flag no fire burns on held ground or within 12 m of it, whoever lit it: a spell's
+  fire as well as a bolt's (`fire.fuel()` answers 0 there).
 - Everything random is from `S.rng('living…')` and everything timed from `S.time`: with a seed,
   two loads make the same events at the same ticks (the check compares them).
 - The summit numbers (lightning from 1650 m, no grazing above 1300 m, land above 900 m) were not
@@ -85,7 +88,8 @@ deer herd 90 m from a bolt ran to 199 m and stood together again 28 s later, all
 All in files this track owns, and none of it reached without the flag:
 `src/life/sim.js` `fright()`; `src/life/fire.js` `held`; `src/life/living.js` `rule()`;
 `src/world/weather.js` `ruled`; `src/render/elements.js` (a bolt may say its life, power, top,
-width and how finely it is broken; the calm game's bolts say none and are drawn as before).
+width and how finely it is broken; the calm game's bolts say none and are drawn as before, within
+the room they always had).
 
 ## Known weak
 
@@ -96,6 +100,8 @@ width and how finely it is broken; the calm game's bolts say none and are drawn 
 - The game keeps one fire map 1.5 km across. A bolt within 400 m of the player moves it and so
   always leaves black ground; fires far off then go out. Bolts farther than that, outside the
   map, leave no mark.
+- `skymass.js` can also draw a column (ash, smoke); nothing raises one yet, so that half of its
+  shader has never been in a picture.
 - The director has one act. The falling star, the burning mountain and the herds on the move
   that the first builder's files speak of are not built.
 - The cloud veil is dear, and nothing was done about it. Measured at 1600x900 in one headless
