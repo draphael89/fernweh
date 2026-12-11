@@ -113,6 +113,7 @@ export const DIRECTOR = {
   waves: [
     { say: 'Wolves on the wind.', wolf: 3 },
     { say: 'Something heavy is coming through the grass.', bear: 1 },
+    { say: 'Another wizard has found you.', rival: 1 },
     { say: 'A pack, and its leader.', wolf: 4, alpha: 1 },
     { say: 'A bear, and wolves at its heels.', bear: 1, wolf: 3 },
     { say: 'Eagles, high and coming down.', eagle: 3 },

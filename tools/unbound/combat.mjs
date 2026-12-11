@@ -749,6 +749,18 @@ export default async (kit) => {
     const soon = (await told('combat:omen', t1)).length;
     const next = await until('combat:omen', t1, 40 * 120, 'true', 12);
     await check('c.director.end()');
+    // The third fight is another wizard: sent the same way, an omen first.
+    await quiet();
+    const tw = await ticks();
+    await check('c.director.force(2)');
+    const wOmen = await check('({ state: c.director.state, say: c.director.wave?.say, rivals: c.rivals.length })');
+    await until('combat:fight', tw, 8 * 120, 'true', 4);
+    const wThere = await check('({ state: c.director.state, total: c.director.total, rivals: c.rivals.map((r) => r.name) })');
+    await step(60);
+    await kit.shot('combat-director-wizard');
+    await check('c.director.end()');
+    const wGone = await check('c.rivals.length');
+    claim('the third fight is another wizard: said in an omen with none there yet, then one stands there, and taken away when the fight is ended', wOmen.state === 'omen' && wOmen.rivals === 0 && wThere.state === 'fight' && wThere.total === 1 && wThere.rivals.length === 1 && wGone === 0, `'${wOmen.say}' with ${wOmen.rivals} there; then ${wThere.rivals.join(', ') || 'none'}; ${wGone} after`);
     claim('asked for on a stepped page (?fights=1): calm, then an omen said and shown before anything stands there, then the fight', on && before.state === 'calm' && !!omen && atOmen.state === 'omen' && atOmen.sent === 0 && !!begun && begun.now - omen.now >= D.omen - 0.05 && sent.length === 3, `calm ${r1(omen?.now ?? 0)} s, then '${atOmen.say}' for ${r1((begun?.now ?? 0) - (omen?.now ?? 0))} s with ${atOmen.sent} sent, then ${sent.length} wolves`);
     claim('the fight is won by a hand on the keys, and then it is calm again for a while before the next omen', !!calmed && calmed.won === true && after.state === 'calm' && after.won === 1 && soon === 0 && !!next, `won in ${r1(r.fought)} s with ${Math.round(r.taken)} taken (health ${Math.round(hp0)} to ${Math.round(r.hp)}); no omen in the next ${D.calm[0] - 1} s; the next came ${next ? r1((next.tick - t1) / 120) : '?'} s after`);
     kit.control('a stepped page that did not ask is sent nothing in thirty seconds', !unasked.on && unasked.state === 'calm' && unasked.sent === 0 && noOmen === 0, `on: ${unasked.on}, ${noOmen} omens, ${unasked.sent} sent`);
@@ -781,18 +793,42 @@ export default async (kit) => {
     claim('a rival wizard stands against a wizard who only stands: it shows each cast before it lets it go, and its casts hurt', id !== null && tells.length >= 2 && hurts.length >= 1 && Math.min(...gaps) >= 0.4, `${tells.length} casts shown (${[...new Set(tells.map((o) => o.cast))].join(', ')}); ${hurts.length} blows landed for ${hurts.map((h) => Math.round(h.dealt)).join(', ')}, the soonest ${r1(Math.min(...gaps))} s after it was shown`);
     claim('nothing of a rival\'s takes more than a third of the player\'s health in one touch', hurts.length >= 1 && most <= 34, `the hardest took ${Math.round(most)}`);
     claim('it is drawn: a model of its own, loaded', ready === true && !!stood, `ready: ${ready}; it is ${stood?.form}, '${stood?.name}', health ${Math.round(stood?.hp ?? 0)} of ${Math.round(stood?.maxHp ?? 0)}`);
-    // A hand on the keys against it. Printed, not claimed: the hand that fights wolves and bears
-    // does not beat a rival yet, so rivals are not in the director's waves (docs/unbound/combat.md).
+    // A hand on the keys against it: the wizard's, which wards, must win; the horse's and the bird's are printed.
     await check('c.clear()');
-    for (const [form, digit] of process.env.COMBAT_RIVAL_FIGHTS ? [['wizard', 3], ['horse', 2]] : []) {
-      await risen(); await ground(digit);
-      at = await ahead(20);
+    const duels = {};
+    for (const [form, digit] of [['wizard', 3], ['horse', 2], ['bird', 1]]) {
+      if (form !== 'wizard' && !process.env.COMBAT_RIVAL_FIGHTS) continue;
+      await risen();
+      if (form === 'bird') { await quiet(); await wing(30, 42); } else await ground(digit);
+      at = await ahead(form === 'bird' ? 120 : 20);
       await check(`c.rival(${at[0]}, ${at[1]})`);
       const r = await fight({ over: async (s) => s.rivals.length === 0, skill: true, most: 120, shot: form === 'wizard' ? [{ at: 3, name: 'combat-rival-fight' }] : null });
       const left = (await check('c.rivals')).filter((o) => o.alive).length;
+      duels[form] = { ...r, won: !r.fell && left === 0 };
       console.log(`    TABLE ${form.padEnd(6)} rival        wards/rolls ${!r.fell && left === 0 ? 'won ' : r.fell ? 'FELL' : 'none'} in ${r1(r.fought).toFixed(1).padStart(5)} s  taken ${String(Math.round(r.taken)).padStart(3)}  dealt ${String(Math.round(r.dealt)).padStart(3)}`);
       await check('c.clear()');
     }
+    claim('the wizard beats a rival wizard, by a hand on the keys that wards, and is hurt doing it', duels.wizard.won && duels.wizard.taken > 0 && duels.wizard.fought >= 4, `${r1(duels.wizard.fought)} s, ${Math.round(duels.wizard.dealt)} dealt, ${Math.round(duels.wizard.taken)} taken${duels.wizard.fell ? ', and fell' : ''}`);
+    // It takes wing after a bird, and on the wing too a cast is shown before it lands.
+    await risen(); await quiet(); await wing(40, 42);
+    at = await ahead(90);
+    await check(`c.rival(${at[0]}, ${at[1]})`);
+    t0 = await ticks();
+    await kit.key('KeyD', true);
+    let flown = null;
+    for (let i = 0; i < 30 * 20; i++) {
+      await step(6);
+      const r = (await check('c.rivals'))[0];
+      if (!r || (await kit.me()).hp < 40) break;
+      if (r.form === 'bird' && flown === null) flown = (await ticks() - t0) / 120;
+      const p = await kit.me();
+      await kit.key('KeyW', p.clear < 30); await kit.key('KeyS', p.clear > 60);
+    }
+    for (const k of ['KeyD', 'KeyW', 'KeyS']) await kit.key(k, false);
+    const airTells = (await told('combat:tell', t0)).filter((o) => o.cast === 'talons' || o.cast === 'feathers'), airHurts = (await told('hurt', t0)).filter((h) => String(h.by).startsWith('rival'));
+    const airGaps = airHurts.map((h) => { const w = airTells.filter((o) => o.now <= h.now).pop(); return w ? h.now - w.now : 0; });
+    claim('it takes wing after a bird, and on the wing too it shows each cast at least 0.4 s before it lands', flown !== null && airTells.length >= 1 && airGaps.every((g) => g >= 0.4) && Math.max(0, ...airHurts.map((h) => h.dealt)) <= 34, `on the wing ${flown === null ? 'never' : `after ${r1(flown)} s`}; ${airTells.length} casts shown (${[...new Set(airTells.map((o) => o.cast))].join(', ')}); ${airHurts.length} landed${airHurts.length ? ` for ${airHurts.map((h) => Math.round(h.dealt)).join(', ')}, the soonest ${r1(Math.min(...airGaps))} s after it was shown` : ''}`);
+    await check('c.clear()');
     kit.control('with no rival made there is none, and nothing of one is told', (await check('c.rivals.length')) === 0, `${await check('c.rivals.length')} rivals`);
     errors('the rival');
   }
