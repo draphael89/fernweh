@@ -719,6 +719,12 @@ const DEPTHS = { impact: ['deep'], sunder: ['deep'], maw: ['deep'], scour: ['dee
 // A cone only raises ground, so it may stand in the shallows (an island of fire): it is
 // refused only where the sea is deeper than `shoal` under it.
 export const SHAPE = { shallowest: 0.3, wet: 0.04, shoal: 45 };
+// Whether a guard's held ground comes within a shape's reach: a round shape is a disc about its
+// middle as wide as its bounds, a scour a band about its line.
+function reaches(edit, rect, g) {
+  if (edit.a && edit.b) return between(g.a, g.b, edit.a, edit.b) < g.r + PAD + (rect[2] - rect[0] - Math.abs(edit.b[0] - edit.a[0])) / 2;
+  return toSegment(edit.at, g.a, g.b) < g.r + PAD + (rect[2] - rect[0]) / 2;
+}
 export function planShape(land, want, { guarded = [] } = {}) {
   if (!DEPTHS[want?.kind]) return refuse('Nowhere to strike');
   const edit = { ...want, top: 0, over: 0 };
@@ -757,6 +763,12 @@ export function planShape(land, want, { guarded = [] } = {}) {
   // What it raises is ground laid on ground: weighed as one heap lying over the whole of it.
   const laid = raised > 0.5 ? [{ kind: 'heap', at: [(rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2], dir: [1, 0], long: (rect[2] - rect[0]) / 2, wide: (rect[3] - rect[1]) / 2, high: raised, top: edit.top }] : [];
   const guards = nearby([edit], guarded);
+  // Held ground is never under any part of it. The samples above are tens of metres apart and
+  // a crack is narrower than that, so a guard is not asked sample by sample: a place held on
+  // the ground whose round reaches the shape's own reach at all refuses the cast. (What hangs
+  // in the air, a ring, is asked by height below, with the ground the shape raises.)
+  const near = guards.find((g) => g.above == null && reaches(edit, rect, g));
+  if (near) return refuse(near.say || 'Something stands in the way', near);
   const hit = guards.length ? harmed(land, guards, changed, laid) : null;
   if (hit) return refuse(hit.say || 'Something stands in the way', hit);
   const about = [], wide = span > 1800 ? 96 : 64;

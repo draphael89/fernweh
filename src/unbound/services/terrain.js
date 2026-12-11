@@ -165,6 +165,10 @@ export function createTerrain({ game }) {
     },
     /** Whether a cast still stands in the land (U may have taken it back). @param {{ id: number }} cast */
     stands: (cast) => !!cast && edits.casts.some((c) => c.id === cast.id),
+    /** A cast's edit as it stands in the land now, or null if it is no longer there. @param {{ id: number }} cast */
+    editOf: (cast) => (cast && edits.casts.find((c) => c.id === cast.id)?.edits[0]) || null,
+    /** What plan() and dig() say when the world's list of edits is full. */
+    FULL,
     /** Whether every store of the land has caught up with the last change to it. */
     get settled() { return edits.settled; },
 

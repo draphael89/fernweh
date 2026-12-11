@@ -61,7 +61,7 @@ void main() {
   float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uFrame * 5.588, vec2(0.06711056, 0.00583715))));
   vec3 sunFlat = normalize(vec3(uSunDir.x, 0.0, uSunDir.z) + vec3(1e-4, 0.0, 0.0));
 
-  if (uHush > 0.0) over(vec3(0.0), 0.42 * uHush);
+  if (uHush > 0.0) over(vec3(0.012, 0.01, 0.02) * uGain * uHush, 0.78 * uHush);
 
   // ---- what lies on the land
   if (!sky && !body) {
@@ -128,12 +128,13 @@ void main() {
         // The warning: a ring closing on what is about to be struck. how.x: 0 to 1 as the blow nears
         if (d > R * 1.12) continue;
         float close = R * (1.0 - how.x);
-        float ring = 1.0 - smoothstep(w, w * 3.0, abs(d - close));
-        float edge = 1.0 - smoothstep(w, w * 2.0, abs(d - R));
+        float ring = 1.0 - smoothstep(w * 0.6, w * 1.6, abs(d - close));
+        float edge = 1.0 - smoothstep(w * 0.4, w * 1.1, abs(d - R));
+        float ticks = (1.0 - smoothstep(w, w * 2.0, abs(d - R * 1.05))) * step(0.5, fract(th * 24.0 / TURN + how.y * 0.08));
         float pulse = 0.5 + 0.5 * sin(how.x * how.x * 46.0);
-        float fill = (1.0 - smoothstep(R * 0.92, R, d)) * (0.06 + 0.3 * how.x * pulse);
-        float lit = (ring * 2.6 + edge * 1.5 + fill) * power;
-        over(mix(hue, vec3(1.0), ring * 0.6) * lit * uGain, clamp(fill * 0.5 + ring * 0.3, 0.0, 0.45));
+        float fill = (1.0 - smoothstep(R * 0.92, R, d)) * (0.03 + 0.2 * how.x * how.x * pulse);
+        float lit = (ring * 1.5 + edge * 0.9 + ticks * 0.6 + fill) * power;
+        over(mix(hue, vec3(1.0), ring * 0.35) * lit * uGain, clamp(fill * 0.5 + ring * 0.3, 0.0, 0.45));
       } else if (m.w < 2.5) {
         // The front going out over the ground. how: its radius now, its strength, its width, how much of it is dust
         float r = d - how.x, wide = how.z;

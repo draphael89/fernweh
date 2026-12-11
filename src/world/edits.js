@@ -736,6 +736,17 @@ export const metaOf = (e) => [
   e.breach ? e.breach.reached : 0,
 ];
 
+// Where an impact's lesser craters lie and how wide and deep each is: the same turns the shape
+// itself is made of (impactShift), for whoever must drop a star on each.
+export function impactPits(e) {
+  const out = [], turn = e.turn ?? 0;
+  for (let i = 0; i < Math.min(e.n ?? 0, 8); i++) {
+    const a = turn + i * 2.39996, away = e.r * (1.36 + 0.3 * Math.sin(i * 1.7 + turn * 2)), rs = e.r * (0.16 + 0.05 * Math.sin(i * 2.3 + turn));
+    out.push({ at: [e.at[0] + Math.cos(a) * away, e.at[1] + Math.sin(a) * away], r: rs, deep: rs * 0.42 });
+  }
+  return out;
+}
+
 // What a cataclysm does to a point of ground, by the script's copy of its shape: [metres
 // higher, bare, burnt]. Nothing for the older kinds, which have their own (cleave.js).
 export function shiftOf(e, x, z, texel = 0) {

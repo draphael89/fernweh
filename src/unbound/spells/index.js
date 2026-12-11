@@ -1,16 +1,22 @@
-// Track 1, spells (docs/unbound.md): the god powers.
+// Track 1, spells (docs/unbound.md, docs/unbound/spells.md): the god powers.
 //
-// What stands here is the walking skeleton: one spell, Smite, on 4. It strikes the point the eye
-// looks at: a warning ring closes on the ground there for a moment, then the blow lands through
-// services.blast(), which digs the crater (if the ground may be cut), kills and throws what is
-// there, fells the trees, blackens and lights the ground, and is seen and heard.
+// Smite, on 4, strikes the point the eye looks at: a warning ring closes on the ground there
+// for a moment, then the blow lands through services.blast(), which digs the crater (if the
+// ground may be cut), kills and throws what is there, fells the trees, blackens and lights the
+// ground, and is seen and heard.
 //
-// Still to come from this track: the five cataclysms (5 to 9 and 0 are kept for them), and the
-// sandbox's blade, Cleave and Rend (src/spell/, src/world/cleave.js, src/world/edits.js) made
-// part of the same set. A new kind of mark on the land takes the next free code in
-// src/world/edits.js KIND (5 to 9 are kept for this track), with its shape, its rows and its
-// bounds beside the crater's.
+// The cataclysms, on 5 and up, each tear the land apart in their own way, hundreds of metres
+// across. Each is cast at the ground the eye looks at, from any body, on the ground or on the
+// wing; each warns, then does everything at once, and leaves its own mark in the land for good
+// (one edit, one slot: src/world/edits.js kinds 5 to 9). One is cast at a time: the next waits
+// until the land has all of the last. Each has a file of its own here (starfall.js, ...), built
+// from the same parts: an act (acts.js), the things in the air (air.js, drawn by view.js), and
+// the spell bar (bar.js) that says what the player holds.
 import { V } from '../../core/math.js';
+import { CataclysmView } from './view.js';
+import { createAir } from './air.js';
+import { createBar } from './bar.js';
+import { STARFALL, starfall } from './starfall.js';
 
 export const SMITE = {
   warn: 0.55,         // seconds between the ring appearing and the blow: the warning
@@ -21,10 +27,15 @@ export const SMITE = {
   crater: { r: 26, deep: 15, rim: 3.2 },
 };
 
+// The cataclysms in the order of their keys: each one's numbers, and the function that begins it.
+const CATACLYSMS = [{ N: STARFALL, begin: starfall }];
+export const SPELLS = Object.fromEntries(CATACLYSMS.map((c) => [c.N.id, c.N]));
+
 /** @param {any} S the shared services */
 export function create(S) {
   const { keys, player, terrain, blast, fx, audio } = S;
   keys.bind('smite', { codes: ['Digit4'], owner: 'spells', says: 'Smite the ground you look at' });
+  for (const { N } of CATACLYSMS) keys.bind(N.id, { codes: [N.key], owner: 'spells', says: N.says });
 
   /** @type {{ at: number[], t: number, plan: any, kind: string } | null} */
   let pending = null;
@@ -69,22 +80,86 @@ export function create(S) {
     last = { at, kind, cut: dug, why, hits: told.hits.length, killed: told.killed, felled: told.felled, cast: told.crater?.cast ?? null };
   }
 
+  // ---- the cataclysms
+  const air = createAir();
+  /** @type {any} what the veil draws this frame */
+  let scene = null;
+  const veil = new CataclysmView(S.game.gl, () => scene);
+  /** @type {any} the cataclysm that is still happening to the land */
+  let act = null;
+  let acts = 0;
+  /** @type {any} */
+  let lastAct = null;
+  /** @type {Record<string, number>} seconds until each may be cast again */
+  const cool = Object.fromEntries(CATACLYSMS.map((c) => [c.N.id, 0]));
+  const bar = createBar(S.hud, [{ id: 'smite', key: '4', name: 'Smite' }, ...CATACLYSMS.map(({ N }) => ({ id: N.id, key: N.key.replace('Digit', ''), name: N.name }))]);
+  const told = (a) => ({ spell: a.spell, at: a.at, t: a.t, lands: a.lands, cut: a.cut, why: a.why, hits: a.hits, killed: a.killed, felled: a.felled, changes: a.changes, landLeft: a.landLeft, cast: a.cast?.id ?? null });
+
+  function begin({ N, begin: make }) {
+    if (act) { S.say('The land is still breaking'); return; }
+    if (cool[N.id] > 0) { S.say(`${N.name} is still gathering`, 2); return; }
+    const met = terrain.look();
+    if (!met.at) { S.say('There is nothing there to strike'); return; }
+    const at = [met.at[0], met.y, met.at[1]];
+    if (met.kind !== 'land') { S.say('Only the land can be broken so'); return; }
+    const got = make(S, air, { at });
+    if (!got.ok) {
+      // Held ground, or the sea too near: nothing is cast, nothing is spent, and the reason is said.
+      S.say(got.why);
+      lastAct = { spell: N.id, at, cut: false, why: got.why, refused: true };
+      return;
+    }
+    act = got.act;
+    acts++;
+    cool[N.id] = N.cool;
+    if (act.why) S.say(act.why);
+    S.bus.emit('cast', { spell: N.id, at: act.at, lands: S.time.now + act.lands });
+  }
+
   return {
     name: 'spells',
     input(cmd, dt) {
       ready -= dt;
-      if (keys.tapped('smite') && !pending && ready <= 0 && player.alive && player.form !== 'dolphin') cast();
+      const can = player.alive && player.form !== 'dolphin';
+      if (keys.tapped('smite') && !pending && ready <= 0 && can) cast();
+      for (const c of CATACLYSMS) {
+        cool[c.N.id] = Math.max(cool[c.N.id] - dt, 0);
+        if (keys.tapped(c.N.id) && can) begin(c);
+      }
       return cmd;
     },
     step(dt) {
       if (pending && (pending.t += dt) >= SMITE.warn) land();
+      if (act) {
+        act.step(dt);
+        if (act.over) { lastAct = told(act); act = null; }
+      }
+      air.step(dt);
+      bar.update((id) => {
+        if (id === 'smite') return pending ? { state: 'casting' } : ready > 0 ? { state: 'cooling', left: ready / SMITE.cool } : { state: 'ready' };
+        if (act?.spell === id) return { state: 'casting', left: 0 };
+        if (cool[id] > 0) return { state: 'cooling', left: cool[id] / SPELLS[id].cool };
+        return { state: act ? 'held' : 'ready' };
+      });
     },
-    busy: () => pending !== null,
+    // In play and under a photograph: what is in the air is in the picture.
+    view() { scene = air.scene(); },
+    busy: () => pending !== null || !!act?.warning,
+    renderers: { veils: [veil] },
+    dispose() { bar.dispose(); },
     check: {
-      SMITE,
+      SMITE, SPELLS,
       get pending() { return pending; },
       get casts() { return casts; },
       get last() { return last; },
+      /** The cataclysm that is still happening, as it stands, or null. */
+      get act() { return act ? told(act) : null; },
+      /** How many cataclysms have been cast, and how the last one that ended (or was refused) went. */
+      get acts() { return acts; },
+      get lastAct() { return lastAct; },
+      get cool() { return { ...cool }; },
+      get scene() { return scene; },
+      air,
     },
   };
 }
