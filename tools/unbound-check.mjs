@@ -1,6 +1,6 @@
 // Unbound (docs/unbound.md), judged in the running game with the keys and the mouse themselves,
 // on seed 42.
-//   node tools/unbound-check.mjs [--out out/unbound-check] [--only foundation|<track>] [--skip-live]
+//   node tools/unbound-check.mjs [--out out/unbound-check] [--only foundation|live|<track>] [--skip-live]
 //
 // Every claim is proved by real input: a key or a button sent to the browser as a hand would
 // send it (CDP Input.dispatchKeyEvent / dispatchMouseEvent). The page's own handles
@@ -38,7 +38,8 @@
 // 3. Live pages, from the title: the Unbound button opens the mode and keeps the rest of the
 //    address; a crater cut in play is kept under the mode's own key and is there after a reload,
 //    and not in the sandbox's world; on an Unbound address, Take wing opens the calm game
-//    without the mode. On a phone the title does not offer Unbound: it has no verbs for thumbs.
+//    without the mode. The two journals keep their own tales, burns and surveyed land across
+//    those changes of mode. On a phone the title does not offer Unbound: it has no verbs for thumbs.
 // 4. Each track's own check, if it has one: tools/unbound/<track>.mjs, `export default async (kit) => {}`.
 import { writeFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -46,6 +47,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
 import { splices, FLAGS } from './splice-check.mjs';
+import { FIRE_CELL } from '../src/life/fire.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
@@ -305,10 +307,13 @@ async function foundation(kit) {
   await tap('Digit3'); await step(4);
   b = await kit.me();
   control('in the sea 2 and 3 change no body', a.form === 'dolphin' && b.form === 'dolphin' && b.shifts === a.shifts, `a wizard let fall into the bay is a ${a.form} ${r1(wet / 120)} s later, and after 2 and 3 a ${b.form}`);
+  const spellsVisible = () => evaluate(`document.querySelector('#unbound-spells').getClientRects().length > 0`);
+  claim('the dolphin sees how to fly again and no unavailable spells', !(await spellsVisible()) && await evaluate(`document.querySelector('.ub-card').innerText.includes('Surface and fly')`));
   await tap('Digit1');
   let out = 0;
   for (; out < 1800 && (await kit.me()).form !== 'bird'; out += 20) await step(20);
   claim('and 1 leaves the sea on the wing', (await kit.me()).form === 'bird', `${r1(out / 120)} s`);
+  claim('the spells return on the wing', await spellsVisible());
   claim('nothing was thrown or logged as an error', kit.errors(from).length === 0, kit.errors(from).slice(0, 2).join(' | ') || 'none');
 
   // ---- the wizard's bolt
@@ -665,6 +670,18 @@ async function live(kit) {
   const title = await evaluate(`({ begin: document.querySelector('#begin')?.textContent, unbound: document.querySelector('#unbound')?.textContent, shown: !document.querySelector('#unbound')?.hidden, first: document.querySelector('#title .ways button')?.id, mode: __fernweh.info().mode, fetched: ${FETCHED} })`);
   claim('the title offers Take wing, and Unbound beside it', title.begin === 'Take wing' && title.unbound === 'Unbound' && title.shown && title.first === 'begin' && title.mode === 'title');
   control('until it is chosen none of the mode is fetched', title.fetched.length === 0, `${title.fetched.length} files`);
+  // An existing Take wing journal, on the same origin and seed. Use actual navigations throughout:
+  // only a live page keeps tales on witnessing a story and flushes the chart when it goes away.
+  await evaluate(`localStorage.setItem('fernweh:42:tales', JSON.stringify([{ title: 'Old flight', text: 'Before the storm.' }]));
+    localStorage.setItem('fernweh:42:tales:burns', JSON.stringify(['1200,-200']));
+    localStorage.setItem('fernweh:42:coast', JSON.stringify([['120,-20', 54.2]]))`);
+  const journal = () => evaluate(`(() => {
+    const { living, survey } = __fernweh.debug;
+    return { stories: living.stories.map(s => s.title), burns: [...living.fire.scars],
+      old: survey.samples.get('120,-20'), plain: survey.samples.get('-19,80') };
+  })()`);
+  const hasOld = j => j.stories.includes('Old flight') && j.burns.includes('1200,-200') && j.old === 54.2;
+  const noOld = j => !j.stories.includes('Old flight') && !j.burns.includes('1200,-200') && j.old === undefined;
   await evaluate('window.__gone = true');
   await press('#unbound');
   await waitFor(`!window.__gone && window.__fernweh && window.__fernweh.ready && __fernweh.info().mode === 'fly'`, 'the mode, begun', BOOT);
@@ -672,6 +689,7 @@ async function live(kit) {
   const opened = await evaluate(`({ search: location.search, unbound: !!${U}, mode: __fernweh.info().mode, hud: document.querySelector('#unbound-hud')?.dataset.shown, tick: __fernweh.info().tick })`);
   claim('the Unbound button opens the mode, already in play', opened.unbound && opened.mode === 'fly' && opened.hud === '1' && opened.tick > 0, `${opened.search}`);
   claim('and keeps the rest of the address', ['seed=42', 'quality=1', 'time=11', 'unbound=1'].every((p) => opened.search.includes(p)), opened.search);
+  control('Unbound does not inherit the old Take wing story, burn or chart', noOld(await journal()));
   await kit.shot('live-unbound');
 
   // The crater is kept where a world of Unbound's is kept: under its own key, by the page as a
@@ -680,7 +698,10 @@ async function live(kit) {
   const kept = () => evaluate(`({ unbound: localStorage.getItem('${KEY}'), sandbox: localStorage.getItem('${SANDBOX}') })`);
   const before = await kept();
   control('before anything is cut, nothing is kept for this world', before.unbound === null && before.sandbox === null && await kit.list() === 'none', `${before.unbound === null ? 'no' : 'a'} list kept, the land: ${await kit.list()}`);
-  await kit.stand();
+  // Aim across a sample on the journal's 80 m grid. Both travellers will survey this same spot.
+  const overlook = { x: -1515, z: 6371, heading: 3.4 };
+  await kit.stand(overlook);
+  const uncut = await evaluate('__fernweh.debug.living.habitat.height(-1520, 6400)');
   await sleep(600);
   await kit.tap('Digit3');
   await sleep(900);
@@ -690,8 +711,18 @@ async function live(kit) {
   const struck = await waitFor(`(() => { const c = ${U}.tracks.spells.check; return c.last && !c.pending ? c.last : null; })()`, 'the Smite, landed', 20000).catch(() => null);
   const after = await kept();
   claim('a crater cut in play is kept under Unbound\'s own key, and not under the sandbox\'s', spot.kind === 'land' && struck?.cut && /"crater"/.test(after.unbound ?? '') && after.sandbox === null, `looking at the ${spot.kind}; cut: ${struck?.cut}; ${KEY}: ${after.unbound ? `${after.unbound.length} characters` : 'nothing'}; ${SANDBOX}: ${after.sandbox ? 'something' : 'nothing'}`);
+  await waitFor(SETTLED, 'the survey to notice the cut');
+  // A named story after the strike makes the game save the real burns from Smite.
+  await evaluate(`${S}.game.recordTale({ title: 'The strike', text: 'A flash on the plain.' })`);
+  await kit.tap('KeyJ');
+  const cut = await journal();
+  const scar = struck?.at && [struck.at[0], struck.at[2]].map(v => Math.floor(v / FIRE_CELL)).join(',');
+  const hasCut = j => j.stories.includes('The strike') && j.burns.includes(scar) && Number.isFinite(j.plain) && j.plain === cut.plain;
+  claim('the strike leaves a story, a burn at its centre and a lower sample on the chart', hasCut(cut) && uncut - cut.plain > 3, `cell ${scar}, ${r1(uncut)} m to ${cut.plain} m`);
   await kit.open(`${BASE}&unbound=1`, { stepped: false });
   await ready('the title, loaded again');
+  const reloaded = await journal();
+  claim('Unbound reloads its own story, burn and chart', hasCut(reloaded) && noOld(reloaded));
   const again = await kit.list();
   const againH = spot.at ? (await evaluate(`__fernweh.debug.land.query([[${spot.at[0]}, ${spot.at[1]}]], 4, true)[0].h`)) : 0;
   claim('loaded again, the world still has it', /crater/.test(again) && spotH - againH > 3, `${again}; the ground there ${r1(spotH)} m before the cut, ${r1(againH)} m now`);
@@ -709,6 +740,28 @@ async function live(kit) {
   await waitFor(`!window.__gone && window.__fernweh && window.__fernweh.ready && __fernweh.info().mode === 'fly'`, 'the calm game, begun', BOOT);
   const calm = await evaluate(`({ search: location.search, unbound: !!${U}, fetched: ${FETCHED}, hud: !!document.querySelector('#unbound-hud') })`);
   claim('on an Unbound address, Take wing opens the calm game: no mode, none of its files', !calm.unbound && !calm.hud && calm.fetched.length === 0 && !calm.search.includes('unbound') && calm.search.includes('seed=42'), calm.search);
+  const returned = await journal();
+  claim('Take wing still has its original journal', hasOld(returned));
+  control('Take wing did not inherit the strike or its crater', !returned.stories.includes('The strike') && !returned.burns.includes(scar) && returned.plain !== cut.plain);
+
+  // Survey the same place and witness a different fire in Take wing. Saving it must not change Unbound.
+  await kit.stand(overlook);
+  await evaluate(`(() => {
+    const { living } = __fernweh.debug;
+    living.fire.char(-1440, 6320);
+    living.sifter.onStory({ title: 'West wind', text: 'Smoke on the ridge.', x: -1440, z: 6320, involvesPlayer: true });
+  })()`);
+  await kit.tap('KeyJ');
+  const intact = await journal();
+  claim('Take wing charts the original height at the crater site', Math.abs(intact.plain - uncut) < 0.1, `${intact.plain} m`);
+  await kit.open(`${BASE}&unbound=1`, { stepped: false });
+  const saved = await evaluate(`(() => {
+    const read = k => JSON.parse(localStorage.getItem('fernweh:42:' + k) || '[]');
+    return { stories: read('tales').map(s => s.title), burns: read('tales:burns'), plain: new Map(read('coast')).get('-19,80') };
+  })()`);
+  claim('Take wing saved the new story, burn and survey on its original keys', saved.stories.includes('West wind') && saved.burns.includes('-180,790') && saved.plain === intact.plain);
+  const back = await journal();
+  control('returning to Unbound keeps the strike and nothing from either Take wing flight', hasCut(back) && noOld(back) && !back.stories.includes('West wind') && !back.burns.includes('-180,790'));
 }
 
 // A phone held sideways. Unbound has no verbs for thumbs, so its button is not offered there.
@@ -746,10 +799,10 @@ try {
       await plain(kit);
       await foundation(kit);
     });
-    if (!skipLive) {
-      await withPage({ width: W, height: H }, async (page) => { await live(kitFor(server, page)); });
-      await withPage({ width: 852, height: 393, scale: 2, mobile: true }, async (page) => { await thumbs(kitFor(server, page)); });
-    }
+  }
+  if (only === 'live' || (!skipLive && (!only || only === 'foundation'))) {
+    await withPage({ width: W, height: H }, async (page) => { await live(kitFor(server, page)); });
+    await withPage({ width: 852, height: 393, scale: 2, mobile: true }, async (page) => { await thumbs(kitFor(server, page)); });
   }
   // 4. Each track's own.
   const dir = join(HERE, 'unbound');

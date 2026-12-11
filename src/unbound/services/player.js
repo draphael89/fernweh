@@ -217,8 +217,6 @@ export function createPlayer({ game, time, bus, combat, fx, terrain }) {
     },
     updateGround: (dt, cmd, opts) => {
       if (!legs) return;
-      // F on foot is what it is on hooves: take wing.
-      if (cmd.transform && shift('bird')) return;
       const look = opts.look || [0, 0], L = traveller.look;
       const s = legs.man.state, wasAloft = !s.onGround && !s.swimming, falling = -s.vy;
       if (plain) {
@@ -250,6 +248,8 @@ export function createPlayer({ game, time, bus, combat, fx, terrain }) {
       }
       traveller.setSinging(s.anim === 'sing');
       if (s.swimming && traveller.dive({ x: s.x, z: s.z, yaw: s.heading, speed: Math.max(s.speed, 8) })) return;
+      // The wizard walks in place of stepGround(), where the horse sends E to the stones.
+      if (cmd.rollRight) traveller.events.push(['read']);
       Object.assign(traveller.walker.state, { x: s.x, y: s.y, z: s.z, heading: s.heading, speed: s.speed, vy: 0 });
     },
     afterUpdate: () => { size(); },

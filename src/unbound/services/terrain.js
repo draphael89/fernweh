@@ -11,17 +11,33 @@
 // The land is changed only through here. Every change is weighed first by the game's own
 // protected-ground test (src/world/cleave.js, src/world/guarded.js): a change that would harm a
 // held place is refused with the reason, and nothing here casts an edit that was not weighed.
-import { edits, boundsOf, CRATER_REACH } from '../../world/edits.js';
+import { edits, boundsOf, touches, CRATER_REACH } from '../../world/edits.js';
 import { planCrater, planShape } from '../../world/cleave.js';
 import { strike } from '../../spell/stroke.js';
 import { V } from '../../core/math.js';
 
 const FULL = 'This world can hold no more';
+const GROWING = 'growing';
 
 /** @param {{ game: any }} S */
 export function createTerrain({ game }) {
   const { land, renderer, camera } = game;
   const guarded = (rect) => edits.guarded(rect);
+
+  // A cataclysm was weighed at full size. A second cut weighed against a half-dug bowl
+  // could let in the sea when the rest is dug. Hold its whole footprint against other cuts
+  // (including the blade) from the first change until the last. Undo removes the guard too.
+  // A blow that lands before the first change is covered by cast() weighing the shape again.
+  edits.protect(GROWING, (rect) => {
+    const guards = [];
+    for (const e of edits.list) {
+      const growing = e.kind === 'impact' ? e.main < 1 || e.shown < e.n : e.grow < 1;
+      if (!growing) continue;
+      const box = boundsOf(e);
+      if (touches(rect, box)) guards.push({ kind: GROWING, id: e.kind, a: e.at, b: e.at, r: (box[2] - box[0]) / 2, say: 'The land is still breaking' });
+    }
+    return guards;
+  });
 
   const terrain = {
     /** The ground's height, m above the sea. @param {number} x @param {number} z */
@@ -80,6 +96,8 @@ export function createTerrain({ game }) {
      */
     held(x, z, r) {
       return guarded([x - r, z - r, x + r, z + r]).filter((g) => {
+        // Only permanent landmarks shelter ground from fire, storms and the dragon.
+        if (g.kind === GROWING) return false;
         const dx = g.b[0] - g.a[0], dz = g.b[1] - g.a[1], l = dx * dx + dz * dz;
         const t = l ? Math.min(Math.max(((x - g.a[0]) * dx + (z - g.a[1]) * dz) / l, 0), 1) : 0;
         return Math.hypot(x - g.a[0] - dx * t, z - g.a[1] - dz * t) < r + g.r;

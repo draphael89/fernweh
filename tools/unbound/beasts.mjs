@@ -167,7 +167,11 @@ export default async (kit) => {
       await step(3);
       const s = await dragon();
       if (s.act !== 'down') { if (down.looks) break; continue; }
-      if (s.phase === 'lie' && s.time > 3 && !down.lay) { down.lay = { ...(await evaluate(`${B}.onGround`)), laid: s.lay }; down.bare = await evaluate('window.__bare()'); }
+      if (s.phase === 'lie' && s.time > 3 && !down.lay) {
+        down.lay = { ...(await evaluate(`${B}.onGround`)), laid: s.lay };
+        down.bare = await evaluate('window.__bare()');
+        claim('the exposed dragon has a visible down cue', s.exposed && await evaluate(`/down/i.test(document.querySelector('#unbound-beast').innerText)`));
+      }
       if (s.phase === 'rise' || s.phase === 'up') {
         const g = await evaluate(`${B}.onGround`), b = await evaluate('window.__bare()');
         down.looks++;
@@ -315,6 +319,8 @@ export default async (kit) => {
     await click(); await step(20);
     saw = await last();
     const hit = (await told('hit', t0))[0];
+    const bars = await evaluate(`[...document.querySelectorAll('#unbound-hud .ub-bar.foe')].filter(b => b.getClientRects().length && /great dragon/i.test(b.parentElement.textContent)).map(b => b.closest('[id]').id)`);
+    claim('striking the dragon keeps its own health bar and no duplicate', bars.length === 1 && bars[0] === 'unbound-beast', bars.join(', '));
     claim('the horse wounds it with the left button, at its foot', saw?.form === 'horse' && saw.hits >= 1 && (await hp()) < h0 && !!hit && foot.low < 1, `${r1(h0 - await hp())} of its ${D.hp} taken, on the ${hit?.part} (worth ${D.parts[hit?.part]} of a blow); the lowest of it that can be struck is ${r1(foot.low)} m off the ground`);
   }
   await rest();

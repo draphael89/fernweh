@@ -409,6 +409,17 @@ export function createUi() {
     // The second way in (docs/unbound.md), and whether it is offered at all.
     onUnbound(fn) { $('#unbound').addEventListener('click', fn); },
     offerUnbound(show) { $('#unbound').hidden = !show; },
+    // A mode can supply its own keyboard guide without changing touch controls.
+    keyGuide(titleText, clue, rows) {
+      $('#clue .keys').textContent = clue;
+      $('#keys h2').textContent = titleText;
+      $('#keys dl.keys').replaceChildren(...rows.flatMap(([key, action]) => {
+        const term = document.createElement('dt'), text = document.createElement('dd');
+        term.textContent = key;
+        text.textContent = action;
+        return [term, text];
+      }));
+    },
     // The words that stand in for keys (the menu, a sheet's close, the photograph's bar) say which key.
     onWord(fn) { root.addEventListener('click', (e) => { const key = e.target.closest('[data-key]')?.dataset.key; if (key) fn(key); }); },
     menu(show) {

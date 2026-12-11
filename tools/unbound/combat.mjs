@@ -420,7 +420,16 @@ export default async (kit) => {
       await put('wolf', -13);
       const wind = await until('windup', t, 1500);
       if (wind && runs) { await kit.key('KeyW', true); await kit.key('ShiftLeft', true); }
-      if (wind && !runs) { await step(60); await kit.shot('combat-wolf-warns'); }
+      if (wind && !runs) {
+        await step(60);
+        await kit.shot('combat-wolf-warns');
+        const clear = await evaluate(`(() => {
+          const arrow = document.querySelector('.ub-combat-arrow[data-soft="0"]:not([hidden])')?.getBoundingClientRect();
+          const spells = document.querySelector('#unbound-spells').getBoundingClientRect();
+          return !!arrow && arrow.bottom < spells.top && getComputedStyle(document.querySelector('#unbound-keys')).opacity === '0';
+        })()`);
+        claim('the warning from behind stays above the spells and fades the key card', clear);
+      }
       const strike = await until('strike', t, 400, 'true', 2);
       await step(30);
       if (runs) { await kit.key('KeyW', false); await kit.key('ShiftLeft', false); }

@@ -39,7 +39,7 @@ const CSS = `
 #unbound-hud .ub-combat-mark[data-tag="strike"] > em { animation: ub-combat-pulse 0.3s ease-in-out infinite; }
 #unbound-hud .ub-combat-mark[data-tag="open"] > em { color: #ffd98a; font-size: 11px; letter-spacing: 0.16em; text-shadow: 0 1px 3px #000; }
 #unbound-hud .ub-combat-mark[data-tag="open"] > u > i { background: #f0b24a; }
-#unbound-hud .ub-combat-arrow { position: absolute; left: 0; top: 0; width: 0; height: 0; margin: -11px 0 0 -9px; border-left: 9px solid transparent; border-right: 9px solid transparent; border-bottom: 22px solid #ff5a3c; filter: drop-shadow(0 0 8px rgba(255, 60, 30, 0.9)); animation: ub-combat-pulse 0.3s ease-in-out infinite; will-change: transform; }
+#unbound-hud .ub-combat-arrow { position: absolute; left: 0; top: 0; width: 0; height: 0; margin: -11px 0 0 -9px; border-left: 9px solid transparent; border-right: 9px solid transparent; border-bottom: 22px solid #ff5a3c; filter: drop-shadow(0 1px 2px #190b08) drop-shadow(0 0 6px #ff5a3c); will-change: transform; }
 #unbound-hud .ub-combat-arrow[data-soft="1"] { border-bottom-color: rgba(255, 244, 224, 0.75); filter: none; animation: none; transform-origin: 50% 50%; }
 #unbound-hud .ub-combat-num { position: absolute; left: 0; top: 0; font-size: 15px; font-weight: 700; letter-spacing: 0.04em; color: #ffe2a0; white-space: nowrap; will-change: transform, opacity; text-shadow: 0 1px 4px #000; }
 #unbound-hud .ub-combat-num[data-kind="heavy"] { font-size: 24px; color: #fff3cf; }
@@ -117,7 +117,8 @@ export function createCombatHud(S, { kit, foes, rivals, director }) {
       return;
     }
     if (hit.by !== me) return;
-    watched = target;
+    // A boss with its own health bar still gets damage numbers and hit feedback.
+    watched = target.ownBar ? null : target;
     watchedAt = time.now;
     if (dealt >= 0.5) number(told.at, `${Math.round(dealt)}`, hit.heavy || dealt >= 55 ? 'heavy' : '');
     if (told.air && hit.kind !== 'thrown' && hit.kind !== 'fall') number(V.add(told.at, [0, 1.2, 0]), 'JUGGLE', 'word');
@@ -208,6 +209,7 @@ export function createCombatHud(S, { kit, foes, rivals, director }) {
       let show = all.find((f) => f.tag === 'strike');
       if (!show && watched && time.now - watchedAt < 5 && (watched.alive || time.now - watchedAt < 0.8)) show = all.find((f) => f.c === watched) ?? { c: watched, tag: '', sp: '' };
       foeBar.el.hidden = !show;
+      mark(hud.root, 'warning', show?.tag === 'strike' ? '1' : '0');
       if (show) {
         foeBar.set(show.c.hp / show.c.maxHp);
         write(foeName, `${show.c.name}`);
@@ -247,7 +249,9 @@ export function createCombatHud(S, { kit, foes, rivals, director }) {
           const a = arrows[j++];
           let dx = (p.x - 0.5) * (p.ahead < 0 ? -1 : 1), dy = (p.y - 0.5) * (p.ahead < 0 ? -1 : 1);
           if (p.ahead < 0 && Math.abs(dx) < 0.05 && Math.abs(dy) < 0.05) dy = 0.5;
-          const s = 0.44 / Math.max(Math.abs(dx), Math.abs(dy), 1e-3);
+          // Bring urgent arrows inside the health bars and the row of spells.
+          const inset = f.tag === 'strike' ? 0.32 : 0.44;
+          const s = inset / Math.max(Math.abs(dx), Math.abs(dy), 1e-3);
           a.hidden = false;
           mark(a, 'soft', f.tag === 'strike' ? '0' : '1');
           a.style.transform = `translate(${Math.round((0.5 + dx * s) * w)}px, ${Math.round((0.5 + dy * s) * h)}px) rotate(${Math.atan2(dx, -dy).toFixed(2)}rad)`;

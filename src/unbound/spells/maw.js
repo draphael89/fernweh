@@ -65,7 +65,8 @@ export function maw(S, air, target) {
     if ((since += dt) >= 0.05) {
       since = 0;
       combat.reach(x, z, N.pull + 8);
-      for (const { c } of combat.sphere(mid, N.pull, { except: player.combatant })) {
+      // The dragon's parts can be bitten, but its flight is its own. Skip them only for the pull.
+      for (const { c } of combat.sphere(mid, N.pull, { except: player.combatant, where: (c) => typeof c.push === 'function' })) {
         const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz) || 1, near = 1 - clamp(d / N.pull);
         const drag = (2.2 + 5.5 * near * near) * (0.4 + 0.6 * k);
         c.push((dx / d) * drag, d < N.r * 0.9 ? 1.6 + 3 * near : 0.25, (dz / d) * drag);

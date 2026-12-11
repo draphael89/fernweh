@@ -3,6 +3,7 @@
 // it while it gathers again. The slot being cast is lit.
 const CSS = `
 #unbound-spells { display: flex; gap: 6px; align-items: flex-end; margin-bottom: 4px; }
+#unbound-hud[data-form="dolphin"] #unbound-spells { display: none; }
 .ub-spells-slot { position: relative; min-width: 74px; padding: 6px 9px 7px; text-align: center; overflow: hidden;
   background: rgba(8, 12, 20, 0.5); border: 1px solid rgba(255, 244, 224, 0.24); backdrop-filter: blur(6px);
   transition: border-color 160ms ease, transform 160ms ease, background 160ms ease; }
@@ -13,6 +14,11 @@ const CSS = `
 .ub-spells-slot[data-state="held"] kbd, .ub-spells-slot[data-state="held"] span { opacity: 0.4; }
 .ub-spells-slot[data-state="casting"] { border-color: #ffd98a; background: rgba(120, 70, 12, 0.55); transform: translateY(-4px); }
 .ub-spells-slot[data-state="casting"] span { color: #fff3d0; }
+@media (max-width: 920px) {
+  #unbound-spells { gap: 3px; }
+  .ub-spells-slot { min-width: 0; width: 8vw; padding-inline: 4px; }
+  .ub-spells-slot span { font-size: 9px; letter-spacing: 0.08em; }
+}
 `;
 
 /**

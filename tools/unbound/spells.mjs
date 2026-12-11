@@ -14,6 +14,8 @@
 //     the list as they were, and nothing spent. Control: the same cast on open ground cut;
 //   - on low ground the cut is shallowed and no part of it, asked on a dense grid, is under the
 //     line the sea is kept from;
+//   - a growing cut holds its footprint until it finishes. Smite may still land elsewhere,
+//     and a dragon in the Maw does not stop it pulling other beasts;
 //   - U while it is still happening takes it back and the rest of it cuts nothing;
 //   - the page loaded again: a finished cast is as it was left, and one broken off half way is
 //     there finished, the shape its own numbers say.
@@ -49,6 +51,7 @@ export default async (kit) => {
   const ground = async (x, z) => (await query([[x, z]]))[0];
   const act = () => evaluate(`${C}.act`);
   const lastAct = () => evaluate(`${C}.lastAct`);
+  const growingAt = (at) => evaluate(`import('/src/world/edits.js').then((m) => m.edits.guarded([${at[0]}, ${at[2]}, ${at[0]}, ${at[2]}]).some((g) => g.kind === 'growing'))`);
   const said = () => kit.said();
   const settle = async () => { for (let i = 0; i < 400 && !(await evaluate(SETTLED)); i++) await step(1); };
   // Stepped until the cataclysm is over and the land has all of it.
@@ -252,14 +255,71 @@ export default async (kit) => {
     const mid = await act();
     await settle();
     const half = (await evaluate(EDITS)).pop();
+    const guarded = await growingAt(a.at);
     await fresh();
     const list1 = await evaluate(EDITS), mine = list1[list1.length - 1];
     const now = await query(pts), weighed = mine ? await twin(mine, pts, before) : [];
     const off = now.map((h, i) => Math.abs(h - weighed[i]));
     const whole = mine && N.whole.every(([name, value]) => (value === 'n' ? mine[name] === mine.n : mine[name] === value));
+    claim(`${N.name} holds its footprint against other cuts only while growing`, guarded && !(await growingAt(a.at)));
     claim(`${N.name} broken off ${mid ? r1(mid.t) : '?'} s in, with ${mid?.landLeft ?? '?'} changes waiting and more to come, is in the land finished after a reload`, !!mid && list1.length === list0.length + 1 && mine?.kind === N.kind && whole && Math.max(...off) < 0.5, `left as ${N.whole.map(([name]) => `${name} ${half?.[name]}`).join(', ')}; loaded as ${N.whole.map(([name]) => `${name} ${mine?.[name]}`).join(', ')}; ${pts.length} heights, the worst ${Math.round(Math.max(...off) * 1000) / 1000} m from that shape`);
     await evaluate(`import('/src/world/edits.js').then((m) => (m.edits.undo(), true))`);
     await settle();
+  }
+  // ---- Both spells see the same dry land. Smite strikes first, so the Maw must be
+  // shallower than when it was weighed. At this spot the original depth lets the sea in.
+  console.log('  Smite before Maw');
+  {
+    await wingAt(LOW, 620, 260, 1.0);
+    await tap('Digit4'); await tap('Digit7'); await step(3);
+    const a = await act();
+    await finish();
+    const cuts = (await evaluate(EDITS)).slice(-2);
+    const floor = a && await ground(a.at[0], a.at[2]);
+    claim('Maw is weighed again when Smite digs first', a?.spell === 'maw' && cuts[0]?.kind === 'crater' && cuts[1]?.kind === 'maw' && cuts[1].deep < a.share * SPELLS.maw.deep && floor >= 1.4, `the final floor is ${r1(floor)} m above sea level`);
+    for (let i = 0; i < 2; i++) { await tap('KeyU'); await step(6); await settle(); }
+    await evaluate(`${C}.rest()`);
+  }
+  // ---- A dragon cannot be thrown. The Maw must still reach a wolf farther from its mouth.
+  // Smite is weighed before the first bite of the land but lands after it, then aimed again
+  // while the bowl is growing. Neither blow may dig out its unfinished floor.
+  console.log('  The Maw, the dragon and Smite');
+  {
+    const put = await wingAt(LOW, 620, 260, 1.0);
+    await tap('Digit7'); await step(3);
+    const a = await act();
+    if (claim('Maw starts on low ground', a?.spell === 'maw', await said())) {
+      const [x, y, z] = a.at;
+      await step(110);
+      await evaluate(`${U}.tracks.beasts.check.place({ x: ${x}, y: ${y + 30}, z: ${z} }, 'circle')`);
+      const wolf = await kit.at('wolf', x + 130, z);
+      await step(38);
+      const vx = await evaluate(`${S}.combat.flight(${S}.life.byId.get(${wolf}))?.vx ?? 0`);
+      claim('Maw pulls a wolf past the dragon', vx < -1, `wolf moving at ${r1(vx)} m/s toward the mouth`);
+      await kit.gone(wolf);
+      await put();
+      await tap('Digit4'); await step(2);
+      const weighed = await evaluate(`${C}.pending?.plan.ok`);
+      await step(54);
+      const growing = await act();
+      await step(24);
+      const first = await evaluate(`${C}.last`);
+      claim('Smite weighed before the bowl opens is checked again on landing', weighed && growing?.cut && !first?.cut && first?.why === 'The land is still breaking', first?.why);
+      await step(65);
+      await wingAt({ x, z }, 620, 560, 1.0);
+      await tap('Digit4'); await step(2);
+      const refused = await evaluate(`${C}.pending?.plan.guard?.id`);
+      await step(80);
+      const second = await evaluate(`${C}.last`);
+      claim('Smite cannot dig into the growing bowl', refused === 'maw' && !second?.cut, second?.why);
+      await wingAt(SPARE); await step(55);
+      await tap('Digit4'); await step(80);
+      const other = await evaluate(`${C}.last`);
+      control('Smite still digs elsewhere during Maw', other?.cut && (await act())?.spell === 'maw', other?.why || 'cut');
+      await finish();
+      const floor = await ground(x, z);
+      claim('the finished bowl is dry and open to later cuts', floor >= 1.4 && !(await growingAt(a.at)), `${r1(floor)} m above sea level`);
+    }
   }
   // The world is left as it was found.
   await evaluate(`import('/src/world/edits.js').then((m) => { while (m.edits.undo()); return true; })`);

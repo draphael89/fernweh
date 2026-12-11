@@ -183,6 +183,7 @@ export async function create(S) {
           hp: { get: () => pool.hp, set: (v) => { pool.hp = v; }, enumerable: true, configurable: true },
           alive: { get: () => pool.alive, set: (v) => { pool.alive = v; }, enumerable: true, configurable: true },
           part: { value: p.group, enumerable: true },
+          ownBar: { value: true },
         });
       }
     }
@@ -635,13 +636,6 @@ export async function create(S) {
 
   const bar = hud.bar(hud.panel('beast', 'top'), { label: D.name, foe: true });
   bar.el.hidden = true;
-  /** @type {HTMLElement | null | undefined} */
-  let theirs;
-  // Combat's own bar names whoever the player last struck: while that is the dragon, one bar is enough.
-  const doubled = () => {
-    theirs ??= /** @type {HTMLElement | null} */ (hud.root.querySelector('#unbound-foe > div'));
-    return !!theirs && !theirs.hidden && theirs.querySelector('.ub-label')?.textContent === D.name;
-  };
 
   now = snap();
   embody(now);
@@ -689,7 +683,8 @@ export async function create(S) {
     },
     after() {
       const fighting = mind.mode === 'engage' && m.arrived;
-      const seen = pool.alive && (fighting || (pool.hp < D.hp && V.dist(m.pos, player.middle()) < 700)) && !doubled();
+      // One bar for every hitbox, including the down cue and distant hits from spells.
+      const seen = pool.alive && (fighting || (pool.hp < D.hp && (time.now - hurtAt < 5 || V.dist(m.pos, player.middle()) < 700)));
       if (bar.el.hidden !== !seen) bar.el.hidden = !seen;
       if (seen) bar.set(pool.hp / D.hp, m.exposed ? `${D.name}  ·  down` : D.name);
     },

@@ -18,8 +18,9 @@ command (`cmd.agile`), and a command without them moves the calm game's body to 
 | **X** dodge | Rolls aside, to the hand that is steering, else away from the foe the eye keeps. Safe for 0.42 s | Springs aside off all four, about 4.4 m, across the way the keys ask, else away from the foe. Safe for 0.34 s | Rolls about 4.6 m the way the keys ask, or back from where it looks. Safe for 0.30 s, and not again for 0.5 s |
 | **Z** | Held: the wings are thrown open. It sheds speed (50 to 17 m/s in 1.25 s), floats, and comes round faster | Bolts: at a gallop at once (18 m/s from a stand, 8 ticks after the press). Not again for 2.2 s. Costs no wind | Blinks: 13 m the way the keys ask, or on along the look, as far as the way is open. Safe for 0.22 s, not again for 1.1 s |
 | **Space** | The game's beat. A fresh press snaps the wings: speed at once, once every 0.8 s | The leap, higher than the calm horse's | The leap. Held while falling it spreads the robes: a glide, sinking 3.6 m/s |
-| **Q E** | The game's own roll. It is the same dodge as X and costs the same | | |
-| **W A S D, Shift, F, the mouse** | The game's own | The game's own. In the air it still answers the rein | The mouse turns the eyes and A, D step aside. In a fight it faces where it looks |
+| **Q E** | The game's own roll. It is the same dodge as X and costs the same | E reads a nearby stone | E reads a nearby stone |
+| **F** | Set down or enter the sea | Take wing as with 1 | Take wing as with 1 |
+| **W A S D, Shift, the mouse** | The game's own | The game's own. In the air it still answers the rein | The mouse turns the eyes and A, D step aside. In a fight it faces where it looks |
 | **`** | Shows or hides the key card | | |
 
 The card at the bottom left names X and Z by what they are in the body you are in, and for 10.5

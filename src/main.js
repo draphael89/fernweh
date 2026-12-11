@@ -178,7 +178,10 @@ async function boot() {
     onDanger: (by) => danger(by),
     onMoment: (text) => { if (mode === 'fly' && !sheet && traveller.form !== 'dolphin') ui.toast(text); },
   });
-  const talesKey = `fernweh:${seed}:tales`;
+  // A spell can change both the coast on the chart and the scars left by fire.
+  // Keep those records with Unbound's edits, leaving Take wing's existing keys intact.
+  const worldKey = UNBOUND ? `fernweh:unbound:${seed}` : `fernweh:${seed}`;
+  const talesKey = `${worldKey}:tales`;
   if (!stepped) {
     const savedTales = readJson(talesKey, []);
     if (Array.isArray(savedTales)) living.stories.push(...savedTales);
@@ -320,7 +323,7 @@ async function boot() {
 
   // What the journal remembers about this flight.
   const log = { flown: 0, walked: 0, swum: 0, deepest: 0, track: [], lands: [], trackTimer: 0 };
-  const survey = createSurvey(living.habitat, stepped ? null : `fernweh:${seed}:coast`);
+  const survey = createSurvey(living.habitat, stepped ? null : `${worldKey}:coast`);
   const region = { biome: null, name: '', candidate: null, held: 0, timer: 0 };
   const gates = { count: 0, since: 99 };
   const sea = createSeaExploration({
@@ -1189,7 +1192,7 @@ async function boot() {
   window.__fernweh = createHarness({
     gl, canvas, seed, loop, probe, land, renderer, flight, clock, wonders, ui, plants,
     living, traveller, mystery, input, pace,
-    debug: { glassGarden, abyssalEye, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, traveller, mystery, calls, signs, flow, juice, effects, input, touch, coop, spells, unbound },
+    debug: { glassGarden, abyssalEye, sleeper, giant: giantView, land, renderer, flight, clock, camera, wonders, audio, ui, plants, living, survey, traveller, mystery, calls, signs, flow, juice, effects, input, touch, coop, spells, unbound },
     getMode: () => mode,
     setModeRaw: (next) => { mode = next; },
     getQuality: () => quality,

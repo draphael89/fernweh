@@ -33,11 +33,31 @@ const HANDS = {
 const SAID = 10.5;
 // The sandbox's own keys, which the card lists beside Unbound's (src/spell/sandbox.js).
 const BLADE = [['B', 'Hold: the blade, drawn'], ['U', 'Take back a cut']];
+const GUIDE = [
+  ['1 · 2 · 3', 'Shift into a bird, a horse or a wizard. In the sea, press 1 to surface and take wing.'],
+  ['W A S D · Mouse', 'Steer in flight. On land, move and turn your view.'],
+  ['Space · Shift', 'Beat your wings or dive. On land, leap or run. Hold Space as a wizard to glide.'],
+  ['F', 'Set down on land, plunge into the sea or take wing again.'],
+  ['X · Z', 'Dodge with X. Hold Z to brake in flight, or tap Z to bolt on hooves or blink on foot.'],
+  ['Left button · G · Y', 'Attack, use a heavy move or use your special. As a wizard, hold the left button to charge an orb or hold Y to ward.'],
+  ['4 · 5 · 6 · 7 · 8', 'Aim at the ground for Smite, Starfall, Sunder, Maw or Pyre. Leave the sea to cast.'],
+  ['Right button or B', 'Hold to draw the blade and slow time. Drag with the left button to mark a cut. Release the blade to break the land.'],
+  ['U', 'Undo the latest cut.'],
+  ["O · '", 'Call the dragon or send it home.'],
+  ['K · ;', 'Call a storm or its lightning with K. Toggle the weather list with the semicolon key.'],
+  ['E · R', 'Read a nearby stone on land. Hold R to call. In the sea, R sounds for discoveries.'],
+  ['In the sea', 'Turn with A and D, dive with S and rise with W or Space. Hold Shift to swim faster.'],
+  ['J · P · V', 'Open the journal, take a photograph or change the view.'],
+  ['T · I · M · N', 'Hold T to hurry the sun. Invert pitch, toggle sound or hide the compass.'],
+  ['− · =', 'Make the picture lighter or sharper.'],
+  ['` · H', 'Toggle the key card or close this guide.'],
+];
 
 /** @param {any} S the shared services */
 export function create(S) {
   const { keys, player, hud, bus, time, combat, fx, game } = S;
   const { traveller, flight, canvas } = game;
+  game.ui.keyGuide('Unbound', 'H for controls · J for your journal', GUIDE);
   for (const [form, code, says] of BODIES) keys.bind(form, { codes: [code], owner: 'controls', says });
   keys.bind('dodge', { codes: ['KeyX'], owner: 'controls', says: 'Dodge' });
   keys.bind('second', { codes: ['KeyZ'], owner: 'controls', says: 'Brake, bolt or blink' });
@@ -234,19 +254,22 @@ export function create(S) {
     const form = player.form, now = `${shown}|${form}|${keys.verbs.size}`;
     if (now === was) return;
     was = now;
+    hud.root.dataset.form = form;
     if (!shown) { panel.innerHTML = drawn = ''; return; }
     // The card says what no other part of the HUD does. The spells are named on their own bar at
     // the foot of the picture and the body's three attacks on the chips under its health, so the
     // spells get one row between them and the attacks none: a card that lists every key covers
     // a quarter of the picture.
-    const all = keys.card().filter((k) => k.verb !== 'card' && k.owner !== 'combat' && !(k.verb in VERBS && !VERBS[k.verb][form]));
+    const swimming = form === 'dolphin';
+    const all = keys.card().filter((k) => k.verb !== 'card' && k.owner !== 'combat' && !(k.verb in VERBS && !VERBS[k.verb][form])
+      && !(swimming && (k.owner === 'spells' || k.verb === 'horse' || k.verb === 'wizard')));
     const cast = all.filter((k) => k.owner === 'spells');
     const rows = all.filter((k) => k.owner !== 'spells' || k === cast[0]).map((k) => (k === cast[0]
-      ? `<div><kbd>${cast.length > 1 ? `${k.keys} – ${cast.at(-1).keys}` : k.keys}</kbd>Spells: the bar below</div>`
-      : `<div class="${k.verb === form ? 'on' : ''}"><kbd>${k.keys}</kbd>${VERBS[k.verb]?.[form] ?? k.says}</div>`));
-    const html = `<div class="ub-card"><h4>Unbound</h4>${rows.join('')}` +
-      `<div><kbd>F</kbd>${form === 'bird' ? 'Set down' : form === 'dolphin' ? 'Leave the sea on the wing' : 'Take wing'}</div>` +
-      BLADE.map(([k, says]) => `<div><kbd>${k}</kbd>${says}</div>`).join('') +
+      ? `<div class="more"><kbd>${cast.length > 1 ? `${k.keys} – ${cast.at(-1).keys}` : k.keys}</kbd>Spells</div>`
+      : `<div class="${k.verb === form ? 'on' : k.owner === 'controls' ? '' : 'more'}"><kbd>${k.keys}</kbd>${VERBS[k.verb]?.[form] ?? k.says}</div>`));
+    const html = `<div class="ub-card"><h4>Unbound · H help</h4>${rows.join('')}` +
+      `<div><kbd>F</kbd>${form === 'bird' ? 'Set down' : swimming ? 'Surface and fly' : 'Take wing'}</div>` +
+      (swimming ? '' : BLADE.map(([k, says]) => `<div class="more"><kbd>${k}</kbd>${says}</div>`).join('')) +
       '<div><kbd>`</kbd>Hide these keys</div></div>';
     if (html !== drawn) panel.innerHTML = drawn = html;
   }
@@ -264,6 +287,9 @@ export function create(S) {
         // Between the two bodies of the ground the eyes stay where the player had them.
         const eyes = form === 'bird' ? {} : { yaw: traveller.look.yaw, pitch: traveller.look.pitch };
         for (const [to] of BODIES) if (keys.tapped(to)) player.shift(to, eyes);
+        // On foot or on hooves, F takes wing before hands() chooses this tick's movement
+        // settings. Consume it here so the new bird doesn't start a landing on the same tick.
+        if (cmd.transform && player.form !== 'bird' && !player.staggered && player.shift('bird')) cmd = { ...cmd, transform: false };
       }
       if (keys.tapped('card')) shown = !shown;
       return hands(cmd, dt);

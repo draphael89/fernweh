@@ -285,7 +285,7 @@ hud.root, hud.shown
 ```
 
 Taken today: `health` and `wind` (top-left; the wind only while it is not full), `foe` and
-`beast` (top; the dragon's own bar is hidden while the foe's bar shows the dragon),
+`beast` (top, where the dragon's hitboxes share one dedicated bar),
 `combat-chain` (right), `fallen` (centre), `keys` (bottom-left), `spells` (bottom). The HUD is in
 the picture only in play: a photograph, a sheet and the title have none of it. The hud writes
 its own CSS; a track that needs more adds a `<style>` of its own, with class names that begin
@@ -659,6 +659,10 @@ Kinds 5 to 9 are planned by `planShape()` in `src/world/cleave.js` (through `ter
 Every kind is saved and loaded with the world. A page that goes away in the middle of a cast
 finds it finished on the next load (`FINISH` in `src/world/edits.js`).
 
+Unbound saves its edits, sampled coast, tales and burn marks under `fernweh:unbound:${seed}`.
+Take wing keeps its existing `fernweh:${seed}` keys. A story saves the current burn marks.
+Opening the journal refreshes the chart, which also saves when the page closes.
+
 A new kind needs four things, all in track 1's files: its number in `KIND`, its GLSL in the
 shader dispatch, its JS twin for the CPU heights, and a plan function that asks the guards. An
 edit that would touch held ground is refused before anything is changed, and the caster is told why.
@@ -675,6 +679,11 @@ death in the air.
 
 Held ground (never cut, never buried): the seed-42 journey's places, the wonders, the rings, the
 Sleeper, the sea's sites. `terrain.held()` and `edits.guarded(rect)` list them.
+
+While a cataclysm grows, `edits.guarded(rect)` also reserves its final footprint against other
+cuts. This keeps the floor above the sea when Smite lands during growth. Finishing the shape
+or undoing it releases the ground. These temporary guards are excluded from `terrain.held()`
+so wildlife, fire and storms can still reach the area.
 
 ## Keys
 
@@ -715,12 +724,11 @@ Kept for each track (bind only your own):
 | beasts | `O` `'` | none |
 | living | `K` `;` | none |
 
-The key card (bottom left) lists the keys the rest of the HUD does not name: the bodies, `X` and
-`Z` as they are in the body you are in, the dragon's `O` and `'`, the storm's `K` and `;`, `F`, the blade's `B` and `U`,
-and `` ` ``. It gives the
-spells one row ("Spells: the bar below") and the attacks none: the spells are named on their bar
-at the foot of the picture, and the body's three moves beside the health. For 10.5 s after a
-change of body, the line at the foot of the picture says that body's own keys.
+**H** opens the full Unbound keyboard guide. The card at bottom left shows the bodies, their
+current `X` and `Z` moves and `F`. Wider windows also show the spell, dragon, weather and blade
+keys. The card fades during a strike warning. In the sea the spell bar disappears and the card
+shows how to surface. For 10.5 s after a change of body, the line at the foot of the picture
+says that body's own keys.
 
 The game's own, which Unbound leaves doing what they do: `W A S D` and the arrows, `Space`,
 `Shift`, `Q`, `E`, `T`, `F`, `C`, `R`, `P`, `J`, `Tab`, `H`, `Escape`, `L`, `V`, `N`, `M`, `I`,

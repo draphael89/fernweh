@@ -562,6 +562,41 @@ export default async (kit) => {
       await ground('horse'); await rested();
       await tap('KeyX'); await trace(14); await shot('horse-spring');
     }
+
+    // The journey stone on seed 42. Let the body hints expire so we see the actual E prompt.
+    await kit.stand({ x: 1548, z: 5355, heading: 0 });
+    await kit.clearHunters();
+    await tap('Digit3'); await step(11 * 120);
+    const read = () => evaluate(`${S}.game.mystery.read.includes('sjourney')`);
+    const prompt = await kit.said();
+    control('the wizard can stand by the stone without reading it', (await row()).form === 'wizard' && /E .*read/.test(prompt) && !(await read()), prompt);
+    await tap('KeyE'); await step(2);
+    claim('E lets the wizard read the journey stone', await read() && (await row()).form === 'wizard', await kit.said());
+
+    // F has its own input path. Check the very first tick as well as motion after takeoff.
+    for (const where of ['ground', 'air']) for (const form of ['wizard', 'horse']) {
+      await (where === 'air' ? sky(form) : ground(form));
+      const before = await row();
+      await tap('KeyF');
+      const flight = await trace(30);
+      const finite = flight.every((r) => r.form === 'bird' && [r.x, r.y, r.z, r.yaw, r.pitch, r.bank, r.speed].every(Number.isFinite));
+      const end = flight.at(-1), moved = Math.hypot(end.x - before.x, end.z - before.z);
+      const landing = await evaluate(`!!${S}.player.body().landing`);
+      claim(`F takes wing from the ${form} (${where}) and flight continues`, before.form === form && finite && !landing && moved > 1, `${r1(moved)} m in 30 ticks, speed ${r1(end.speed)} m/s`);
+    }
+
+    await kit.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 600, deviceScaleFactor: 1, mobile: false });
+    await step(2);
+    const compact = await evaluate(`(() => {
+      const card = document.querySelector('.ub-card'), rows = [...card.querySelectorAll('div')].filter(el => el.clientWidth);
+      return { count: rows.length, fits: rows.every(el => el.scrollWidth <= el.clientWidth),
+        clear: card.getBoundingClientRect().right <= document.querySelector('#unbound-spells').getBoundingClientRect().left };
+    })()`);
+    claim('the compact key card fits beside the spells without clipping its rows', compact.count >= 6 && compact.fits && compact.clear, JSON.stringify(compact));
+    await tap('KeyH'); await step(2);
+    const guide = await evaluate(`document.querySelector('#keys').innerText`);
+    claim('H shows Unbound attacks and the blade instead of the flight mouse bindings', /Left button .* G .* Y/.test(guide) && /Right button or B/.test(guide) && !/Space or left button/.test(guide));
+    await tap('KeyH'); await step(2);
   }
 
   await evaluate('__c.clear(), true');
