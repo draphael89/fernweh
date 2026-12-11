@@ -13,6 +13,10 @@ export function createWeather(seed) {
     // In a shared world one traveller's game keeps the sky and the others follow it: they turn
     // no phases and throw no bolts of their own (src/net/coop.js).
     follow: false,
+    // Under Unbound the sky is ruled from outside (src/unbound/living/): { gloom, rain, rainbow },
+    // each 0 to 1, said every tick by the storms that are abroad. While it is set this turns no
+    // phases, throws no bolts and draws no chance: it only eases toward what it is told.
+    ruled: null,
   };
 
   // The director, or the passage of time, brews a storm.
@@ -47,7 +51,21 @@ export function createWeather(seed) {
     return bolt;
   };
 
+  // The sky as it is told to be (w.ruled): the same easing as below, and nothing else.
+  function obey(dt) {
+    const r = w.ruled;
+    w.gloom = damp(w.gloom, clamp(r.gloom ?? 0), 0.8, dt);
+    w.rain = damp(w.rain, clamp(r.rain ?? 0), 0.9, dt);
+    w.storm = damp(w.storm, 0.1 + w.gloom * 0.9, 0.7, dt);
+    w.wet = clamp(w.wet + (w.rain > 0.15 ? dt * 0.06 * w.rain : -dt / 110));
+    w.rainbow = damp(w.rainbow, clamp(r.rainbow ?? 0), 0.25, dt);
+    w.flash = Math.max(0, w.flash - dt * 3.2);
+    for (const b of w.bolts) b.age += dt;
+    w.bolts = w.bolts.filter((b) => b.age < (b.life ?? 0.5) + 0.05);
+  }
+
   w.update = (dt, { x = 0, z = 0 } = {}) => {
+    if (w.ruled) return obey(dt);
     w.t += dt;
     if (!w.follow && w.t > w.length) {
       if (w.phase === 'clear') w.brew(rng.range(0.55, 1));
