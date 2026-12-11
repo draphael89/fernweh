@@ -149,10 +149,13 @@ its draw) say what the numbers are worth. Milliseconds added to a frame:
 0.10 and 1.44. The plain frame beside them was 6 to 16 ms. Other sessions were benching on the
 Mac throughout, its load between 7 and 32, and the tool refuses to judge when its controls do
 not hold: these are the two runs of the veil as it stands that it did judge, and two more were
-refused. With the eye turned away no pass is drawn at all, which the check counts (no mass, no
-ray), so what is read there is the machine: the 0.28, over its bar of 0.2, is that and not the
-veil. Against the old veil the horizon storm asks a quarter of the rays and about half the
-readings to a ray.)
+refused. "After" was taken at commit `3d64263`, whose `skymass.js` is the tip's, byte for byte.
+With the eye turned away the veil's `draw()` returns before its first GL call (no target is
+sized, cleared or joined), and the check counts no mass and no ray, so what is read there is the
+machine: the 0.28 is over its bar of 0.2, the tool called that run a FAIL for it, and it is not
+the veil's. With the horizon storm in view the march is asked for a quarter of the pixels it was
+at full size, and in those reads the noise half as often in all: 5.0 million readings a frame
+from 10.3 million, 53 to a ray from 81.)
 
 How: a storm is held in three upright drums (its rain, its body, its crown); one with no drum in
 the picture is left out, and with none left there is no pass. The march goes into a picture of
