@@ -96,8 +96,10 @@ export function createFx({ game, time, bus }) {
      * @param {number} strength 0 to 1 and over @param {{ tight?: boolean, at?: number[] | null }} [how]
      */
     shake(strength, { tight = false, at = null } = {}) {
-      juice.event('cleave', { strength: clamp(strength, 0, 2.4), landing: tight });
-      if (!quiet()) rig?.kick(strength, { tight, at });
+      // Track 4's own knock (src/unbound/fx/index.js kick()): felt by how far off it is, and again
+      // when its sound arrives. Without it, the calm game's, which is the same wherever it happened.
+      if (rig) rig.kick(strength, { tight, at });
+      else juice.event('cleave', { strength: clamp(strength, 0, 2.4), landing: tight });
     },
     /** The world held still for n ticks: the heaviest hits only. @param {number} n */
     hitstop(n) { time.hitstop(n); },

@@ -19,6 +19,8 @@ export function createAudio({ game }) {
   /** @type {{ voice: any, at: number[], until: number }[]} */
   const held = [];
   let since = 0;
+  /** @type {{ at: number[], r: number, when: number } | null} */
+  let expected = null;
 
   // How far off a point is from the ear, and to which side (-1 left, 1 right).
   function heardFrom(at) {
@@ -59,11 +61,16 @@ export function createAudio({ game }) {
     },
     /** A blast at a place: the crack, the blow in the chest, and the roll that comes after. @param {number[]} at @param {number} size 0 to 1 and over */
     blast(at, size = 1) {
+      // S.blast gives a size that stops at 1.5; the explosion it has just drawn knows how great it was.
+      if (expected && expected.at === at && expected.when === (game.simTime?.() ?? 0)) size = Math.max(size, expected.r / 40);
+      expected = null;
       const v = voice('blast', at, { size });
-      // The world's own sound stands back for it.
-      if (v && heardFrom(at).distance < 900) audio.voice?.((k) => k.duck(0.45, 1.6 + size));
+      // The world's own sound stands back for it, if it is near enough to be heard at once.
+      if (v && v.late < 0.5) audio.voice?.((k) => k.duck(0.45, 1.6 + Math.min(size, 2)));
       return v;
     },
+    /** Track 4 only: the explosion drawn this tick at `at` reached r metres. @param {number[]} at @param {number} r */
+    expect(at, r) { expected = { at, r, when: game.simTime?.() ?? 0 }; },
     /** The ground giving way for some seconds. @param {number[]} at @param {{ seconds?: number, strength?: number }} [how] */
     collapse(at, how = {}) { return voice('collapse', at, how); },
     /** Thunder from a bolt that struck at a place. @param {number[]} at @param {{ power?: number }} [how] */
