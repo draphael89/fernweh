@@ -95,6 +95,18 @@ void main() {
         col = mix(vec3(0.61, 0.26, 0.38), vec3(0.89, 0.71, 0.73), flush);
       }
       col = mix(col, vec3(0.030, 0.118, 0.030), b.karst);
+      if (species == 1) {
+        // Stands of a kind: oaks in the deep low woods, birches where the wood thins or climbs.
+        float stand = gnoise(wp / 150.0 + 61.0) + (r2.w - 0.5) * 0.85 + (r.y - 0.5) * 0.5;
+        float thin = 1.0 - smoothstep(0.25, 0.75, density);
+        if (stand > 0.34 - 0.2 * b.karst && b.lagoon < 0.4) {
+          species = 7;
+          col = mix(col, col * vec3(0.72, 0.80, 0.86), 1.0 - b.steppe);
+        } else if (stand < -0.3 + 0.34 * thin + 0.3 * b.frost) {
+          species = 8;
+          col = mix(col * vec3(1.5, 1.34, 1.15) + vec3(0.012, 0.022, 0.0), mix(col, vec3(0.74, 0.50, 0.03), 0.82), step(r.y, b.steppe));
+        }
+      }
     } else if (species == 2) col = mix(vec3(0.045, 0.155, 0.030), vec3(0.140, 0.220, 0.038), mixk);
     else col = mix(vec3(0.120, 0.135, 0.055), vec3(0.215, 0.165, 0.065), mixk);
     float snow = snowAt(t.x, clim, b);
@@ -127,7 +139,14 @@ void main() {
       }
     } else if (species == 1) {
       scale *= 1.0 - 0.13 * b.steppe;
-      aspect *= 1.0 + 0.30 * b.steppe;
+      aspect *= (1.0 + 0.30 * b.steppe) * (0.95 + 0.3 * r2.x);
+    } else if (species == 7) {
+      // Old oaks are the big trees of a wood; the young ones stand slimmer.
+      scale *= 1.04 + 0.2 * old;
+      aspect *= mix(0.86, 1.12, smoothstep(0.7, 1.3, scale));
+    } else if (species == 8) {
+      scale *= 0.92 + 0.14 * r2.x;
+      aspect = 0.9 + 0.3 * r.y;
     } else if (species == 6) {
       // Mature trees spread out over the bank while young ones grow upward.
       aspect *= mix(0.89, 1.30, smoothstep(0.55, 1.20, scale));
@@ -380,7 +399,7 @@ bool place(out Placed o) {
     world.xz += normalize(off.xz + 1e-3) * exp(-dot(off.xz, off.xz) / 0.7) * min(p.y * 1.2, 0.5) * onFoot;
   }
   // The grove's roots lie along the ground itself.
-  if (species == 7) world.y = terrainAt(world.xz, finestLod(world.xz)).x + p.y;
+  if (species == 7 && uGroup > 0.5 && uGroup < 1.5) world.y = terrainAt(world.xz, finestLod(world.xz)).x + p.y;
   o.world = world;
   o.p = p;
   o.n = n;
@@ -416,9 +435,9 @@ void main() {
   int species = int(aB.w) - 1;
   vec3 col = aB.rgb;
   float tone = 0.8 + 0.4 * fract(aC.w * 7.1);
-  if (mat == 0) col = uGroup > 0.5 ? vec3(0.085, 0.058, 0.038) : (species == 0 ? vec3(0.112, 0.064, 0.040) : species == 2 ? vec3(0.21, 0.18, 0.13) : vec3(0.108, 0.086, 0.064)) * tone;
+  if (mat == 0) col = uGroup > 0.5 ? vec3(0.085, 0.058, 0.038) : (species == 0 ? vec3(0.112, 0.064, 0.040) : species == 2 ? vec3(0.21, 0.18, 0.13) : species == 7 ? vec3(0.094, 0.078, 0.062) : vec3(0.108, 0.086, 0.064)) * tone;
   else if (mat == 15) col = aB.rgb;
-  else if (mat == 13) col = uGroup > 0.5 ? vec3(0.50, 0.46, 0.38) : vec3(0.30, 0.26, 0.20) * tone;
+  else if (mat == 13) col = uGroup > 0.5 ? vec3(0.50, 0.46, 0.38) : (species == 8 ? vec3(0.60, 0.58, 0.52) : vec3(0.30, 0.26, 0.20)) * tone;
   else if (mat == 14) col = vec3(0.27, 0.17, 0.082);
   else if (mat == 10) col = vec3(0.09, 0.17, 0.035);
   else if (mat == 9) col = vec3(0.06, 0.14, 0.03);
@@ -448,7 +467,7 @@ void main() {
   if (uGroup < 0.5) {
     if (mat == 0 || mat == 13) contact = 0.42 + 0.58 * smoothstep(0.1, 1.5, rise);
     else if (mat == 6) contact = 0.45 + 0.55 * smoothstep(0.1, 0.9, aPos.y);
-  } else if (species == 7) contact = 0.5 + 0.5 * smoothstep(-0.03, 0.22, rise);
+  } else if (species == 7 && uGroup < 1.5) contact = 0.5 + 0.5 * smoothstep(-0.03, 0.22, rise);
   else if (mat != 15) contact = 0.5 + 0.5 * smoothstep(0.0, mat == 6 ? 0.22 : 0.34, rise);
   vec2 sh = shadeAt(wp);
   float lit = horizonLight(o.world.y, aA.y, sh.r) * cloudShadow(o.world);

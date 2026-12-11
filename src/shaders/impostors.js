@@ -107,7 +107,7 @@ void main() {
         : vec3(0.108, 0.086, 0.064);
     matCode = 0.05;
   } else if (mat == 13) {
-    col = vec3(0.30, 0.26, 0.20);
+    col = uSpecies == 8 ? vec3(0.60, 0.58, 0.52) : vec3(0.30, 0.26, 0.20);
     matCode = 0.05;
   } else if (mat == 6) {
     vec3 grain = texture(uCloudDetail, vPos / 2.1).rgb;

@@ -19,8 +19,8 @@ const TREE_RINGS = [
   // Within `split` metres trees are cut from leaf cards; beyond, the lighter crowns.
   // A cell holds at most one tree, so the cell is the closest a wood can stand: 7 m closes the canopy.
   { n: 12, cell: 7.0, inner: 0, outer: 210, lod: 0, detail: 'near', alt: 'close', split: 55, margin: 85, blendIn: 0, blendOut: 30 },
-  { n: 12, cell: 7.0, inner: 210, outer: 600, lod: 0, detail: 'mid', margin: 165, blendIn: 30, blendOut: 80 },
-  { n: 24, cell: 7.0, inner: 600, outer: 2350, lod: 1.5, impostor: true, detail: 'far', margin: 360, blendIn: 80, blendOut: 200, scaleBoost: 1.0 },
+  { n: 12, cell: 7.0, inner: 210, outer: 260, lod: 0, detail: 'mid', margin: 165, blendIn: 30, blendOut: 50 },
+  { n: 24, cell: 7.0, inner: 260, outer: 2350, lod: 1.5, impostor: true, detail: 'far', margin: 360, blendIn: 50, blendOut: 200, scaleBoost: 1.0 },
   { n: 24, cell: 14.0, inner: 2250, outer: 5000, lod: 2.5, impostor: true, sparse: true, detail: 'far', margin: 650, blendIn: 200, blendOut: 1000, scaleBoost: 1.12 },
 ];
 // Distant canopy fades in as 5 km octahedral impostors dither out.

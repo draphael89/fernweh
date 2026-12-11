@@ -339,6 +339,11 @@ function floweringTree(level) {
   return b.data;
 }
 
+// One broadleaf crown, drawn at every distance from the same lumps: a dome, its shoulders, and a
+// skirt of low boughs that hides the bole from outside the wood, so no tree stands as a ball on a stick.
+const BROAD_CROWN = [[0, 7.0, 0, 2.3], [2.1, 5.5, 0.5, 1.8], [-1.9, 5.8, -0.7, 1.85], [0.4, 5.1, 2.1, 1.7], [-0.5, 4.9, -2.1, 1.65], [-1.2, 7.3, 1.1, 1.45], [1.2, 7.2, -1.0, 1.5],
+  [2.75, 3.95, -1.6, 1.3], [-2.85, 4.05, 1.3, 1.35], [1.4, 3.75, 2.75, 1.2], [-1.6, 3.85, -2.75, 1.25]];
+
 function broadleaf(level) {
   const b = builder();
   const rng = createRng(23);
@@ -346,32 +351,97 @@ function broadleaf(level) {
   if (level === 'near') {
     b.tube([[[0, -0.8, 0], 0.5], [[0.02, 0.5, 0.01], 0.43], [[0.05, 1.1, 0.02], 0.34], [[0.12, 2.4, 0.05], 0.28], [[0.08, 3.6, 0], 0.22], [[0.02, 4.6, 0], 0.13]], 10, 0.45, MAT.BARK, 0.6);
     buttress(b, 6, 0.4, 1.3, rng);
-    const clumps = [[0, 6.9, 0, 2.2], [2.0, 5.4, 0.5, 1.7], [-1.8, 5.7, -0.7, 1.75], [0.4, 5.0, 2.0, 1.6], [-0.5, 4.8, -2.0, 1.55], [-1.2, 7.3, 1.1, 1.4], [1.2, 7.2, -1.0, 1.45]];
-    clumps.forEach(([x, y, z, r], i) => {
-      const from = [0.06 * (i % 3), 2.6 + (i % 4) * 0.5, 0.03 * (i % 2)];
+    BROAD_CROWN.forEach(([x, y, z, r], i) => {
+      const low = i >= 7;
+      const from = [0.06 * (i % 3), (low ? 2.1 : 2.6) + (i % 4) * (low ? 0.25 : 0.5), 0.03 * (i % 2)];
       const d = [x - from[0], 0, z - from[2]], dl = Math.hypot(d[0], d[2]) || 1;
-      const len = Math.hypot(dl, y - from[1]);
-      if (i) branch(b, from, [d[0] / dl, 0, d[2] / dl], Math.max(dl, 0.6) * 0.95, 0.14, (y - from[1]) / Math.max(dl, 0.6) * 0.8, 5, rng);
+      if (i) branch(b, from, [d[0] / dl, 0, d[2] / dl], Math.max(dl, 0.6) * 0.95, low ? 0.1 : 0.14, (y - from[1]) / Math.max(dl, 0.6) * 0.8, low ? 4 : 5, rng);
       else b.tube([[from, 0.15], [[0.05, 5.6, 0], 0.09], [[0, 6.6, 0], 0.04]], 5, 0.5, MAT.BARK, 0.7);
       // A dark inner mass so gaps read as depth, not sky.
       b.clump([x, y - 0.1, z], r * 0.46, 0.8, 0, heart, i * 7 + 3, MAT.BLOB, 0.4);
-      b.leafCrown([x, y, z], [r * 0.7, r * 0.55, r * 0.7], Math.round(5 + r * 3), 1.05, heart, rng, MAT.BROAD, 0.4);
-      b.leafCrown([x, y, z], [r * 1.08, r * 0.86, r * 1.08], Math.round(17 + r * 10), 1.14, heart, rng, MAT.BROAD, 0.6);
-      void len;
+      if (!low) b.leafCrown([x, y, z], [r * 0.7, r * 0.55, r * 0.7], Math.round(5 + r * 3), 1.05, heart, rng, MAT.BROAD, 0.4);
+      b.leafCrown([x, y, z], [r * 1.08, r * (low ? 0.74 : 0.86), r * 1.08], Math.round((low ? 12 : 17) + r * (low ? 7 : 10)), 1.14, heart, rng, MAT.BROAD, 0.6);
     });
     return b.data;
   }
   if (level === 'close') {
     b.tube([[[0, -0.8, 0], 0.45], [[0.12, 2.6, 0.05], 0.27], [[0.05, 4.6, 0], 0.14]], 6, 0.55);
-    const clumps = [[0, 6.9, 0, 2.35], [2.0, 5.3, 0.5, 1.75], [-1.8, 5.6, -0.7, 1.8], [0.4, 4.9, 2.0, 1.6], [-0.5, 4.7, -2.0, 1.55], [-1.2, 7.3, 1.1, 1.4], [1.2, 7.2, -1.0, 1.45]];
-    clumps.forEach(([x, y, z, r], i) => b.clump([x + rng.range(-0.2, 0.2), y, z], r, 0.8, 1, heart, i * 7 + 3));
+    BROAD_CROWN.forEach(([x, y, z, r], i) => b.clump([x + rng.range(-0.2, 0.2), y, z], r * (i < 7 ? 1.0 : 1.08), i < 7 ? 0.8 : 0.72, i < 5 ? 1 : 0, heart, i * 7 + 3, MAT.BLOB, i < 7 ? 0.55 : 0.7));
   } else if (level === 'mid') {
     b.tube([[[0, -0.8, 0], 0.42], [[0.05, 4.4, 0], 0.2]], 4, 0.55);
-    [[0, 6.7, 0, 2.6], [1.8, 5.2, 0.6, 2.0], [-1.7, 5.4, -0.6, 2.0], [0.2, 4.9, -1.9, 1.75], [-0.3, 5.0, 1.9, 1.75]].forEach(([x, y, z, r], i) => b.clump([x, y, z], r, 0.82, 0, heart, i * 5 + 2));
+    [[0, 6.7, 0, 2.6], [1.8, 5.2, 0.6, 2.0], [-1.7, 5.4, -0.6, 2.0], [0.2, 4.9, -1.9, 1.75], [-0.3, 5.0, 1.9, 1.75], [2.5, 3.9, -1.4, 1.4], [-2.6, 4.0, 1.5, 1.4]].forEach(([x, y, z, r], i) => b.clump([x, y, z], r, 0.82, 0, heart, i * 5 + 2));
   } else {
     b.clump([0.3, 6.1, 0.2], 2.65, 0.88, 0, heart, 5);
     b.clump([-1.4, 4.9, -0.8], 2.0, 0.82, 0, heart, 9);
     b.clump([1.3, 4.7, 0.9], 1.9, 0.82, 0, heart, 13);
+  }
+  return b.data;
+}
+
+// An old oak: a short thick bole forking low into heavy limbs under a crown wider than it is tall.
+const OAK_CROWN = [[0, 7.6, 0, 2.75], [3.3, 6.2, 0.6, 2.35], [-3.2, 6.4, -0.8, 2.4], [0.6, 6.1, 3.3, 2.25], [-0.7, 5.9, -3.3, 2.25],
+  [2.3, 7.7, -2.0, 1.85], [-2.2, 7.8, 1.9, 1.85], [4.7, 4.5, -1.6, 1.65], [-4.8, 4.6, 1.4, 1.7], [1.8, 4.3, 4.6, 1.6], [-2.0, 4.4, -4.6, 1.65], [3.5, 4.5, 3.2, 1.45], [-3.4, 4.6, -3.3, 1.45]];
+
+function oak(level) {
+  const b = builder();
+  const rng = createRng(131);
+  const heart = [0, 5.2, 0];
+  if (level === 'near') {
+    b.tube([[[0, -0.8, 0], 0.72], [[0.03, 0.5, 0.02], 0.62], [[0.06, 1.3, 0.02], 0.52], [[0.1, 2.3, 0.04], 0.46], [[0.06, 3.2, 0], 0.36]], 11, 0.42, MAT.BARK, 0.6);
+    buttress(b, 7, 0.56, 1.7, rng);
+    OAK_CROWN.forEach(([x, y, z, r], i) => {
+      const low = i >= 7;
+      const from = [0.08 * (i % 3) - 0.08, (low ? 2.2 : 2.7) + (i % 3) * 0.25, 0.06 * (i % 2)];
+      const d = [x - from[0], 0, z - from[2]], dl = Math.hypot(d[0], d[2]) || 1;
+      if (i) branch(b, from, [d[0] / dl, 0, d[2] / dl], Math.max(dl, 0.6) * 0.95, low ? 0.15 : 0.2, (y - from[1]) / Math.max(dl, 0.6) * 0.8, 5, rng);
+      else b.tube([[from, 0.3], [[0.05, 5.4, 0], 0.16], [[0, 7.0, 0], 0.05]], 6, 0.5, MAT.BARK, 0.7);
+      b.clump([x, y - 0.1, z], r * 0.5, 0.8, 0, heart, i * 11 + 5, MAT.BLOB, 0.4);
+      if (!low && i < 5) b.leafCrown([x, y, z], [r * 0.7, r * 0.5, r * 0.7], Math.round(4 + r * 2.5), 1.2, heart, rng, MAT.BROAD, 0.4);
+      b.leafCrown([x, y, z], [r * 1.08, r * (low ? 0.7 : 0.8), r * 1.08], Math.round((low ? 12 : 16) + r * (low ? 6 : 8)), 1.3, heart, rng, MAT.BROAD, 0.62);
+    });
+    return b.data;
+  }
+  if (level === 'close') {
+    b.tube([[[0, -0.8, 0], 0.66], [[0.1, 2.4, 0.04], 0.44], [[0.05, 4.4, 0], 0.22]], 7, 0.52);
+    OAK_CROWN.forEach(([x, y, z, r], i) => b.clump([x + rng.range(-0.2, 0.2), y, z], r * (i < 7 ? 1.0 : 1.08), i < 7 ? 0.76 : 0.68, i < 5 ? 1 : 0, heart, i * 11 + 5, MAT.BLOB, i < 7 ? 0.55 : 0.7));
+  } else if (level === 'mid') {
+    b.tube([[[0, -0.8, 0], 0.6], [[0.05, 4.2, 0], 0.26]], 4, 0.52);
+    [[0, 7.3, 0, 3.1], [3.0, 6.0, 0.6, 2.6], [-2.9, 6.2, -0.7, 2.6], [0.4, 5.9, -3.0, 2.4], [-0.5, 5.8, 3.0, 2.4], [4.2, 4.5, -1.5, 1.8], [-4.3, 4.6, 1.5, 1.8], [1.6, 4.4, 4.2, 1.7], [-1.8, 4.4, -4.2, 1.7]].forEach(([x, y, z, r], i) => b.clump([x, y, z], r, 0.78, 0, heart, i * 5 + 7));
+  } else {
+    b.clump([0.2, 6.9, 0.1], 3.4, 0.8, 0, heart, 15);
+    b.clump([-2.9, 5.2, -1.2], 2.6, 0.76, 0, heart, 19);
+    b.clump([2.8, 5.0, 1.3], 2.5, 0.76, 0, heart, 23);
+  }
+  return b.data;
+}
+
+// A birch: a pale leaning stem with light sprays hung all the way up it.
+const BIRCH_CROWN = [[0.35, 10.3, 0.05, 1.2], [1.0, 8.7, 0.4, 1.35], [-0.6, 9.0, -0.5, 1.3], [0.4, 7.5, -1.1, 1.3], [-0.45, 7.1, 1.0, 1.35], [1.2, 6.1, -0.3, 1.2], [-0.95, 5.7, 0.2, 1.2], [0.4, 4.7, 0.95, 1.0], [0.05, 4.5, -0.95, 0.95]];
+const birchStem = (y) => [0.0006 * y * y * y + 0.012 * y, y, 0.0025 * y * y];
+
+function birch(level) {
+  const b = builder();
+  const rng = createRng(137);
+  const heart = [0.2, 7.2, 0.05];
+  const near = level === 'near';
+  if (level !== 'far') {
+    const ys = near ? [-0.8, 0.4, 1.4, 3.0, 5.0, 7.0, 8.8, 10.4] : level === 'close' ? [-0.8, 2.4, 5.6, 9.6] : [-0.8, 4.4, 9.4];
+    b.tube(ys.map((y) => [birchStem(Math.max(y, 0)).map((v, k) => (k === 1 ? y : v)), 0.23 * (1 - Math.max(y, 0) / 11.6) + 0.02]), near ? 8 : level === 'close' ? 5 : 3, 0.62, MAT.PALE, 0.8);
+  }
+  if (near) {
+    BIRCH_CROWN.forEach(([x, y, z, r], i) => {
+      const from = birchStem(y - 1.1);
+      b.tube([[from, 0.045], [[(from[0] + x) * 0.5, y - 0.35, (from[2] + z) * 0.5], 0.025], [[x, y - 0.1, z], 0.008]], 3, 0.5, MAT.BARK, 0.7);
+      b.clump([x, y, z], r * 0.4, 0.9, 0, heart, i * 13 + 1, MAT.BLOB, 0.4);
+      b.leafCrown([x, y - 0.1, z], [r * 1.05, r * 1.0, r * 1.05], Math.round(15 + r * 9), 0.86, heart, rng, MAT.BROAD, 0.5);
+    });
+    return b.data;
+  }
+  if (level === 'close') BIRCH_CROWN.forEach(([x, y, z, r], i) => b.clump([x, y, z], r * 1.02, 0.95, i < 3 ? 1 : 0, heart, i * 13 + 1, MAT.BLOB, 0.7));
+  else if (level === 'mid') [[0.3, 9.6, 0, 1.6], [0.6, 7.7, 0.3, 1.75], [-0.3, 6.2, -0.3, 1.7], [0.3, 4.8, 0.2, 1.35]].forEach(([x, y, z, r], i) => b.clump([x, y, z], r, 1.0, 0, heart, i * 5 + 11, MAT.BLOB, 0.7));
+  else {
+    b.clump([0.3, 8.6, 0], 1.9, 1.15, 0, heart, 31);
+    b.clump([0.2, 5.6, 0.1], 1.7, 1.1, 0, heart, 35);
   }
   return b.data;
 }
@@ -750,11 +820,12 @@ export function grassClump(fine = false) {
 
 const levels = (f) => ({ near: () => f('near'), close: () => f('close'), mid: () => f('mid'), far: () => f('far') });
 // Existing species IDs are also used by the shader and the authored grove.
-export const SPECIES = [conifer, broadleaf, palm, shrub, boulder, veteranPine, floweringTree].map(levels);
+// Seven and eight, the oak and the birch, are broadleaves the planting pass sets apart by stand.
+export const SPECIES = [conifer, broadleaf, palm, shrub, boulder, veteranPine, floweringTree, oak, birch].map(levels);
 // Ground clutter: stones, fern, flowers, mushrooms, fallen log, bush.
 export const CLUTTER = [stones, fern, flowers, mushrooms, fallenLog, bush];
 // Trunk radius at scale 1 for walking collision, by SPECIES index (0 = walk through).
-export const TRUNK_RADIUS = [0.4, 0.46, 0.3, 0, 0.9, 0.52, 0.39];
+export const TRUNK_RADIUS = [0.4, 0.46, 0.3, 0, 0.9, 0.52, 0.39, 0.6, 0.2];
 
 // The journey's grove, set by hand: its trees, the undergrowth gathered where the shade is,
 // and roots running down to the edges of the path. Heights are read from the land itself.
