@@ -5,7 +5,11 @@
 //
 //   1. A storm called with K is over the caller at once, is drawn, and travels with the wind.
 //   2. Its bolt is marked before it lands, lands where it was marked, hurts a player who stayed
-//      and misses one who left.
+//      and misses one who left; it is heard (thunder asked of track 4's voice once, at its place,
+//      late by its distance) and leaves its black mark (a scar of track 4's).
+//   1b. The cloud veil is not drawn at all with no storm in the picture, and what its march asks
+//      with one in it is held to a bar: counted (readings of the noise to a pixel of the picture),
+//      not timed, so a busy machine cannot change it. tools/unbound/living/cost.mjs times it.
 //   3. Herds near a bolt run, live, and gather again; herds near a fight run.
 //   4. Left alone, the director starts storms of its own with calm between them, never two that
 //      can strike at once.
@@ -78,18 +82,30 @@ export default async (kit) => {
     return { t, me, omen: (await heard()).find((e) => e.name === 'living:omen' && e.aimed && e.tick >= t && Math.hypot(e.at[0] - me.x, e.at[2] - me.z) < 1.5) };
   };
   const landing = async (omen) => (await heard()).find((e) => e.name === 'blast' && e.kind === 'lightning' && e.tick > omen.tick && same(e.at, omen.at) < 0.05);
+  // What track 4 was asked for at a bolt's place since its mark: thunder (its voice's log keeps the
+  // game's own clock, so the ticks are counted from the gathering charge the mark itself sounded),
+  // and the scars lying there.
+  const left = (at) => evaluate(`(() => { const a = ${S}.audio, at = ${JSON.stringify(at)}, d = a.heardFrom(at).distance, charge = a.log.filter((e) => e.name === 'charge').pop();
+    const rolls = a.log.filter((e) => e.name === 'thunder' && charge && e.at >= charge.at && Math.abs(e.distance - d) < 3).map((e) => ({ after: Math.round((e.at - charge.at) * 120), late: e.late, distance: e.distance, due: a.lateBy(e.distance) }));
+    const scars = ${U}.tracks.fx.check.scars.all.filter((q) => Math.hypot(q.x - at[0], q.z - at[2]) < 3).length;
+    return { d, rolls, scars, dry: ${L}.help.dry(at[0], at[2]) }; })()`);
   await heal();
   const stay = await mark();
   if (claim('K under the storm marks its bolt where the caller stands', !!stay.omen, stay.omen ? `marked at tick ${stay.omen.tick}` : `no mark; the storm said: ${(await state()).said.slice(-1)[0]}`)) {
     await step(60);
     const half = { hit: await landing(stay.omen), hp: (await kit.me()).hp };
     control('half a second into the warning nothing has landed and nothing is hurt', !half.hit && half.hp === stay.me.hp, `health ${Math.round(half.hp)}`);
+    const silent = await left(stay.omen.at);
     await step(WARN - 60 + 2);
-    const hit = await landing(stay.omen), after = await kit.me();
+    const hit = await landing(stay.omen), after = await kit.me(), told = await left(stay.omen.at);
     const waited = hit ? hit.tick - stay.omen.tick : 0;
     claim('it is announced at least half a second before it lands', waited >= 60, `${waited} ticks, ${r1(waited / 120)} s`);
     claim('it lands where it was announced, through S.blast', !!hit && same(hit.at, stay.omen.at) < 0.05, hit ? `${r1(same(hit.at, stay.omen.at))} m from the mark` : 'it did not land');
     claim('it hurts a player who stayed', stay.me.hp - after.hp > 40 && Math.hypot(after.x - stay.omen.at[0], after.z - stay.omen.at[2]) < 3, `health ${Math.round(stay.me.hp)} to ${Math.round(after.hp)}`);
+    control('half a second into the warning no thunder had been asked for at the mark, and no scar lay there', silent.rolls.length === 0 && silent.scars === 0, `${silent.rolls.length} thunders, ${silent.scars} scars`);
+    const roll = told.rolls[0];
+    claim('it is heard: thunder is asked of track 4\'s voice once, at the mark, on the tick it lands, late by its distance', told.rolls.length === 1 && !!hit && Math.abs(roll.after - (hit.tick - stay.omen.tick)) <= 1 && Math.abs(roll.late - roll.due) < 1e-6 && roll.late > 0, roll ? `${told.rolls.length} thunder, ${roll.after} ticks after the mark (the bolt ${hit ? hit.tick - stay.omen.tick : '?'}), ${Math.round(roll.distance)} m from the ear and ${Math.round(roll.late * 1000)} ms late` : `${told.rolls.length} thunders`);
+    claim('and it leaves its black mark where it fell', told.dry && told.scars === 1, `${told.scars} scar within 3 m of the mark${told.dry ? '' : ' (the ground there is wet)'}`);
   }
   await heal();
   await step(Math.round(STORM.bolt.answer * 120) + 20);
@@ -161,6 +177,30 @@ export default async (kit) => {
     control('the same tick drawn twice with the storm in it is the same picture', floor < 2, `the sky differs by ${r1(floor)} of 255`);
     claim('the storm is drawn: the same tick without its cloud is another picture', seen > 8 && seen > floor * 6, `the sky differs by ${r1(seen)} of 255`);
     await kit.shot('living-storm');
+
+    // ---- 1b. what the veil costs, counted
+    // One frame drawn with the march counting and not drawing (skymass.counting), from an eye put somewhere.
+    const y0 = await evaluate(`Math.max(__fernweh.debug.land.heightAt(${eye.x}, ${eye.z}), 0)`);
+    const asked = (pose) => evaluate(`(() => { __fernweh.teleport(${JSON.stringify(pose)}); __fernweh.step(4); const sm = ${L}.skymass, p = sm.renderer.post; __fernweh.frame(); const shown = sm.drawn; sm.counting = true; __fernweh.frame(); const a = sm.asked; sm.counting = false; __fernweh.frame(); return { ...a, shown, px: p.viewW * p.viewH }; })()`);
+    const toward = Math.atan2(now.x - eye.x, -(now.z - eye.z));
+    const facing = { x: eye.x, y: y0 + 400, z: eye.z, yaw: toward, pitch: 0, speed: 30 };
+    const seenA = await asked(facing), seenB = await asked(facing);
+    // Straight down from there is ground and nothing else: every storm's drums stand off to the side.
+    const down = await asked({ ...facing, pitch: -1.45 });
+    const under = await evaluate(`(() => { const c = ${L}.storms.heavy()[0]; return c ? { x: c.x + ${wind[0]} * c.r * 0.4, z: c.z + ${wind[1]} * c.r * 0.4, cx: c.x, cz: c.z } : null; })()`);
+    const yU = await evaluate(`Math.max(__fernweh.debug.land.heightAt(${under.x}, ${under.z}), 0)`);
+    const up = await asked({ x: under.x, y: yU + 45, z: under.z, yaw: Math.atan2(under.cx - under.x, -(under.cz - under.z)), pitch: 0.3, speed: 20 });
+    const per = (a) => a.noise / a.px;
+    // The bars: half again over what it asks today (7 to a pixel from the side and 11 from under
+    // it at 1600 by 900). At half size and before its march was thinned (2026-12-11) it asked 14
+    // and 23, and at full size before that four times as many rays.
+    const BAR = { aside: 11, under: 16 };
+    control('with the storm in the picture its veil is drawn, and counted twice in one place it asks the same', seenA.shown >= 1 && seenA.rays > 1000 && seenA.noise > 0 && Math.abs(seenA.noise - seenB.noise) < seenA.noise * 0.2, `${seenA.shown} masses, ${Math.round(seenA.rays / 1000)}k rays, ${r1(seenA.noise / 1e6)}M and ${r1(seenB.noise / 1e6)}M readings of the noise`);
+    claim('with no storm in the picture the veil is not drawn at all: no mass, no ray', down.shown === 0 && down.rays === 0 && down.noise === 0, `${down.shown} masses, ${down.rays} rays, ${down.noise} readings`);
+    claim(`a storm seen whole from two reaches off asks no more than ${BAR.aside} readings of the noise to a pixel of the picture`, per(seenA) > 0 && per(seenA) <= BAR.aside, `${r1(per(seenA))} to a pixel (${r1(seenA.noise / 1e6)}M in ${Math.round(seenA.rays / 1000)}k rays, a picture of ${Math.round(seenA.px / 1000)}k pixels)`);
+    claim(`and from under it, looking up into it, no more than ${BAR.under}`, up.shown >= 1 && per(up) > 0 && per(up) <= BAR.under, `${r1(per(up))} to a pixel (${r1(up.noise / 1e6)}M in ${Math.round(up.rays / 1000)}k rays)`);
+    await kit.wing({ ...eye, heading: toward }, 400, 30);
+    await step(4);
     const p0 = (await state()).heavy[0], p0b = (await state()).heavy[0];
     await step(1200);
     const p1 = (await state()).heavy[0];
