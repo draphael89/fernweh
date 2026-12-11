@@ -37,7 +37,7 @@
 import { program } from '../gl/gl.js';
 import { COMMON } from '../shaders/common.js';
 import { ATMOS_GLSL, ATMOS_LOOKUP_GLSL } from '../shaders/atmosphere.js';
-import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL } from '../shaders/world.js';
+import { WEATHER_GLSL, LIGHT_GLSL, PROJECT_GLSL, WORLD_GLSL, LIT_AT } from '../shaders/world.js';
 import { BIOME_GLSL } from '../shaders/biome.js';
 import { HeroMesh, SKIN_GLSL, fetchHero } from './hero-mesh.js';
 import { makeDragon, poseDragon, dragonMouth, dragonHurtboxes, dragonBreath, BREATH } from './dragon-pose.js';
@@ -237,7 +237,7 @@ void main() {
   float toSun = max(dot(view, uSunDir), 0.0);
   float rim = pow(1.0 - max(-dot(view, n), 0.0), 3.0);
   vec3 skyUp = skyLight(vec3(0.0, 1.0, 0.0));
-  vec3 col;
+  ${LIT_AT('wp')}vec3 col;
   if (vKind == 3) {
     // The eye: a slit in a burning iris.
     vec2 e = vLoom - 0.5;
@@ -295,6 +295,7 @@ export class Dragon {
     this.program = program(gl, 'dragon', VS, FS);
     this.depth = program(gl, 'dragon-shadow', VS, SHADOW_FS);
     this.hero = new HeroMesh(gl, hero);
+    this.header = hero.header;                 // for whoever poses it apart from the picture: makeDragon(dragon.header)
     this.body = makeDragon(hero.header);
     this.state = null;
     this.posedFor = null;

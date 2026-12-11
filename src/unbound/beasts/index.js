@@ -1,16 +1,585 @@
-// Track 6, beasts (docs/unbound.md): the giants.
+// Track 6, beasts (docs/unbound.md, docs/unbound/beasts.md): the great dragon.
 //
-// Nothing stands here yet. To come: a dragon or a colossus, made in Blender
-// (tools/blender/hero_io.py) at the bar the horse and the bird set, or not at all. It is fought
-// through the same registry as everything else: services.combat.add({ kind, team, at, radius,
-// height, maxHp, mass, onHit, onDeath }) gives it health and makes every attack and spell find
-// it; its own blows go through combat.damage() and services.blast(), each after a warning that
-// can be read. It is drawn by a renderer of its own, handed over in `renderers` below.
+// One dragon lives in the world: it keeps a summit near home, sails round it, comes down onto it
+// and breathes at the sky. Come near it, strike it or call it (O) and it fights. ./dragon-mind.js
+// says where it is, which clip it plays and what it is about to do; this file turns that into a
+// body that can be hit, harm, fire, sound and a picture.
+//
+// It is a combatant like every other foe. Its body is many small ones, one for each stretch of a
+// posed hurtbox (src/render/dragon-pose.js), all sharing one health: whatever reaches the place
+// its neck or its tail really is hurts it, and no attack or spell needs to know it is a dragon.
+// Its own blows are dealt through combat.damage() from the posed body itself (the mouth, the
+// tail, the cone of its breath), each after a warning sent as `beasts:windup`. Its fire blackens
+// and lights the land through S.blast(), and never ground that is held.
+import { Dragon } from '../../render/dragon.js';
+import { makeDragon, poseDragon, dragonMouth, dragonHurtboxes, dragonBreath } from '../../render/dragon-pose.js';
+import { createDragonMind, DRAGON } from './dragon-mind.js';
+import { clamp, wrap, bearingTo, V, Q } from '../../core/math.js';
 
-/** @param {any} _S the shared services */
-export function create(_S) {
+const TICK = 1 / 120;
+const TEAM = 'beast';
+const GUARD_REACH = 700;      // held ground is asked about this far round, and the answer kept while the fight stays inside it
+/** @type {[RegExp, string][]} */
+const GROUPS = [[/^head/, 'head'], [/^neck/, 'neck'], [/^tail/, 'tail'], [/^(humerus|radius)/, 'wing'], [/^(thigh|arm)/, 'leg']];
+const groupOf = (bone) => (GROUPS.find(([re]) => re.test(bone)) ?? [null, 'body'])[1];
+
+// The summit it keeps: the best peak in sight of the waking place, tall, clear of held ground,
+// and far enough off that nobody meets it without meaning to.
+function findLair(S) {
+  const { land, spawn } = S.game, L = DRAGON.lair;
+  const N = 2 * Math.round(L.far / L.step) + 1, half = (N - 1) / 2;
+  /** @type {[number, number][]} */
+  const points = [];
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) points.push([spawn.x + (i - half) * L.step, spawn.z + (j - half) * L.step]);
+  const h = land.query(points, 24).map((p) => p.h);
+  const at = (i, j) => (i < 0 || j < 0 || i >= N || j >= N ? -1e9 : h[j * N + i]);
+  const tops = [];
+  for (let j = 2; j < N - 2; j++) {
+    for (let i = 2; i < N - 2; i++) {
+      const here = at(i, j), [x, z] = points[j * N + i], far = Math.hypot(x - spawn.x, z - spawn.z);
+      if (here < L.least || far < L.near || far > L.far) continue;
+      let top = true;
+      for (let dj = -2; dj <= 2 && top; dj++) for (let di = -2; di <= 2; di++) if (at(i + di, j + dj) > here) { top = false; break; }
+      if (!top) continue;
+      // Ahead of the one who wakes, it is seen in the first moments.
+      const off = Math.abs(wrap(bearingTo(spawn.x, spawn.z, x, z) - (spawn.yaw ?? 0)));
+      tops.push({ x, z, y: here, score: here * (1.3 - 0.6 * off / Math.PI) - far * 0.05 });
+    }
+  }
+  tops.sort((a, b) => b.score - a.score);
+  for (const t of tops.slice(0, 24)) {
+    if (S.terrain.held(t.x, t.z, L.clearOf).length) continue;
+    return { x: t.x, z: t.z, y: S.terrain.query([[t.x, t.z]])[0] };
+  }
+  // A world with no such peak: it keeps the air over the highest ground there is.
+  let best = 0;
+  for (let k = 1; k < h.length; k++) if (h[k] > h[best]) best = k;
+  return { x: points[best][0], z: points[best][1], y: Math.max(h[best], 0) + 60 };
+}
+
+/** @param {any} S the shared services */
+export async function create(S) {
+  const stub = { name: 'beasts', renderers: { solids: [], veils: [], overlays: [] } };
+  /** @type {any} */
+  let view;
+  try {
+    view = await Dragon.load(S.game.gl);
+  } catch (e) {
+    console.error('unbound beasts: the dragon could not be made, and the mode goes on without it:', e);
+    return stub;
+  }
+  const { keys, player, combat, fx, audio, hud, bus, time, terrain, blast } = S;
+  const { land } = S.game;
+  const D = DRAGON, clips = view.body.rig.clips;
+  const rules = makeDragon(view.header);       // posed for the rules, apart from the one the picture poses
+  const lair = findLair(S);
+  // The land is known only about the player (docs/unbound.md, S.terrain): beyond that the mind is told so.
+  const ground = (x, z) => {
+    const f = player.feet();
+    return Math.hypot(x - f[0], z - f[2]) > 3900 ? null : land.heightAt(x, z);
+  };
+  const mind = createDragonMind({ clips, rng: S.rng('beasts:dragon'), ground, lair });
+  const m = mind.m;
+
+  keys.bind('summon', { codes: ['KeyO'], owner: 'beasts', says: 'Call the dragon' });
+  keys.bind('banish', { codes: ['Quote'], owner: 'beasts', says: 'Send the dragon home' });
+
+  // ------------------------------------------------------------ its one health, and its many bodies
+  const pool = { hp: D.hp, alive: true };
+  let poise = 0, poiseFull = D.poise.full, hurtAt = -99, flash = 0, diedAt = -99, peaceUntil = 0;
+  /** @type {{ box: number, t: number, r: number, group: string, at: number[], c: any }[]} */
+  const parts = [];
+  /** @type {any[]} */
+  let boxes = [];
+  let mouth = { pos: [0, 0, 0], dir: [0, 0, -1] };
+  /** @type {any} */
+  let breath = null;
+  // One blow, however wide, lands on it once: for the rest of this tick nothing more reaches it.
+  const shieldAll = () => { for (const p of parts) p.c.safeUntil = Math.max(p.c.safeUntil, time.now + TICK * 0.5); };
+
+  function struck(part, hit, told) {
+    shieldAll();
+    if (told.dealt <= 0) return;
+    const worth = D.parts[part.group] * (m.exposed ? D.down.exposed : 1);
+    // What a blow is worth by where it lands. It is the blow itself that kills, never this.
+    if (!told.killed) pool.hp = clamp(pool.hp - told.dealt * (worth - 1), 1, D.hp);
+    hurtAt = time.now;
+    flash = 1;
+    bus.emit('beasts:hit', { part: part.group, dealt: told.dealt * worth, hp: pool.hp, by: hit.by ?? null, kind: hit.kind ?? null });
+    if (told.killed) return;
+    mind.provoke('struck');
+    if (pool.hp < D.hp * D.enrage) mind.enrage(true);
+    // Poise: blows about the head fill it, and the heaviest wherever they land.
+    const heavy = told.dealt >= D.poise.heavyFrom;
+    poise += told.dealt * Math.max(D.poise[part.group] ?? D.poise.other, heavy ? D.poise.heavy : 0);
+    if (poise >= poiseFull && mind.stagger()) {
+      poise = 0;
+      poiseFull += D.poise.grow;
+      time.hitstop(8);
+      fx.impact({ ticks: 4 });
+    }
+  }
+
+  function died() {
+    diedAt = time.now;
+    mind.die();
+  }
+
+  function embody(state) {
+    poseDragon(rules, state);
+    boxes = dragonHurtboxes(rules, state);
+    mouth = dragonMouth(rules, state);
+    breath = dragonBreath(rules, state);
+    if (!parts.length) {
+      boxes.forEach((b, i) => {
+        const long = V.dist(b.a, b.b), r = Math.max(b.ra, b.rb);
+        const n = clamp(Math.round(long / (1.5 * r)), 1, 5);
+        for (let k = 0; k < n; k++) {
+          const t = (k + 0.5) / n;
+          parts.push({ box: i, t, r: (b.ra + (b.rb - b.ra) * t) * 1.12, group: groupOf(b.bone), at: [0, 0, 0], c: null });
+        }
+      });
+      for (const [i, p] of parts.entries()) {
+        p.c = combat.add({
+          id: `dragon:${i}`, kind: 'dragon', name: D.name, team: TEAM, radius: p.r, height: p.r * 2, mass: 60000, maxHp: D.hp,
+          at: () => p.at, onHit: (hit, told) => struck(p, hit, told), onDeath: died,
+        });
+        // Every one of them is the same animal: one health, one life.
+        Object.defineProperties(p.c, {
+          hp: { get: () => pool.hp, set: (v) => { pool.hp = v; }, enumerable: true, configurable: true },
+          alive: { get: () => pool.alive, set: (v) => { pool.alive = v; }, enumerable: true, configurable: true },
+          part: { value: p.group, enumerable: true },
+        });
+      }
+    }
+    for (const p of parts) {
+      const b = boxes[p.box];
+      p.at = [b.a[0] + (b.b[0] - b.a[0]) * p.t, b.a[1] + (b.b[1] - b.a[1]) * p.t - p.r, b.a[2] + (b.b[2] - b.a[2]) * p.t];
+    }
+  }
+  const body = () => parts.find((p) => p.group === 'body')?.c ?? null;
+  const others = { where: (c) => c.kind !== 'dragon' };
+
+  // ------------------------------------------------------------ held ground
+  // The guards about a place are asked for seldom (it may ask the GPU) and kept while the fight stays near.
+  /** @type {any[]} */
+  let guards = [];
+  /** @type {number[] | null} */
+  let guardsAt = null;
+  function heldAt(x, z, r) {
+    if (!guardsAt || Math.hypot(x - guardsAt[0], z - guardsAt[1]) > GUARD_REACH - r - 20) {
+      guards = terrain.held(x, z, GUARD_REACH);
+      guardsAt = [x, z];
+    }
+    return guards.some((g) => {
+      const dx = g.b[0] - g.a[0], dz = g.b[1] - g.a[1], l = dx * dx + dz * dz;
+      const t = l ? clamp(((x - g.a[0]) * dx + (z - g.a[1]) * dz) / l) : 0;
+      return Math.hypot(x - g.a[0] - dx * t, z - g.a[1] - dz * t) < r + g.r;
+    });
+  }
+
+  // ------------------------------------------------------------ harm
+  const stats = { burns: 0, spared: 0, hurts: 0, windups: 0, deaths: 0, called: 0, lit: 0 };
+  let fireTick = 0, burnTick = 0, breathBurns = 0;
+  /** @type {{ plan: any, at: number[] } | null} */
+  let grave = null;
+  // How near the player is to something that shakes the ground: 1 within `full` m, nothing past `gone`.
+  const near = (at, full, gone) => clamp(1 - (V.dist(at, player.middle()) - full) / (gone - full));
+
+  function deal(c, hit) {
+    const done = combat.damage(c, { by: body(), name: D.name, ...hit });
+    if (!done.blocked && c === player.combatant) {
+      stats.hurts++;
+      bus.emit('beasts:strike', { attack: hit.attack ?? hit.kind, dealt: done.dealt, tick: time.ticks });
+    }
+    return done;
+  }
+
+  // What its open strike touches, by the posed body itself.
+  function strikes(A) {
+    if (A.kind === 'bite') {
+      const B = D.bite;
+      for (const { c } of combat.sphere(mouth.pos, B.reach, others)) {
+        if (A.victims.has(c)) continue;
+        A.victims.add(c);
+        deal(c, { amount: B.damage, kind: 'bite', from: V.mad(mouth.pos, mouth.dir, -6), knock: B.knock, lift: B.lift, stagger: B.stagger, heavy: true, at: [...mouth.pos] });
+      }
+    } else if (A.kind === 'tail' || A.kind === 'swoop') {
+      const W = D[A.kind], tail = A.kind === 'tail';
+      for (const b of boxes) {
+        // The tail sweeps with the tail; a swoop strikes with everything but the sails.
+        if (tail ? !/^tail/.test(b.bone) : /^(humerus|radius)/.test(b.bone)) continue;
+        for (const { c, at } of combat.segment(b.a, b.b, Math.max(b.ra, b.rb) + W.reach, others)) {
+          if (A.victims.has(c)) continue;
+          A.victims.add(c);
+          deal(c, { amount: W.damage, kind: tail ? 'tail' : 'swoop', from: [m.pos[0], at[1] - 2, m.pos[2]], knock: W.knock, lift: W.lift, stagger: W.stagger, heavy: true, at });
+        }
+      }
+    }
+  }
+
+  // Its breath: whoever is in the body of the fire, and the ground the fire reaches.
+  function burns(dt) {
+    fireTick -= dt;
+    burnTick -= dt;
+    if (!breath) breathBurns = 0;
+    if (m.attack?.kind !== 'fire' || !breath || breath.ended >= 0 || breath.power <= 0.2) return;
+    const F = D.fire, cone = breath.cone;
+    const long = V.dist(cone.a, cone.b);
+    if (long < 2) return;
+    // The land stops it: nothing burns behind the place the fire strikes the ground.
+    const met = terrain.ray(cone.a, breath.dir, long);
+    const reach = met ? Math.min(long, met.t + F.past) : long, end = V.mad(cone.a, breath.dir, reach);
+    if (fireTick <= 0) {
+      fireTick = F.every;
+      for (const { c, t, d } of combat.segment(cone.a, end, cone.rb, others)) {
+        const wide = (cone.ra + (cone.rb - cone.ra) * (t * reach / long)) * F.core;
+        if (d > wide) continue;
+        deal(c, { amount: F.dps * F.every, kind: 'fire', from: [...cone.a], at: combat.middle(c) });
+      }
+    }
+    if (met && burnTick <= 0) {
+      burnTick = F.burnEvery;
+      const [x, y, z] = met.at;
+      if (met.kind !== 'land') {
+        fx.particles('drop', 26, [x, y + 0.5, z], { spread: 7, up: 9, size: 0.6, life: 1.6, colour: [0.9, 0.94, 1], alpha: 0.6, drag: 0.8, fall: 6, radius: F.burn * 0.5 });
+        fx.air?.([x, y, z], { radius: F.burn, height: 26, life: 4, kind: 'steam', rise: 7 });
+      } else if (heldAt(x, z, F.burn + F.clearOf)) {
+        // Held ground is not burnt: the fire breaks on it.
+        stats.spared++;
+        fx.particles('spark', 10, [x, y + 0.6, z], { spread: 6, up: 5, size: 0.1, life: 0.5, colour: fx.HUES.gold, glow: 2.6, drag: 2, fall: 8, radius: 3 });
+      } else {
+        stats.burns++;
+        // The land's share of it only: who stands there was burnt above, once, by the fire itself.
+        const alight = !heldAt(x, z, F.wild);
+        if (alight) stats.lit++;
+        blast({ at: [x, y, z], radius: F.burn, damage: 0, fling: 0, by: body(), kind: 'fire', fell: true, scorch: true, fire: alight, shock: false, startle: breathBurns === 0, fx: false, sound: false, heavy: false });
+        breathBurns++;
+        fx.fire?.([x, y, z], { radius: F.burn * 0.7, life: F.linger, power: 1 });
+        fx.particles('flame', 16, [x, y + 0.8, z], { spread: 5, up: 6, size: 2.6, life: 1.1, colour: fx.HUES.ember, alpha: 0.85, grow: 2.6, glow: 3, drag: 1.4, fall: -2.5, radius: F.burn * 0.6 });
+        fx.particles('dust', 7, [x, y + 2.5, z], { spread: 3, up: 7, size: 4.5, vary: 0.7, life: 3.6, colour: fx.HUES.smoke, alpha: 0.42, grow: 2, drag: 0.8, fall: -1.8, radius: F.burn * 0.5 });
+        fx.light([x, y + 3, z], { colour: fx.HUES.ember, power: 9, reach: 46, life: 0.9 });
+      }
+    }
+  }
+
+  // Its own great blows on the ground (a fall, the crash of its death) never hurt itself.
+  function quake(at, how) {
+    shieldAll();
+    return blast({ at, by: body(), kind: 'blast', fire: false, ...how });
+  }
+
+  // ------------------------------------------------------------ what is seen and heard of what it does
+  const groundAt = (x, z) => Math.max(terrain.height(x, z), 0);
+  function ringAt(at, r, life, colour = fx.HUES.blood) {
+    const on = [at[0], groundAt(at[0], at[2]) + 0.35, at[2]];
+    fx.ring(on, { from: r, to: Math.max(r * 0.12, 0.6), life, width: clamp(r * 0.09, 0.5, 2.2), colour, power: 3.4 });
+    fx.ring(on, { from: r, to: r * 1.03, life, width: clamp(r * 0.04, 0.25, 1), colour: fx.HUES.ember, power: 2.4 });
+  }
+  const voice = (name, size = 1, range = 2600) => audio.at(name, m.pos, { size, sp: 'bear' }, range);
+  function dust(at, strength) {
+    const k = near(at, 30, 500);
+    fx.particles('dust', 60 * strength, [at[0], at[1] + 0.6, at[2]], { spread: 16 + 10 * strength, up: 3, size: 2.8, vary: 0.8, life: 2.6, colour: fx.HUES.dust, alpha: 0.5, grow: 2.4, drag: 1.1, fall: 0.2, radius: 9, flat: true });
+    if (k > 0) {
+      fx.shake(0.9 * strength * k, { tight: strength < 0.7 });
+      audio.play('thud', { strength: clamp(0.25 + 0.75 * strength * k, 0.1, 1) });
+    }
+  }
+
+  // Every blow of its own is said before it can land: what, and how long from now.
+  function warned(attack, warn, data = {}) {
+    stats.windups++;
+    bus.emit('beasts:windup', { attack, warn, lands: time.now + warn, tick: time.ticks, ...data });
+  }
+
+  /** @type {{ until: number, next: number, r: number } | null} */
+  let following = null;
+  function told(name, e) {
+    const under = [m.pos[0], groundAt(m.pos[0], m.pos[2]), m.pos[2]];
+    if (name === 'windup') {
+      warned(e.attack, e.warn, { at: e.at ?? null, line: e.line ?? null });
+      const hot = e.attack === 'breath' || e.attack === 'strafe';
+      fx.light(mouth.pos, { colour: hot ? fx.HUES.ember : fx.HUES.blood, power: 16, reach: 70, life: e.warn + 0.1, rise: e.warn * 0.8 });
+      if (e.attack === 'tail') { ringAt(e.at, e.radius, e.warn); voice('growl', 1, 700); }
+      else if (e.attack === 'bite') voice('growl', 0.9, 700);
+      else if (e.attack === 'swoop') {
+        voice('cry', 1, 2000);
+        fx.ring(m.pos, { from: 4, to: 46, life: 0.5, width: 2, colour: fx.HUES.blood, power: 2.6, lie: 'wheel', yaw: m.yaw });
+      } else if (e.attack === 'breath') { audio.charge(); voice('growl', 0.7, 900); }
+      else if (e.attack === 'strafe') {
+        // The line it will burn, laid on the ground before it comes.
+        voice('roar', 0.8, 2000);
+        const { from, to } = e.line, long = Math.hypot(to[0] - from[0], to[1] - from[1]), n = Math.ceil(long / 16);
+        for (let i = 0; i <= n; i++) {
+          const x = from[0] + (to[0] - from[0]) * (i / n), z = from[1] + (to[1] - from[1]) * (i / n);
+          fx.ring([x, groundAt(x, z) + 0.35, z], { from: 7, to: 7.3, life: e.warn + i * 16 / e.speed, width: 0.7, colour: fx.HUES.ember, power: 3 });
+        }
+      }
+    } else if (name === 'mark') {
+      if (e.follow) following = { until: time.now + e.warn, next: 0, r: e.radius };
+      else ringAt(e.at, e.radius, e.warn, e.attack === 'breath' ? fx.HUES.ember : fx.HUES.blood);
+    } else if (name === 'roar') {
+      voice('roar', e.strength);
+      audio.at('serpent', m.pos, { size: e.strength }, 2600);
+      fx.shockwave(mouth.pos, { reach: 170 * e.strength, life: 0.8, strength: 0.6 * e.strength });
+      const k = near(m.pos, 60, 700);
+      if (k > 0) fx.shake(0.5 * e.strength * k);
+    } else if (name === 'arrive') S.say(`${D.name} has come for you`, 3.5);
+    else if (name === 'provoked') { if (e.why === 'seen') S.say(`${D.name} has seen you`, 3.5); }
+    else if (name === 'leaves') S.say(`${D.name} turns for home`, 3.5);
+    else if (name === 'enraged') { voice('roar', 1); fx.shockwave(mouth.pos, { reach: 220, life: 0.9, strength: 0.9 }); }
+    else if (name === 'touch') dust(e.at, e.soft ? 0.45 : 1);
+    else if (name === 'takeoff') dust(e.at, e.soft ? 0.35 : 0.7);
+    else if (name === 'staggered') {
+      // It will come down where it hangs: the ground under it is marked while it falls.
+      voice('cry', 1, 2000);
+      warned('slam', D.slam.warn, { at: under });
+      ringAt(under, D.slam.radius, 1.2, fx.HUES.gold);
+    } else if (name === 'slam') {
+      const held = heldAt(e.at[0], e.at[2], D.slam.radius), hard = clamp((e.speed - D.slam.least) / 24);
+      // It hurts who it falls on only if it fell from a height.
+      quake(e.at, { radius: D.slam.radius, damage: D.slam.damage * hard, fling: D.slam.fling * hard, fell: !held, scorch: false, heavy: false, fx: false, sound: hard > 0 });
+      dust(e.at, 1);
+      fx.debris?.(e.at, { n: 18, speed: 17, size: 0.8, kind: 'earth', up: 0.6, radius: 8 });
+      fx.shockwave(e.at, { reach: 120, life: 0.7, strength: 0.8 });
+    } else if (name === 'rights') voice('roar', 0.7);
+    else if (name === 'dying') {
+      voice('cry', 1, 3000);
+      audio.at('serpent', m.pos, { size: 1 }, 3000);
+      fx.shockwave(m.pos, { reach: 260, life: 1, strength: 1 });
+      warned('crash', D.crash.warn, { at: under });
+      if (!terrain.wet(under[0], under[2])) ringAt(under, D.crash.radius, 2.2, fx.HUES.gold);
+    } else if (name === 'falling') {
+      // The ground it will break is weighed while it falls, and not in the tick it lands.
+      /** @type {[number, number]} */
+      const to = [m.pos[0] + m.vel[0] / 1.5, m.pos[2] + m.vel[2] / 1.5];
+      grave = e.wet || heldAt(to[0], to[1], terrain.reachOf(D.crash.crater.r)) ? null : { at: to, plan: terrain.planCrater({ at: to, ...D.crash.crater }) };
+    } else if (name === 'crashed') {
+      stats.deaths++;
+      const held = heldAt(e.at[0], e.at[2], D.crash.radius), k = clamp(e.fell / 60, D.crash.least, 1);
+      const done = quake(e.at, {
+        radius: D.crash.radius * k, damage: D.crash.damage * k, fling: D.crash.fling * k, heavy: true,
+        crater: grave?.plan?.ok && !e.wet ? grave.plan : null, fell: !held, scorch: false,
+      });
+      grave = null;
+      dust(e.at, 1);
+      fx.debris?.(e.at, { n: 40, speed: 26, size: 1.3, kind: 'earth', up: 0.7, radius: 14 });
+      fx.air?.(e.at, { radius: 26, height: 70, life: 9, kind: e.wet ? 'steam' : 'dust', rise: 12 });
+      bus.emit('beasts:death', { at: e.at, crater: done.crater, wet: e.wet });
+      S.say(`${D.name} is dead`, 5);
+    }
+    bus.emit(`beasts:${name === 'windup' ? 'act' : name}`, { ...e, tick: time.ticks });
+  }
+
+  // The mark that follows whoever it means to burn, until its mind is made up.
+  function follow() {
+    if (!following) return;
+    const at = m.act?.name === 'breath' ? m.act.at : m.act?.sub?.name === 'breath' ? m.act.sub.at : null;
+    if (!at || time.now >= following.until) { following = null; return; }
+    if (time.now < following.next) return;
+    following.next = time.now + 0.1;
+    const left = following.until - time.now, y = groundAt(at[0], at[2]) + 0.35;
+    // Round one in the air it is a wheel about them; on the ground it lies there.
+    const high = at[1] - y > 6;
+    fx.ring(high ? at : [at[0], y, at[2]], {
+      from: following.r * (0.5 + 0.8 * left), to: following.r * (0.4 + 0.8 * left), life: 0.2, width: 0.7, colour: fx.HUES.gold, power: 3,
+      lie: high ? 'wheel' : 'flat', yaw: bearingTo(at[0], at[2], m.pos[0], m.pos[2]),
+    });
+  }
+
+  // Its wings are heard, and near the ground they raise the dust.
+  let beatWas = 0;
+  function wings() {
+    const beats = m.clip === 'flap' || m.clip === 'hover' ? clips[m.clip] : null;
+    if (!beats) { beatWas = 0; return; }
+    const t = m.time % beats.seconds, at = beats.events.down ?? 0;
+    if (beatWas < at && t >= at) {
+      const k = near(m.pos, 40, 620);
+      if (k > 0) audio.play('flap', { strength: clamp(0.25 + 0.75 * k) });
+      const g = groundAt(m.pos[0], m.pos[2]);
+      if (m.pos[1] - g < 34 && k > 0) fx.particles('dust', 22, [m.pos[0], g + 0.5, m.pos[2]], { spread: 20, up: 1.5, size: 2.4, vary: 0.8, life: 1.8, colour: fx.HUES.dust, alpha: 0.32, grow: 2.2, drag: 1.2, fall: 0.2, radius: 14, flat: true });
+    }
+    beatWas = t;
+  }
+
+  // ------------------------------------------------------------ who it fights
+  /** @type {number[] | null} */
+  let feetWas = null;
+  function target(dt) {
+    const feet = player.feet(), pos = player.middle();
+    const vel = feetWas ? V.scale(V.sub(feet, feetWas), 1 / dt) : [0, 0, 0];
+    feetWas = feet;
+    const clear = player.clear(), form = player.form;
+    return {
+      pos, feet, vel: V.len(vel) > 260 ? [0, 0, 0] : vel, clear,
+      air: form === 'bird' ? clear > 5 : clear > 14,
+      ok: player.alive && player.fallen === null && form !== 'dolphin',
+    };
+  }
+  // It does not stand over one it has put down: it draws off, and comes again when they have risen.
+  bus.on('fallen', () => { mind.breather(D.peace); });
+  bus.on('respawn', () => { peaceUntil = time.now + D.peace; mind.breather(D.peace); });
+
+  /** @type {any} */
+  let now = null;
+  /** @type {any} */
+  let was = null;
+
+  function reborn() {
+    // What lay dead goes to ash, and another keeps the summit.
+    if (mind.mode === 'dead') fx.particles('dust', 90, m.pos, { spread: 14, up: 6, size: 5, vary: 0.8, life: 4, colour: fx.HUES.smoke, alpha: 0.5, grow: 2, drag: 0.9, fall: -1.2, radius: 16 });
+    pool.hp = D.hp;
+    pool.alive = true;
+    poise = 0;
+    poiseFull = D.poise.full;
+    flash = 0;
+    mind.reborn();
+    was = null;
+  }
+
+  function call() {
+    const f = player.feet();
+    if (mind.mode === 'engage') { S.say(`${D.name} is already upon you`, 2.5); return false; }
+    if (player.form === 'dolphin') { S.say('It will not come to the sea', 2.5); return false; }
+    stats.called++;
+    if (mind.mode === 'dead' || mind.mode === 'gone' || mind.mode === 'dying') reborn();
+    // From far off it is not waited for: it is already on its way, out of the sky.
+    if (Math.hypot(m.pos[0] - f[0], m.pos[2] - f[2]) > D.called.from) {
+      const a = bearingTo(f[0], f[2], lair.x, lair.z);
+      const at = [f[0] + Math.sin(a) * D.called.from, 0, f[2] - Math.cos(a) * D.called.from];
+      at[1] = Math.max(groundAt(at[0], at[2]), f[1]) + D.called.up;
+      Object.assign(m, { pos: at, vel: [0, 0, 0], yaw: wrap(a + Math.PI), pitch: 0, roll: 0, speed: D.fast });
+      mind.play('flap', 0);
+      was = null;
+    }
+    peaceUntil = 0;
+    mind.provoke('called');
+    voice('roar', 0.8, 4000);
+    S.say(`${D.name} is called`, 3);
+    return true;
+  }
+
+  // ------------------------------------------------------------ the picture
+  let hidden = false, shownTick = -1, shownAlpha = 0;
+  const snap = () => {
+    const s = mind.state();
+    return { ...s, pos: [...s.pos], vel: [...s.vel], aimAt: s.aimAt ? [...s.aimAt] : null, aim: s.aim ? [...s.aim] : null, rate: m.rate };
+  };
+  // Between two ticks it is drawn part-way from one to the next, as the bird and the eye are.
+  function shown(alpha) {
+    if (!now) return null;
+    // A frame of the same tick never goes back on the one before it (the world held still).
+    if (time.ticks === shownTick) alpha = Math.max(alpha, shownAlpha);
+    shownTick = time.ticks;
+    shownAlpha = alpha;
+    const a = was && V.dist(was.pos, now.pos) < 6 ? clamp(alpha) : 1, back = (1 - a) * TICK;
+    const s = { ...now, hurt: flash };
+    if (a < 1) {
+      s.pos = V.lerp(was.pos, now.pos, a);
+      s.quat = Q.slerp(was.quat, now.quat, a);
+      if (was.clip === now.clip && now.time >= back) s.time = now.time - back * now.rate;
+      if (s.from && was.from?.clip === s.from.clip) s.from = { clip: s.from.clip, time: Math.max(0, s.from.time - back) };
+      if (was.aimAt && now.aimAt) s.aimAt = V.lerp(was.aimAt, now.aimAt, a);
+      s.clock = now.clock - back;
+      if (s.breathSince !== undefined && was.breathSince !== undefined) s.breathSince = Math.max(0, now.breathSince - back);
+    }
+    return s;
+  }
+
+  const bar = hud.bar(hud.panel('beast', 'top'), { label: D.name, foe: true });
+  bar.el.hidden = true;
+  /** @type {HTMLElement | null | undefined} */
+  let theirs;
+  // Combat's own bar names whoever the player last struck: while that is the dragon, one bar is enough.
+  const doubled = () => {
+    theirs ??= /** @type {HTMLElement | null} */ (hud.root.querySelector('#unbound-foe > div'));
+    return !!theirs && !theirs.hidden && theirs.querySelector('.ub-label')?.textContent === D.name;
+  };
+
+  now = snap();
+  embody(now);
+
   return {
     name: 'beasts',
-    renderers: { solids: [], veils: [], overlays: [] },
+    renderers: { solids: [view], veils: [], overlays: [view.fire] },
+    input(cmd) {
+      if (keys.tapped('summon')) call();
+      if (keys.tapped('banish')) {
+        if (mind.dismiss('sent', true)) voice('growl', 0.8, 1200);
+        else if (pool.alive) S.say(`${D.name} keeps to its summit until it is called`, 3);
+      }
+      return cmd;
+    },
+    step(dt) {
+      const T = target(dt), mode = mind.mode;
+      // It sees whoever comes near it, unless it was sent away or has just put them down.
+      if ((mode === 'roost' || mode === 'home') && T.ok && !m.banished && time.now >= peaceUntil && V.dist(m.pos, T.pos) < D.notice) mind.provoke('seen');
+      // Another keeps the summit once the dead one is left behind.
+      if ((mode === 'dead' || mode === 'gone') && time.now - diedAt > D.again.after && V.dist(m.pos, T.pos) > D.again.away) reborn();
+      mind.step(dt, T);
+      was = now;
+      now = snap();
+      embody(now);
+      for (const [name, e] of mind.drain()) told(name, e);
+      if (pool.alive) {
+        if (m.attack && m.attack.kind !== 'fire') strikes(m.attack);
+        burns(dt);
+        follow();
+        wings();
+        if (mind.mode === 'roost' && pool.hp < D.hp && time.now - hurtAt > D.regenAfter) pool.hp = Math.min(D.hp, pool.hp + D.hp * D.regen * dt);
+        if (time.now - hurtAt > D.poise.rest) poise = Math.max(0, poise - D.poise.ease * dt);
+      }
+      flash = Math.max(0, flash - dt / 0.22);
+    },
+    // On the wing the eye is told where it is, and leans a little to keep it in the picture.
+    aim(opts) {
+      if (opts.foe || mind.mode !== 'engage' || player.form !== 'bird' || V.dist(m.pos, player.middle()) > 420) return;
+      opts.foe = { pos: [...m.pos], phase: m.act?.name === 'swoop' && (m.act.phase === 'stoop' || m.act.phase === 'dive') ? 'stoop' : 'fight' };
+    },
+    after() {
+      const fighting = mind.mode === 'engage' && m.arrived;
+      const seen = pool.alive && (fighting || (pool.hp < D.hp && V.dist(m.pos, player.middle()) < 700)) && !doubled();
+      if (bar.el.hidden !== !seen) bar.el.hidden = !seen;
+      if (seen) bar.set(pool.hp / D.hp, m.exposed ? `${D.name}  ·  down` : D.name);
+    },
+    view(picture, alpha) {
+      if (hidden || mind.mode === 'gone') return;
+      picture.dragon = shown(picture.playing === false ? 1 : alpha);
+    },
+    check: {
+      DRAGON: D, lair, mind, stats,
+      get mode() { return mind.mode; },
+      get hp() { return pool.hp; },
+      set hp(v) { pool.hp = clamp(v, 1, D.hp); },
+      get alive() { return pool.alive; },
+      get poise() { return poise / poiseFull; },
+      get parts() { return parts.map((p) => ({ id: p.c.id, group: p.group, at: [p.at[0], p.at[1] + p.r, p.at[2]], r: p.r })); },
+      get mouth() { return { pos: [...mouth.pos], dir: [...mouth.dir] }; },
+      /** What it is and what it is doing, in one read. */
+      get state() {
+        const g = terrain.height(m.pos[0], m.pos[2]);
+        return {
+          mode: mind.mode, act: m.act?.name ?? null, phase: m.act?.phase ?? null, clip: m.clip, time: m.time, pos: [...m.pos], yaw: m.yaw, pitch: m.pitch,
+          speed: m.speed, hp: pool.hp, alive: pool.alive, exposed: m.exposed, enraged: m.enraged, arrived: m.arrived, attack: m.attack?.kind ?? null,
+          breathing: !!breath && breath.ended < 0, over: m.pos[1] - Math.max(g, 0), soles: m.pos[1] - D.stand, ground: g, tick: time.ticks,
+        };
+      },
+      /** A scene: the dragon put somewhere at once, in the fight, doing what is named. */
+      place({ x, y, z, yaw = 0 }, act = 'circle') {
+        if (!pool.alive) reborn();
+        Object.assign(m, { pos: [x, y, z], vel: [0, 0, 0], yaw, pitch: 0, roll: 0, speed: 0, yawRate: 0 });
+        mind.play('hover', 0);
+        peaceUntil = 0;
+        const done = mind.force(act);
+        was = null;
+        now = snap();
+        embody(now);
+        return done;
+      },
+      force: (/** @type {string} */ name) => mind.force(name),
+      call, reborn,
+      hide(on = true) { hidden = !!on; },
+    },
+    dispose() { for (const p of parts) combat.remove(p.c); },
   };
 }
