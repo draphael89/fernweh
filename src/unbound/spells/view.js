@@ -48,8 +48,24 @@ float billow(vec2 p) {
   vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x), mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
 }
-float cloud(vec3 p) { return texture(uCloudBody, p).r; }
 vec3 fireHue(float k) { return mix(mix(vec3(0.75, 0.06, 0.01), vec3(1.0, 0.42, 0.06), smoothstep(0.0, 0.5, k)), vec3(1.0, 0.9, 0.62), smoothstep(0.45, 1.0, k)); }
+// A billow, 0 to 1 about a half: the broad bodies of the cloud volume with its finer ones on them.
+float puff(vec3 p) {
+  vec4 t = textureLod(uCloudBody, p, 0.0);
+  return clamp(0.5 + (t.r - 0.64) * 2.1 + (t.g - 0.5) * 0.6 + (t.b - 0.5) * 0.3, 0.0, 1.0);
+}
+float cloud(vec3 p) { return puff(p); }
+// What burns at a heat: nothing, then dull red in the creases, then orange, then white.
+vec3 burning(float T) { return fireHue(clamp(T * 0.75, 0.0, 1.0)) * smoothstep(0.1, 0.45, T) * (0.6 + T * T * 5.0); }
+// Where a look from o along d (both level) is inside a round of radius rad: its two distances, or none.
+bool tube(vec2 o, vec2 d, float rad, out float t0, out float t1) {
+  float a = dot(d, d), b = dot(o, d), c = dot(o, o) - rad * rad, disc = b * b - a * c;
+  if (disc <= 0.0 || a < 1e-6) return false;
+  float root = sqrt(disc);
+  t0 = (-b - root) / a;
+  t1 = (-b + root) / a;
+  return true;
+}
 
 void main() {
   float raw = texelFetch(uSceneDist, ivec2(gl_FragCoord.xy), 0).r;
@@ -61,7 +77,7 @@ void main() {
   float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uFrame * 5.588, vec2(0.06711056, 0.00583715))));
   vec3 sunFlat = normalize(vec3(uSunDir.x, 0.0, uSunDir.z) + vec3(1e-4, 0.0, 0.0));
 
-  if (uHush > 0.0) over(vec3(0.012, 0.01, 0.02) * uGain * uHush, 0.78 * uHush);
+  if (uHush > 0.0) over(vec3(0.01, 0.008, 0.018) * uGain * uHush, 1.0 - pow(0.09, uHush));
 
   // ---- what lies on the land
   if (!sky && !body) {
@@ -167,49 +183,63 @@ void main() {
   for (int i = 0; i < ${MOST.pillars}; i++) {
     if (i >= uPillarN) break;
     vec4 P = uPillar[i], how = uPillarHow[i], hue = uPillarHue[i];   // P: its foot, how wide. how: height, kind, age, how thick. hue.a: fire at its foot
-    float R = P.w, H = how.x, bound = R * (how.y > 0.5 ? 1.5 : 2.7);
+    float R = P.w, H = how.x, wide = R * (how.y > 0.5 ? 1.5 : 2.3);
     vec2 oc = ro.xz - P.xz;
-    float a = dot(rd.xz, rd.xz), b = dot(oc, rd.xz), c = dot(oc, oc) - bound * bound;
-    float disc = b * b - a * c;
-    if (disc <= 0.0 || a < 1e-6) continue;
-    float root = sqrt(disc), t0 = (-b - root) / a, t1 = (-b + root) / a;
+    float t0, t1;
+    if (!tube(oc, rd.xz, wide, t0, t1)) continue;
+    float ya = -1e9, yb = 1e9;
     if (abs(rd.y) > 1e-5) {
-      float ya = (P.y - ro.y) / rd.y, yb = (P.y + H - ro.y) / rd.y;
-      t0 = max(t0, min(ya, yb));
-      t1 = min(t1, max(ya, yb));
+      float y0 = (P.y - ro.y) / rd.y, y1 = (P.y + H - ro.y) / rd.y;
+      ya = min(y0, y1);
+      yb = max(y0, y1);
     } else if (ro.y < P.y || ro.y > P.y + H) continue;
-    t0 = max(t0, 0.0);
-    t1 = min(t1, dist);
+    t0 = max(max(t0, ya), 0.0);
+    t1 = min(min(t1, yb), dist);
     if (t1 <= t0) continue;
-    const int STEPS = 12;
+    // A column is a stem under a head: a look that stays below the head is walked through the stem alone.
+    if (how.y < 0.5 && max(ro.y + rd.y * t0, ro.y + rd.y * t1) < P.y + H * 0.55) {
+      float s0, s1;
+      if (!tube(oc, rd.xz, R * 1.12, s0, s1)) continue;
+      t0 = max(t0, s0);
+      t1 = min(t1, s1);
+      if (t1 <= t0) continue;
+    }
+    const int STEPS = 14;
     float dt = (t1 - t0) / float(STEPS), through = 1.0;
     vec3 lit = vec3(0.0);
     for (int k = 0; k < STEPS; k++) {
       vec3 p = ro + rd * (t0 + (float(k) + grain) * dt);
       float h = clamp((p.y - P.y) / H, 0.0, 1.0), dens = 0.0, shade = 1.0;
       vec2 off = p.xz - P.xz;
+      vec3 glow = vec3(0.0);
+      float cool = 1.0;
       if (how.y < 0.5) {
-        // A column: rising, wider as it goes, a head on it where it stops.
-        float rp = R * (0.38 + 0.62 * h) * (1.0 + 1.5 * smoothstep(0.6, 0.92, h) * (1.0 - 0.5 * smoothstep(0.92, 1.0, h)));
-        float n = cloud(vec3(p.x, p.y - how.z * R * 0.55, p.z) * (0.55 / R)) * 0.65 + cloud(vec3(p.x, p.y - how.z * R * 0.8, p.z) * (1.9 / R) + 0.37) * 0.35;
+        // A column: climbing, wider as it goes, a head on it where it stops, its edge carried in
+        // and out by billows that climb with it, and fire in the creases at its foot.
+        float rp = R * (0.42 + 0.58 * h) * (1.0 + 1.1 * smoothstep(0.58, 0.9, h) * (1.0 - 0.45 * smoothstep(0.9, 1.0, h)));
+        float n = puff(vec3(p.x, p.y - how.z * R * 0.3, p.z) * (0.3 / R) + 0.37);
         float rr = length(off) / rp;
-        dens = smoothstep(1.0, 0.35, rr + (0.5 - n) * 0.85) * smoothstep(0.0, 0.05, h) * (1.0 - smoothstep(0.93, 1.0, h));
-        shade = (0.5 + 0.5 * dot(normalize(off + 1e-3), sunFlat.xz)) * 0.55 + 0.45;
-        shade *= 0.55 + 0.6 * n;
-        lit += through * dens * fireHue(n) * hue.a * exp(-h * 7.0) * 5.0 * dt / R;
+        dens = smoothstep(1.0, 0.7, rr + (1.0 - n) * 0.62) * smoothstep(0.0, 0.03, h) * (1.0 - smoothstep(0.95, 1.0, h));
+        float bulge = smoothstep(0.3, 0.72, n);
+        float light = clamp(0.5 + 0.5 * dot(normalize(off + 1e-3), sunFlat.xz) + (n - 0.5) * 0.5, 0.0, 1.0);
+        shade = (0.3 + 0.7 * bulge) * (0.22 + 1.25 * light * light);
+        float T = hue.a * exp(-h * 7.0) * (1.3 - 1.0 * bulge);
+        glow = burning(T) * 0.6;
+        cool = 1.0 - clamp(T * 1.2, 0.0, 1.0);
       } else {
         // A funnel: narrow at the ground, swaying, hollow, its wall streaked by its own turning.
         vec2 ax = vec2(sin(h * 3.1 + how.z * 1.1), cos(h * 2.3 + how.z * 0.9)) * R * 0.45 * h;
         vec2 q = off - ax;
         float rp = R * (0.13 + 0.87 * pow(h, 1.7)), rr = length(q) / rp, ang = atan(q.y, q.x);
-        float n = cloud(vec3(ang * 0.48 + how.z * 0.9 - h * 2.5, h * 2.2 - how.z * 0.35, rr * 0.3 + 0.2));
+        float n = puff(vec3(cos(ang) * 0.16 + how.z * 0.11 - h * 0.6, h * 0.9 - how.z * 0.12, sin(ang) * 0.16 + rr * 0.08));
         float wall = smoothstep(1.3, 0.9, rr) * (0.3 + 0.7 * smoothstep(0.3, 0.9, rr));
         float skirt = (1.0 - smoothstep(0.0, 0.07, h)) * smoothstep(R * 1.4, R * 0.3, length(off)) * 0.9;
         dens = (wall * (0.3 + 1.4 * n) + skirt * (0.4 + n)) * (1.0 - smoothstep(0.9, 1.0, h));
         shade = 0.45 + 0.55 * n + 0.25 * (0.5 + 0.5 * dot(normalize(q + 1e-3), sunFlat.xz));
       }
-      float a1 = 1.0 - exp(-dens * how.w * dt * 3.2 / R);
-      lit += through * a1 * hue.rgb * uDay * shade;
+      if (dens <= 0.002) continue;
+      float a1 = 1.0 - exp(-dens * how.w * dt * 4.0 / R);
+      lit += through * a1 * (hue.rgb * uDay * shade * cool + glow);
       through *= 1.0 - a1;
       if (through < 0.03) break;
     }
@@ -222,20 +252,32 @@ void main() {
     vec3 oc = O.xyz - ro;
     float r = O.w, tca = dot(oc, rd), b2 = max(dot(oc, oc) - tca * tca, 0.0), bb = sqrt(b2) / r;
     if (how.x < 0.5) {
-      // A ball of fire turning to smoke. how: kind, heat, a seed, how thick. hue: its smoke.
+      // A ball of fire turning to smoke, walked through in a few steps: its edge carried in and
+      // out by its billows, fire in the creases between them while it is hot, and worn away to
+      // wisps as it thins. how: kind, heat, a seed, how much body is left. hue: its smoke.
       if (bb >= 1.0) continue;
       float half_ = sqrt(r * r - b2), ta = max(tca - half_, 0.0), tb = min(tca + half_, dist);
       if (tb <= ta) continue;
-      vec3 pm = ro + rd * (0.5 * (ta + tb)) - O.xyz;
-      float n = cloud(pm * (0.42 / r) + how.z) * 0.62 + cloud(pm * (1.5 / r) - how.z * 1.7 + vec3(0.0, uTime * 0.05, 0.0)) * 0.38;
-      float thick = (tb - ta) / (2.0 * r);
-      float dens = clamp(thick * 2.2 * smoothstep(0.0, 0.5, (1.0 - bb) + (n - 0.5) * 0.9), 0.0, 1.0);
-      dens *= dens * (3.0 - 2.0 * dens);
-      float a1 = clamp(dens * how.w, 0.0, 1.0), heat = how.y;
-      float core = clamp(dens * (0.35 + 1.1 * n) * heat * 1.25, 0.0, 1.0);
-      vec3 smoke = hue.rgb * uDay * (0.35 + 0.9 * n) * (0.62 + 0.38 * dot(normalize(pm + 1e-3), normalize(uSunDir)));
-      vec3 fire = fireHue(core) * (1.0 + 7.0 * heat * heat) * core;
-      over((mix(smoke, vec3(0.0), clamp(heat * 1.4, 0.0, 1.0)) * a1 + fire) * uGain, a1);
+      float heat = how.y, wear = (1.0 - clamp(how.w, 0.0, 1.0)) * 0.8;
+      const int N = 8;
+      float dt = (tb - ta) / float(N), through = 1.0;
+      vec3 lit = vec3(0.0), sun = normalize(uSunDir);
+      for (int k = 0; k < N; k++) {
+        vec3 p = ro + rd * (ta + (float(k) + grain) * dt) - O.xyz;
+        float rad = length(p) / r;
+        float n = puff(p * (0.4 / r) + vec3(how.z, how.z * 1.7 - uTime * 0.012, how.z * 0.31));
+        float dens = smoothstep(1.0, 0.7, rad + (1.0 - n) * 0.62 + wear);
+        if (dens <= 0.002) continue;
+        float a1 = 1.0 - exp(-dens * (0.35 + how.w) * dt * 5.0 / r);
+        float bulge = smoothstep(0.3, 0.72, n);
+        float light = clamp(0.5 + 0.5 * dot(p, sun) / (r * max(rad, 0.2)) + (n - 0.5) * 0.5, 0.0, 1.0);
+        vec3 smoke = hue.rgb * uDay * (0.3 + 0.7 * bulge) * (0.22 + 1.25 * light * light);
+        float T = heat * (1.75 - 1.15 * bulge) * (1.25 - 0.45 * rad);
+        lit += through * a1 * (smoke * (1.0 - clamp(T * 1.2, 0.0, 1.0)) + burning(T));
+        through *= 1.0 - a1;
+        if (through < 0.03) break;
+      }
+      over(lit * uGain, 1.0 - through);
     } else if (how.x < 1.5) {
       // A light with no body: the star before it falls, the head of a thing coming down, a flash.
       if (tca <= 0.0 || tca - r > dist) continue;
@@ -270,7 +312,7 @@ void main() {
       // A shell going out: the burst. how: kind, how bright, how thick a share of it
       if (tca + r <= 0.0 || tca - r > dist || bb >= 1.03) continue;
       float limb = smoothstep(1.0 - how.z, 1.0, bb) * (1.0 - smoothstep(1.0, 1.03, bb));
-      add += hue.rgb * (limb + 0.12) * how.y * uGain;
+      add += hue.rgb * (limb + 0.03) * how.y * uGain;
     }
   }
 

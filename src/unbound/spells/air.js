@@ -10,7 +10,7 @@ import { rowsOf, metaOf } from '../../world/edits.js';
 import { clamp, lerp, smoothstep } from '../../core/math.js';
 
 export const HUE = {
-  smoke: [0.11, 0.1, 0.1], ash: [0.2, 0.19, 0.19], dust: [0.5, 0.43, 0.34], storm: [0.26, 0.28, 0.32],
+  smoke: [0.26, 0.235, 0.22], ash: [0.4, 0.38, 0.37], dust: [0.62, 0.53, 0.42], storm: [0.3, 0.32, 0.37],
   star: [1.0, 0.86, 0.6], fire: [1.0, 0.5, 0.16], white: [1.0, 0.96, 0.88], arc: [0.62, 0.8, 1.0],
   void: [0.6, 0.3, 1.0], gold: [1.0, 0.82, 0.42], red: [1.0, 0.22, 0.08],
 };
@@ -82,8 +82,8 @@ export function createAir() {
       for (const o of balls) {
         if (o.age < 0) continue;
         const k = clamp(o.age / o.life), r = lerp(o.r0, o.r1, ease(Math.min(k * 1.6, 1)));
-        const heat = Math.pow(clamp(1 - k / o.hot), 1.4), thick = o.thick * (1 - smoothstep(0.55, 1, k)) * smoothstep(0, 0.02, k);
-        sc.orbs.push({ at: o.at, r, how: [ORB.fire, heat, o.seed, 0.25 + 2.2 * thick], hue: [...o.smoke, 1] });
+        const heat = Math.pow(clamp(1 - k / o.hot), 1.4), thick = o.thick * (1 - smoothstep(0.45, 1, k));
+        sc.orbs.push({ at: o.at, r, how: [ORB.fire, heat, o.seed, thick], hue: [...o.smoke, 1] });
       }
       for (const o of glows) {
         if (o.age < 0) continue;

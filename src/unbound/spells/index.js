@@ -93,15 +93,23 @@ export function create(S) {
   /** @type {Record<string, number>} seconds until each may be cast again */
   const cool = Object.fromEntries(CATACLYSMS.map((c) => [c.N.id, 0]));
   const bar = createBar(S.hud, [{ id: 'smite', key: '4', name: 'Smite' }, ...CATACLYSMS.map(({ N }) => ({ id: N.id, key: N.key.replace('Digit', ''), name: N.name }))]);
-  const told = (a) => ({ spell: a.spell, at: a.at, t: a.t, lands: a.lands, cut: a.cut, why: a.why, hits: a.hits, killed: a.killed, felled: a.felled, changes: a.changes, landLeft: a.landLeft, cast: a.cast?.id ?? null });
+  const told = (a) => ({ spell: a.spell, at: a.at, t: a.t, lands: a.lands, cut: a.cut, why: a.why, hits: a.hits, killed: a.killed, felled: a.felled, changes: a.changes, changedAt: a.changedAt, landLeft: a.landLeft, share: a.share, cast: a.cast?.id ?? null });
 
   function begin({ N, begin: make }) {
     if (act) { S.say('The land is still breaking'); return; }
     if (cool[N.id] > 0) { S.say(`${N.name} is still gathering`, 2); return; }
     const met = terrain.look();
     if (!met.at) { S.say('There is nothing there to strike'); return; }
-    const at = [met.at[0], met.y, met.at[1]];
-    if (met.kind !== 'land') { S.say('Only the land can be broken so'); return; }
+    let at = [met.at[0], met.y, met.at[1]];
+    // A thing this size is not dropped at its caster's feet: an eye that looks at the ground
+    // close by casts it farther out the same way.
+    const eye = S.game.camera.sample(1), far = Math.hypot(at[0] - eye.pos[0], at[2] - eye.pos[2]);
+    if (far < N.near) {
+      const f = eye.forward, flat = Math.hypot(f[0], f[2]) || 1;
+      const x = eye.pos[0] + (f[0] / flat) * N.near, z = eye.pos[2] + (f[2] / flat) * N.near;
+      at = [x, terrain.query([[x, z]])[0], z];
+    } else if (met.kind !== 'land') at[1] = -1;
+    if (at[1] < 0) { S.say('Only the land can be broken so'); return; }
     const got = make(S, air, { at });
     if (!got.ok) {
       // Held ground, or the sea too near: nothing is cast, nothing is spent, and the reason is said.
@@ -160,6 +168,8 @@ export function create(S) {
       get cool() { return { ...cool }; },
       get scene() { return scene; },
       air,
+      /** For a check setting its scene: every cataclysm gathered again, as if its wait were over. */
+      rest() { for (const id in cool) cool[id] = 0; return true; },
     },
   };
 }

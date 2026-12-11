@@ -13,12 +13,17 @@ import { TAU, V } from '../../core/math.js';
 
 export const STARFALL = {
   id: 'starfall', key: 'Digit5', name: 'Starfall', says: 'Starfall: call the stars down on what you look at',
-  warn: 1.3,           // s from the key to the first of the lesser stars
+  kind: 'impact',      // the edit it leaves (src/world/edits.js)
+  digs: true,          // it goes down into the land: the sea rule is its to keep
+  whole: [['shown', 'n'], ['main', 1]],   // what its edit holds when all of it is in the land
+  near: 260,           // m: it never falls nearer its caster than this, however low the eye looks
+  warn: 1.3,           // s from the key to the first of the lesser stars: nothing is hurt before
   gap: 0.24,           // s between them
   beat: 0.95,          // s of quiet after the last of them, before the great one
   cool: 12,            // s before it may be cast again
   r: 150, deep: 64, rim: 20, peak: 0.2, n: 8,
-  radius: 330,         // how far the great blow hurts, m
+  radius: 330,         // how far the great blow hurts, m: nothing is hurt farther from its middle
+  reach: 150 * IMPACT_REACH,   // how far from its middle the land may change, m
   damage: 480, fling: 74,
   lesser: { damage: 170, fling: 36, reach: 2.3 },     // reach: how far each hurts, in its own crater's radii
   high: 1500,          // how high they are first seen, m
@@ -96,8 +101,8 @@ export function starfall(S, air, target) {
     S.time.slow(0.4, 40);
     fx.scorch(x, z, N.r * 1.7);
     const up = V.add(mid, [0, 20, 0]);
-    air.glow(up, { r: N.r * 1.1, power: 34, life: 0.9, hue: HUE.white, swell: 1.2 });
-    air.shell(up, { r0: N.r * 0.2, r1: N.r * 3.4, life: 1.1, power: 4.5, hue: HUE.star });
+    air.glow(up, { r: N.r * 1.1, power: 22, life: 0.55, hue: HUE.white, swell: 1.2 });
+    air.shell(up, { r0: N.r * 0.2, r1: N.r * 3.4, life: 1.1, power: 3.2, hue: HUE.star });
     air.fireball(V.add(mid, [0, N.r * 0.25, 0]), { r0: N.r * 0.5, r1: N.r * 1.3, life: 13, rise: 15, hot: 0.34, thick: 1.25, seed: 3.1 });
     air.fireball(V.add(mid, [0, N.r * 0.9, 0]), { r0: N.r * 0.2, r1: N.r * 0.85, life: 11, rise: 26, hot: 0.4, thick: 1.1, seed: 8.3, wait: 0.35 });
     air.front([x, z], { reach: N.r * 5.5, life: 5, strength: 1.3, wide: 55, dust: 1 });

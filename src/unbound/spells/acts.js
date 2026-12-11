@@ -34,6 +34,10 @@ export function createAct(S, { spell, at, plan, lands }) {
     /** @type {string | null} */
     why: plan?.ok ? null : plan?.why ?? null,
     hits: 0, killed: 0, felled: 0, changes: 0,
+    /** @type {number[]} the tick of each change made to the land */
+    changedAt: [],
+    /** How much of its depth the sea let it keep, 1 for all of it. */
+    share: plan?.ok ? plan.share ?? 1 : 0,
     /** Something to do `t` seconds into the act. */
     on(t, run) {
       let i = moments.length;
@@ -87,13 +91,13 @@ export function createAct(S, { spell, at, plan, lands }) {
       if (act.plan?.ok) {
         if (!act.cast) {
           const got = terrain.cast(act.plan, next.change);
-          if (got.ok) { act.cast = got.cast; act.cut = true; act.changes++; } else {
+          if (got.ok) { act.cast = got.cast; act.cut = true; act.changes++; act.changedAt.push(S.time.ticks); } else {
             // Weighed again as it was cast (the land had changed under it) and refused: said, and nothing cut.
             act.plan = got;
             act.why = got.why ?? null;
             if (got.why) S.say(got.why);
           }
-        } else if (terrain.reshape(act.cast, next.change, next.touched)) act.changes++;
+        } else if (terrain.reshape(act.cast, next.change, next.touched)) { act.changes++; act.changedAt.push(S.time.ticks); }
         else act.plan = { ok: false, why: null };       // U took it back: the land is left alone from here on
       }
       next.then?.();
