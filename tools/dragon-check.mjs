@@ -14,7 +14,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const path = arg('--hero', join(root, 'assets', 'dragon.hero'));
 const proofPath = arg('--proof', null);
 
-const NEEDED = ['glide', 'flap', 'hover', 'dive', 'fire', 'bite', 'tailswipe', 'hit', 'death', 'land', 'stand'];
+const NEEDED = ['glide', 'flap', 'hover', 'stoop', 'dive', 'fire', 'bite', 'tailswipe', 'hit', 'death', 'fall', 'crash', 'land', 'stand'];
 const rows = [];
 const claim = (name, ok, detail = '') => { rows.push({ name, ok, detail }); };
 
@@ -61,6 +61,10 @@ claim('every hurtbox names a bone', rig.hurtboxes.length >= 8 && lostBox.length 
 const pose = makePose(rig), other = makePose(rig), solved = makeSolved(rig);
 const restLength = header.bones.map((b) => Math.hypot(b.tail[0] - b.head[0], b.tail[1] - b.head[1], b.tail[2] - b.head[2]));
 let worstStretch = 0, worstSeam = 0, seamAt = '', nan = 0, worstStep = 0, stepAt = '';
+// On the ground no part of a wing may be under it: the arm, the hand and every finger joint.
+const WING = /^(humerus|radius|hand|thumb|f\d[abc])\./;
+const wingBones = header.bones.map((b, i) => (WING.test(b.name) ? i : -1)).filter((i) => i >= 0);
+let lowestWing = Infinity, lowestAt = '';
 for (const clip of Object.values(rig.clips)) {
   let before = null;
   const steps = [];
@@ -79,6 +83,12 @@ for (const clip of Object.values(rig.clips)) {
       const len = Math.hypot(tip[0] - solved.heads[i * 3], tip[1] - solved.heads[i * 3 + 1], tip[2] - solved.heads[i * 3 + 2]);
       worstStretch = Math.max(worstStretch, Math.abs(len - restLength[i]));
     });
+    if (clip.name === 'land' || clip.name === 'stand') {
+      for (const i of wingBones) {
+        const low = Math.min(solved.heads[i * 3 + 1], boneReach(rig, solved, i)[1]);
+        if (low < lowestWing) { lowestWing = low; lowestAt = `${header.bones[i].name} in ${clip.name} at ${(f / clip.fps).toFixed(2)}s`; }
+      }
+    }
     const heads = Float32Array.from(solved.heads);
     if (before) {
       let step = 0;
@@ -100,6 +110,7 @@ for (const clip of Object.values(rig.clips)) {
 claim('poses are finite', nan === 0, `${nan} bad numbers`);
 claim('no bone stretches in any clip', worstStretch < 0.02, `worst ${(worstStretch * 1000).toFixed(1)} mm`);
 claim('loops close without a jump', worstSeam < 1.6, `worst seam ${worstSeam.toFixed(2)}x a usual step (${seamAt})`);
+claim('landing and standing, no wing joint is under the ground', wingBones.length >= 30 && lowestWing > rig.ground, `lowest ${(lowestWing - rig.ground).toFixed(2)} m over the ground (${lowestAt})`);
 claim('nothing leaps between frames', worstStep < 12, `fastest joint ${worstStep.toFixed(2)} m a frame (${stepAt})`);
 
 // Mixing two poses half and half lies between them, and mixing all the way gives the other.
