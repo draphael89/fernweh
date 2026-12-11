@@ -28,8 +28,9 @@ export function storageKey(seed) {
 // Every kind of edit there is, by the number the land's third row keeps for it. An edit of a
 // kind not written here is refused where it is cast, and the land's shader does nothing for a
 // number it does not know: a new kind can never be taken for a cleft or a part.
-// 5 to 9 are kept for kinds still to come (docs/unbound.md says whose).
-export const KIND = Object.freeze({ cleft: 0, heap: 1, furrow: 2, part: 3, crater: 4 });
+// 5 to 9 are the cataclysms' (src/unbound/spells/): what a star, a sundering, a maw, a pyre and
+// a tempest each leave in the land, one edit to a cast however much it is made of.
+export const KIND = Object.freeze({ cleft: 0, heap: 1, furrow: 2, part: 3, crater: 4, impact: 5, sunder: 6, maw: 7, cone: 8, scour: 9 });
 const codeOf = (e) => {
   const code = KIND[e?.kind];
   if (code === undefined) throw new Error(`edits: there is no kind of edit called ${JSON.stringify(e?.kind)}`);
@@ -60,10 +61,14 @@ const codeOf = (e) => {
 // Ground an edit has laid bare says so in the land's second number, the one that is its gullies
 // and crests and never leaves -1 to 1: at FRESH nothing of the old ground is left, and between
 // is the worn edge of it. Whatever draws the ground or plants it reads that back with these two.
+// Past FRESH the same number says the bare ground is burnt as well: at BURNT it is cinder and
+// glass. Whoever reads only freshOf() sees burnt ground as bare, which it is.
 export const FRESH_GLSL = `
 const float FRESH = 8.0;
+const float BURNT = 12.0;
 float freshOf(float y) { return clamp((y - 1.0) / (FRESH - 1.0), 0.0, 1.0); }
 float ridgeOf(float y) { return clamp(y, -1.0, 1.0) * (1.0 - freshOf(y)); }
+float burntOf(float y) { return clamp((y - FRESH) / (BURNT - FRESH), 0.0, 1.0); }
 `;
 
 // How far a crater reaches, in its own radii: past this it changes nothing.
@@ -182,11 +187,316 @@ float craterShift(vec2 p, float texel, vec4 A, vec4 B) {
 }
 `;
 
+// ------------------------------------------------------------------------------------------
+// The cataclysms (src/unbound/spells/): five shapes, each a whole event in one edit. Each gives
+// three numbers for a point of ground: how much higher it stands (lower is less than nothing),
+// how much of it is laid bare (in metres moved, as the other kinds count it), and how much of
+// that is burnt (0 to 1). Nothing in them is drawn by lot: every arm, ray and lesser crater is
+// placed by a turn (an angle the cast gives) through sines of small numbers, so that the script's
+// copy below (SHIFT) and the shader's agree to the millimetre.
+export const IMPACT_REACH = 2.2, MAW_REACH = 2.0;
+export const scourReach = (half, amp) => half * 2.9 + amp * 1.45;
+export const CATACLYSM_GLSL = `
+const float TURN = 6.2831853;
+// What is left of a shape w metres wide once it is spread over a texel: all of it near, less far off.
+float fineOf(float w, float texel) { return w * w / (w * w + 0.25 * texel * texel); }
+float wrapTurn(float a) { return a - TURN * floor(a / TURN + 0.5); }
+// A small plain crater about the origin: craterShift() again, with its mark.
+vec3 pitShift(vec2 v, float texel, float r, float deep, float rim) {
+  float wide2 = r * r + 0.25 * texel * texel;
+  float q = length(v) / sqrt(wide2);
+  if (q >= 1.5) return vec3(0.0);
+  float bowl = max(1.0 - q * q, 0.0);
+  float u = (q - 1.05) / 0.45;
+  float lip = max(1.0 - u * u, 0.0);
+  float k = r * r / wide2;
+  return vec3((rim * lip * lip - deep * bowl * bowl) * k, (rim * lip * lip + deep * bowl) * k, bowl * k);
+}
+
+// Where a star fell: a wide flat floor under terraced walls, a peak thrown back up in its middle,
+// a scalloped rim, rays of thrown rock running out from it over burnt ground, and the lesser
+// craters of what fell before it.
+// A: its middle, r, deep. B: the rim's height, its turn, the peak as a share of deep, how many
+// lesser craters have fallen. C.y: how much of the great one is there.
+vec3 impactShift(vec2 p, float texel, vec4 A, vec4 B, vec4 C) {
+  vec2 v = p - A.xy;
+  float r = max(A.z, 1e-3), d = length(v);
+  if (d >= r * ${IMPACT_REACH.toFixed(1)}) return vec3(0.0);
+  float turn = B.y;
+  vec3 s = vec3(0.0);
+  for (int i = 0; i < 8; i++) {
+    float fi = float(i);
+    if (fi >= B.w - 0.5) break;
+    float a = turn + fi * 2.39996;
+    float out = r * (1.36 + 0.3 * sin(fi * 1.7 + turn * 2.0));
+    float rs = r * (0.16 + 0.05 * sin(fi * 2.3 + turn));
+    vec3 one = pitShift(v - vec2(cos(a), sin(a)) * out, texel, rs, rs * 0.42, rs * 0.15);
+    s.x += one.x;
+    s.yz = max(s.yz, one.yz);
+  }
+  if (C.y > 0.001) {
+    float th = atan(v.y, v.x);
+    float wob = 1.0 + 0.05 * sin(3.0 * th + turn) + 0.03 * sin(7.0 * th + 2.3 * turn) + 0.018 * sin(13.0 * th - 1.7 * turn);
+    float wide2 = r * r + 0.25 * texel * texel, k = r * r / wide2 * C.y;
+    float q = d / (sqrt(wide2) * wob);
+    float w = clamp((1.0 - q) / 0.46, 0.0, 1.0);
+    w = clamp(w + 0.04 * sin(w * 18.85) * fineOf(r * 0.07, texel), 0.0, 1.0);
+    float wall = w * w * (3.0 - 2.0 * w);
+    float pk = max(1.0 - q * q / 0.04, 0.0);
+    pk *= pk;
+    float rim = B.x * (1.0 + 0.3 * sin(5.0 * th + 1.3 * turn));
+    float lip = q < 1.0 ? smoothstep(0.74, 1.0, q) : exp(-(q - 1.0) * 3.0) * (1.0 - smoothstep(1.45, 1.95, q));
+    float ray = 0.5 + 0.5 * sin(11.0 * th + 3.0 * turn + 1.5 * sin(4.0 * th - turn));
+    ray = ray * ray * ray;
+    float thrown = q > 1.0 ? exp(-(q - 1.0) * 1.6) * (1.0 - smoothstep(1.45, 1.95, q)) * smoothstep(1.0, 1.12, q) : 0.0;
+    float rays = (ray - 0.3) * thrown * fineOf(d * 0.12, texel);
+    s.x += (A.w * (B.z * pk - wall) + rim * lip + B.x * 0.5 * rays) * k;
+    s.y = max(s.y, (A.w * wall + rim * lip + B.x * 2.0 * max(rays, 0.0)) * k);
+    s.z = max(s.z, max(wall * (1.0 - 0.6 * pk), (1.0 - ray) * thrown * 0.8) * k);
+  }
+  return s;
+}
+
+// The earth sundered: cracks racing out from one point, each wandering as it goes and forking
+// once, a pit where they meet, and between them the ground broken into plates, each heaved and
+// tilted its own way.
+// A: its middle, how far the cracks run, how deep. B: how many arms, its turn, how far the
+// plates are heaved, half a crack's width at the middle.
+vec3 sunderShift(vec2 p, float texel, vec4 A, vec4 B) {
+  vec2 v = p - A.xy;
+  float r = max(A.z, 1e-3), d = length(v);
+  if (d >= r) return vec3(0.0);
+  float n = clamp(B.x, 3.0, 12.0), turn = B.y, u = d / r, th = atan(v.y, v.x);
+  float crack = 0.0, below = 7.0, above = 7.0, whose = 0.0;
+  for (int i = 0; i < 12; i++) {
+    float fi = float(i);
+    if (fi >= n - 0.5) break;
+    float a = turn + fi * TURN / n + 0.2 * sin(fi * 2.1 + turn * 3.0) + (0.15 * sin(d * 0.011 + fi * 1.3) + 0.05 * sin(d * 0.043 + fi * 2.9)) * smoothstep(0.0, 0.3, u);
+    float off = wrapTurn(th - a);
+    if (off >= 0.0) { if (off < below) { below = off; whose = fi; } } else if (-off < above) above = -off;
+    float along = u / (0.62 + 0.38 * (0.5 + 0.5 * sin(fi * 4.3 + turn)));
+    if (along >= 1.0) continue;
+    float w = B.w * (0.3 + 0.7 * (1.0 - along)), deep = A.w * (1.0 - along * along);
+    float lat = abs(off) < 1.5 ? d * abs(sin(off)) : d;
+    crack = max(crack, deep * (1.0 - smoothstep(0.3 * w, w, lat)) * fineOf(w, texel));
+    if (along > 0.45) {
+      float offB = wrapTurn(off - 0.36 * (mod(fi, 2.0) < 0.5 ? 1.0 : -1.0) * (along - 0.45) / 0.55);
+      float latB = abs(offB) < 1.5 ? d * abs(sin(offB)) : d;
+      crack = max(crack, deep * 0.6 * (1.0 - smoothstep(0.18 * w, 0.6 * w, latB)) * fineOf(0.6 * w, texel));
+    }
+  }
+  float pit = max(1.0 - u * u / 0.0256, 0.0);
+  pit = A.w * 0.8 * pit * pit;
+  float across = below / max(below + above, 1e-3);
+  float tilt = sin(whose * 2.7 + turn * 5.0), lift = 0.5 + 0.5 * sin(whose * 1.9 + turn * 2.0);
+  float env = smoothstep(0.03, 0.22, u) * (1.0 - smoothstep(0.34, 0.6, u));
+  float plate = B.z * env * (0.25 * lift + tilt * (across - 0.5)) * fineOf(d * (below + above) * 0.5 + 1.0, texel);
+  float took = max(crack, pit);
+  return vec3(plate - took, took + 2.0 * max(abs(plate) - 0.35 * B.z, 0.0), 0.85 * smoothstep(0.35, 0.9, took / max(A.w, 1e-3)));
+}
+
+// Where a maw drank the ground: half a sphere taken out of it, sheer at the lip, its floor
+// grooved in a spiral, and the land about it wound up into the same spiral as it was dragged in.
+// A: its middle, r, deep. B: how high the wound ground stands, its turn, how tightly it winds,
+// how many arms.
+vec3 mawShift(vec2 p, float texel, vec4 A, vec4 B) {
+  vec2 v = p - A.xy;
+  float r = max(A.z, 1e-3), wide2 = r * r + 0.25 * texel * texel, d = length(v), q = d / sqrt(wide2);
+  if (q >= ${MAW_REACH.toFixed(1)}) return vec3(0.0);
+  float k = r * r / wide2;
+  float groove = 0.5 + 0.5 * sin(B.w * atan(v.y, v.x) + B.z * log(max(q, 0.04)) + B.y);
+  float fine = fineOf(d * 0.5 + 1.0, texel);
+  float bowl = sqrt(max(1.0 - q * q, 0.0));
+  float inner = A.w * bowl * (1.0 - 0.16 * groove * smoothstep(0.0, 0.3, q) * fine);
+  float wound = q > 1.0 ? exp(-(q - 1.0) * 2.4) * (1.0 - smoothstep(1.55, 2.0, q)) * smoothstep(1.0, 1.1, q) : 0.0;
+  float outer = B.x * (groove * groove - 0.22) * wound * fine;
+  return vec3((outer - inner) * k, (inner + 2.0 * abs(outer)) * k, max(smoothstep(0.0, 0.12, bowl), (1.0 - groove) * wound * 0.75) * k);
+}
+
+// A mountain of fire raised out of the ground: flanks that steepen to the top, gullies down
+// them, a throat in the summit, and one side of its lip standing lower, where the fire runs out.
+// A: its middle, how far out its foot is, how high it stands. B: its throat as a share of that
+// reach, its turn, how many gullies, how deep the throat is as a share of the height.
+vec3 coneShift(vec2 p, float texel, vec4 A, vec4 B) {
+  vec2 v = p - A.xy;
+  float r = max(A.z, 1e-3), d = length(v), q = d / r;
+  if (q >= 1.0) return vec3(0.0);
+  float th = atan(v.y, v.x);
+  float flank = pow(1.0 - q, 1.75);
+  float g = sin(B.z * th + B.y + 0.9 * sin(q * 7.0 + B.y * 2.0));
+  float h = A.w * flank * (1.0 + 0.3 * g * smoothstep(0.0, 0.5, q) * fineOf(d * 3.0 / max(B.z, 1.0) + 1.0, texel));
+  float low = max(cos(th - B.y), 0.0);
+  h *= 1.0 - 0.3 * low * low * low * (1.0 - smoothstep(B.x, B.x * 2.4, q));
+  float s = q / max(B.x, 1e-3);
+  h = min(h, A.w * (pow(1.0 - B.x, 1.75) - B.w * (1.0 - s * s)));
+  return vec3(h, h, 0.8 * smoothstep(0.0, 0.05, flank));
+}
+
+// The path a tempest scoured: a trench that wanders as the funnel did, deeper here and
+// shallower there, its spoil thrown up to both sides, and the pits its lightning left beside it.
+// A: where it began and where it ended. B: half its width, how deep, its turn, how far it
+// wanders to each side. C.y: how many pits.
+float scourWander(float s, float turn, float amp) {
+  return amp * (sin(s * 0.0105 + turn) + 0.4 * sin(s * 0.027 + 2.0 * turn)) * smoothstep(0.0, 140.0, s);
+}
+vec3 scourShift(vec2 p, float texel, vec4 A, vec4 B, vec4 C) {
+  vec2 ab = A.zw - A.xy;
+  float len = max(length(ab), 1e-3);
+  vec2 along = ab / len, across = vec2(-along.y, along.x), v = p - A.xy;
+  float s = dot(v, along), d = dot(v, across), reach = B.x * 2.9 + B.w * 1.45;
+  if (s < -reach || s > len + reach || abs(d) > reach) return vec3(0.0);
+  float sc = clamp(s, 0.0, len);
+  float x = abs(d - scourWander(sc, B.z, B.w)) / max(B.x, 1e-3);
+  float trench = max(1.0 - x * x, 0.0);
+  trench *= trench;
+  float lv = (x - 1.3) / 0.6, levee = max(1.0 - lv * lv, 0.0);
+  levee *= levee;
+  float taper = smoothstep(0.0, 2.0 * B.x, sc) * (1.0 - smoothstep(len - 2.0 * B.x, len, sc));
+  float deep = B.y * (0.65 + 0.35 * sin(sc * 0.021 + B.z * 3.0)) * taper * fineOf(B.x, texel);
+  vec3 r = vec3(deep * (0.22 * levee - trench), deep * (trench + 0.4 * levee), 0.3 * trench * taper);
+  for (int i = 0; i < 8; i++) {
+    float fi = float(i);
+    if (fi >= C.y - 0.5) break;
+    float sp = 150.0 + fi * 135.0;       // a pit keeps its place as the path grows longer
+    if (sp > len - 2.0 * B.x) break;
+    float side = mod(fi, 2.0) < 0.5 ? 1.0 : -1.0;
+    vec2 c = along * sp + across * (scourWander(sp, B.z, B.w) + side * B.x * (1.7 + 0.4 * sin(fi * 2.1 + B.z)));
+    float rs = B.x * 0.42;
+    vec3 one = pitShift(v - c, texel, rs, rs * 0.5, rs * 0.16);
+    r.x += one.x;
+    r.yz = max(r.yz, one.yz);
+  }
+  return r;
+}
+`;
+
+// The script's copy of each of those, from the same rows of numbers the shader is given
+// (rowsOf, metaOf): [metres higher, bare, burnt]. The planner weighs a cast with these, and
+// tools/unbound/spells.mjs holds them to the land the GPU makes.
+const TURN = Math.PI * 2;
+const clamp01 = (v) => Math.min(Math.max(v, 0), 1);
+const sstep = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const fineOf = (w, texel) => w * w / (w * w + 0.25 * texel * texel);
+const wrapTurn = (a) => a - TURN * Math.floor(a / TURN + 0.5);
+const gmod = (a, b) => a - b * Math.floor(a / b);
+function pitShift(vx, vz, texel, r, deep, rim) {
+  const wide2 = r * r + 0.25 * texel * texel, q = Math.hypot(vx, vz) / Math.sqrt(wide2);
+  if (q >= 1.5) return [0, 0, 0];
+  const bowl = Math.max(1 - q * q, 0), u = (q - 1.05) / 0.45, lip = Math.max(1 - u * u, 0), k = r * r / wide2;
+  return [(rim * lip * lip - deep * bowl * bowl) * k, (rim * lip * lip + deep * bowl) * k, bowl * k];
+}
+const scourWander = (s, turn, amp) => amp * (Math.sin(s * 0.0105 + turn) + 0.4 * Math.sin(s * 0.027 + 2 * turn)) * sstep(0, 140, s);
+export const SHIFT = {
+  impact(x, z, texel, A, B, C) {
+    const vx = x - A[0], vz = z - A[1], r = Math.max(A[2], 1e-3), d = Math.hypot(vx, vz);
+    if (d >= r * IMPACT_REACH) return [0, 0, 0];
+    const turn = B[1], s = [0, 0, 0];
+    for (let i = 0; i < 8 && i < B[3] - 0.5; i++) {
+      const a = turn + i * 2.39996, out = r * (1.36 + 0.3 * Math.sin(i * 1.7 + turn * 2)), rs = r * (0.16 + 0.05 * Math.sin(i * 2.3 + turn));
+      const one = pitShift(vx - Math.cos(a) * out, vz - Math.sin(a) * out, texel, rs, rs * 0.42, rs * 0.15);
+      s[0] += one[0];
+      s[1] = Math.max(s[1], one[1]);
+      s[2] = Math.max(s[2], one[2]);
+    }
+    if (C[1] > 0.001) {
+      const th = Math.atan2(vz, vx);
+      const wob = 1 + 0.05 * Math.sin(3 * th + turn) + 0.03 * Math.sin(7 * th + 2.3 * turn) + 0.018 * Math.sin(13 * th - 1.7 * turn);
+      const wide2 = r * r + 0.25 * texel * texel, k = r * r / wide2 * C[1], q = d / (Math.sqrt(wide2) * wob);
+      let w = clamp01((1 - q) / 0.46);
+      w = clamp01(w + 0.04 * Math.sin(w * 18.85) * fineOf(r * 0.07, texel));
+      const wall = w * w * (3 - 2 * w), pk = Math.max(1 - q * q / 0.04, 0) ** 2;
+      const rim = B[0] * (1 + 0.3 * Math.sin(5 * th + 1.3 * turn));
+      const lip = q < 1 ? sstep(0.74, 1, q) : Math.exp(-(q - 1) * 3) * (1 - sstep(1.45, 1.95, q));
+      const ray = (0.5 + 0.5 * Math.sin(11 * th + 3 * turn + 1.5 * Math.sin(4 * th - turn))) ** 3;
+      const thrown = q > 1 ? Math.exp(-(q - 1) * 1.6) * (1 - sstep(1.45, 1.95, q)) * sstep(1, 1.12, q) : 0;
+      const rays = (ray - 0.3) * thrown * fineOf(d * 0.12, texel);
+      s[0] += (A[3] * (B[2] * pk - wall) + rim * lip + B[0] * 0.5 * rays) * k;
+      s[1] = Math.max(s[1], (A[3] * wall + rim * lip + B[0] * 2 * Math.max(rays, 0)) * k);
+      s[2] = Math.max(s[2], Math.max(wall * (1 - 0.6 * pk), (1 - ray) * thrown * 0.8) * k);
+    }
+    return s;
+  },
+  sunder(x, z, texel, A, B) {
+    const vx = x - A[0], vz = z - A[1], r = Math.max(A[2], 1e-3), d = Math.hypot(vx, vz);
+    if (d >= r) return [0, 0, 0];
+    const n = Math.min(Math.max(B[0], 3), 12), turn = B[1], u = d / r, th = Math.atan2(vz, vx);
+    let crack = 0, below = 7, above = 7, whose = 0;
+    for (let i = 0; i < 12 && i < n - 0.5; i++) {
+      const a = turn + i * TURN / n + 0.2 * Math.sin(i * 2.1 + turn * 3) + (0.15 * Math.sin(d * 0.011 + i * 1.3) + 0.05 * Math.sin(d * 0.043 + i * 2.9)) * sstep(0, 0.3, u);
+      const off = wrapTurn(th - a);
+      if (off >= 0) { if (off < below) { below = off; whose = i; } } else if (-off < above) above = -off;
+      const along = u / (0.62 + 0.38 * (0.5 + 0.5 * Math.sin(i * 4.3 + turn)));
+      if (along >= 1) continue;
+      const w = B[3] * (0.3 + 0.7 * (1 - along)), deep = A[3] * (1 - along * along);
+      const lat = Math.abs(off) < 1.5 ? d * Math.abs(Math.sin(off)) : d;
+      crack = Math.max(crack, deep * (1 - sstep(0.3 * w, w, lat)) * fineOf(w, texel));
+      if (along > 0.45) {
+        const offB = wrapTurn(off - 0.36 * (gmod(i, 2) < 0.5 ? 1 : -1) * (along - 0.45) / 0.55);
+        const latB = Math.abs(offB) < 1.5 ? d * Math.abs(Math.sin(offB)) : d;
+        crack = Math.max(crack, deep * 0.6 * (1 - sstep(0.18 * w, 0.6 * w, latB)) * fineOf(0.6 * w, texel));
+      }
+    }
+    const pit = A[3] * 0.8 * Math.max(1 - u * u / 0.0256, 0) ** 2;
+    const across = below / Math.max(below + above, 1e-3);
+    const tilt = Math.sin(whose * 2.7 + turn * 5), lift = 0.5 + 0.5 * Math.sin(whose * 1.9 + turn * 2);
+    const env = sstep(0.03, 0.22, u) * (1 - sstep(0.34, 0.6, u));
+    const plate = B[2] * env * (0.25 * lift + tilt * (across - 0.5)) * fineOf(d * (below + above) * 0.5 + 1, texel);
+    const took = Math.max(crack, pit);
+    return [plate - took, took + 2 * Math.max(Math.abs(plate) - 0.35 * B[2], 0), 0.85 * sstep(0.35, 0.9, took / Math.max(A[3], 1e-3))];
+  },
+  maw(x, z, texel, A, B) {
+    const vx = x - A[0], vz = z - A[1], r = Math.max(A[2], 1e-3), wide2 = r * r + 0.25 * texel * texel, d = Math.hypot(vx, vz), q = d / Math.sqrt(wide2);
+    if (q >= MAW_REACH) return [0, 0, 0];
+    const k = r * r / wide2;
+    const groove = 0.5 + 0.5 * Math.sin(B[3] * Math.atan2(vz, vx) + B[2] * Math.log(Math.max(q, 0.04)) + B[1]);
+    const fine = fineOf(d * 0.5 + 1, texel), bowl = Math.sqrt(Math.max(1 - q * q, 0));
+    const inner = A[3] * bowl * (1 - 0.16 * groove * sstep(0, 0.3, q) * fine);
+    const wound = q > 1 ? Math.exp(-(q - 1) * 2.4) * (1 - sstep(1.55, 2, q)) * sstep(1, 1.1, q) : 0;
+    const outer = B[0] * (groove * groove - 0.22) * wound * fine;
+    return [(outer - inner) * k, (inner + 2 * Math.abs(outer)) * k, Math.max(sstep(0, 0.12, bowl), (1 - groove) * wound * 0.75) * k];
+  },
+  cone(x, z, texel, A, B) {
+    const vx = x - A[0], vz = z - A[1], r = Math.max(A[2], 1e-3), d = Math.hypot(vx, vz), q = d / r;
+    if (q >= 1) return [0, 0, 0];
+    const th = Math.atan2(vz, vx), flank = (1 - q) ** 1.75;
+    const g = Math.sin(B[2] * th + B[1] + 0.9 * Math.sin(q * 7 + B[1] * 2));
+    let h = A[3] * flank * (1 + 0.3 * g * sstep(0, 0.5, q) * fineOf(d * 3 / Math.max(B[2], 1) + 1, texel));
+    const low = Math.max(Math.cos(th - B[1]), 0);
+    h *= 1 - 0.3 * low * low * low * (1 - sstep(B[0], B[0] * 2.4, q));
+    const s = q / Math.max(B[0], 1e-3);
+    h = Math.min(h, A[3] * ((1 - B[0]) ** 1.75 - B[3] * (1 - s * s)));
+    return [h, h, 0.8 * sstep(0, 0.05, flank)];
+  },
+  scour(x, z, texel, A, B, C) {
+    const abx = A[2] - A[0], abz = A[3] - A[1], len = Math.max(Math.hypot(abx, abz), 1e-3);
+    const ux = abx / len, uz = abz / len, px = -uz, pz = ux, vx = x - A[0], vz = z - A[1];
+    const s = vx * ux + vz * uz, d = vx * px + vz * pz, reach = B[0] * 2.9 + B[3] * 1.45;
+    if (s < -reach || s > len + reach || Math.abs(d) > reach) return [0, 0, 0];
+    const sc = Math.min(Math.max(s, 0), len);
+    const xx = Math.abs(d - scourWander(sc, B[2], B[3])) / Math.max(B[0], 1e-3);
+    const trench = Math.max(1 - xx * xx, 0) ** 2, lv = (xx - 1.3) / 0.6, levee = Math.max(1 - lv * lv, 0) ** 2;
+    const taper = sstep(0, 2 * B[0], sc) * (1 - sstep(len - 2 * B[0], len, sc));
+    const deep = B[1] * (0.65 + 0.35 * Math.sin(sc * 0.021 + B[2] * 3)) * taper * fineOf(B[0], texel);
+    const out = [deep * (0.22 * levee - trench), deep * (trench + 0.4 * levee), 0.3 * trench * taper];
+    for (let i = 0; i < 8 && i < C[1] - 0.5; i++) {
+      const sp = 150 + i * 135, side = gmod(i, 2) < 0.5 ? 1 : -1;
+      if (sp > len - 2 * B[0]) break;
+      const off = scourWander(sp, B[2], B[3]) + side * B[0] * (1.7 + 0.4 * Math.sin(i * 2.1 + B[2])), rs = B[0] * 0.42;
+      const one = pitShift(vx - ux * sp - px * off, vz - uz * sp - pz * off, texel, rs, rs * 0.5, rs * 0.16);
+      out[0] += one[0];
+      out[1] = Math.max(out[1], one[1]);
+      out[2] = Math.max(out[2], one[2]);
+    }
+    return out;
+  },
+};
+
 export const EDITS_GLSL = `
 uniform sampler2D uEdits;     // a column to an edit: its two rows of numbers, then its kind
 uniform int uEditCount;
 ${FRESH_GLSL}
 ${SHAPES_GLSL}
+${CATACLYSM_GLSL}
 vec4 land(vec2 p, float texel) {
   vec2 sp = p;
   float heaveMult = 0.0, heaveBase = 0.0, heaveW = 0.0, sheared = 0.0;
@@ -203,6 +513,7 @@ vec4 land(vec2 p, float texel) {
   }
   vec4 t = landMade(sp, texel);
   float moved = sheared * 0.55;      // the most any one edit took from this ground or laid on it, m
+  float burnt = 0.0;                 // and how much of what is bare is burnt
   if (heaveW > 0.001) {
     float baseH = heaveBase / heaveW;
     float liftAmt = max(t.x - baseH, 0.0) * heaveMult;
@@ -217,10 +528,22 @@ vec4 land(vec2 p, float texel) {
     else if (kind == ${KIND.heap}) { by = heapGive(p, texel, A, B); t.x += by; }
     else if (kind == ${KIND.furrow}) { by = furrowTake(p, texel, A, B); t.x -= by; }
     else if (kind == ${KIND.crater}) { float d = craterShift(p, texel, A, B); t.x += d; by = abs(d); }
+    else if (kind >= ${KIND.impact}) {
+      vec3 s = vec3(0.0);
+      if (kind == ${KIND.impact}) s = impactShift(p, texel, A, B, C);
+      else if (kind == ${KIND.sunder}) s = sunderShift(p, texel, A, B);
+      else if (kind == ${KIND.maw}) s = mawShift(p, texel, A, B);
+      else if (kind == ${KIND.cone}) s = coneShift(p, texel, A, B);
+      else if (kind == ${KIND.scour}) s = scourShift(p, texel, A, B, C);
+      t.x += s.x;
+      by = s.y;
+      burnt = max(burnt, s.z);
+    }
     // A part has been dealt with above, and a number that names no kind does nothing.
     moved = max(moved, by);
   }
   t.y = mix(t.y, FRESH, smoothstep(0.1, 1.0, moved));
+  t.y = mix(t.y, BURNT, clamp(burnt, 0.0, 1.0));
   return t;
 }
 `;
@@ -274,7 +597,7 @@ const markedWorld = (src) => swap(src, `float treeStands(vec2 p, vec4 land, floa
 
 export function markedTerrain(fs) {
   fs = markedWorld(fs);
-  fs = swap(fs, '\n  float ridge = t.y;\n', '\n  float fresh = freshOf(t.y);\n  float ridge = ridgeOf(t.y);\n', "the terrain's ridge", TERRAIN);
+  fs = swap(fs, '\n  float ridge = t.y;\n', '\n  float fresh = freshOf(t.y);\n  float burnt = burntOf(t.y);\n  float ridge = ridgeOf(t.y);\n', "the terrain's ridge", TERRAIN);
   // Bare ground is rock to everything that asks how steep the ground is before it grows turf.
   fs = after(fs, /\n  float slant = [^\n]*;\n/, '  slant = max(slant, 0.45 * fresh);\n', "the terrain's slant", TERRAIN);
   fs = after(fs, /\n  float soil = [^\n]*;\n/, '  soil *= 1.0 - fresh;\n', "the terrain's soil", TERRAIN);
@@ -284,6 +607,8 @@ export function markedTerrain(fs) {
     vec3 bare = rock * (1.2 + 0.28 * strata + 0.16 * seam) * vec3(1.04, 1.0, 0.95);
     bare = mix(bare, bare * (0.46 + 0.96 * fine.z), (1.0 - smoothstep(0.16, 0.42, steep)) * rockKeep);
     albedo = mix(albedo, bare, fresh);
+    // Burnt as well: cinder and black glass, its beds only just showing.
+    albedo = mix(albedo, vec3(0.052, 0.046, 0.044) * (0.55 + 0.75 * fine.z + 0.3 * strata), burnt * 0.94);
   }
 `, "the terrain's albedo", TERRAIN);
   // No hanging forest on a karst wall laid bare: the line that mixes it in, with less of it.
@@ -327,10 +652,21 @@ export function boundsOf(e) {
     const out = Math.max(e.gap + e.fade, e.endFade || 220);
     return [Math.min(e.a[0], e.b[0]) - out, Math.min(e.a[1], e.b[1]) - out, Math.max(e.a[0], e.b[0]) + out, Math.max(e.a[1], e.b[1]) + out];
   }
+  if (ROUND[e.kind]) {
+    const out = e.r * ROUND[e.kind];
+    return [e.at[0] - out, e.at[1] - out, e.at[0] + out, e.at[1] + out];
+  }
+  if (e.kind === 'scour') {
+    const out = scourReach(e.half, e.amp);
+    return [Math.min(e.a[0], e.b[0]) - out, Math.min(e.a[1], e.b[1]) - out, Math.max(e.a[0], e.b[0]) + out, Math.max(e.a[1], e.b[1]) + out];
+  }
   const lowFloor = e.kind === 'furrow' ? 0 : Math.min(e.fa, e.fb) - (e.sag || 0);
   const out = e.half + (e.kind === 'furrow' ? e.deep : Math.max(e.top - lowFloor, 0)) / e.wall;
   return [Math.min(e.a[0], e.b[0]) - out, Math.min(e.a[1], e.b[1]) - out, Math.max(e.a[0], e.b[0]) + out, Math.max(e.a[1], e.b[1]) + out];
 }
+// How far the round cataclysms reach, in their own radii. A cone that is still rising is asked
+// about as far out as it will stand when it has risen.
+const ROUND = { impact: IMPACT_REACH, sunder: 1, maw: MAW_REACH, cone: 1 };
 export const union = (rects) => rects.reduce((u, r) => (u ? [Math.min(u[0], r[0]), Math.min(u[1], r[1]), Math.max(u[2], r[2]), Math.max(u[3], r[3])] : [...r]), null);
 export const touches = (a, b) => !(a[2] < b[0] || a[0] > b[2] || a[3] < b[1] || a[1] > b[3]);
 
@@ -343,6 +679,18 @@ const TIDY = {
   part: (e) => ({ kind: 'part', a: [...e.a], b: [...e.b], gap: e.gap, fade: e.fade, baseH: e.baseH, heave: e.heave, endFade: e.endFade ?? 220, top: e.top, over: e.over ?? e.top }),
   cleft: (e) => ({ kind: 'cleft', a: [...e.a], b: [...e.b], fa: e.fa, fb: e.fb, half: e.half, wall: e.wall, ...(e.sag ? { sag: e.sag } : {}), top: e.top, over: e.over ?? e.top, ...withSea(e) }),
   crater: (e) => ({ kind: 'crater', at: [...e.at], r: e.r, deep: e.deep, rim: e.rim ?? 0, top: e.top, over: e.over ?? e.top }),
+  // `shown` of its `n` lesser craters have fallen, and `main` of the great one is there (0 or 1).
+  impact: (e) => ({ kind: 'impact', at: [...e.at], r: e.r, deep: e.deep, rim: e.rim ?? 0, peak: e.peak ?? 0.2, turn: e.turn ?? 0, n: Math.min(e.n ?? 0, 8), shown: Math.min(e.shown ?? e.n ?? 0, 8), main: e.main ?? 1, top: e.top, over: e.over ?? e.top }),
+  sunder: (e) => ({ kind: 'sunder', at: [...e.at], r: e.r, deep: e.deep, arms: e.arms ?? 7, turn: e.turn ?? 0, heave: e.heave ?? 0, half: e.half ?? 10, top: e.top, over: e.over ?? e.top }),
+  maw: (e) => ({ kind: 'maw', at: [...e.at], r: e.r, deep: e.deep, rim: e.rim ?? 0, turn: e.turn ?? 0, twist: e.twist ?? 5, arms: e.arms ?? 5, top: e.top, over: e.over ?? e.top }),
+  // `grow` of it has risen, 0 to 1: it is cast low and raised in a few steps.
+  cone: (e) => ({ kind: 'cone', at: [...e.at], r: e.r, high: e.high, throat: e.throat ?? 0.14, turn: e.turn ?? 0, gullies: e.gullies ?? 9, pit: e.pit ?? 0.2, grow: e.grow ?? 1, top: e.top, over: e.over ?? e.top }),
+  scour: (e) => ({ kind: 'scour', a: [...e.a], b: [...e.b], half: e.half, deep: e.deep, turn: e.turn ?? 0, amp: e.amp ?? 0, pits: Math.min(e.pits ?? 0, 8), top: e.top, over: e.over ?? e.top }),
+};
+// A cast the page went away in the middle of is found finished, as rock in the air is found landed.
+const FINISH = {
+  impact: (e) => { e.shown = e.n; e.main = 1; },
+  cone: (e) => { e.grow = 1; },
 };
 const NUMBERS = {
   heap: (e) => [...e.at, ...e.dir, e.long, e.wide, e.high],
@@ -350,6 +698,11 @@ const NUMBERS = {
   part: (e) => [...e.a, ...e.b, e.gap, e.fade, e.baseH, e.heave, e.endFade ?? 220],
   cleft: (e) => [...e.a, ...e.b, e.fa, e.fb, e.half, e.wall, e.sag ?? 0],
   crater: (e) => [...e.at, e.r, e.deep, e.rim ?? 0],
+  impact: (e) => [...e.at, e.r, e.deep, e.rim, e.peak, e.turn, e.n, e.shown, e.main],
+  sunder: (e) => [...e.at, e.r, e.deep, e.arms, e.turn, e.heave, e.half],
+  maw: (e) => [...e.at, e.r, e.deep, e.rim, e.turn, e.twist, e.arms],
+  cone: (e) => [...e.at, e.r, e.high, e.throat, e.turn, e.gullies, e.pit, e.grow],
+  scour: (e) => [...e.a, ...e.b, e.half, e.deep, e.turn, e.amp, e.pits],
 };
 const ROWS_OF = {
   heap: (e) => [[e.at[0], e.at[1], e.dir[0], e.dir[1]], [e.long, e.wide, e.high, 0]],
@@ -357,6 +710,11 @@ const ROWS_OF = {
   part: (e) => [[e.a[0], e.a[1], e.b[0], e.b[1]], [e.gap, e.fade, e.baseH, e.heave]],
   cleft: (e) => [[e.a[0], e.a[1], e.b[0], e.b[1]], [e.fa, e.fb, e.half, e.wall]],
   crater: (e) => [[e.at[0], e.at[1], e.r, e.deep], [e.rim ?? 0, 0, 0, 0]],
+  impact: (e) => [[e.at[0], e.at[1], e.r, e.deep], [e.rim ?? 0, e.turn ?? 0, e.peak ?? 0.2, e.shown ?? e.n ?? 0]],
+  sunder: (e) => [[e.at[0], e.at[1], e.r, e.deep], [e.arms ?? 7, e.turn ?? 0, e.heave ?? 0, e.half ?? 10]],
+  maw: (e) => [[e.at[0], e.at[1], e.r, e.deep], [e.rim ?? 0, e.turn ?? 0, e.twist ?? 5, e.arms ?? 5]],
+  cone: (e) => { const g = e.grow ?? 1; return [[e.at[0], e.at[1], e.r * (0.4 + 0.6 * g), e.high * g], [e.throat ?? 0.14, e.turn ?? 0, e.gullies ?? 9, e.pit ?? 0.2]]; },
+  scour: (e) => [[e.a[0], e.a[1], e.b[0], e.b[1]], [e.half, e.deep, e.turn ?? 0, e.amp ?? 0]],
 };
 const tidy = (e) => { codeOf(e); return TIDY[e.kind](e); };
 const numbers = (e) => { codeOf(e); return NUMBERS[e.kind](e); };
@@ -373,10 +731,19 @@ export const rowsOf = (e) => { codeOf(e); return ROWS_OF[e.kind](e); };
 export const kindOf = (e) => codeOf(e);
 export const metaOf = (e) => [
   codeOf(e),
-  e.kind === 'part' ? (e.endFade ?? 220) : e.kind === 'cleft' ? (e.sag ?? 0) : 0,
+  e.kind === 'part' ? (e.endFade ?? 220) : e.kind === 'cleft' ? (e.sag ?? 0) : e.kind === 'impact' ? (e.main ?? 1) : e.kind === 'scour' ? (e.pits ?? 0) : 0,
   e.dryPit ? -1 : (e.breach ? e.breach.mouth : 0),
   e.breach ? e.breach.reached : 0,
 ];
+
+// What a cataclysm does to a point of ground, by the script's copy of its shape: [metres
+// higher, bare, burnt]. Nothing for the older kinds, which have their own (cleave.js).
+export function shiftOf(e, x, z, texel = 0) {
+  const fn = SHIFT[e.kind];
+  if (!fn) return [0, 0, 0];
+  const [A, B] = rowsOf(e);
+  return fn(x, z, texel, A, B, metaOf(e));
+}
 
 // Script copy of craterShift (identical to SHAPES_GLSL): how much higher the ground stands at a
 // point for a crater, in metres; lower is less than nothing.
@@ -490,6 +857,20 @@ export const edits = {
     return true;
   },
 
+  // A cast that is still happening changes shape (a mountain rising, the next star fallen):
+  // its edits are put in place of what it had, in the same slots. `touched`, if given, is what
+  // of the land that changes (edits whose bounds say where); the whole of old and new if not.
+  reshape(id, now, touched = null) {
+    const cast = this.casts.find((c) => c.id === id);
+    if (!cast || now.length !== cast.edits.length) return false;
+    const was = cast.edits;
+    cast.edits = now.map(tidy);
+    this.pack();
+    this.changed(touched ?? [...was, ...cast.edits]);
+    this.save();
+    return true;
+  },
+
   // The last cast taken back, whether or not its rock had landed.
   undo() {
     const cast = this.casts.pop();
@@ -569,6 +950,7 @@ export const edits = {
       const clean = all.map((e) => {
         const t = tidy(e);
         if (t.breach) t.breach.reached = Math.hypot(t.b[0] - t.a[0], t.b[1] - t.a[1]);
+        FINISH[t.kind]?.(t);
         return t;
       });
       this.casts.push({ id: this.nextId++, edits: clean, pending: [] });

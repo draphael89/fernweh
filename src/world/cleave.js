@@ -4,7 +4,7 @@
 // mouths. Where nothing stands above the line, a cut that is asked to dig tears a deep furrow
 // where it lies. Everything about the cut is decided here before anything moves, so the mark
 // tells the truth and protected ground is known before a cast is taken.
-import { boundsOf, union, touches, ABOUT, edits, partEval, CRATER_REACH } from './edits.js';
+import { boundsOf, union, touches, ABOUT, edits, partEval, shiftOf, CRATER_REACH } from './edits.js';
 
 export const CLEAVE = {
   half: 20,          // default half-width for legacy callers that do not split to the root, m
@@ -704,4 +704,63 @@ export function planCrater(land, { at, r, deep, rim = 0 }, { guarded = [] } = {}
   for (let z = at[1] - out - ABOUT; z <= at[1] + out + ABOUT; z += 64) for (let x = at[0] - out - ABOUT; x <= at[0] + out + ABOUT; x += 64) span.push([x, z]);
   crater.over = Math.max(land.query(span, 8, true).reduce((most, p) => Math.max(most, p.h), -Infinity) + 30, crater.top);
   return { ok: true, crater, changed, deep: dug };
+}
+
+// A cataclysm (an edit of kind impact, sunder, maw, cone or scour: src/world/edits.js), weighed
+// before it is cast, as a crater is. `want` is the edit as it will stand when it is all there
+// (every lesser crater fallen, the mountain risen), without `top` and `over`. The whole of its
+// footprint is asked of the same guards a cut is asked: ground it would take, and ground it
+// would raise (weighed as a heap, so that what hangs in the air over it is asked too). Its floor
+// keeps CRATER.dry above the sea, shallower than was wished if it must be; it is refused where
+// that leaves too little of it, or where the sea already lies under part of it.
+// Returns { ok: true, edit, changed, share } (share: how much of the wished depth it was let
+// keep), or { ok: false, why, guard? }. Asks the GPU and waits: plan while the blow is on its way.
+const DEPTHS = { impact: ['deep'], sunder: ['deep'], maw: ['deep'], scour: ['deep'], cone: [] };
+// A cone only raises ground, so it may stand in the shallows (an island of fire): it is
+// refused only where the sea is deeper than `shoal` under it.
+export const SHAPE = { shallowest: 0.3, wet: 0.04, shoal: 45 };
+export function planShape(land, want, { guarded = [] } = {}) {
+  if (!DEPTHS[want?.kind]) return refuse('Nowhere to strike');
+  const edit = { ...want, top: 0, over: 0 };
+  const rect = boundsOf(edit);
+  if (!rect.every(Number.isFinite)) return refuse('Nowhere to strike');
+  const span = Math.max(rect[2] - rect[0], rect[3] - rect[1]), step = Math.max(4, span / 34), pts = [];
+  for (let z = rect[1]; z <= rect[3] + 1e-6; z += step) for (let x = rect[0]; x <= rect[2] + 1e-6; x += step) pts.push([x, z]);
+  const ground = land.query(pts, 4, true);
+  // A crack narrower than the gaps between these samples may pass anywhere near one, so what is
+  // weighed at each is the most the shape does close by, not only what falls on the sample.
+  const NEAR = [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4], [0.28, 0.28], [-0.28, 0.28], [0.28, -0.28], [-0.28, -0.28]];
+  const changed = [];
+  let top = -Infinity, share = 1, wet = 0, raised = 0, lowest = Infinity;
+  pts.forEach(([x, z], k) => {
+    let low = 0, high = 0;
+    for (const [dx, dz] of NEAR) {
+      const s = shiftOf(edit, x + dx * step, z + dz * step, 4)[0];
+      low = Math.min(low, s);
+      high = Math.max(high, s);
+    }
+    if (low > -0.25 && high < 0.25) return;
+    const h = ground[k].h;
+    changed.push([x, z]);
+    top = Math.max(top, h + high);
+    raised = Math.max(raised, high);
+    lowest = Math.min(lowest, h);
+    if (h < CRATER.dry + 0.5) { wet++; return; }
+    if (low < -0.25) share = Math.min(share, (h - CRATER.dry) / -low);
+  });
+  if (!changed.length) return refuse('Nowhere to strike');
+  if (!DEPTHS[edit.kind].length) {
+    if (lowest < -SHAPE.shoal) return refuse('The sea is too deep here for fire to rise');
+  } else if (wet > changed.length * SHAPE.wet || share < SHAPE.shallowest) return refuse('The sea would come in. Not yet');
+  if (share < 1) for (const name of DEPTHS[edit.kind]) edit[name] *= share;
+  edit.top = top + 20;
+  // What it raises is ground laid on ground: weighed as one heap lying over the whole of it.
+  const laid = raised > 0.5 ? [{ kind: 'heap', at: [(rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2], dir: [1, 0], long: (rect[2] - rect[0]) / 2, wide: (rect[3] - rect[1]) / 2, high: raised, top: edit.top }] : [];
+  const guards = nearby([edit], guarded);
+  const hit = guards.length ? harmed(land, guards, changed, laid) : null;
+  if (hit) return refuse(hit.say || 'Something stands in the way', hit);
+  const about = [], wide = span > 1800 ? 96 : 64;
+  for (let z = rect[1] - ABOUT; z <= rect[3] + ABOUT; z += wide) for (let x = rect[0] - ABOUT; x <= rect[2] + ABOUT; x += wide) about.push([x, z]);
+  edit.over = Math.max(land.query(about, 8, true).reduce((most, p) => Math.max(most, p.h), -Infinity) + 30, edit.top);
+  return { ok: true, edit, changed, share };
 }
