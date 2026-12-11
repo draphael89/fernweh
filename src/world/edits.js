@@ -217,7 +217,8 @@ vec3 pitShift(vec2 v, float texel, float r, float deep, float rim) {
 // a scalloped rim, rays of thrown rock running out from it over burnt ground, and the lesser
 // craters of what fell before it.
 // A: its middle, r, deep. B: the rim's height, its turn, the peak as a share of deep, how many
-// lesser craters have fallen. C.y: how much of the great one is there.
+// lesser craters have fallen (each as deep for its width as the great one, so that a cast the
+// sea shallows is shallowed everywhere). C.y: how much of the great one is there.
 vec3 impactShift(vec2 p, float texel, vec4 A, vec4 B, vec4 C) {
   vec2 v = p - A.xy;
   float r = max(A.z, 1e-3), d = length(v);
@@ -230,7 +231,7 @@ vec3 impactShift(vec2 p, float texel, vec4 A, vec4 B, vec4 C) {
     float a = turn + fi * 2.39996;
     float away = r * (1.36 + 0.3 * sin(fi * 1.7 + turn * 2.0));
     float rs = r * (0.16 + 0.05 * sin(fi * 2.3 + turn));
-    vec3 one = pitShift(v - vec2(cos(a), sin(a)) * away, texel, rs, rs * 0.42, rs * 0.15);
+    vec3 one = pitShift(v - vec2(cos(a), sin(a)) * away, texel, rs, rs * A.w / r, rs * 0.15);
     s.x += one.x;
     s.yz = max(s.yz, one.yz);
   }
@@ -393,7 +394,7 @@ export const SHIFT = {
     const turn = B[1], s = [0, 0, 0];
     for (let i = 0; i < 8 && i < B[3] - 0.5; i++) {
       const a = turn + i * 2.39996, out = r * (1.36 + 0.3 * Math.sin(i * 1.7 + turn * 2)), rs = r * (0.16 + 0.05 * Math.sin(i * 2.3 + turn));
-      const one = pitShift(vx - Math.cos(a) * out, vz - Math.sin(a) * out, texel, rs, rs * 0.42, rs * 0.15);
+      const one = pitShift(vx - Math.cos(a) * out, vz - Math.sin(a) * out, texel, rs, rs * A[3] / r, rs * 0.15);
       s[0] += one[0];
       s[1] = Math.max(s[1], one[1]);
       s[2] = Math.max(s[2], one[2]);
@@ -681,8 +682,8 @@ const TIDY = {
   crater: (e) => ({ kind: 'crater', at: [...e.at], r: e.r, deep: e.deep, rim: e.rim ?? 0, top: e.top, over: e.over ?? e.top }),
   // `shown` of its `n` lesser craters have fallen, and `main` of the great one is there (0 or 1).
   impact: (e) => ({ kind: 'impact', at: [...e.at], r: e.r, deep: e.deep, rim: e.rim ?? 0, peak: e.peak ?? 0.2, turn: e.turn ?? 0, n: Math.min(e.n ?? 0, 8), shown: Math.min(e.shown ?? e.n ?? 0, 8), main: e.main ?? 1, top: e.top, over: e.over ?? e.top }),
-  sunder: (e) => ({ kind: 'sunder', at: [...e.at], r: e.r, deep: e.deep, arms: e.arms ?? 7, turn: e.turn ?? 0, heave: e.heave ?? 0, half: e.half ?? 10, top: e.top, over: e.over ?? e.top }),
-  maw: (e) => ({ kind: 'maw', at: [...e.at], r: e.r, deep: e.deep, rim: e.rim ?? 0, turn: e.turn ?? 0, twist: e.twist ?? 5, arms: e.arms ?? 5, top: e.top, over: e.over ?? e.top }),
+  sunder: (e) => ({ kind: 'sunder', at: [...e.at], r: e.r, deep: e.deep, arms: e.arms ?? 7, turn: e.turn ?? 0, heave: e.heave ?? 0, half: e.half ?? 10, grow: e.grow ?? 1, top: e.top, over: e.over ?? e.top }),
+  maw: (e) => ({ kind: 'maw', at: [...e.at], r: e.r, deep: e.deep, rim: e.rim ?? 0, turn: e.turn ?? 0, twist: e.twist ?? 5, arms: e.arms ?? 5, grow: e.grow ?? 1, top: e.top, over: e.over ?? e.top }),
   // `grow` of it has risen, 0 to 1: it is cast low and raised in a few steps.
   cone: (e) => ({ kind: 'cone', at: [...e.at], r: e.r, high: e.high, throat: e.throat ?? 0.14, turn: e.turn ?? 0, gullies: e.gullies ?? 9, pit: e.pit ?? 0.2, grow: e.grow ?? 1, top: e.top, over: e.over ?? e.top }),
   scour: (e) => ({ kind: 'scour', a: [...e.a], b: [...e.b], half: e.half, deep: e.deep, turn: e.turn ?? 0, amp: e.amp ?? 0, pits: Math.min(e.pits ?? 0, 8), top: e.top, over: e.over ?? e.top }),
@@ -690,6 +691,8 @@ const TIDY = {
 // A cast the page went away in the middle of is found finished, as rock in the air is found landed.
 const FINISH = {
   impact: (e) => { e.shown = e.n; e.main = 1; },
+  sunder: (e) => { e.grow = 1; },
+  maw: (e) => { e.grow = 1; },
   cone: (e) => { e.grow = 1; },
 };
 const NUMBERS = {
@@ -699,8 +702,8 @@ const NUMBERS = {
   cleft: (e) => [...e.a, ...e.b, e.fa, e.fb, e.half, e.wall, e.sag ?? 0],
   crater: (e) => [...e.at, e.r, e.deep, e.rim ?? 0],
   impact: (e) => [...e.at, e.r, e.deep, e.rim, e.peak, e.turn, e.n, e.shown, e.main],
-  sunder: (e) => [...e.at, e.r, e.deep, e.arms, e.turn, e.heave, e.half],
-  maw: (e) => [...e.at, e.r, e.deep, e.rim, e.turn, e.twist, e.arms],
+  sunder: (e) => [...e.at, e.r, e.deep, e.arms, e.turn, e.heave, e.half, e.grow ?? 1],
+  maw: (e) => [...e.at, e.r, e.deep, e.rim, e.turn, e.twist, e.arms, e.grow ?? 1],
   cone: (e) => [...e.at, e.r, e.high, e.throat, e.turn, e.gullies, e.pit, e.grow],
   scour: (e) => [...e.a, ...e.b, e.half, e.deep, e.turn, e.amp, e.pits],
 };
@@ -711,8 +714,10 @@ const ROWS_OF = {
   cleft: (e) => [[e.a[0], e.a[1], e.b[0], e.b[1]], [e.fa, e.fb, e.half, e.wall]],
   crater: (e) => [[e.at[0], e.at[1], e.r, e.deep], [e.rim ?? 0, 0, 0, 0]],
   impact: (e) => [[e.at[0], e.at[1], e.r, e.deep], [e.rim ?? 0, e.turn ?? 0, e.peak ?? 0.2, e.shown ?? e.n ?? 0]],
-  sunder: (e) => [[e.at[0], e.at[1], e.r, e.deep], [e.arms ?? 7, e.turn ?? 0, e.heave ?? 0, e.half ?? 10]],
-  maw: (e) => [[e.at[0], e.at[1], e.r, e.deep], [e.rim ?? 0, e.turn ?? 0, e.twist ?? 5, e.arms ?? 5]],
+  // A sundering and a maw come on by `grow`, 0 to 1 (as a cone does): the cracks run farther and
+  // deeper, the mouth wider and deeper, and the shape is the same shape at every size.
+  sunder: (e) => { const g = e.grow ?? 1; return [[e.at[0], e.at[1], e.r * (0.1 + 0.9 * g), e.deep * (0.4 + 0.6 * g)], [e.arms ?? 7, e.turn ?? 0, (e.heave ?? 0) * g, (e.half ?? 10) * (0.5 + 0.5 * g)]]; },
+  maw: (e) => { const g = e.grow ?? 1; return [[e.at[0], e.at[1], e.r * (0.45 + 0.55 * g), e.deep * g], [(e.rim ?? 0) * g, e.turn ?? 0, e.twist ?? 5, e.arms ?? 5]]; },
   cone: (e) => { const g = e.grow ?? 1; return [[e.at[0], e.at[1], e.r * (0.4 + 0.6 * g), e.high * g], [e.throat ?? 0.14, e.turn ?? 0, e.gullies ?? 9, e.pit ?? 0.2]]; },
   scour: (e) => [[e.a[0], e.a[1], e.b[0], e.b[1]], [e.half, e.deep, e.turn ?? 0, e.amp ?? 0]],
 };
@@ -742,7 +747,18 @@ export function impactPits(e) {
   const out = [], turn = e.turn ?? 0;
   for (let i = 0; i < Math.min(e.n ?? 0, 8); i++) {
     const a = turn + i * 2.39996, away = e.r * (1.36 + 0.3 * Math.sin(i * 1.7 + turn * 2)), rs = e.r * (0.16 + 0.05 * Math.sin(i * 2.3 + turn));
-    out.push({ at: [e.at[0] + Math.cos(a) * away, e.at[1] + Math.sin(a) * away], r: rs, deep: rs * 0.42 });
+    out.push({ at: [e.at[0] + Math.cos(a) * away, e.at[1] + Math.sin(a) * away], r: rs, deep: rs * e.deep / e.r });
+  }
+  return out;
+}
+
+// The way each crack of a sundering sets out and how far it runs, as a share of the whole: the
+// same turns the shape is made of (sunderShift), without its wandering.
+export function sunderArms(e) {
+  const n = Math.min(Math.max(e.arms ?? 7, 3), 12), turn = e.turn ?? 0, out = [];
+  for (let i = 0; i < n; i++) {
+    const a = turn + i * Math.PI * 2 / n + 0.2 * Math.sin(i * 2.1 + turn * 3);
+    out.push({ dir: [Math.cos(a), Math.sin(a)], long: 0.62 + 0.38 * (0.5 + 0.5 * Math.sin(i * 4.3 + turn)) });
   }
   return out;
 }

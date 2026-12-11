@@ -17,6 +17,8 @@ import { CataclysmView } from './view.js';
 import { createAir } from './air.js';
 import { createBar } from './bar.js';
 import { STARFALL, starfall } from './starfall.js';
+import { SUNDER, sunder } from './sunder.js';
+import { MAW, maw } from './maw.js';
 
 export const SMITE = {
   warn: 0.55,         // seconds between the ring appearing and the blow: the warning
@@ -28,7 +30,7 @@ export const SMITE = {
 };
 
 // The cataclysms in the order of their keys: each one's numbers, and the function that begins it.
-const CATACLYSMS = [{ N: STARFALL, begin: starfall }];
+const CATACLYSMS = [{ N: STARFALL, begin: starfall }, { N: SUNDER, begin: sunder }, { N: MAW, begin: maw }];
 export const SPELLS = Object.fromEntries(CATACLYSMS.map((c) => [c.N.id, c.N]));
 
 /** @param {any} S the shared services */

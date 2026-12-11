@@ -26,7 +26,7 @@ const EDITS = `import('/src/world/edits.js').then((m) => JSON.parse(JSON.stringi
 // Open dry ground far from anything held and from each other, found by asking the land (seed 42).
 const PLACES = [{ x: -1500, z: 6750 }, { x: -2750, z: 7000 }, { x: -2000, z: 5750 }, { x: -1500, z: 4750 }, { x: -500, z: 7250 }];
 const SPARE = { x: -250, z: 4500 }, BROKEN = { x: -4000, z: 2250 };
-const LOW = { x: -4050, z: 3450 };                  // low ground behind a shore: a deep cut here would reach the sea
+const LOW = { x: -4100, z: 2600 };                  // low ground behind a shore: a deep cut here would reach the sea
 const HELD = 'carving';                             // a held place on dry land, round
 
 export default async (kit) => {

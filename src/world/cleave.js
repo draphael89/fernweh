@@ -715,10 +715,20 @@ export function planCrater(land, { at, r, deep, rim = 0 }, { guarded = [] } = {}
 // that leaves too little of it, or where the sea already lies under part of it.
 // Returns { ok: true, edit, changed, share } (share: how much of the wished depth it was let
 // keep), or { ok: false, why, guard? }. Asks the GPU and waits: plan while the blow is on its way.
-const DEPTHS = { impact: ['deep'], sunder: ['deep'], maw: ['deep'], scour: ['deep'], cone: [] };
+const DEPTHS = { impact: ['deep'], sunder: ['deep', 'heave'], maw: ['deep', 'rim'], scour: ['deep'], cone: [] };
 // A cone only raises ground, so it may stand in the shallows (an island of fire): it is
 // refused only where the sea is deeper than `shoal` under it.
-export const SHAPE = { shallowest: 0.3, wet: 0.04, shoal: 45 };
+// shallowest: the least share of its depth a shape may be let keep. margin: how much lower than
+// the lowest sample about it the ground is taken to lie, m. shoal: how deep a sea fire may rise from, m.
+export const SHAPE = { shallowest: 0.3, margin: 1, shoal: 45 };
+// The most a shape with thin cracks in it could dig anywhere within a sample's cell (`step`
+// across), in metres: such a crack may pass between the places asked.
+const DEEPEST = {
+  sunder(e, x, z, step) {
+    const u = Math.max(Math.hypot(x - e.at[0], z - e.at[1]) - 0.71 * step, 0) / Math.max(e.r, 1e-3);
+    return u < 1 ? e.deep * (1 - u * u) + (u < 0.6 ? 0.5 * (e.heave ?? 0) : 0) : 0;
+  },
+};
 // Whether a guard's held ground comes within a shape's reach: a round shape is a disc about its
 // middle as wide as its bounds, a scour a band about its line.
 function reaches(edit, rect, g) {
@@ -735,7 +745,8 @@ export function planShape(land, want, { guarded = [] } = {}) {
   const ground = land.query(pts, 4, true);
   // A crack narrower than the gaps between these samples may pass anywhere near one, so what is
   // weighed at each is the most the shape does close by, not only what falls on the sample.
-  const NEAR = [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4], [0.28, 0.28], [-0.28, 0.28], [0.28, -0.28], [-0.28, -0.28]];
+  const NEAR = [[0, 0], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5], [0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5], [0.25, 0.25], [-0.25, 0.25], [0.25, -0.25], [-0.25, -0.25]];
+  const cols = pts.findIndex((p) => p[1] !== pts[0][1]), rows = pts.length / cols;
   const changed = [];
   let top = -Infinity, share = 1, wet = 0, raised = 0, lowest = Infinity;
   pts.forEach(([x, z], k) => {
@@ -746,18 +757,30 @@ export function planShape(land, want, { guarded = [] } = {}) {
       high = Math.max(high, s);
     }
     if (low > -0.25 && high < 0.25) return;
+    // Where it digs at all, a shape with cracks in it is taken to dig as deep as it could there.
+    if (low < -0.25 && DEEPEST[edit.kind]) low = Math.min(low, -DEEPEST[edit.kind](edit, x, z, step));
     const h = ground[k].h;
     changed.push([x, z]);
     top = Math.max(top, h + high);
     raised = Math.max(raised, high);
     lowest = Math.min(lowest, h);
-    if (h < CRATER.dry + 0.5) { wet++; return; }
-    if (low < -0.25) share = Math.min(share, (h - CRATER.dry) / -low);
+    if (low >= -0.25) return;
+    // The sea's line is kept everywhere under it, not only at these samples: the ground anywhere
+    // about one is taken to lie as low as the lowest of its neighbours, and a little lower.
+    const i = k % cols, j = (k - i) / cols;
+    let floor = h;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      const ii = i + di, jj = j + dj;
+      if (ii >= 0 && jj >= 0 && ii < cols && jj < rows) floor = Math.min(floor, ground[jj * cols + ii].h);
+    }
+    floor -= SHAPE.margin;
+    if (floor < CRATER.dry + 0.5) { wet++; return; }
+    share = Math.min(share, (floor - CRATER.dry) / -low);
   });
   if (!changed.length) return refuse('Nowhere to strike');
   if (!DEPTHS[edit.kind].length) {
     if (lowest < -SHAPE.shoal) return refuse('The sea is too deep here for fire to rise');
-  } else if (wet > changed.length * SHAPE.wet || share < SHAPE.shallowest) return refuse('The sea would come in. Not yet');
+  } else if (wet > 0 || share < SHAPE.shallowest) return refuse('The sea would come in. Not yet');
   if (share < 1) for (const name of DEPTHS[edit.kind]) edit[name] *= share;
   edit.top = top + 20;
   // What it raises is ground laid on ground: weighed as one heap lying over the whole of it.

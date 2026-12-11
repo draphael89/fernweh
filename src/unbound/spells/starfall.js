@@ -101,8 +101,8 @@ export function starfall(S, air, target) {
     S.time.slow(0.4, 40);
     fx.scorch(x, z, N.r * 1.7);
     const up = V.add(mid, [0, 20, 0]);
-    air.glow(up, { r: N.r * 1.1, power: 22, life: 0.55, hue: HUE.white, swell: 1.2 });
-    air.shell(up, { r0: N.r * 0.2, r1: N.r * 3.4, life: 1.1, power: 3.2, hue: HUE.star });
+    air.glow(up, { r: N.r * 1.1, power: 13, life: 0.45, hue: HUE.white, swell: 1.2 });
+    air.shell(up, { r0: N.r * 0.2, r1: N.r * 3.4, life: 1.1, power: 2.4, hue: HUE.star });
     air.fireball(V.add(mid, [0, N.r * 0.25, 0]), { r0: N.r * 0.5, r1: N.r * 1.3, life: 13, rise: 15, hot: 0.34, thick: 1.25, seed: 3.1 });
     air.fireball(V.add(mid, [0, N.r * 0.9, 0]), { r0: N.r * 0.2, r1: N.r * 0.85, life: 11, rise: 26, hot: 0.4, thick: 1.1, seed: 8.3, wait: 0.35 });
     air.front([x, z], { reach: N.r * 5.5, life: 5, strength: 1.3, wide: 55, dust: 1 });

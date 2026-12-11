@@ -12,7 +12,7 @@
 import { program, fullscreen } from '../../gl/gl.js';
 import { CATACLYSM_GLSL, firstDraw } from '../../world/edits.js';
 
-export const MOST = { orbs: 10, beams: 14, pillars: 5, marks: 6, heats: 3 };
+export const MOST = { orbs: 16, beams: 14, pillars: 5, marks: 6, heats: 3 };
 export const ORB = { fire: 0, glow: 1, dark: 2, shell: 3 };
 export const BEAM = { streak: 0, bolt: 1 };
 export const PILLAR = { column: 0, funnel: 1 };
