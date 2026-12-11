@@ -174,7 +174,8 @@ The time is not in the track's check, because a time on this Mac cannot be made 
 check holds instead is counted: `skymass.counting` draws one frame in which each ray writes how
 often it read the noise, and `tools/unbound/living.mjs` has rows for no pass at all with no storm
 in the picture and for no more than 9 readings to a pixel of the picture with a storm seen whole
-and 19 from under it (6.3 and 12.8 today; 14 and 23 before the march was thinned). The cost
+and 19 from under it (6.3 to 6.4 and 12.8 to 13.2 today, a little different from run to run;
+14 and 23 before the march was thinned). The cost
 tool prints the same counts beside its milliseconds and takes `--times n` (the veil drawn n times
 a frame, for telling two shaders apart on a busy machine) and `--part march|join` (the join is
 under 0.2 ms; the rest is the march).
@@ -187,9 +188,9 @@ under 0.2 ms; the rest is the march).
    only for kills by the player, or near the player. (The coordinator has this for the combat
    merge; nothing here works around it.)
 2. **Track 4 (fx)**, after running its path (see "What a bolt is made of"):
-   - `S.fx.arc` from a cloud to the ground is some 3 m wide whatever its power (`motes.bolt`: the
-     width goes by the bolt's length and stops at 2.4 m), and from 110 m the joints of its ribbon
-     show as dark notches. A `width` passed through `arc()` to `motes.bolt()`, and joints that
+   - `S.fx.arc` from a cloud to the ground is as wide as it gets whatever its power (read in
+     `motes.bolt`: the width goes by the bolt's length and stops at 2.4 m; with its glow it looked
+     some 3 m in the picture), and from 110 m the joints of its ribbon show as dark notches. A `width` passed through `arc()` to `motes.bolt()`, and joints that
      meet, would let the storm use it.
    - `S.audio.thunder` gives up when four are sounding. A storm's bolts every few seconds, each
      ringing up to 10 s, fill that; this track rations its far thunder and falls back to its own
