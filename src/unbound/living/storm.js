@@ -174,7 +174,7 @@ export function createStorms(S, help, hazards, voice) {
     const cell = cells.filter(strikes).sort((a, b) => under(b, me[0], me[2]) - under(a, me[0], me[2]))[0];
     if (!cell || under(cell, me[0], me[2]) < 0.3) return 'none';
     if (time.now - answered < STORM.bolt.answer) return 'soon';
-    if (!player.alive || player.form === 'dolphin' || player.isSafe) return 'safe';
+    if (!player.alive || player.form === 'dolphin' || player.isSafe || !hazards.mayHarm(me[0], me[2])) return 'safe';
     if (held(me[0], me[2])) { spared++; return 'held'; }
     answered = time.now;
     return warn(cell, atPlayer());
