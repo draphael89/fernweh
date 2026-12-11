@@ -11,7 +11,7 @@ export const ATTACKS = {
   // the beak, and beyond that a stoop of the talons at the one foe nearest the line of flight,
   // below and ahead, so that a level pass flown by hand lands. The faster the bird, the harder.
   bird: {
-    name: 'Talons', cool: 0.45, range: 46, near: 16, half: 0.62, wide: 1.0, drop: 0.55, far: 0.7,
+    name: 'Talons', cool: 0.45, range: 46, near: 16, half: 0.62, wide: 1.0, drop: 0.55, far: 0.85,
     base: 23, perSpeed: 0.42, most: 62, knock: 7, lift: 3, stagger: 0.35,
     combo: [1, 1.15, 1.7], gap: 1.3, third: { lift: 9, knock: 10, stagger: 0.8 },
     // G in level flight: the wings beaten down at the ground, and a gale of it that throws a pack about.
@@ -124,6 +124,6 @@ export const DIRECTOR = {
     { say: 'Eagles, high and coming down.', eagle: 3 },
   ],
   // A bird that strikes what walks from out of its reach is answered: an eagle, so often, so many.
-  sky: { every: 20, most: 1, far: 130, above: 40, stay: 50 },
+  sky: { every: 25, most: 1, far: 130, above: 40, stay: 50 },
   grow: 0.08, growMost: 0.5,       // past the last wave, each round's foes have this much more health
 };

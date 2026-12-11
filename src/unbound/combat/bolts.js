@@ -7,6 +7,8 @@
 import { clamp, V } from '../../core/math.js';
 
 /** @param {any} S the shared services */
+const TURNED = 0.5;   // s: the least time a bolt turned back by a ward takes to reach whoever threw it
+
 export function createBolts(S) {
   const { combat, fx, audio, terrain, time } = S;
   /** @type {any[]} */
@@ -59,8 +61,9 @@ export function createBolts(S) {
           b.homing = back?.alive ? { c: back, turn: 6 } : null;
           b.dir = back?.alive ? V.norm(V.sub(combat.middle(back), b.pos)) : V.scale(b.dir, -1);
           b.pos = [...f.at];
-          // It comes back slower than it went, so that it can be seen coming and met in its turn.
-          b.speed = clamp(b.speed * 0.42, 34, 56);
+          // It comes back slower than it went, so that it can be seen coming and met in its turn:
+          // never sooner than half a second, however near the two stand.
+          b.speed = Math.min(clamp(b.speed * 0.42, 34, 56), back?.alive ? Math.max(V.dist(f.at, combat.middle(back)) / TURNED, 8) : 56);
           b.life = 3;
           b.age = 0;
           b.met.clear();

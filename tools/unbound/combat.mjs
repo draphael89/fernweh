@@ -563,7 +563,7 @@ export default async (kit) => {
     const reachable = (f) => f.sp !== 'eagle' || d3(f) < 9;
     if (s.form === 'wizard') {
       if (off > 0.1) want.add('KeyD'); else if (off < -0.1) want.add('KeyA');
-      if (skill && s.ward.energy > 0.25 && all.some((f) => (f.sp === 'eagle' ? f.phase === 'stoop' && d3(f) < 20 : coming(f) && f.far < 7))) want.add('KeyY');
+      if (skill && s.ward.energy > 0.25 && all.some((f) => (f.sp === 'eagle' ? f.phase === 'stoop' && d3(f) < 20 : f.sp === 'rival' ? (f.phase === 'tell' || f.phase === 'cast') && f.lands - s.now < 0.12 && f.lands - s.now > -0.6 : coming(f) && f.far < 7))) want.add('KeyY');
       else if (s.ward.on) { /* let it go first */ }
       else if (s.cool.heavy === 0 && all.some((f) => f.far < 4.5 && Math.abs(f.y - s.y) < 4)) await tap('KeyG');
       else if (s.cool.attack === 0 && Math.abs(off) < 0.22 && d3(t) < 66) await click();
@@ -610,6 +610,7 @@ export default async (kit) => {
     await hands(new Set());
     const w = await warned(t), mineHits = await mine(t);
     const seized = (await told('hurt', t, `e.kind === 'seized' && ['wolf', 'bear', 'eagle'].includes(e.what)`)).length;
+    if (process.env.COMBAT_DEBUG) console.log(`      blows: ${mineHits.map((h) => `${h.move ?? h.kind} ${Math.round(h.dealt)}${h.open > 1 ? ' open' : ''}${h.air ? ' air' : ''}`).join(', ')}`);
     return { time: s.now - began, fought: first === null ? 0 : s.now - first, taken: (await told('hurt', t)).reduce((a, h) => a + h.dealt, 0), unwarned: w.unwarned + seized, seized, fell: (await told('fallen', t)).length > 0, hp: s.hp,
       dealt: mineHits.reduce((a, h) => a + h.dealt, 0), kills: (await told('death', t, `e.mine && ${JSON.stringify(ids)}.includes(e.id)`)).length, seizedBy: (await told('hurt', t, `e.kind === 'seized'`)).map((e) => e.what).join(','), broke: (await told('combat:broke', t)).length, sky: (await told('combat:sky', t)).length, frozen: await evaluate('__frozen'), t };
   };
@@ -735,5 +736,47 @@ export default async (kit) => {
     claim('the fight is won by a hand on the keys, and then it is calm again for a while before the next omen', !!calmed && calmed.won === true && after.state === 'calm' && after.won === 1 && soon === 0 && !!next, `won in ${r1(r.fought)} s with ${Math.round(r.taken)} taken (health ${Math.round(hp0)} to ${Math.round(r.hp)}); no omen in the next ${D.calm[0] - 1} s; the next came ${next ? r1((next.tick - t1) / 120) : '?'} s after`);
     kit.control('a stepped page that did not ask is sent nothing in thirty seconds', !unasked.on && unasked.state === 'calm' && unasked.sent === 0 && noOmen === 0, `on: ${unasked.on}, ${noOmen} omens, ${unasked.sent} sent`);
     errors('the director');
+  }
+
+  // ------------------------------------------------------------------------------------------
+  if (want('rival')) {
+    console.log('  A rival wizard');
+    await open();
+    const ahead = (far) => evaluate(`(() => { const S = ${S}, b = S.player.body(), h = b.heading ?? b.yaw, f = S.player.feet(); return [f[0] + Math.sin(h) * ${far}, f[2] - Math.cos(h) * ${far}]; })()`);
+    // It is drawn with a model of its own: wait for that before it is looked at.
+    await ground(3);
+    let at = await ahead(17);
+    let t0 = await ticks();
+    const id = await check(`c.rival(${at[0]}, ${at[1]})`);
+    for (let i = 0; i < 40 && !(await check('c.rivalsReady')); i++) { await kit.waitFor?.(`${C}.rivalsReady`, 'the rival\'s model', 4000).catch(() => null); await step(2); }
+    let shot = false, most = 0;
+    for (let i = 0; i < 14 * 120; i += 6) {
+      await step(6);
+      const r = (await check('c.rivals'))[0];
+      if (!r) break;
+      if (!shot && r.mode === 'tell' && i > 120) { await step(40); await kit.shot('combat-rival-tells'); shot = true; }
+      if ((await kit.me()).hp < 35) break;
+    }
+    const tells = await told('combat:tell', t0), hurts = (await told('hurt', t0)).filter((h) => String(h.by).startsWith('rival'));
+    const gaps = hurts.map((h) => { const w = tells.filter((o) => o.now <= h.now).pop(); return w ? h.now - w.now : 0; });
+    most = Math.max(0, ...hurts.map((h) => h.dealt));
+    const stood = await check('c.rivals[0]'), ready = await check('c.rivalsReady');
+    claim('a rival wizard stands against a wizard who only stands: it shows each cast before it lets it go, and its casts hurt', id !== null && tells.length >= 2 && hurts.length >= 1 && Math.min(...gaps) >= 0.4, `${tells.length} casts shown (${[...new Set(tells.map((o) => o.cast))].join(', ')}); ${hurts.length} blows landed for ${hurts.map((h) => Math.round(h.dealt)).join(', ')}, the soonest ${r1(Math.min(...gaps))} s after it was shown`);
+    claim('nothing of a rival\'s takes more than a third of the player\'s health in one touch', hurts.length >= 1 && most <= 34, `the hardest took ${Math.round(most)}`);
+    claim('it is drawn: a model of its own, loaded', ready === true && !!stood, `ready: ${ready}; it is ${stood?.form}, '${stood?.name}', health ${Math.round(stood?.hp ?? 0)} of ${Math.round(stood?.maxHp ?? 0)}`);
+    // And a hand on the keys kills it.
+    await check('c.clear()');
+    for (const [form, digit] of [['wizard', 3], ['horse', 2]]) {
+      await risen(); await ground(digit);
+      at = await ahead(20);
+      await check(`c.rival(${at[0]}, ${at[1]})`);
+      const r = await fight({ over: async (s) => s.rivals.length === 0, skill: true, most: 120, shot: form === 'wizard' ? [{ at: 3, name: 'combat-rival-fight' }] : null });
+      const left = (await check('c.rivals')).filter((o) => o.alive).length;
+      claim(`the ${form} kills a rival wizard, by a hand on the keys`, !r.fell && left === 0 && r.dealt > 100, `${r1(r.fought)} s, ${Math.round(r.dealt)} dealt, ${Math.round(r.taken)} taken${r.fell ? ', and fell' : ''}`);
+      console.log(`    TABLE ${form.padEnd(6)} rival        wards/rolls ${!r.fell && left === 0 ? 'won ' : r.fell ? 'FELL' : 'none'} in ${r1(r.fought).toFixed(1).padStart(5)} s  taken ${String(Math.round(r.taken)).padStart(3)}  dealt ${String(Math.round(r.dealt)).padStart(3)}`);
+      await check('c.clear()');
+    }
+    kit.control('with no rival made there is none, and nothing of one is told', (await check('c.rivals.length')) === 0, `${await check('c.rivals.length')} rivals`);
+    errors('the rival');
   }
 };
