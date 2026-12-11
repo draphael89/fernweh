@@ -32,6 +32,7 @@ out vec3 vRel;
 out vec2 vUv;
 out vec4 vInfo;           // how far through its life, its own number, how near the jet's middle, what it is (0 smoke, 1 flame, 2 spark)
 out float vLong;          // how many times longer than wide it is drawn
+out float vThin;          // looking up the jet into the mouth: how much of the fire's outer body is let go
 void main() {
   const vec2 c[6] = vec2[6](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0));
   vec2 corner = c[gl_VertexID % 6];
@@ -90,6 +91,9 @@ void main() {
     float spin = g.x * TAU + (g.y - 0.5) * uJet.y * 1.6;
     if (kind == 0) corner = vec2(cos(spin) * corner.x - sin(spin) * corner.y, sin(spin) * corner.x + cos(spin) * corner.y);
   }
+  // Breathed straight at the eye, the whole jet stacks into one ball that hides the animal
+  // behind it. So its far, cooling body thins there and leaves the furnace at the mouth.
+  vThin = smoothstep(0.80, 0.97, -dot(uDir, normalize(uRoot))) * smoothstep(0.12, 0.60, tau);
   vRel = at + (a * corner.x * stretch + b * corner.y) * size;
   vUv = c[gl_VertexID % 6];
   vLong = stretch;
@@ -110,6 +114,7 @@ in vec3 vRel;
 in vec2 vUv;
 in vec4 vInfo;
 in float vLong;
+in float vThin;
 out vec4 oColor;
 void main() {
   float far = length(vRel);
@@ -133,7 +138,7 @@ void main() {
   float body = 1.0 - smoothstep(0.24, 1.0, r + n * 0.48);
   if (vInfo.w < 0.5) {
     // Smoke: what the fire turns to, dark against the sky, red-lit where it is still near the heat.
-    float a = body * smoothstep(0.0, 0.22, tau) * (1.0 - smoothstep(0.45, 1.0, tau)) * 0.30 * soft * uPower;
+    float a = body * smoothstep(0.0, 0.22, tau) * (1.0 - smoothstep(0.45, 1.0, tau)) * 0.30 * soft * uPower * (1.0 - 0.7 * vThin);
     if (a < 0.004) discard;
     vec3 lit = (sunLight(uCamPos.y + vRel.y) * (0.20 + 0.16 * vUv.y) + skyLight(vec3(0.0, 1.0, 0.0)) + uMoonLight) / PI * 0.085;
     lit += vec3(1.0, 0.24, 0.03) * (1.0 - smoothstep(0.0, 0.40, tau)) * 0.9;
@@ -143,7 +148,7 @@ void main() {
   // Fire: white only at the mouth and down the very middle of the jet, then gold, a long body
   // of orange, and a dull red where it tears into the air.
   float heat = pow(1.0 - tau, 1.5) * (0.30 + 0.45 * core + 0.25 * body) + 0.55 * core * body * (1.0 - smoothstep(0.0, 0.5, tau));
-  float a = body * smoothstep(0.0, 0.03, tau) * (1.0 - smoothstep(0.66, 1.0, tau)) * soft;
+  float a = body * smoothstep(0.0, 0.03, tau) * (1.0 - smoothstep(0.66, 1.0, tau)) * soft * (1.0 - 0.78 * vThin);
   if (a < 0.004) discard;
   vec3 col = mix(vec3(0.50, 0.022, 0.002), vec3(1.0, 0.16, 0.012), smoothstep(0.0, 0.22, heat));
   col = mix(col, vec3(1.0, 0.40, 0.045), smoothstep(0.18, 0.50, heat));
