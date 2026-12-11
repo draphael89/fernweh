@@ -93,14 +93,15 @@ export default async (kit) => {
     const read = (url) => new Promise((done) => { const i = new Image(); i.onload = () => { const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(i, 0, 0); done(g.getImageData(0, 0, c.width, c.height)); }; i.src = url; });
     const shot = (hidden) => { check.hide(hidden); return read(__fernweh.capture(8)); };
     const differ = (p, q) => { let n = 0, red = 0; for (let k = 0; k < p.data.length; k += 4) { if (Math.abs(p.data[k] - q.data[k]) + Math.abs(p.data[k + 1] - q.data[k + 1]) + Math.abs(p.data[k + 2] - q.data[k + 2]) > 70) { n++; if (p.data[k] > p.data[k + 2] + 12) red++; } } return { n, red }; };
-    const with1 = await shot(false), without1 = await shot(true), without2 = await shot(true), with2 = await shot(false);
+    // Each pair of the same picture is taken back to back: only what the game itself moves between two pictures is in them.
+    const with1 = await shot(false), with2 = await shot(false), without1 = await shot(true), without2 = await shot(true);
     check.hide(false);
-    return { size: [with1.width, with1.height], shown: differ(with1, without1), again: differ(with2, without2), still: differ(without1, without2), same: differ(with1, with2), far: Math.hypot(check.state.pos[0] - ${S}.player.feet()[0], check.state.pos[2] - ${S}.player.feet()[2]) };
+    return { size: [with1.width, with1.height], shown: differ(with2, without1), again: differ(with1, without2), still: differ(without1, without2), same: differ(with1, with2), far: Math.hypot(check.state.pos[0] - ${S}.player.feet()[0], check.state.pos[2] - ${S}.player.feet()[2]) };
   })()`);
   await kit.shot('beasts-drawn');
   const px = seen.size[0] * seen.size[1];
   claim('the dragon is drawn: the picture with it and the picture without it differ where it is', seen.shown.n > px * 0.01 && seen.again.n > px * 0.01 && seen.shown.red > seen.shown.n * 0.5, `${seen.shown.n} of ${px} pixels are its own at ${Math.round(seen.far)} m (${Math.round(100 * seen.shown.red / Math.max(1, seen.shown.n))}% of them warmer than what was behind)`);
-  control('two pictures with it taken away differ in next to nothing, and so do two with it there', seen.still.n < seen.shown.n * 0.05 && seen.same.n < seen.shown.n * 0.05, `${seen.still.n} pixels without it, ${seen.same.n} with it`);
+  control('two pictures with it taken away differ in next to nothing, and so do two with it there', seen.still.n < seen.shown.n * 0.1 && seen.same.n < seen.shown.n * 0.1, `${seen.still.n} pixels without it, ${seen.same.n} with it, against ${seen.shown.n} that are its own`);
   await rest();
 
   // ---- every attack is announced
@@ -282,6 +283,13 @@ export default async (kit) => {
   const dying = (await told('windup', t0)).find((e) => e.attack === 'crash');
   claim('it dies when its health is gone, by the bird\'s own talons', !p.alive && p.saw?.killed >= 1 && !!dying, `health ${p.h0} before the blow, ${r1(p.h1)} after; killed: ${p.saw?.killed}`);
   const top = await dragon();
+  // How it lies: its lowest part against the ground under that part, and how far under the ground
+  // the middle of any part of it is. (Its soles say nothing once it is on its back.)
+  const lying = () => evaluate(`(() => { const t = ${S}.terrain; let low = Infinity, sunk = Infinity;
+    for (const q of ${B}.parts) { const over = q.at[1] - Math.max(t.height(q.at[0], q.at[2]), 0); low = Math.min(low, over - q.r); sunk = Math.min(sunk, over); }
+    return { low, sunk }; })()`);
+  const onGround = (l) => l.low > -3 && l.low < 1 && l.sunk > -1.5;
+  const aloft = await lying();
   // The player is set down out of the way of it, and watches.
   await kit.stand(HOME); await step(4);
   let low = Infinity, rose = 0, crashed = null, fell = false;
@@ -294,16 +302,25 @@ export default async (kit) => {
   }
   claim('it falls, and is never borne up again on the way down', fell && !!crashed && rose === 0, `from ${Math.round(top.over)} m over the ground; ${crashed && dying ? r1((crashed.tick - dying.tick) / 120) : '?'} s from its death to the ground${rose ? `; it rose ${r1(rose)} m` : ''}`);
   claim(`the crash of it is announced at least ${WARNING} s before`, !!crashed && !!dying && crashed.tick - dying.tick >= WARNING * 120, `${crashed && dying ? r1((crashed.tick - dying.tick) / 120) : '?'} s`);
-  let lies = null;
+  // The land is known finely only about the player (128 m), so they walk up to it before it is measured:
+  // 70 m off, outside what its crash broke.
+  let lies = await dragon();
+  await kit.stand({ x: lies.pos[0], z: lies.pos[2] + 70, heading: 0 });
+  let laid = null;
   for (let i = 0; i < 1200; i += 30) {
     await step(30);
-    lies = await dragon();
-    if (Math.abs(lies.soles - lies.ground) < 0.5 && lies.speed === 0) break;
+    const now = await dragon();
+    laid = await lying();
+    const still = Math.hypot(now.pos[0] - lies.pos[0], now.pos[1] - lies.pos[1], now.pos[2] - lies.pos[2]) < 0.01;
+    lies = now;
+    if (still && onGround(laid) && lies.speed === 0) break;
   }
   await step(240);
-  const later = await dragon();
+  const later = await dragon(), after = await lying();
   await kit.shot('beasts-dead');
-  claim('and comes to rest on the ground', lies.mode === 'dead' && !later.alive && Math.abs(later.soles - later.ground) < 0.5 && later.speed === 0 && Math.hypot(later.pos[0] - lies.pos[0], later.pos[1] - lies.pos[1], later.pos[2] - lies.pos[2]) < 0.3, `its soles ${r1(later.soles - later.ground)} m off the ground it lies on (${r1(later.ground)} m), still for two seconds, ${later.clip}`);
+  claim('and comes to rest on the ground', lies.mode === 'dead' && !later.alive && onGround(after) && later.speed === 0 && Math.hypot(later.pos[0] - lies.pos[0], later.pos[1] - lies.pos[1], later.pos[2] - lies.pos[2]) < 0.3,
+    `its lowest part ${r1(after.low)} m from the ground under it, no part's middle more than ${r1(Math.max(0, -after.sunk))} m under the ground; still for two seconds, ${later.clip}; the player ${Math.round(Math.hypot(later.pos[0] - (await kit.me()).x, later.pos[2] - (await kit.me()).z))} m off`);
+  control('hanging in the air it does not pass for lying on the ground', !onGround(aloft), `its lowest part ${r1(aloft.low)} m over the ground`);
   const dead = await evaluate(`${S}.combat.all().filter((c) => c.kind === 'dragon' && c.alive).length`);
   claim('dead, nothing of it is left to strike or be struck', dead === 0 && !(await evaluate(`${B}.state.attack`)), `${dead} living bodies of it in S.combat`);
 

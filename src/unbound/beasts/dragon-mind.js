@@ -57,7 +57,7 @@ export const DRAGON = {
   slam: { radius: 15, damage: 22, fling: 16, warn: 0.55, least: 12 },   // struck down: it hurts who it falls on, if it fell faster than `least` m/s
   spent: 3.6,                 // s it stands on the ground after a round
   // `onGround`: within this of standing it is on the ground, and its death there is no crash: nothing falls.
-  crash: { radius: 46, damage: 90, fling: 30, crater: { r: 30, deep: 11, rim: 3.4 }, least: 0.55, warn: 1.9, onGround: 3 },
+  crash: { radius: 46, damage: 90, fling: 30, crater: { r: 42, deep: 5.5, rim: 2.4 }, least: 0.55, warn: 1.9, onGround: 3 },
 };
 
 const fwdOf = (yaw, pitch = 0) => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
@@ -192,6 +192,22 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
     m.yaw = wrap(m.yaw + clamp(wrap(yaw - m.yaw) * 2.5, -1.4, 1.4) * dt);
     m.pitch = damp(m.pitch, pitch, 5, dt);
     m.roll = damp(m.roll, 0, 4, dt);
+  }
+
+  // Lying, it is laid along the ground that is there: its length takes the slope under its head and
+  // its tail, its breadth the slope under its wings, and in a hollow or over a hump it is set half
+  // way between its middle and its ends, so neither is far under the ground nor far over it.
+  const LIE = { fore: 19, aft: 20, side: 9, most: 0.35 };
+  function lain() {
+    const f = fwdOf(m.yaw), r = [Math.cos(m.yaw), Math.sin(m.yaw)];
+    const at = (a, b) => floorAt(m.pos[0] + f[0] * a + r[0] * b, m.pos[2] + f[2] * a + r[1] * b);
+    const mid = at(0, 0), fore = at(LIE.fore, 0), aft = at(-LIE.aft, 0), left = at(0, -LIE.side), right = at(0, LIE.side);
+    const along = (fore * LIE.aft + aft * LIE.fore) / (LIE.fore + LIE.aft);
+    return {
+      y: (mid + along) / 2 + D.stand,
+      pitch: clamp(Math.atan2(fore - aft, LIE.fore + LIE.aft), -LIE.most, LIE.most),
+      roll: clamp(Math.atan2(left - right, 2 * LIE.side), -LIE.most, LIE.most),
+    };
   }
 
   // The breath it holds of its own will (a strafing run, a jet at the sky), outside the fire clip.
@@ -650,10 +666,11 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
               emit('slam', { at: [m.pos[0], g, m.pos[2]], speed: -this.vy });
             }
           } else if (this.phase === 'lie') {
-            m.pos[1] = damp(m.pos[1], g + D.stand, 8, dt);
+            const L = lain();
+            m.pos[1] = damp(m.pos[1], L.y, 8, dt); m.pitch = damp(m.pitch, L.pitch, 6, dt); m.roll = damp(m.roll, L.roll, 6, dt);
             if (this.t > D.down.time) { this.phase = 'rise'; this.t = 0; m.exposed = false; play('stand', 1.0); emit('rights', { at: [m.pos[0], g, m.pos[2]] }); }
           } else if (this.phase === 'rise') {
-            m.pos[1] = damp(m.pos[1], g + D.stand, 8, dt);
+            m.pos[1] = damp(m.pos[1], g + D.stand, 8, dt); m.pitch = damp(m.pitch, 0, 4, dt); m.roll = damp(m.roll, 0, 4, dt);
             if (this.t > 1.25) { this.phase = 'up'; this.t = 0; play('hover', 0.6); emit('roar', { strength: 0.7 }); emit('takeoff', { at: [m.pos[0], g, m.pos[2]] }); }
           } else {
             hover(dt, [m.pos[0], g + D.low + 14, m.pos[2]], m.yaw, { most: 20, clear: D.stand });
@@ -704,7 +721,11 @@ export function createDragonMind({ clips, rng, ground, lair, beat = null, measur
             // (Far from the player the land is known only roughly: as they come near and it is
             // known better, the body is laid on the ground that is there, up or down.)
             if (this.wet) { m.pos[1] -= 2.6 * dt; if (m.pos[1] < -46) { m.mode = 'gone'; return true; } }
-            else m.pos[1] += clamp(g + D.stand - m.pos[1], -16 * dt, 16 * dt);
+            else {
+              const L = lain();
+              m.pos[1] += clamp(L.y - m.pos[1], -16 * dt, 16 * dt);
+              m.pitch = damp(m.pitch, L.pitch, 4, dt); m.roll = damp(m.roll, L.roll, 4, dt);
+            }
           }
           return false;
         },
