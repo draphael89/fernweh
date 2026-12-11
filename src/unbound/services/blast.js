@@ -50,6 +50,8 @@ export function createBlast({ game, time, bus, terrain, combat, fx, audio }) {
 
     const hits = [];
     if (damage > 0 || fling > 0) {
+      // A blow may fall far from the player, where no animal is a combatant yet.
+      combat.reach(x, z, radius + 8);
       for (const { c, d } of combat.sphere(at, radius, { except: by })) {
         const fall = clamp(1 - Math.max(d, 0) / radius), k = fall * (2 - fall);
         const done = combat.damage(c, {

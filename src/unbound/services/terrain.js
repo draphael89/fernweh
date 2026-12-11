@@ -3,7 +3,8 @@
 //
 // Two kinds of question. height(), surface(), wet() and ray() read what the game already keeps
 // beside the traveller: they cost nothing and may be asked every tick, but know only the country
-// about the traveller (some 4.6 km each way; beyond it height() answers -50). query() and look()
+// about the traveller (a window 9.2 km across that follows in steps: to be trusted to about 4 km;
+// beyond it height() answers -50, and so wet() says wet). query() and look()
 // ask the GPU and wait for it: exact anywhere, and never to be asked in a tick that must not
 // stall. A spell asks them while its warning is shown, not in the frame it lands.
 //
@@ -87,12 +88,16 @@ export function createTerrain({ game }) {
 
     /**
      * A crater weighed and not yet dug: { ok: true, crater, deep } to hand to dig(), or
-     * { ok: false, why, guard? }. Asks the GPU: slow. Do it while the blow is on its way.
+     * { ok: false, why, guard? }. Asks the GPU: slow. Do it while the blow is on its way. If the
+     * land is changed before it is dug, dig() weighs it again.
      * @param {{ at: [number, number], r: number, deep: number, rim?: number }} want
      */
     planCrater(want) {
       if (!edits.room(1)) return { ok: false, why: FULL };
-      return planCrater(land, want, { guarded });
+      const plan = planCrater(land, want, { guarded });
+      // It says what was asked and which land it was weighed against, so that dig() can tell
+      // whether the land is still that land.
+      return plan.ok ? { ...plan, want: { ...want }, weighed: edits.version } : plan;
     },
 
     /**
@@ -102,7 +107,11 @@ export function createTerrain({ game }) {
      * @param {any} planOrWant
      */
     dig(planOrWant) {
-      const plan = planOrWant?.crater ? planOrWant : terrain.planCrater(planOrWant);
+      let plan = planOrWant?.crater ? planOrWant : terrain.planCrater(planOrWant);
+      // Weighed while the blow was on its way, and the land has been changed since (rock from an
+      // earlier cut came down, a cut was taken back): it is weighed again, slowly, against the
+      // land that is there now.
+      if (plan.ok && plan.want && plan.weighed !== edits.version) plan = terrain.planCrater(plan.want);
       if (!plan.ok) return plan;
       const cast = edits.cast([plan.crater]);
       if (!cast) return { ok: false, why: FULL };

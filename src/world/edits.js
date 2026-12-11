@@ -225,11 +225,15 @@ vec4 land(vec2 p, float texel) {
 }
 `;
 
+// A line of someone else's shader that a splice hangs on has moved. Said as the page loads, by
+// name, with the file the line was in and where the list of such lines is kept.
+export const moved = (who, what, file) => new Error(`${who}: ${what} is not where it was (${file}; docs/unbound.md, "Lines a splice hangs on")`);
+
 // The land's own source with the edits laid over it. The land as it was made keeps its
 // body and gives up its name.
 export function editedLand(landGlsl) {
   const made = 'vec4 land(vec2 p, float texel) {';
-  if (landGlsl.split(made).length !== 2) throw new Error('edits: land() is not where it was');
+  if (landGlsl.split(made).length !== 2) throw moved('edits', 'land()', 'src/shaders/terrain-gen.js');
   return landGlsl.replace(made, 'vec4 landMade(vec2 p, float texel) {') + EDITS_GLSL;
 }
 
@@ -242,45 +246,56 @@ export const ABOUT = 400;
 // The shaders that draw the ground and plant it, taught to read the mark. They are the game's
 // own, changed here line by line, so that without an edit in the list the game runs the very
 // shaders it always did; a line that has moved is said at once.
-function swap(src, from, to, what) {
-  if (src.split(from).length !== 2) throw new Error(`edits: ${what} is not where it was`);
+//
+// Those shaders are other hands' to change (docs/unbound.md, "Lines a splice hangs on"), so each
+// line is held by as little as will find it: a declaration by its name, whatever it is set to,
+// and a line that must be rewritten by its shape, with what its owner wrote carried over. Only
+// where the text itself is the meaning is it held whole.
+const TERRAIN = 'src/shaders/terrain.js';
+// A piece of text that must be there once, replaced whole.
+function swap(src, from, to, what, file) {
+  if (src.split(from).length !== 2) throw moved('edits', what, file);
   return src.replace(from, () => to);
 }
-function after(src, line, add, what) {
-  const found = src.match(new RegExp(line.source, 'g'));
-  if (!found || found.length !== 1) throw new Error(`edits: ${what} is not where it was`);
-  return src.replace(found[0], () => found[0] + add);
+// One line found by its shape (it must be there once), and what is made of it.
+function reline(src, line, make, what, file) {
+  const found = [...src.matchAll(new RegExp(line.source, 'g'))];
+  if (found.length !== 1) throw moved('edits', what, file);
+  return src.replace(found[0][0], () => make(found[0]));
 }
+// The same, with lines added after it.
+const after = (src, line, add, what, file) => reline(src, line, (m) => m[0] + add, what, file);
 // No tree stands on ground laid bare, in the forest drawn far off as in the trees planted.
 const markedWorld = (src) => swap(src, `float treeStands(vec2 p, vec4 land, float steep, Biome b) {
   return woodland(p, land.x, steep, land.zw, b, land.y, true);
 }`, `${FRESH_GLSL}float treeStands(vec2 p, vec4 land, float steep, Biome b) {
   return woodland(p, land.x, steep, land.zw, b, ridgeOf(land.y), true) * (1.0 - freshOf(land.y));
-}`, 'treeStands()');
+}`, 'treeStands()', 'src/shaders/world.js');
 
 export function markedTerrain(fs) {
   fs = markedWorld(fs);
-  fs = swap(fs, '\n  float ridge = t.y;\n', '\n  float fresh = freshOf(t.y);\n  float ridge = ridgeOf(t.y);\n', "the terrain's ridge");
+  fs = swap(fs, '\n  float ridge = t.y;\n', '\n  float fresh = freshOf(t.y);\n  float ridge = ridgeOf(t.y);\n', "the terrain's ridge", TERRAIN);
   // Bare ground is rock to everything that asks how steep the ground is before it grows turf.
-  fs = after(fs, /\n  float slant = [^\n]*;\n/, '  slant = max(slant, 0.45 * fresh);\n', "the terrain's slant");
-  fs = after(fs, /\n  float soil = [^\n]*;\n/, '  soil *= 1.0 - fresh;\n', "the terrain's soil");
-  fs = after(fs, /\n  float ledges = [^\n]*;\n/, '  ledges *= 1.0 - fresh;\n', "the terrain's ledges");
-  fs = after(fs, /\n  vec3 albedo = mix\(rock, meadow, soil\);\n/, `  if (fresh > 0.0) {
+  fs = after(fs, /\n  float slant = [^\n]*;\n/, '  slant = max(slant, 0.45 * fresh);\n', "the terrain's slant", TERRAIN);
+  fs = after(fs, /\n  float soil = [^\n]*;\n/, '  soil *= 1.0 - fresh;\n', "the terrain's soil", TERRAIN);
+  fs = after(fs, /\n  float ledges = [^\n]*;\n/, '  ledges *= 1.0 - fresh;\n', "the terrain's ledges", TERRAIN);
+  fs = after(fs, /\n  vec3 albedo = [^\n]*;\n/, `  if (fresh > 0.0) {
     // Laid bare by an edit: unweathered rock, paler and its beds showing; broken stone where it lies level.
     vec3 bare = rock * (1.2 + 0.28 * strata + 0.16 * seam) * vec3(1.04, 1.0, 0.95);
     bare = mix(bare, bare * (0.46 + 0.96 * fine.z), (1.0 - smoothstep(0.16, 0.42, steep)) * rockKeep);
     albedo = mix(albedo, bare, fresh);
   }
-`, "the terrain's albedo");
-  fs = swap(fs, 'ledge * (1.0 - soil) * 0.9)', 'ledge * (1.0 - soil) * 0.9 * (1.0 - fresh))', "the terrain's karst ledges");
-  fs = after(fs, /\n  snow \*= smoothstep\(0\.5, 3\.0, h\) \* \(1\.0 - b\.desert\);\n/, '  snow *= 1.0 - fresh;\n', "the terrain's snow");
+`, "the terrain's albedo", TERRAIN);
+  // No hanging forest on a karst wall laid bare: the line that mixes it in, with less of it.
+  fs = reline(fs, /\n  albedo = mix\(albedo, ([^\n]*), ledge \* ([^\n]*)\);\n/, (m) => `\n  albedo = mix(albedo, ${m[1]}, ledge * ${m[2]} * (1.0 - fresh));\n`, "the terrain's karst ledges", TERRAIN);
+  fs = after(fs, /\n  snow \*= [^\n]*;\n/, '  snow *= 1.0 - fresh;\n', "the terrain's snow", TERRAIN);
   return fs;
 }
 
 export function markedPlanting(fs) {
   fs = markedWorld(fs);
-  return after(fs, /\n  float cutFrom = cut\.y > 0\.0 \? cutReach\(cut\.x, cut\.z\) : 1000\.0;\n/,
-    '  // Nothing has grown yet where an edit laid the ground bare.\n  if (freshOf(t.y) > 0.3) return;\n', 'the planting');
+  return after(fs, /\n  float cutFrom = [^\n]*;\n/,
+    '  // Nothing has grown yet where an edit laid the ground bare.\n  if (freshOf(t.y) > 0.3) return;\n', 'the planting', 'src/shaders/plants.js');
 }
 
 // The GPU builds a shader at its first draw into each kind of target, and for one the size of the

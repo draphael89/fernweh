@@ -15,7 +15,7 @@ import { clamp, wrap, V } from '../../core/math.js';
 export const FORMS = ['bird', 'horse', 'wizard'];
 export const PLAYER = {
   hp: 100,
-  seized: 26,          // health taken by a thing of the base game that would have carried you off
+  seized: 26,          // health taken by a thing of the base game that would have carried you off (never the last of it)
   seizedSafe: 1.2,     // and seconds nothing more can touch you after it
   fallen: 2.2,         // seconds between falling and rising again
   risen: 3.5,          // seconds safe after rising
@@ -176,8 +176,11 @@ export function createPlayer({ game, time, bus, combat, fx, terrain }) {
     onWake: () => { legs = null; },
     onReset: () => { legs = null; },
     // Nothing carries the player off in Unbound: it is a wound instead, and never two at once.
+    // It never takes the last of the health either. What seizes is the base game's own (a
+    // stampede, a stoop, a fire stood in), with none of Unbound's warnings before it, and nothing
+    // here kills without a warning that could have been read.
     canSeize: (by) => {
-      if (me.alive) combat.damage(me, { amount: PLAYER.seized, kind: 'seized', name: by, stagger: 0.25 });
+      if (me.alive) combat.damage(me, { amount: Math.min(PLAYER.seized, Math.max(me.hp - 1, 0)), kind: 'seized', name: by, stagger: 0.25 });
       combat.shield(me, PLAYER.seizedSafe);
       return false;
     },

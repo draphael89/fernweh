@@ -7,7 +7,7 @@
 // and sea cloud reflections all read the exact same drifting rift. markedCloudSteady() adds
 // reactive history rejection in CLOUD_STEADY_FS so torn clouds never ghost or smear.
 import { clamp, smoothstep } from '../core/math.js';
-import { EDITS_ON } from './edits.js';
+import { EDITS_ON, moved } from './edits.js';
 
 export const SKY_REND = {
   max: 8,             // concurrent temporary cloud rifts
@@ -182,25 +182,31 @@ float skyRendMod(vec2 p, float baseCov) {
 `;
 
 // Inject skyRendMod() into coverageAt() in any shader that includes WEATHER_GLSL (marked ?sandbox only).
+// coverageAt() and the clouds' steadying pass are src/shaders/'s, other hands' to change
+// (docs/unbound.md, "Lines a splice hangs on"). coverageAt() is found by its name and its last
+// line, `return <the cover>;`, whatever that returns, and the rift is laid over what it returns.
 export function markedSkyRend(src) {
-  const from = '  return clamp((c - (1.0 - uCloud.x)) * 2.5, 0.0, 1.0);\n}';
-  if (src.split(from).length !== 2) throw new Error('sky-rend: coverageAt() is not where it was');
-  return src.replace('float coverageAt(vec2 p) {', `${SKY_REND_GLSL}float coverageAt(vec2 p) {`)
-    .replace(from, '  return skyRendMod(p, clamp((c - (1.0 - uCloud.x)) * 2.5, 0.0, 1.0));\n}');
+  const whole = /\nfloat coverageAt\(vec2 p\) \{\n((?:[^\n]*\n)*?)  return ([^\n]*);\n\}/g;
+  const found = [...src.matchAll(whole)];
+  if (found.length !== 1) throw moved('sky-rend', 'coverageAt()', 'src/shaders/world.js');
+  const [all, body, cover] = found[0];
+  return src.replace(all, () => `\n${SKY_REND_GLSL}float coverageAt(vec2 p) {\n${body}  return skyRendMod(p, ${cover});\n}`);
 }
 
 // Reactive history rejection for CLOUD_STEADY_FS so freshly torn cloud rifts clear in <= 6 frames
-// with zero temporal ghosting (marked ?sandbox only).
+// with zero temporal ghosting (marked ?sandbox only). The pass's last line is found by its shape,
+// `oColor = mix(past, cur, <how much of the new>);`, and what its owner wrote there is kept as
+// the weight when nothing has been torn.
 export function markedCloudSteady(src) {
   const head = 'uniform float uReset;';
-  const tail = '  oColor = mix(past, cur, mix(0.14, 0.34, near * step(cur.a, 0.995)));';
-  if (src.split(head).length !== 2 || src.split(tail).length !== 2) {
-    throw new Error('sky-rend: CLOUD_STEADY_FS is not where it was');
-  }
+  const tail = [...src.matchAll(/\n  oColor = mix\(past, cur, ([^\n]*)\);\n/g)];
+  if (src.split(head).length !== 2 || tail.length !== 1) throw moved('sky-rend', 'CLOUD_STEADY_FS', 'src/shaders/clouds.js');
   src = src.replace(head, `${head}\nuniform float uSkyReact, uSkyFlash;`);
-  src = src.replace(tail, `  float baseW = mix(0.14, 0.34, near * step(cur.a, 0.995));
+  src = src.replace(tail[0][0], () => `
+  float baseW = ${tail[0][1]};
   float delta = abs(past.a - cur.a) + length(past.rgb - cur.rgb) * 0.5;
   float reject = max(uSkyFlash, smoothstep(0.025, 0.11, delta) * uSkyReact);
-  oColor = mix(past, cur, mix(baseW, 0.96, reject));`);
+  oColor = mix(past, cur, mix(baseW, 0.96, reject));
+`);
   return src;
 }

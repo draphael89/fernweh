@@ -1066,7 +1066,8 @@ async function boot() {
   // this page is not opens the page again as itself. A companion's world has no Unbound.
   ui.onBegin(() => (UNBOUND ? reopen(false) : begin()));
   ui.onUnbound(() => (UNBOUND ? begin() : reopen(true)));
-  ui.offerUnbound(!params.has('room'));
+  // Unbound has no verbs for thumbs yet (docs/unbound.md): where there are no keys it is not offered.
+  ui.offerUnbound(!params.has('room') && !inHand);
   canvas.addEventListener('click', () => {
     if (mode !== 'fly' || sheet) return;
     sound();

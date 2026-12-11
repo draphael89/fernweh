@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "play": "node tools/serve.mjs",
-    "lint": "oxlint src && node tools/arch-check.mjs",
+    "lint": "oxlint src && node tools/arch-check.mjs && node tools/splice-check.mjs",
     "typecheck": "tsc --noEmit",
     "check:wind": "node tools/wind.mjs",
     "check": "node tools/check.mjs",
@@ -15,6 +15,7 @@
     "check:rend": "node tools/rend-check.mjs",
     "check:strokes": "node tools/blade-strokes.mjs",
     "check:unbound": "node tools/unbound-check.mjs",
+    "check:splices": "node tools/splice-check.mjs",
     "capture": "node tools/capture.mjs",
     "bench": "node tools/bench.mjs"
   },

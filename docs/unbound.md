@@ -14,7 +14,7 @@ branches able to merge.
 | | |
 |---|---|
 | Address | `?unbound=1`. Every other word of the address is kept (`?seed=`, `?quality=`, `?time=`, ...). |
-| Title | A second button, **Unbound**, beside **Take wing**. Either button on the other address opens the page again under its own address and begins at once (`reopen()` in `src/main.js`). |
+| Title | A second button, **Unbound**, beside **Take wing**. Either button on the other address opens the page again under its own address and begins at once (`reopen()` in `src/main.js`). Where there are thumbs and no keys (`(hover: none) and (pointer: coarse)`) the Unbound button is not offered, because Unbound has no verbs for thumbs yet. The title's one button there is Take wing, which opens the calm game from either address, so the mode is not reached from the title by thumbs. |
 | With a companion | There is no Unbound. `?unbound=1&room=x` reads as unset (`UNBOUND` in `src/world/edits.js`), and `L` (invite) refuses while in the mode. |
 | Without the flag | Nothing changes: no file under `src/unbound/` is fetched, no shader gains a line, no key is listened for. `node tools/hunt-parity.mjs --base <an untouched copy>` proves state and pixels the same. |
 | The land | Unbound has the sandbox's blade (`B`, right button, `U`) and its own cuts. Cuts are permanent per world and kept under `fernweh:unbound:<seed>:edits`, apart from the sandbox's. |
@@ -28,24 +28,39 @@ Check it: `npm run check:unbound` (below).
 
 ## What is there now: the walking skeleton
 
-Thin, and real from end to end. Each line is proved by `npm run check:unbound`.
+Thin, and real from end to end. `npm run check:unbound` proves each line with real keys and a
+real mouse, except where a line says what is arranged or not proved. How a thing looks is judged
+from the pictures the check takes, by whoever changed it.
 
 - Three bodies, changed at once with **1** (bird), **2** (horse), **3** (wizard on foot), on the
-  ground or in the air. The new body answers the hands in the same tick. A body called up in the
-  air comes down on its feet without a stagger. In the sea you are the dolphin, as in the calm
-  game: 2 and 3 rest there, and 1 leaves the water on the wing the game's own way.
-- One attack each on the **left button**: the bird's talons (a cone ahead, harder the faster it
-  flies), the horse's hooves (a round blow ahead of it), the wizard's bolt (a line from the hand,
-  bent a little toward what is nearest the middle of the picture).
-- Wolves and bears come for you. Each warns before it strikes (a wolf crouches 0.7 s, a bear
-  rears 1.0 s, a red ring closes under it, it gives voice) and a strike only lands on a player
-  still in reach when the warning ends. No more than two strike at a time.
+  ground or in the air. On the ground the new body answers the hands within a quarter of a
+  second, and so does the bird in the air: the check holds both to that. A horse or a wizard
+  called up in the air is not steered yet. It falls from where the bird was (from 40 m the horse
+  is down in about 2 s and the wizard in about 4 s) and lands on its feet without a stagger, but
+  until it lands the hands turn the eye and nothing else. Making that fall answer the hands is
+  track 3's. In the sea you are the dolphin, as in the calm game: 2 and 3 rest there, and 1
+  leaves the water on the wing the game's own way.
+- One attack each on the **left button**: the bird's talons (a cone 15 m long and about 35
+  degrees to each side of the beak, harder the faster it flies), the horse's hooves (a round blow
+  ahead of it), the wizard's bolt (a line from the hand, bent a little toward what is nearest the
+  middle of the picture). The talons reach the ground only from low down: in level flight from
+  under some 8 m, or in a dive. The check begins each of the bird's passes low, with the wolf
+  10 m ahead; a kill from a pass flown by hand is not proved.
+- Wolves and bears come for you, on foot or on hooves. Each warns before it strikes (a wolf
+  crouches 0.7 s, a bear rears 1.0 s, a red ring closes under it, it gives voice) and a strike
+  only lands on a player still in reach when the warning ends. No more than two strike at a time.
+  No foe of Unbound's can reach the bird yet.
+- What the calm game would have carried you off for (a stampede, a stoop, a fire stood in) is a
+  wound here: 26 health, and never the last of it, because those come with none of Unbound's
+  warnings and nothing kills without one.
 - Health, a fall, and rising again whole after 2.2 s, on the wing, safe for 3.5 s.
-- One spell, **4**, Smite: a warning of 0.55 s on the ground you look at, then a crater 52 m
-  across cut into the land for good, everything within 36 m hurt and thrown, trees felled, the
-  ground blackened, a light that falls on the land around, a shock ring over the picture, an
-  impact frame, and the sound of it. On held ground the cut is refused, the reason is said, and
-  the blow still falls on whatever stands there.
+- One spell, **4**, Smite: a warning of 0.55 s on the ground you look at, near or far (the check
+  kills a wolf 770 m off; past about 4 km the blast is poorer: `S.blast`, below), then
+  a crater 52 m across cut into the land for good, everything within 36 m hurt and thrown, trees
+  felled, the ground blackened, a light that falls on the land around, a shock ring over the
+  picture, an impact frame, and the sound of it. On held ground the cut is refused, the reason is
+  said, and the blow still falls on whatever stands there. It never hurts its caster, though a
+  crater under your own feet takes the ground from under you.
 - A key card on screen (**`** hides it), a health bar, a bar for the foe you are fighting.
 
 ## How it is put together
@@ -69,8 +84,11 @@ A tick, in order (120 a second):
    track with a standing line to say.
 
 A frame: `eye(eye, alpha, dt)` for each track, then `view(picture, alpha, dt)`: the player
-service, the combat service, each track, then `fx.view` (which packs lights, rings and the impact
-frame into the picture).
+service, the combat service, each track (each with bags of its own for what it feeds its shaders:
+"Render seams"), then `fx.view` (which packs lights, rings and the impact frame into the
+picture). In a photograph they are all called, with `picture.playing` false and `alpha` 1: a
+photograph is the world of play held still, with the wizard and every track's things in it and
+none of the HUD. On the title only `fx.view` is.
 
 ### The hooks `src/main.js` calls
 
@@ -86,7 +104,7 @@ This is the whole set, and it is fixed. No track edits `src/main.js`.
 | `after(dt)` | after the body and the living world moved | nothing |
 | `prompt()` | each tick | a line or `null` |
 | `eye(eye, alpha, dt)` | each frame, before the picture is made | nothing: it may nudge `eye` |
-| `view(picture, alpha, dt)` | each frame, before `renderer.render(picture)` | nothing: it adds to `picture` |
+| `view(picture, alpha, dt)` | each frame, before `renderer.render(picture)`. A track's `view` is called in play and under a photograph, not on the title | nothing: it adds to `picture` |
 | `busy()` | when the sandbox asks whether the blade is free | `true` to keep it sheathed |
 | `begin()` | when the title is left | nothing |
 
@@ -113,7 +131,8 @@ standing, lockPointer`. A track reaches it as `S.game`. Prefer a service where o
                                 //   opts.focus = { x, y, z }  on the ground (the eye leans to it within 10 m)
                                 //   opts.foe = { pos: [x, y, z], phase }  on the wing
   eye(eye, alpha, dt),          // the eye a frame is drawn from: push or widen it, never take it over
-  view(picture, alpha, dt),     // what a frame is drawn with: add to it
+  view(picture, alpha, dt),     // what a frame is drawn with: add to it. In play and under a photograph
+                                //   (picture.playing says which); picture.uniforms and picture.final are yours alone
   prompt() -> string | null,    // a line to say this tick
   busy() -> boolean,            // true while the track has the player's aim (the blade stays sheathed)
   begin(),                      // play has begun
@@ -225,13 +244,24 @@ terrain.look(point = [0.5, 0.5])   // what the eye first meets through a point o
 terrain.ray(from, dir, far = 1200) // -> { at: [x, y, z], t, kind } or null. Cheap, true near the traveller
 terrain.held(x, z, r)       // the guards (held places) within r of a point: [{ kind, id, say, a, b, r }]
 terrain.planCrater({ at: [x, z], r, deep, rim })   // -> { ok: true, crater, deep } | { ok: false, why, guard }. GPU: slow
-terrain.dig(planOrWant)     // -> { ok: true, cast, crater } | { ok: false, why }. Refused, nothing changes
+terrain.dig(planOrWant)     // -> { ok: true, cast, crater } | { ok: false, why }. Refused, nothing changes.
+                            //   A plan weighed before the land last changed is weighed again here (slow)
 terrain.undo()              // takes back the last change to the land
 terrain.reachOf(r)          // how far out a crater of radius r changes anything (1.5 r)
 terrain.edits               // the edits that stand, read only
 ```
 
 Weigh a cut while the blow is on its way (`planCrater` during the warning), and dig when it lands.
+If anything changed the land in between (another spell, the blade's rock coming down, `U`), the
+plan is of land that is no longer there, so `dig()` weighs it again and may refuse it then: read
+what `dig()` or `S.blast()` returns, not the plan, to know whether the land was cut.
+
+`height()`, `surface()`, `wet()` and `ray()` know only the land kept about the player: a window
+9.2 km across that follows the player in steps, so it is to be trusted to about 4 km and no
+farther. Beyond it `height()` answers -50 and `wet()` says wet (measured: dry land 4.25 km off
+read as -50 and wet). `query()`, `look()` and `planCrater()` ask the land itself and are exact
+anywhere; `look()` follows the eye's line for 12 km (measured: it met land 10.4 km off) and says
+`sky` beyond that.
 
 ### `S.combat` (`services/combat.js`)
 
@@ -246,7 +276,9 @@ c = { id, kind, name, team, radius, height, mass, maxHp, hp, alive, x, y, z,   /
 Teams: `'player'`, `'wild'` (wolf, bear, eagle), `'grazer'` (never hostile). A track adds its own
 team names for its own sides. Animals of the living world within 460 m of the player are
 combatants without anyone adding them (`id: 'life<n>'`), with their health read from and written
-to the life sim; their full health is `NATIVE_HP[species] * (0.5 + 0.5 * size)`.
+to the life sim; their full health is `NATIVE_HP[species] * (0.5 + 0.5 * size)`. Farther off they
+are not, and `sphere`, `segment` and `cone` find nobody there until `combat.reach()` is asked:
+`S.blast()` asks it for every blast, and anything else that strikes far from the player must.
 
 ```js
 combat.add(spec) -> c       // spec: { id?, kind, name?, team, radius, height, mass, maxHp, hp?,
@@ -256,6 +288,7 @@ combat.damage(target, hit) -> { dealt, killed, hp, blocked }
     // hit: { amount, by?, kind?, from?: [x, y, z], knock?, lift?, stagger?, heavy?, at? }
     // Does all of it: the health, the knockback (target.push), the stagger, the spark (fx.hit),
     // the sound (audio.hit), a freeze if heavy or a kill, onHit/onDeath, the bus.
+combat.reach(x, z, r)       // makes combatants of the animals within r of a place, however far from the player
 combat.get(id), combat.of(native), combat.all(), combat.count
 combat.hostile(a, b)
 combat.middle(c) -> [x, y, z]
@@ -297,7 +330,13 @@ player.legs                 // the wizard's own legs while that is the body (src
 
 The player service holds the traveller's one extension slot (the wizard on foot). Nothing else
 in Unbound may call `traveller.setExtension`. Things of the base game that would carry the player
-off (`canSeize`) take health instead.
+off (`canSeize`: a stampede, a stoop, a fire stood in) take health instead, and never the last
+of it: they give none of Unbound's warnings.
+
+The player's numbers are `PLAYER` in this file, and so track 3's to tune: full health (100), what
+a seizing takes (26), how long a fall lasts (2.2 s) and how long the peace after it (3.5 s), how
+fast the wizard comes down from the sky. Track 2 owns what a blow takes and the health bar that
+shows it; it reads `player.hp` and `player.maxHp` and does not keep numbers of the player's.
 
 ### `S.blast` (`services/blast.js`)
 
@@ -313,6 +352,9 @@ S.blast({ at: [x, y, z], radius, damage, fling, lift, by, kind,
 ```
 
 Damage and throw fall away from the middle to nothing at `radius`. `by` is never hurt by it.
+A blast far from the player finds the animals there (`combat.reach`). Farther than about 4 km
+from the player it takes the ground for wet (see `S.terrain`), so it fells and blackens nothing:
+a spell that strikes that far must be given a better answer first, which is track 1's to make.
 
 ### `S.fx` (`services/fx.js`)
 
@@ -353,12 +395,84 @@ Nothing here is in any shader without the flag.
 | Seam | How to use it |
 |---|---|
 | Things to draw | A track returns `renderers: { solids, veils, overlays }`. A solid has `draw(frame, view, planes)` and may have `makeReady(frame, view, planes)`, `drawGlow`, `drawShadow(seen, view, planes, k)`, `prepareUnderwater`, `drawUnderwater`. A veil has `draw(frame, view, dist, planes)` (drawn over the finished scene, then filtered with it). An overlay has `draw(still, view, dist, planes)` (after filtering). |
-| The picture | `view(picture, alpha, dt)` adds to the bag the renderer draws from. Read `picture.playing`, `picture.creatures`, `picture.playerPos`; the player service writes `picture.wanderer`, `picture.mount`, `picture.hideBird`. |
+| The picture | `view(picture, alpha, dt)` adds to the bag the renderer draws from. Read `picture.playing` (false under a photograph), `picture.creatures`, `picture.playerPos`; the player service writes `picture.wanderer`, `picture.mount`, `picture.hideBird`. |
 | World lights | `fx.light()`. Underneath: `picture.lights = { count, at: Float32Array(32), hue: Float32Array(32) }`, read by `worldLights()` in `src/shaders/world-lights.js`, which is spliced into `litSurface()` and `litPBR()`. A new surface shader is lit by them when it puts `${LIT_AT('wp')}` before its call to either (or `${LIT_ADD('col', 'albedo', 'wp', 'n')}` if it sums its own light). Lit today: terrain, plants, tree impostors, the animals, the bird, the horse, the wizard. |
 | Shock rings | `fx.shockwave()`. Underneath: `picture.distort = { rings: Float32Array(16), push: [4] }`, four rings in picture space, in the last pass (`src/shaders/post.js`). |
 | Impact frame | `fx.impact()`. Underneath: `picture.impact = { amount, split, flip, ink, paper }`. |
-| Your own uniforms | `picture.uniforms = { uName: value }` goes to every world shader with the frame's own uniforms; `picture.final = { uName: value }` goes to the last pass. A name a shader does not have is passed over. This is how a track feeds a shader it owns without touching `src/render/renderer.js`. |
-| Shader splices | A line added to an existing shader under the flag is added by exact text and throws at load if its anchor has moved (see `unboundFinal()` in `src/shaders/post.js`). Without the flag the shader's text must be the very text it was. |
+| Your own uniforms | In `view()`, `picture.uniforms` goes to every world shader with the frame's own uniforms and `picture.final` to the last pass. Each track is handed two empty bags of its own for the call, and the composition root puts what it leaves in them with every other track's: write `picture.uniforms.uName = value` or `picture.uniforms = { uName: value }`, whichever you like, and nothing another track fed is lost. One name can only be one value at the shader, so name yours for your track (`uWorldHaze`, `uBeastHeat`): two tracks feeding the same name are told so on the console, once, and the later track's value is the one that arrives. A name a shader does not have is passed over. This is how a track feeds a shader it owns without touching `src/render/renderer.js`. |
+| Shader splices | A line added to an existing shader under the flag is added by text and throws at load if the line it hangs on has gone. Without the flag the shader's text must be the very text it was. The lines that are hung on today, whose each is, and what its owner may and may not change: the next section. |
+
+## Lines a splice hangs on
+
+The sandbox and Unbound do not rewrite the game's shaders. Under their flag they add lines to
+them by finding a line that is already there, so that without the flag every shader is the very
+text it always was. Most of those additions are track 1's (the land's edits, the shock through
+the grass, the sea and the sky torn), and most of the lines they hang on are in files that
+tracks 5 and 7 own and are there to change.
+
+**If one of these lines goes, `?unbound=1` and `?sandbox` do not open at all**, while Take wing
+and every check of the calm game stay green. So:
+
+- `npm run lint` builds every one of them without a browser, under both flags, in a second
+  (`node tools/splice-check.mjs`, also `npm run check:splices`). Run it after any change to a
+  shader. It names the line that has gone and the file it was in.
+- The owner of a file keeps the lines listed for it. Each is held by as little as will find it,
+  and the table says how much that is. **The name**: the line still begins as shown, is one line
+  ending in its `;` with no comment after it, and is the only line in the shader that begins so;
+  what it is set to is the owner's to change. **The shape**: the words shown stay, on one line,
+  and what stands for `…` is the owner's. **Whole**: every character. Put new work on lines of
+  its own beside them.
+- A line that has to change beyond that is an "Asked of others" to the track whose splice hangs
+  on it (rule 1): that track changes its splice in its own file, in the same merge.
+- Whoever adds a splice holds its line by the name or the shape wherever that is enough, builds
+  the spliced shader in its own check (`tools/unbound/<track>.mjs`), and writes the line under
+  "Asked of others" for this table and for `tools/splice-check.mjs`, which are the lead's.
+
+Indents are part of every line below: two spaces, as in the function's own body.
+
+| In (owner) | Kept | How much | Hung on it (owner) |
+|---|---|---|---|
+| `src/shaders/terrain.js`, `TERRAIN_FS` (5) | `float ridge = t.y;` | whole | `markedTerrain()` in `src/world/edits.js` (1): the mark an edit leaves is read out of the ridge. Built in `src/render/ground.js` |
+| the same | `float slant = …;` · `float soil = …;` · `float ledges = …;` · `vec3 albedo = …;` | the name | the same: a line is added after each. They read `t`, `rock`, `strata`, `seam`, `fine`, `steep`, `rockKeep`, which must be declared above the albedo's line |
+| the same | `albedo = mix(albedo, …, ledge * …);` (the karst ledges) | the shape | the same: less of it on ground laid bare |
+| the same | `snow *= …;` | the name | the same |
+| `src/shaders/world.js`, `WORLD_GLSL` (5) | `treeStands()`, all three lines of it | whole | `markedWorld()` in `src/world/edits.js` (1): no tree on ground laid bare. Built into the ground and the planting |
+| `src/shaders/world.js`, `WEATHER_GLSL` (5) | `float coverageAt(vec2 p) {` and its end: `return …;` on one line, then `}` | the shape | `markedSkyRend()` in `src/world/sky-rend.js` (1): the rift is laid over what it returns. Built in `ground.js`, `vegetation.js`, `renderer.js`, `clouds.js` |
+| `src/shaders/world.js`, `LIGHT_GLSL` (5) | `${LIT_SURFACE}` in the sum `litSurface()` returns; `${LIT_PBR}` before the reflections of `litPBR()` | whole | the world's lights, `src/shaders/world-lights.js` (4) |
+| `src/shaders/plants.js`, `PLANT_PASS_FS` (5) | `float cutFrom = …;` | the name | `markedPlanting()` in `src/world/edits.js` (1): nothing is planted on ground laid bare. It reads `t` there. Built in `src/render/vegetation.js` |
+| `src/shaders/terrain-gen.js`, `LAND_GLSL` (5) | `vec4 land(vec2 p, float texel) {` | whole | `editedLand()` in `src/world/edits.js` (1): the land as made keeps its body and gives up its name. What it returns stays what it is: `.x` the height, `.y` the ridge (the mark is laid in it), `.zw` the climate |
+| `src/shaders/terrain-gen.js`, `TERRAIN_GEN_FS` (5) | `LAND_GLSL`, whole and once | whole | `src/world/terrain-map.js` (5) swaps it for the edited land by its own text. If it is not there nothing throws and no cut shows: only `splice-check` says so |
+| `src/world/gust.js`, `GUST_GLSL` (7) | `float gustAt(vec2 p, float t) {` and its end: `return …;` on one line, then `}` | the shape | `markedGust()` in `src/world/shock.js` (1): the shock is added to the wind. Built in `ground.js`, `vegetation.js`, `renderer.js` |
+| `src/shaders/clouds.js`, `CLOUD_STEADY_FS` (5) | `uniform float uReset;` | whole | `markedCloudSteady()` in `src/world/sky-rend.js` (1) |
+| the same | `oColor = mix(past, cur, …);` | the shape | the same: what stands for `…` is kept as the weight when nothing is torn |
+| `src/shaders/composite.js`, `COMPOSITE_FS` (5) | `vec3 water(vec3 rd, float tw, float tScene, float jitter) {` | whole | `markedSeaRend()` in `src/world/sea-rend.js` (1). Built in `src/render/renderer.js` |
+| the same, in `water()` | `vec3 p = uCamPos + rd * tw;` and under it `p.y = 0.0;` | whole | the same: the sea's surface is lifted into walls there |
+| the same, in `water()` | `vec3 n = waveNormal(…);` | the name | the same. It reads `footprint` and writes `n` and `roughness` |
+| the same, in `water()` | `body += … * through * …;` | the shape | the same. It reads `through`, `lightIn`, `shadow` and writes `body` |
+| the same, in `water()` | `foam = clamp(foam + …, 0.0, 1.0);` | the shape | the same: its lace is added to whatever is summed there |
+| the same, in `main()` | `tw = crossingHit(…);` | the name | the same |
+| the same, in `main()` | `} else if (tScene < 150000.0) {` and under it `col = texture(uColor, suv).rgb;` | whole | the same: the bed of a parted sea is wetted there |
+| `src/world/habitat.js` (7) | `${LAND_GLSL}` whole in its shader, and `forestDensity(p, t.x, steep, t.zw)` once in it | whole | its own splice, in the same file, which calls track 1's `editedLand()` and `freshOf()` |
+| `src/shaders/post.js` (4) | the last pass, as `unboundFinal()` finds it | whole | its own splice, in the same file |
+
+Two more things follow from the table. A shader that is built with the shock or the rift must
+go on holding the function they are laid into, once: `gustAt()` and `coverageAt()` in
+`TERRAIN_FS`, `TREE_VS`, `GRASS_VS` and `COMPOSITE_FS`, and `coverageAt()` in `CLOUD_MARCH_FS`
+and `CLOUD_PROBE_FS`. And what `markedSeaRend()` adds to the sea calls `terrainAt`, `finestLod`,
+`sunLight` and `gnoise` and reads `uCamPos` and `uTime`, which `COMPOSITE_FS` must go on having.
+
+The other kind of line is a place where a shader says where it is, so that the world's lights
+(a blast, a spell) fall on it: `${LIT_AT('<position>')}` before its call to `litSurface()` or
+`litPBR()`, or `${LIT_ADD(…)}` where it sums its own light. Each is empty without the flag. Take
+one out and nothing throws: that surface is simply dark to every blast. `splice-check` counts them.
+
+| In (owner) | Kept |
+|---|---|
+| `src/shaders/terrain.js` (5) | `${LIT_AT('vWorld')}` |
+| `src/shaders/plants.js` (5) | `${LIT_ADD('col', 'albedo', 'wp', 'n')}`, twice: trees and near grass, and far grass |
+| `src/shaders/impostors.js` (5) | `${LIT_ADD('col', 'albedo', 'wp', 'n')}` |
+| `src/render/bird.js`, `src/render/horse.js`, `src/render/creature-wanderer.js` (3) | `${LIT_AT('wp')}` in each |
+| `src/render/creature-shaders.js` (7) | `${LIT_AT('wp')}` |
 
 ## Land edits
 
@@ -376,9 +490,15 @@ does nothing for a number it does not know.
 | 5 to 9 | free | track 1's to give out |
 
 A new kind needs four things, all in track 1's files: its number in `KIND`, its GLSL in the
-shader dispatch, its JS twin for the CPU heights, and a plan function that asks the guards. A
-world holds 128 edit slots. An edit that would touch held ground is refused before anything is
-changed, and the caster is told why.
+shader dispatch, its JS twin for the CPU heights, and a plan function that asks the guards. An
+edit that would touch held ground is refused before anything is changed, and the caster is told why.
+
+A world holds 128 edit slots, and they are one list for everything: the blade, Smite, and every
+spell or beast or weather of any track that cuts the land. A cut takes one or more. When the list
+is full the next cut is refused (`This world can hold no more`), whoever makes it. **U** takes
+back the last cut in the list, whoever made that. A track whose work cuts the land often (a
+dragon's every breath, a storm) will fill a world in minutes: say how many slots a minute it
+spends in its notes, and ask track 1 before spending many.
 
 Held ground (never cut, never buried): the seed-42 journey's places, the wonders, the rings, the
 Sleeper, the sea's sites. `terrain.held()` and `edits.guarded(rect)` list them.
@@ -416,7 +536,8 @@ The game's own, which Unbound leaves doing what they do: `W A S D` and the arrow
 
 Nobody's: `/`, `\`, `Backspace`. A track that needs one asks in its notes (below).
 
-There are no touch or gamepad verbs for Unbound yet.
+There are no touch or gamepad verbs for Unbound yet, so where there are thumbs and no keys the
+title does not offer the mode.
 
 ## Whose files are whose
 
@@ -426,20 +547,71 @@ not to be changed.
 | Track | Owns |
 |---|---|
 | **1 spells**: the cataclysms, the land torn apart | `src/unbound/spells/**` · `src/unbound/services/blast.js` · `src/unbound/services/terrain.js` · `src/world/edits.js` · `src/world/cleave.js` · `src/world/guarded.js` · `src/world/rockfall.js` · `src/world/shock.js` · `src/world/sea-rend.js` · `src/world/sky-rend.js` · `src/spell/**` · `src/render/blade-view.js` · `src/render/slab-view.js` · `src/render/rock-view.js` |
-| **2 combat**: attacks, foes that fight, health and the HUD of a fight | `src/unbound/combat/**` · `src/unbound/services/combat.js` · `src/unbound/services/hud.js` · `src/hunt/**` except `src/hunt/legs.js` |
+| **2 combat**: attacks, foes that fight, what a blow takes and the HUD of a fight | `src/unbound/combat/**` · `src/unbound/services/combat.js` · `src/unbound/services/hud.js` · `src/hunt/**` except `src/hunt/legs.js` |
 | **3 controls**: the three bodies, shifting, the camera, the hands | `src/unbound/controls/**` · `src/unbound/services/player.js` · `src/unbound/services/keys.js` · `src/sim/traveller.js` · `src/sim/camera.js` · `src/sim/flight.js` · `src/sim/mount.js` · `src/sim/wanderer.js` · `src/sim/gaits.js` · `src/sim/swimming.js` · `src/core/input.js` · `src/hunt/legs.js` · `src/render/bird.js` · `src/render/bird-pose.js` · `src/render/horse.js` · `src/render/horse-pose.js` · `src/render/creature-wanderer.js` · `src/render/wizard-drape.js` · `src/render/wizard-gait.js` · `src/render/wizard-wool.js` |
 | **4 fx**: sparks, light, the picture bent and struck, sound | `src/unbound/fx/**` · `src/unbound/services/fx.js` · `src/unbound/services/audio.js` · `src/render/effects.js` · `src/render/post.js` · `src/shaders/post.js` · `src/shaders/world-lights.js` · `src/view/juice.js` · `src/audio/**` |
 | **5 world**: vaster and lusher: the land, its plants, sky, sea and air | `src/unbound/world/**` · `src/render/renderer.js` · `src/render/ground.js` · `src/render/vegetation.js` · `src/render/tree-impostors.js` · `src/render/foliage-atlas.js` · `src/render/plant-meshes.js` · `src/render/clouds.js` · `src/render/sky-luts.js` · `src/render/shadows.js` · `src/render/froxels.js` · `src/render/gtao.js` · `src/render/noise-textures.js` · `src/render/water-waves.js` · `src/render/sea-sparkle.js` · `src/shaders/world.js` · `src/shaders/terrain.js` · `src/shaders/terrain-gen.js` · `src/shaders/plants.js` · `src/shaders/impostors.js` · `src/shaders/sky.js` · `src/shaders/atmosphere.js` · `src/shaders/clouds.js` · `src/shaders/composite.js` · `src/shaders/biome.js` · `src/shaders/detail.js` · `src/shaders/ground-detail.js` · `src/shaders/froxels.js` · `src/shaders/gtao.js` · `src/shaders/common.js` · `src/world/terrain-map.js` · `src/world/biomes.js` · `src/world/ridge.js` |
 | **6 beasts**: a new great creature (dragons), made in Blender | `src/unbound/beasts/**` · `src/render/beasts.js` · `src/render/beast-shapes.js` · `src/render/hero-mesh.js` · `src/render/painted-mesh.js` · `src/render/mesh-io.js` · `src/render/lazy-asset.js` · `tools/blender/**` · `assets/unbound/**` |
-| **7 living**: the living world: animals, weather, fire, wizards who are not you | `src/unbound/living/**` · `src/life/**` · `src/world/habitat.js` · `src/world/weather.js` · `src/world/gust.js` · `src/world/clock.js` · `src/render/creatures.js` · `src/render/creature-mesh.js` · `src/render/creature-pose.js` · `src/render/creature-shaders.js` · `src/render/elements.js` |
+| **7 living**: the living world: animals, weather, fire | `src/unbound/living/**` · `src/life/**` · `src/world/habitat.js` · `src/world/weather.js` · `src/world/gust.js` · `src/world/clock.js` · `src/render/creatures.js` · `src/render/creature-mesh.js` · `src/render/creature-pose.js` · `src/render/creature-shaders.js` · `src/render/elements.js` |
 | **Every track, for itself** | `tools/unbound/<track>.mjs` and `tools/unbound/<track>/**` (its own check) · `docs/unbound/<track>.md` (its notes) |
 | **The lead** (frozen) | `src/main.js` · `src/unbound/index.js` · `src/unbound/keymap.js` · `src/unbound/services/time.js` · `src/unbound/services/bus.js` · `src/app/**` · `src/ui/**` · `src/gl/**` · `src/net/**` · `src/mystery/**` · `src/core/**` except `input.js` · the placed landmarks (`src/world/places.js`, `wonders.js`, `sleeper.js`, `sea-sites.js`, `spawn.js`, `carving.js`, their views and their shaders) · every existing file under `tools/` outside `tools/blender/` · `package.json` · `README.md` · `docs/unbound.md` · anything not named above |
 
-Three of those files carry a line that every track depends on. Their owners keep it as it is:
+Some of those files carry something that other tracks depend on. Their owners keep it as it is:
 
 - `src/world/edits.js` (track 1): the `UNBOUND` flag and `storageKey()`.
 - `src/render/renderer.js` (track 5): `unboundFrame()`, `unboundFinal()`, the `solids`, `veils` and `overlays` arrays, and what a draw is handed.
-- `src/shaders/world.js` (track 5): the two places `LIT_SURFACE` and `LIT_PBR` are spliced into `litSurface()` and `litPBR()`.
+- Every line in "Lines a splice hangs on" (tracks 3, 4, 5 and 7), `src/shaders/world.js`'s two places for `LIT_SURFACE` and `LIT_PBR` among them.
+- `src/render/hero-mesh.js` (track 6): it is the loader of the bird, the horse and the wizard (`src/render/bird.js`, `horse.js`, `creature-wanderer.js`: track 3's) and of the dolphin (the lead's), not only of a new beast. `HeroMesh`, `SKIN_GLSL` and `fetchHero` keep their names, what they take and what they give, and the mesh files they read keep their format. A dragon that needs more gets it in a file of track 6's own, or in something added beside these.
+- The services (`src/unbound/services/*.js`) are owned by the tracks named above, and made in `src/unbound/index.js`, which is the lead's: an owner may change what its service does and add to what it offers, and keeps the name and the meaning of every call this page lists. A service that does not exist yet cannot be added by a track, because making it is a line in `index.js`: a track offers what it has to the others through `S.tracks.<name>` (every track can read it once all are made), and asks for a service of its own under "Asked of others".
+
+### Where two tracks meet
+
+Each of these has one owner. The other track reads what the owner offers and does not build its own.
+
+| Thing | Owner | The other side |
+|---|---|---|
+| The dodge, and every other way the player's body moves | track 3 (controls). `X` is kept for it in the key table | Track 2 does not make a dodge. What a dodge does to a blow needs nothing new from track 2: `player.safe(seconds)` is a moment no hit lands in, and a strike still on its way lands only on a player still in reach when its warning ends |
+| Blocks, combos, what each attack does, how a foe fights | track 2 (combat) | Track 3 hands over the body's state through `S.player` and takes nothing of a fight into the controls |
+| Wizards who are not the player | track 2 (combat): their minds and their attacks. The rival and the duel are already its files (`src/hunt/**`) | Their bodies are track 3's code and nobody else's: the owner has decided that they use the same body code and the same command interface as the player. Track 2 hands such a wizard commands of the shape the player's hands make and does not move it any other way; if the body code cannot yet run a second wizard, that is an "Asked of others" to track 3. Track 7 does not make wizards: its living world is animals, weather and fire |
+| Soft framing: where the eye leans | track 3 (controls), in `src/sim/camera.js` and its own `aim` hook | Track 2's `aim` hook leans the eye to the nearest foe within 14 m today. Tracks are asked in order and controls is asked first, so the moment track 3 writes `opts.focus` itself, combat's lean stands down (it returns when a focus is already set). Track 2 says which foe matters (`tracks.combat.check.foes`, the `windup` event); it does not place the eye |
+| The player's health, falling and rising | track 3 (`PLAYER` in `services/player.js`) | Track 2 owns what takes health (`combat.damage`, how hard each foe hits) and the bar that shows it. It tunes its blows against the player's 100; if the fight needs the player's own numbers changed, that is an "Asked of others" to track 3 |
+| How vast the land is: its relief, the 4 km summit | track 5 (world), in `land()` behind `LUSH` | See below: the height of the land is assumed in files of three owners |
+
+**The summit and the land's height.** A summit of 4 km is not one number. Today's land is taken
+to stand under about 3 km, and that is written into these places:
+
+| Where | What it assumes | Whose |
+|---|---|---|
+| `src/shaders/terrain-gen.js`, `land()` | the octaves of relief are counted from 2900 m | track 5 |
+| `src/render/ground.js` | a tile of ground is drawn only if a box up to 2900 m is in view | track 5 |
+| `src/world/terrain-map.js` | a mountain's shadow is not looked for above 3000 m | track 5 |
+| `src/render/renderer.js` | the clouds lie between 1500 m and 3500 m (`CLOUD_BASE`, `CLOUD_TOP`) | track 5 |
+| `src/render/elements.js` | lightning comes down from 1650 m | track 7 |
+| `src/world/habitat.js` | there is no grazing above 1300 m (`grass()`) | track 7 |
+| `src/life/world.js` | land above 900 m is not counted as land to live on when a cell is surveyed | track 7 |
+| `src/world/spawn.js` | the home bay is chosen by the peaks seen from it, none counted for more than 1100 m, looked for up to 4.6 km out | the lead |
+
+Track 5 raises its own. Track 7's three do not break on a high summit, they only stop short of
+it (a bolt would begin inside the mountain): track 5 writes them under "Asked of others" and
+track 7 raises them. The lead's does not change.
+
+Every placed landmark is found by asking the land: the home bay (`spawn.js`), the journey's
+places (`places.js`), the wonders and their rings (`wonders.js`, each searched for inside its own
+6.2 km cell), the Sleeper (`sleeper.js`), the sea's sites (`sea-sites.js`). Those files are the
+lead's and frozen. So wherever `land()` answers differently under the flag, any of them may be
+found somewhere else in Unbound's world than in Take wing's, or not found at all, and no
+placement will be retuned to follow the new land. What may shift is whatever reads land that
+changed: the home bay if the land changes within 4.6 km of it, a wonder and its ring if it
+changes anywhere in the wonder's cell, the Sleeper, a place or a sea site if it changes under or
+beside it.
+
+The wonders, the rings, the Sleeper, the sea's sites and the journey's places are held by the
+owner's word, so the rule for the new relief is: under the flag, every one of them, and the home
+bay, is where it is without it. Track 5's check lists them under both addresses (the home bay,
+the journey's places, the Sleeper, the sea's sites, and the wonders and rings of every cell the
+new relief changes) and shows the two lists the same. Nothing is moved or lost by default:
+whatever cannot stay where it is, track 5 names under "Asked of others", and that is the owner's
+to decide at the merge.
 
 New files a track makes go in its own folder under `src/unbound/<track>/`. The arch check lets
 `src/unbound/` import from `core, gl, shaders, world, life, sim, render, view, hunt, spell`, and
@@ -451,7 +623,8 @@ through `S.game`.
 1. **Edit only your own files.** If you need a change in a file that is not yours, do not make
    it. Wrap what you need in your own folder if you can; otherwise write it under "Asked of
    others" in `docs/unbound/<track>.md` (which file, what, why) and work without it. The lead
-   settles those at the merge.
+   settles those at the merge. In your own files, keep what other tracks hang on ("Lines a
+   splice hangs on", "Whose files are whose"): `npm run lint` tells you when a line has gone.
 2. **Never edit `src/main.js` or `src/unbound/index.js`.** Everything you need arrives through
    `create(S)` and the hooks. If a hook is missing, that is an "Asked of others".
 3. **Without the flag, nothing changes.** Any edit outside `src/unbound/` must leave the calm
@@ -478,15 +651,23 @@ through `S.game`.
    (`kit.claim(what, ok, saw)`, `kit.control(what, fails, saw)`).
 7. **Look at it.** Take pictures of your work in the running game (`kit.shot(name)`), open them,
    and fix what looks wrong before you say it is done.
-8. **Checks that pass today still pass**: `npm run lint`, `npm run typecheck`, `npm run check`,
+8. **Checks that pass today still pass**: `npm run lint` (which builds every spliced shader:
+   `tools/splice-check.mjs`), `npm run typecheck`, `npm run check`,
    `npm run check:sandbox`, `npm run check:rend`, `npm run check:strokes`, and
    `npm run check:unbound` whole. The foundation's part of that check holds a track to its own
    numbers, read from the handles below, so retune freely: how hard a wolf bites, how long a
    spell warns, how deep a crater goes are yours. Keep the handles' names and meaning:
    `tracks.combat.check.{ ATTACKS, FOES, foes, swings, last }` (with `FOES.<wolf|bear>.{ hit, windup }`
    and `last.{ form, hits }`), `tracks.spells.check.{ SMITE, pending, casts, last }` (with
-   `SMITE.{ warn, crater.deep }` and `last.{ cut, why, killed, at }`), `S.player.maxHp`, and the
-   bus events `windup`, `strike` (`lands`), `hurt`, `fallen`, `respawn`. Its only numbers of its
+   `SMITE.{ warn, radius, crater.{ r, deep, rim } }`, `pending.at` and
+   `last.{ cut, why, killed, at }`), `S.player.maxHp`, `PLAYER.seized` in
+   `services/player.js`, and the bus events `windup`, `strike` (`lands`), `hurt`, `fallen`,
+   `respawn`. It also reads the land where a crater was cut, to see that what is drawn and
+   what is walked on are the land as cut, so these keep their meaning too (tracks 1 and 5): the
+   finest level the ground is drawn from, `land.heightTargets[0]` (texels of 2 m, its corner at
+   `land.clip[0]`, `land.clip[1]`); the window the body walks on, `land.fine.{ data, size, texel,
+   origin, pending }`, and `land.wide.pending`; `land.query()`; `edits.queue` and `edits.cast()`
+   in `src/world/edits.js`; `CRATER.dry` in `src/world/cleave.js`. Its only numbers of its
    own are the owner's: a strike or a spell warns for at least 0.4 s. If your work makes a
    foundation claim wrong for a good reason (wolves are replaced, Smite moves off `4`), say so
    under "Asked of others" and leave the claim failing rather than edit the file.
@@ -532,11 +713,11 @@ These are settled. Build to them.
 
 | Track | There now | Not there |
 |---|---|---|
-| 1 spells | Smite (`4`); the crater edit kind, saved and reloaded; `S.blast`; the sandbox's blade works in Unbound | every other spell; cuts to the sea and the sky from a spell; a spell menu |
-| 2 combat | one attack a body; wolves and bears with wind-ups; attack tokens; health, fall, rise | eagles against the bird (nothing can reach the bird yet); blocks, dodges, combos; foes with ranged attacks; wizards as foes |
-| 3 controls | instant shifting on the ground and in the air; the wizard on foot; a soft lean toward a near foe | a dodge; aim that feels good on each body; a fall of the wizard's own (it only doubles over); anything for the dolphin but leaving the sea; touch and gamepad |
+| 1 spells | Smite (`4`), near or far; the crater edit kind, saved and reloaded; `S.blast`; the sandbox's blade works in Unbound | every other spell; cuts to the sea and the sky from a spell; a spell menu; a blast more than about 4 km from the player that knows dry ground from wet (today it fells and blackens nothing there); a spell that can hurt its caster |
+| 2 combat | one attack a body; wolves and bears with wind-ups, against the wizard and the horse; attack tokens; the health bar and the foe's | eagles against the bird (nothing can reach the bird yet); a bird's attack that lands from a level pass flown by hand (its talons reach the ground only from under some 8 m); blocks, combos; foes with ranged attacks; wizards as foes |
+| 3 controls | instant shifting on the ground and in the air; the wizard on foot; health, a fall and rising again (`PLAYER`) | the dodge (`X`); a body called up in the air that answers the hands before it lands; the soft framing of a foe (track 2's lean stands in for it); aim that feels good on each body; a fall of the wizard's own (it only doubles over); anything for the dolphin but leaving the sea; touch and gamepad |
 | 4 fx | sparks, rings, world lights, shock rings, impact frames, built on the game's own particles and sounds | effects and sounds made for Unbound; from the ground the explosion is mostly dust and reads thin |
-| 5 world | the stub only | all of it: the 4 km summit seen from the home bay, lusher land |
+| 5 world | the stub only | all of it: the 4 km summit seen from the home bay (not measured yet; "The summit and the land's height" says what stands in its way), lusher land |
 | 6 beasts | the stub only | all of it |
 | 7 living | the stub only; animals are combatants through `S.combat` | all of it |
 

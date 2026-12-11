@@ -62,8 +62,11 @@ export function create(S) {
       // Ground that may not be cut is not felled, burnt or blackened either: only what stands on it is struck.
       fell: cut, scorch: cut, fire: cut,
     });
-    if (kind === 'land' && !cut && plan.why) S.say(plan.why);
-    last = { at, kind, cut, why: plan.why ?? null, hits: told.hits.length, killed: told.killed, felled: told.felled, cast: told.crater?.cast ?? null };
+    // What was cut is what the blast says was cut: a cut weighed before the land changed is
+    // weighed again as it is dug (services/terrain.js), and may be refused then.
+    const dug = told.crater ? !!told.crater.ok : false, why = told.crater?.why ?? plan.why ?? null;
+    if (kind === 'land' && !dug && why) S.say(why);
+    last = { at, kind, cut: dug, why, hits: told.hits.length, killed: told.killed, felled: told.felled, cast: told.crater?.cast ?? null };
   }
 
   return {

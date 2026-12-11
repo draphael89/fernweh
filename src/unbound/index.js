@@ -14,7 +14,9 @@
 //   aim(opts, dt)                before the camera is placed: what it softly keeps in view, never a lock.
 //                                opts.focus = { x, y, z } on the ground, opts.foe = { pos, phase } on the wing
 //   eye(eye, alpha, dt)          the eye a frame is drawn from, to push or widen (never to take over)
-//   view(picture, alpha, dt)     what a frame is drawn with: add to it, never take from it
+//   view(picture, alpha, dt)     what a frame is drawn with: add to it, never take from it. Called in
+//                                play and under a photograph (picture.playing says which), not on the title.
+//                                picture.uniforms and picture.final are the track's own for the call
 //   prompt() -> string | null    a line to say this tick
 //   busy() -> boolean            true while the track has the player's aim (the blade stays sheathed)
 //   begin()                      play has begun
@@ -97,6 +99,24 @@ export async function createUnbound(game) {
     complained.add(key);
     console.error(`unbound: ${key} failed (said once):`, e);
   }
+  // What a track fed its shaders this frame (picture.uniforms, picture.final), put with what the
+  // tracks before it fed. Whatever way a track wrote it, by adding to the bag it was handed or by
+  // putting a bag of its own there, nothing an earlier track fed is lost. A name two tracks feed
+  // can only be one of them at the shader, so that is said, once.
+  /** @type {Map<string, string>} */
+  const fedBy = new Map();
+  function gather(into, bag, t, which) {
+    if (!bag || typeof bag !== 'object') return;
+    for (const name of Object.keys(bag)) {
+      const key = `${which}.${name}`, first = fedBy.get(key);
+      if (first === undefined) fedBy.set(key, t.name);
+      else if (first !== t.name && name in into && !complained.has(key)) {
+        complained.add(key);
+        console.error(`unbound: ${first} and ${t.name} both feed picture.${which}.${name}: only the later reaches the shader (said once; docs/unbound.md, "Render seams")`);
+      }
+      into[name] = bag[name];
+    }
+  }
 
   let begun = false;
   return {
@@ -145,14 +165,31 @@ export async function createUnbound(game) {
     // The eye a frame is drawn from.
     eye(eye, alpha, dt) { each('eye', eye, alpha, dt); },
     // What a frame is drawn with. The HUD is in the picture only in play: a photograph, a sheet
-    // and the title have none of it (asked here, since no tick runs under a photograph).
+    // and the title have none of it (asked here, since no tick runs under a photograph). The
+    // world of a photograph is the world of play held still, so everything else is drawn there as
+    // it stood (alpha 1, as the game poses its own bodies for one); the title has none of the mode.
+    //
+    // Each track is handed two bags of its own for the call, picture.uniforms and picture.final,
+    // and what it leaves in them is put with the rest: the renderer gets one of each for the
+    // frame, with every track's values in it (gather(), above).
     view(picture, alpha, dt) {
       hud.show(playing());
-      if (picture.playing) {
-        player.view(picture, alpha);
+      const uniforms = {}, final = {};
+      if (game.getMode() !== 'title') {
+        const a = picture.playing ? alpha : 1;
+        player.view(picture, a);
         combat.view(picture);
-        each('view', picture, alpha, dt);
+        for (const t of tracks) {
+          if (!t.view) continue;
+          picture.uniforms = {};
+          picture.final = {};
+          try { t.view(picture, a, dt); } catch (e) { complain(t, 'view', e); }
+          gather(uniforms, picture.uniforms, t, 'uniforms');
+          gather(final, picture.final, t, 'final');
+        }
       }
+      picture.uniforms = uniforms;
+      picture.final = final;
       fx.view(picture);
     },
     // True while a track has the player's aim: the sandbox's blade is not to be drawn.

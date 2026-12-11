@@ -102,14 +102,19 @@ export function createCombat({ game, time, bus, fx, audio }) {
     return c;
   }
 
-  // The animals near the player are kept as combatants; those long gone are let go.
-  function sync(px, pz) {
-    life.near(px, pz, NEAR, (n) => {
+  // The animals near a place are made combatants.
+  function reach(x, z, r) {
+    life.near(x, z, r, (n) => {
       if (n !== life.player && !n.guest && n.alive && !natives.has(n.id)) adapt(n);
     });
+  }
+  // The animals near the player are kept as combatants; those long gone are let go, once
+  // anything that threw them has set them down.
+  function sync(px, pz) {
+    reach(px, pz, NEAR);
     for (const [id, c] of natives) {
       const n = c.native;
-      if (n.gone || (!n.alive && !flung.has(id)) || Math.hypot(n.x - px, n.z - pz) > FAR) remove(c);
+      if (n.gone || (!flung.has(id) && (!n.alive || Math.hypot(n.x - px, n.z - pz) > FAR))) remove(c);
     }
   }
 
@@ -203,6 +208,12 @@ export function createCombat({ game, time, bus, fx, audio }) {
       brains[sp].push(fn);
       return () => { brains[sp] = brains[sp].filter((f) => f !== fn); };
     },
+    /**
+     * Makes combatants of the living world's animals within `r` of a place, however far that is
+     * from the player: a blow that falls far off asks this first, or it would find nobody there.
+     * @param {number} x @param {number} z @param {number} r
+     */
+    reach,
     /** @param {string | number} id */
     get: (id) => all.get(id) ?? null,
     /** The combatant an animal of the living world is, if it is near enough to be one. @param {any} native */
