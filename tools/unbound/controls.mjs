@@ -3,10 +3,11 @@
 //   UNBOUND_CONTROLS=a,c npm run check:unbound -- --only controls     (some of its parts: a b c d)
 //
 // It drives the game with real keys and a real mouse, counts in ticks of the world (120 to the
-// second, never the wall clock), and reads what the body did. Beside every claim stands a control
+// second, never the wall clock), and reads what the body did. Beside most claims stands a control
 // that must come out the other way: the same measurement with the hands off, or with the thing
 // switched off (player.plain: the bodies as they were before this track; check.soft: the framing
-// off; the wind made free).
+// off; the wind made free). A row with no control of its own carries its comparison inside it
+// (before and after, with and without) or is a count; docs/unbound/controls.md lists them.
 //
 // What a real hand cannot do in a headless browser is said where it matters: the pointer cannot be
 // held there, so the view is turned by a drag with the left button, which the game also answers.

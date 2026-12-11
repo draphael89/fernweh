@@ -16,7 +16,7 @@ command (`cmd.agile`), and a command without them moves the calm game's body to 
 |---|---|---|---|
 | **1 2 3** | Change body at once, on the ground or in the air. The new body keeps the old one's pace and climb and answers the hands at once. In the sea **1** leaves the water on the wing and **2**, **3** rest | the same | the same |
 | **X** dodge | Rolls aside, to the hand that is steering, else away from the foe the eye keeps. Safe for 0.42 s | Springs aside off all four, about 4.4 m, across the way the keys ask, else away from the foe. Safe for 0.34 s | Rolls about 4.6 m the way the keys ask, or back from where it looks. Safe for 0.30 s, and not again for 0.5 s |
-| **Z** | Held: the wings are thrown open. It sheds speed (50 to 18 m/s in 1.25 s), floats, and comes round faster | Bolts: at a gallop at once (18 m/s from a stand, 8 ticks after the press). Not again for 2.2 s. Costs no wind | Blinks: 13 m the way the keys ask, or on along the look, as far as the way is open. Safe for 0.22 s, not again for 1.1 s |
+| **Z** | Held: the wings are thrown open. It sheds speed (50 to 17 m/s in 1.25 s), floats, and comes round faster | Bolts: at a gallop at once (18 m/s from a stand, 8 ticks after the press). Not again for 2.2 s. Costs no wind | Blinks: 13 m the way the keys ask, or on along the look, as far as the way is open. Safe for 0.22 s, not again for 1.1 s |
 | **Space** | The game's beat. A fresh press snaps the wings: speed at once, once every 0.8 s | The leap, higher than the calm horse's | The leap. Held while falling it spreads the robes: a glide, sinking 3.6 m/s |
 | **Q E** | The game's own roll. It is the same dodge as X and costs the same | | |
 | **W A S D, Shift, F, the mouse** | The game's own | The game's own. In the air it still answers the rein | The mouse turns the eyes and A, D step aside. In a fight it faces where it looks |
@@ -49,8 +49,8 @@ for the bird in mid-air has its wings open at once, nose along the way it was go
 on the ground the first 0.3 s of beats are the game's, to clear the ground (the calm game: 1.8 s).
 
 Each body goes down its own way when its health is gone: the bird folds and tumbles, the horse
-sinks onto its knees with its head to the ground, the wizard's knees go and it lies where it
-fell. All three rise again on the wing after 2.2 s.
+sinks onto its knees with its head to the ground, the wizard's knees go and it lies in a heap
+where it fell. All three rise again on the wing after 2.2 s.
 
 ## Where the eye leans
 
@@ -72,7 +72,9 @@ gives way to a hand on the view and to a turn away.
 ## What the check proves
 
 `tools/unbound/controls.mjs`, 137 rows, with real keys and a real mouse, counted in ticks of the
-simulation (120 a second). Each claim has a control beside it that must fail.
+simulation (120 a second). Most claims have a control beside them that must come out the other
+way: the same measurement with the hands off, the bodies as they were, the framing off, or the
+wind made free. Some have none, and are listed at the end of this section.
 
 **Every change of body answers within a quarter of a second** (30 ticks). The keys are held
 from the press of the body's key, and the answer is the first tick at which the heading has
@@ -90,7 +92,9 @@ asked twice: D alone against no key at all, and W and D against W alone.
 
 The slowest of the twenty-four is 7 ticks (0.06 s). The controls:
 
-- The same change twice without D goes the same way to the last digit (24 rows).
+- The same change made twice without D shows no answer: neither the heading nor the path to one
+  side differs past the thresholds in 60 ticks (24 rows). How far along its line a bird is does
+  differ a little from run to run with the air, which is why the path is judged to one side.
 - The horse as it was (`player.plain`), called up in the air with W and D held, answers at tick
   293 or 303, a few ticks after it lands (2.4 to 2.5 s). On the ground the same horse answers
   the same keys at tick 12, so it is the air the measure sees.
@@ -126,6 +130,19 @@ and the bird flies the same line; banked away from, the lean goes.
 going down and rising; the quicker bird (1.17 rad in three quarters of a second of D against
 0.51) and wizard (9.2 m/s against 7.6); the bolt, the blink and the air brake; the press kept a
 moment; the words on the card; the lens kick.
+
+Rows with no control row of their own. Some carry the comparison inside themselves, and the
+rest are counts with nothing set against them:
+
+- The slowest of the twenty-four (a sum of the rows above it).
+- The dodge: that its safety was spent before the strike, that the one winding up is the one the
+  eye keeps, that X held is one dodge, that three dodges empty the breath, that the breath comes
+  back.
+- The eye: "nothing but the picture" and "a drag turns the look as far" (each set against the
+  run with no foe, inside the row), and the hand on the view (before and after, inside the row).
+- What else: the bird's pace kept by the horse 70 m up, the glide (set against the fall let go,
+  inside the row), the eye's dip and the lens kick (before, at and after, inside the row), and
+  Z pressed twenty times a second.
 
 Pictures to look at are taken as the check runs (`controls-*.png` in the check's `--out`).
 
