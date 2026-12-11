@@ -90,6 +90,9 @@ export function sunder(S, air, target) {
         fx.particles('spark', 8, V.add(p, [0, 2, 0]), { spread: 26, up: 34, size: 0.25, life: 1.3, colour: fx.HUES.ember, glow: 3.2, drag: 0.6, fall: 14, radius: 6 });
         if ((i + j) % 3 === 0) air.fireball(V.add(p, [0, 10, 0]), { r0: 12, r1: 44, life: 4.5, rise: 6, hot: 0.14, smoke: HUE.dust, thick: 0.85, seed: k * 0.7 });
         if ((i + j) % 4 === 1) game.living.fire.ignite(p[0], p[2], null, 1);
+        // Four of the cracks stand up as curtains of dust with fire at their feet, so that the
+        // breaking is seen from the ground as well as from over it.
+        if ((i === 1 && j % 2 === 0 && j < 6) || (i === 3 && j === 1)) air.column(p, { r: 24, high: 300, life: 18, climb: 7, thick: 0.9, hue: HUE.dust, fire: 0.9 });
         fx.debris?.(p, { n: 10, speed: 34, size: 2.4, kind: 'earth', up: 30, life: 3.5 });
       });
     });
