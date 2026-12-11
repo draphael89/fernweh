@@ -296,13 +296,17 @@ export default async (kit) => {
     await step(40);
     control('with the button not pressed it loses nothing to the wizard', (await hp()) === h0, `its health ${r1(await hp())} after 40 ticks`);
     const t0 = await ticks();
-    // The bolt is thrown, not struck: it has the way to the dragon to fly (track 2's ATTACKS.wizard.speed).
+    // The bolt is thrown, not struck (src/unbound/combat/kit.js bolt(), bolts.js): it leaves the hand
+    // for whichever of the dragon's bodies is nearest the middle of the picture and flies there at
+    // ATTACKS.wizard.speed, so the wound comes some ticks after the button, and no later than the
+    // flight to the dragon's own middle would take.
+    const speed = await evaluate(`${U}.tracks.combat.check.ATTACKS.wizard.speed`), off = await evaluate(`(() => { const f = ${S}.player.feet(), p = ${B}.state.pos; return Math.hypot(p[0] - f[0], p[2] - f[2]); })()`);
     await click();
     let saw = null;
-    for (let i = 0; i < 120 && !((saw = await last())?.form === 'wizard' && saw.hits >= 1); i += 4) await step(4);
-    const flew = (await ticks()) - t0;
-    const hit = (await told('hit', t0))[0];
-    claim('the wizard wounds it with the left button', saw?.form === 'wizard' && saw.hits === 1 && (await hp()) < h0 && !!hit, `${r1(h0 - await hp())} taken, on the ${hit?.part} (worth ${D.parts[hit?.part]}), ${flew} ticks after the button`);
+    for (let i = 0; i < 120 && !((saw = await last())?.form === 'wizard' && saw.hits >= 1); i++) await step(1);
+    const hit = (await told('hit', t0))[0], flew = hit ? hit.tick - t0 : null, most = Math.ceil(off / speed * 120) + 8;
+    claim('the wizard wounds it with the left button: the bolt is thrown, and lands in the time its flight takes', saw?.form === 'wizard' && saw.hits === 1 && (await hp()) < h0 && !!hit && flew >= 2 && flew <= most,
+      `${r1(h0 - await hp())} taken, on the ${hit?.part} (worth ${D.parts[hit?.part]}), ${flew} ticks after the button; the dragon's middle is ${Math.round(off)} m off and a bolt flies ${speed} m a second, so ${most} ticks at most`);
     h0 = await hp();
     await kit.stand({ x: HOME.x, z: HOME.z + 150, heading: 0 }); await step(10);
     await tap('Digit3'); await step(40);
