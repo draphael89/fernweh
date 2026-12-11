@@ -215,6 +215,8 @@ of the fall, which looked right in pictures: its wings met over its back (0.01 m
   `dragon.js` (it is lit by `fx.light`, and gives its header), `dragon-pose.js` (hurtboxes
   for the lower limbs) and `dragon-fire.js` (the fire seen down its length thins, so it is
   not a ball and the dragon shows behind it). Please add them to the table.
+- **Lead:** `docs/unbound.md` gives `assets/dragon.hero` as 3.6 MB. Built again with two-faced
+  sails and the fluke it is 4.0 MB (3,998,444 bytes), still fetched only under the flag.
 - **Lead:** `tools/splice-check.mjs` counts the lit places; `dragon.js` is one more
   (`LIT_AT('wp')` before each of its two `litPBR` calls) and is not in its list.
 - **Lead:** `game.spawn` is not where the player wakes; `wonders.departure` is. This track reads
