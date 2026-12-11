@@ -110,7 +110,7 @@ export default async (kit) => {
   // -------------------------------------------------------------------------------------------
   // (a) Every change of body answers the hands within a quarter of a second.
   if (PARTS.includes('a')) {
-    console.log('  Every change of body answers the hands (D held from the press of the body\'s key)');
+    console.log('  Every change of body answers the hands (the keys held from the press of the body\'s key)');
     // The change made with a key held or not, and the body's path for n ticks after it.
     const change = async (was, to, where, steer, n = 60, asItWas = false) => {
       await (where === 'air' ? sky(was) : ground(was));
@@ -136,24 +136,52 @@ export default async (kit) => {
       const a = held.tr[n - 1], b = off.tr[n - 1];
       return { tick: null, turned: Math.abs(wrap(a.h - b.h)), moved: aside(a, b), clear: a.clear };
     };
-    let slowest = 0;
+    // Each change is asked twice over: with D alone, against no key at all; and with W held as
+    // well, against W alone, because that is how a body is steered by a player who is going
+    // somewhere. `said` is what the row calls the hands.
+    const HANDS = [
+      { held: ['KeyD'], off: [], said: 'D held', none: 'with no key held' },
+      { held: ['KeyW', 'KeyD'], off: ['KeyW'], said: 'W and D held', none: 'with W alone held, twice,' },
+    ];
+    let slowest = 0, rows = 0;
     for (const where of ['ground', 'air']) for (const was of BODIES) for (const to of BODIES) {
       if (was === to) continue;
-      const off = await change(was, to, where, []), again = await change(was, to, where, []), held = await change(was, to, where, ['KeyD']);
-      const a = answer(held, off), none = answer(again, off);
-      const name = `${was} to ${to}, ${where === 'air' ? 'in mid-air' : 'on the ground'}`;
-      slowest = Math.max(slowest, a.tick ?? 999);
-      claim(`${name}: the new body answers within a quarter of a second`, held.tr[0].form === to && a.tick !== null && a.tick <= QUARTER && (where !== 'air' || a.clear > 20),
-        `${a.tick === null ? 'no answer in 60 ticks' : `tick ${a.tick} (${secs(a.tick)})`}: turned ${r3(a.turned)} rad, ${r2(a.moved)} m to one side of the hands-off path; changed ${r1(held.before.clear)} m up, answered ${r1(a.clear)} m up`);
-      control(`${name}: with no key held nothing answers (the same change twice goes the same way)`, none.tick === null, `${none.tick === null ? 'no answer' : `tick ${none.tick}`} in 60 ticks: ${r3(none.turned)} rad and ${r3(none.moved)} m to one side at the end`);
+      for (const H of HANDS) {
+        const off = await change(was, to, where, H.off), again = await change(was, to, where, H.off), held = await change(was, to, where, H.held);
+        const a = answer(held, off), none = answer(again, off);
+        const name = `${was} to ${to}, ${where === 'air' ? 'in mid-air' : 'on the ground'}, ${H.said}`;
+        slowest = Math.max(slowest, a.tick ?? 999);
+        rows++;
+        claim(`${name}: the new body answers within a quarter of a second`, held.tr[0].form === to && a.tick !== null && a.tick <= QUARTER && (where !== 'air' || a.clear > 20),
+          `${a.tick === null ? 'no answer in 60 ticks' : `tick ${a.tick} (${secs(a.tick)})`}: turned ${r3(a.turned)} rad, ${r2(a.moved)} m to one side of the path without D; changed ${r1(held.before.clear)} m up, answered ${r1(a.clear)} m up`);
+        control(`${name}: ${H.none} nothing answers (the same change twice goes the same way)`, none.tick === null, `${none.tick === null ? 'no answer' : `tick ${none.tick}`} in 60 ticks: ${r3(none.turned)} rad and ${r3(none.moved)} m to one side at the end`);
+      }
     }
-    claim('the slowest of the twelve is inside the quarter second', slowest <= QUARTER, `${slowest} ticks (${secs(slowest)})`);
-    // The bodies as they were: a horse or a wizard called up in the air was not steered until it landed.
-    for (const [was, to] of [['bird', 'horse'], ['bird', 'wizard'], ['horse', 'wizard'], ['wizard', 'horse']]) {
-      const off = await change(was, to, 'air', [], 600, true), held = await change(was, to, 'air', ['KeyD'], 600, true);
+    claim(`the slowest of the ${rows} is inside the quarter second`, slowest <= QUARTER, `${slowest} ticks (${secs(slowest)})`);
+
+    // The bodies as they were (player.plain), by the same measure.
+    const first = (a, within) => (a.tick === null ? `no answer in ${within}` : `first answer at tick ${a.tick} (${secs(a.tick)})`);
+    // The horse: called up in the air it was not steered until it had landed. On the ground the
+    // same keys turn it, so it is the air that the measure is seeing.
+    for (const was of ['bird', 'wizard']) {
+      const g = answer(await change(was, 'horse', 'ground', ['KeyW', 'KeyD'], 120, true), await change(was, 'horse', 'ground', ['KeyW'], 120, true));
+      const off = await change(was, 'horse', 'air', ['KeyW'], 600, true), held = await change(was, 'horse', 'air', ['KeyW', 'KeyD'], 600, true);
       const a = answer(held, off), landed = held.tr.findIndex((r) => r.down) + 1;
-      control(`${was} to ${to}, in mid-air, with the bodies as they were (player.plain): no answer within the quarter second`, a.tick === null || a.tick > QUARTER,
-        `${a.tick === null ? 'no answer in 5 s' : `first answer at tick ${a.tick} (${secs(a.tick)})`}; ${landed ? `it landed at tick ${landed} (${secs(landed)})` : 'still in the air after 5 s'}`);
+      control(`${was} to horse, in mid-air, W and D held, with the bodies as they were (player.plain): no answer within the quarter second`, a.tick === null || a.tick > QUARTER,
+        `${first(a, '5 s')}; ${landed ? `it landed at tick ${landed} (${secs(landed)})` : 'still in the air after 5 s'}`);
+      claim(`${was} to horse: and that is the air, not the measure: on the ground the horse as it was answers the same keys`, g.tick !== null && g.tick <= QUARTER && (a.tick === null || (landed > 0 && a.tick >= landed)),
+        `on the ground ${first(g, '1 s')}; in the air not before it landed`);
+    }
+    // The wizard: A and D turned its eyes and nothing else, wherever it was, so D alone got no
+    // answer from it in the air. (With W held it walked the air after its eyes, and that is said.)
+    for (const was of ['bird', 'horse']) {
+      const off = await change(was, 'wizard', 'air', [], 600, true), held = await change(was, 'wizard', 'air', ['KeyD'], 600, true);
+      const a = answer(held, off), landed = held.tr.findIndex((r) => r.down) + 1;
+      const g = answer(await change(was, 'wizard', 'ground', ['KeyD'], 120, true), await change(was, 'wizard', 'ground', [], 120, true));
+      control(`${was} to wizard, in mid-air, D held, with the bodies as they were (player.plain): no answer within the quarter second`, a.tick === null || a.tick > QUARTER,
+        `${first(a, '5 s')}; ${landed ? `it landed at tick ${landed} (${secs(landed)})` : 'still in the air after 5 s'}; on the ground, the same: ${first(g, '1 s')} (A and D turned its eyes only)`);
+      const w = answer(await change(was, 'wizard', 'air', ['KeyW', 'KeyD'], 60, true), await change(was, 'wizard', 'air', ['KeyW'], 60, true));
+      claim(`${was} to wizard, for the record: with W held as well the wizard as it was did answer in the air, walking after its eyes`, w.tick !== null, first(w, '60 ticks'));
     }
   }
 
@@ -407,8 +435,10 @@ export default async (kit) => {
       const before = await row(), t0 = await ticks();
       await evaluate(`(${S}.player.hurt(1e6, { kind: 'check' }), true)`);
       const tr = await trace(90);
-      await shot(`${form}-down`);
-      const rest = await trace(Math.round(T.PLAYER.fallen * 120) + 30);
+      if (form === 'bird') await shot('bird-down');
+      const settle = await trace(110);
+      if (form !== 'bird') await shot(`${form}-down`);
+      const rest = settle.concat(await trace(Math.round(T.PLAYER.fallen * 120) - 80));
       const rose = (await told('respawn', t0)).length, last = rest[rest.length - 1];
       const fell = form === 'bird' ? tr[89].spin !== 0 && tr[89].y < before.y - 8 : tr[89].anim === 'down' && Math.hypot(tr[89].x - before.x, tr[89].z - before.z) < 3;
       claim(`struck down, the ${form} ${form === 'bird' ? 'folds and tumbles' : 'goes down where it stood'}, and rises again on the wing`, tr[0].alive === false && fell && rose === 1 && last.alive && last.form === 'bird' && last.hp === before.hp,

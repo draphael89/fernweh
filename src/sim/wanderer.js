@@ -112,9 +112,18 @@ export function createWanderer(land, gait = {}) {
         w.vz = damp(w.vz, gz * pace, A.glideGrip, dt);
       } else if (moving) {
         // A hand on the air: pace is found the way it is asked, and none already carried is lost.
-        const along = w.vx * ux + w.vz * uz, add = Math.min(A.airAccel * dt, Math.max(0, Math.max(top, A.airTop) - along));
+        const most = Math.max(top, A.airTop), push = A.airAccel * dt;
+        const along = w.vx * ux + w.vz * uz, add = Math.min(push, Math.max(0, most - along));
         w.vx += ux * add;
         w.vz += uz * add;
+        // Carried faster than a hand can add to (a fall begun on the wing, W held): what is asked
+        // across the way it is going still bends that way round, and gains it nothing.
+        if (add < push && v > most) {
+          const across = (uz * w.vx - ux * w.vz) / v, bend = (push - add) * across;
+          const bx = w.vx - (w.vz / v) * bend, bz = w.vz + (w.vx / v) * bend, k = Math.hypot(w.vx, w.vz) / (Math.hypot(bx, bz) || 1);
+          w.vx = bx * k;
+          w.vz = bz * k;
+        }
       } else {
         const k = Math.exp(-A.airDrag * dt);
         w.vx *= k;
