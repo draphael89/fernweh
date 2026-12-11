@@ -1,0 +1,179 @@
+# Unbound: combat (track 2)
+
+Who fights, how they hit, and what the player sees of it. The code is `src/unbound/combat/**`
+and `src/unbound/services/combat.js`; every number is in `src/unbound/combat/tune.js`; the check
+is `tools/unbound/combat.mjs`.
+
+## The three bodies
+
+The left button attacks, **G** is the heavy move and **Y** the special one. What each is depends
+on the body. Changing body in a fight is part of it: the first blow inside 0.75 s of a change is
+half as hard again, and the run of hits (each hit in a run makes the next 3.5 % harder, to 25 %)
+is kept across bodies.
+
+| Body | Left button | G | Y |
+|---|---|---|---|
+| **Bird** (1) | **Talons.** Near (16 m), a rake of everything ahead of the beak. Farther (to 46 m), a stoop of the talons at the one foe nearest the line of flight, below and ahead, so that a level pass flown by hand lands. Harder the faster the bird (23 + 0.42 a m/s, 62 at most). The third in a row lifts and throws. | In level flight the **Gale**: the wings beaten down, 12 to everything in a cone 38 m long, thrown 18 m/s. In a dive (nose under about 14 degrees down) the **Dive-bomb** is armed and goes off where the bird meets the ground or a foe: 22 + 0.55 a m/s, 78 at most, 15 m wide, and the bird is thrown back up off it. | **Feather storm**: six feathers of 8 that find their own marks to 85 m. 5.5 s. |
+| **Horse** (2) | **Hooves**: 27 to everything in a round 4.6 m just ahead. The third in a row is the whole horse, a rearing slam 6.8 m wide of 46, and the world is held still for it. | **Charge**: 3.4 s flat out whatever the reins say. It takes 40 % of a blow, cannot be staggered, and whatever it meets takes 12 + 0.8 a m/s (40 at most) and is thrown aside. 5.5 s. At a gallop with no key at all it rides down what it meets (6 + 0.5 a m/s, 26 at most). | **Rear kick**: both hind hooves, 34 to what is behind, thrown 24 m/s. Wolves flank; this is for them. 2.2 s. |
+| **Wizard** (3) | **Bolt**: 13 along the way the eye looks, bent toward what is nearest the middle of the picture, and found for you in the sky over it. Every third is a lance of 22 that goes through all it meets. **Held**, an **Arc orb** gathers (0.3 s to 1.15 s) and bursts where it lands: 22 to 54, 5 to 9.5 m wide. | On the ground the **Shock nova**: 18 to everything within 6.2 m, thrown up 13 m/s. 2.6 s. In the air (a jump, or a fall after leaving the bird) the **Meteor slam**: the fall is made a blow, 26 + 2.2 a metre fallen, 90 at most, to 17 m wide. | **Ward**, held (1.8 s of it, coming back at half that). It takes three quarters of a blow and all of a bolt. Raised inside 0.24 s of the blow it turns the blow on whoever struck (1.5 times) and a bolt back at whoever threw it. |
+
+The reason to change body is in the kits, not in a rule: the bird's storm and dive-bomb open a
+fight and the Meteor slam ends the dive (Digit3 in the air, then G); the horse breaks a ring of
+wolves that the wizard cannot outrun; the wizard's ward is the only thing that turns a bear's
+slam; nothing on the ground catches an eagle on the wheel, and the bird does.
+
+## The enemies
+
+They are the living world's own wolves, bears and eagles. Once one is the player's foe it is
+driven every tick from `foes.js` (not five times a second by the life sim), so a wind-up is a
+length of time that can be read. **Every strike is warned**: a crouch or a rear, a red ring
+closing on the ground under it (or about the player, for an eagle), its voice, the HUD's
+ABOUT TO STRIKE and an arrow at the edge of the picture if it is out of sight. A strike lands
+only on a player still in its way when the warning runs out. No more than two wind up at once.
+
+| Foe | Health | What it does | Warned | When to hit it |
+|---|---|---|---|---|
+| **Wolf** | 70 | Alone it comes straight in and bites (13). In a pack they stand off in a ring 8.5 m out and come in by turns, the one most behind you first; from the ring one may leap (17). A pack struck turns together (all within 45 m). When half of it is dead, or its leader, the rest break and run. | bite 0.7 s, leap 0.85 s | After its bite it is spent for 0.95 s (1.35 s after a leap) and takes 1.2 times. |
+| **Bear** | 400 | Two swipes (28) and then both paws brought down on all the ground before it (38, 6.4 m). From 15 to 48 m off, a charge in a straight line that cannot turn (32). It is not staggered by light blows, and once staggered not again for 4 s. | swipe 1.0 s, slam 1.35 s, charge 1.0 s | It is slow to rise from each (1.45 s, 2.2 s after the slam, 2.0 s after a charge that missed) and takes 1.5 times while it does. |
+| **Eagle** | 80 | It climbs over the player, hangs there, cries, and stoops at 72 m/s, leading its mark (18). Against the bird: a roll (Q) or a hard turn leaves it going past. Against what walks it wheels lower and closer. On the wing it is hard to catch: until its stoop is spent it takes 40 % of a blow. | 0.9 s | Spent, it is slow, straight and low for 2.0 s (3.2 s and all but on the ground after striking at something that walks) and takes 1.5 times. |
+
+**The sky answers.** A bird that strikes a wolf or a bear from out of their reach (4.5 m up) is
+hunted in its turn: an eagle is sent from 130 m off, said ("The sky answers.") and heard before
+it is near, no more often than every 25 s and one at a time. Without it the bird took nothing
+from any fight on the ground.
+
+**The calm game's hunters are held.** Outside a fight the base game's own minds would "seize" a
+player they caught, which Unbound turns into a wound of 26 with no warning. So in Unbound a wolf
+or bear within 28 m that is not a foe stands and watches instead, and an eagle the base game has
+sent stooping at the player bird is made a foe, which warns.
+
+**A rival wizard** exists (`rivals.js`, drawn by `rival-view.js`): another wizard on the player's
+own body code, command interface and moves, at half their power, who keeps 12 to 21 m, shows
+every cast for 0.55 s or more before letting it go, wards half the bolts it sees coming and takes
+wing after a bird. It is proved to warn and to hurt (below). **It is not in the director's
+waves**, because it is not proved beatable: see "What does not work".
+
+## The director
+
+On a played page there is always a fight worth having near by: calm for 14 to 26 s (16 s at
+first), then an omen (said in words, heard, lit and ringed at the place it will come from, 3.2 s
+before anything stands there), then the fight. Won, it mends 22 health and the next is a step
+harder: three wolves; a bear; a pack of four and its leader; a bear and wolves; eagles; two
+bears; everything at once; and round again with more health. For one high on the wing, eagles.
+A fight left 420 m behind is taken away and not counted. Nothing is sent while the world's own
+hunters already have the player.
+
+`?fights=0` turns it off. On a stepped page (`?paused=1`, the checks) it is off unless the page
+asks with `?fights=1`, so a check finds only what it put there.
+
+## The HUD
+
+Top left: the player's health, the body and its three moves with what each is waiting on. Top:
+the fight the director sent and how many are left, and the foe last struck or about to strike
+with its health and what it is doing (ABOUT TO STRIKE, OPEN, REELING). Right: the run of hits.
+In the world: a small bar over each foe near by, a mark when it is about to strike, a number
+where each blow lands.
+
+## Feel
+
+Every hit throws a spark and a sound (in `combat.damage()`). The world is held still only for a
+heavy blow (9 ticks) and for the death of something big (150 health or more: 5 ticks). It was
+"heavy or any kill" in the foundation; killing wolves froze the picture too often to read a
+pack fight. Foes do not mend during a fight (the living world mends its animals slowly; a bear
+of 400 got back 1.7 a second and a horse that dealt 454 to it still lost).
+
+## How the numbers were arrived at
+
+`tools/unbound/combat.mjs` has a hand that fights (section `table`): it turns the body with A
+and D (W and S on the wing), rides with W and Shift, and presses the three moves when they would
+reach. It reads where things are and touches nothing but keys and the mouse. Each body fights a
+wolf, a pack of three, a bear and an eagle, once by a plain hand and once by a hand that also
+wards (wizard) and rolls (bird). The first table had wolves dying in 0.7 s and a bear in 1.7 s
+to a wizard dealing 93 a second; the horse dealing 454 to a bear and losing; the wizard and the
+horse falling to a lone eagle they could not reach; the bird taking nothing from anything. The
+numbers in `tune.js` are what came of fighting those until the table read as below.
+
+Seconds are from the first blow or wind-up to the end. "Taken" is of the player's 100.
+
+| Body | Foe | Plain hand | Wards / rolls |
+|---|---|---|---|
+| Wizard | wolf | 2.3 s, 0 taken | 2.3 s, 0 |
+| Wizard | three wolves | 19.1 s, 99 taken | 13.7 s, 0 |
+| Wizard | bear | 8.3 s, 60 taken | 8.8 s, 32 |
+| Wizard | eagle | 9.7 s, 36 taken | 11.9 s, 0 |
+| Horse | wolf | 2.6 s, 0 taken | (no ward) |
+| Horse | three wolves | 8.1 s, 17 taken | |
+| Horse | bear | 29.2 s, 94 taken | |
+| Horse | eagle | 2.0 s, 18 taken | |
+| Bird | wolf | one pass, 0 taken | one pass, 0 |
+| Bird | three wolves | 0.6 s, 0 taken | 8.0 s, 0 |
+| Bird | bear | 28.4 s, 18 taken | 16.5 s, 0 |
+| Bird | eagle | 6.9 s, 36 taken | 1.8 s, 0 |
+
+Read plainly:
+
+- The wizard is the strongest body against one big thing and the weakest in a pack (99 of 100
+  taken by a plain hand); the ward is what it is for.
+- The horse is safe in a pack and slow and hurt against a bear (29 s, 94 taken): it wins, barely.
+- The bird kills a lone wolf in one pass that spends its feather storm (48) and one rake (22), so
+  its time reads as nothing. Against a bear it is the wrong body: its fights with one have run
+  from 16 s to 96 s across tunings, depending on how the eagles the sky sends fall out.
+- A pack counts as beaten when it breaks (two of three dead, the last running).
+- In all 24 fights nothing hurt the player that had not warned at least 0.4 s before.
+
+## What is proved, and how
+
+`node tools/unbound-check.mjs --only combat --out <dir>` (sections can be picked with
+`COMBAT_ONLY=smoke,wizard,horse,bird,wolves,bear,eagle,sky,table,hud,director,rival`). Real keys
+and mouse, a control for every claim.
+
+- **smoke**: every move of every body, pressed.
+- **wizard, horse, bird**: each of a body's three moves does what the table above says, each
+  with a control (the same scene with the key not pressed). The bird's talons land from a level
+  pass flown by hand; the dive-bomb from a dive the script flies.
+- **wolves, bear, eagle**: each warns for at least its wind-up before it lands, lands only on a
+  player still there, a pack rings and takes turns, the bear is open after its slam, the eagle's
+  stoop strikes a bird that flies straight and misses one that rolls.
+- **sky**: a rake from out of reach is answered, and the same pass without the button is not.
+- **table**: the fights above; each body kills a wolf, a pack and a bear and is hurt; the bird
+  kills an eagle and is hurt by it; nothing unwarned.
+- **hud**: the player's health and the foe's are on the screen and move.
+- **director**: calm, an omen before anything stands there, a fight won by the hand, calm again.
+- **rival**: it shows each cast before it lets it go (0.9 s was the soonest), its casts hurt,
+  and nothing of it takes more than a third of the player's health in one touch (27 the hardest).
+
+## What does not work, or was left out
+
+- **Rivals are not in the game's waves.** By the hand that fights everything else, the wizard
+  fell to one rival (18 s, 80 dealt of its 170) and the horse's result was not repeatable (one
+  run killed it in 0.9 s, the next landed one charge in 39 s and fell). Until those are
+  understood a rival can only be called up by the check (`check.rival(x, z)`), or by adding
+  `rival: 1` to a wave in `tune.js` (the director still knows how to send one).
+  `COMBAT_RIVAL_FIGHTS=1` prints those two fights.
+- **Bird against bear is long and uneven** (see the table's notes). It is the wrong body for it
+  by design, but nothing tells the player so.
+- **The table's ward/roll hand is a simple one.** It wards a blow about to land and rolls out of
+  a stoop; it does not turn bolts back, dodge (the dodge is track 3's), or change body.
+- **Changing body mid-fight is not in the table.** The bonus for it and the Meteor slam out of a
+  dive are each proved alone (sections `wizard`, `bird`), not as a fight won that way.
+- **The horse has no rearing pose.** The third hoof blow and the rear kick are shown by dust,
+  ring, light and the freeze, not by the horse's body.
+- **Wolves live by where a page opens** (seed 42): a wizard who only stands there is found
+  (they notice at 95 m) and killed in about 23 s. That is the living world's pack and it warns,
+  but it is the first thing a new player meets.
+- No combos beyond the third-in-a-row, and no PvP.
+
+## Asked of others
+
+Nothing here blocked the work; each was worked around inside the track's own files.
+
+| File | What | Why |
+|---|---|---|
+| `docs/unbound.md` ("What is there now", about lines 43 to 52) | It says one attack each, that the talons reach 15 m and the ground only from under 8 m, that "a kill from a pass flown by hand is not proved", and that "No foe of Unbound's can reach the bird yet". | Each body now has three moves (G and Y are bound), the talons stoop to 46 m and the level pass is proved, and eagles fight the bird. |
+| `docs/unbound.md` (`combat.damage`, about line 290) | "a freeze if heavy or a kill" | It is now: heavy, or the kill of something of 150 health or more. |
+| `docs/unbound.md` (`combat` section) | `combat.adopt(native) -> c` is new: it makes one animal a combatant at once (they were only made so at the life sim's next step, so something just spawned could not be hit). A guard (`c.block(hit)`) may now return `{ steady: true }`: the blow lands but does not stagger. `NATIVE_HP` is now wolf 70, bear 400, eagle 80. | Other tracks that spawn animals to be hit, or read health, should know. |
+| `docs/unbound.md` (track table, about line 717) | Track 2's row lists eagles and a landing bird attack as not done. | They are done. |
+| `src/unbound/services/fx.js` | `fx.wave`, `fx.debris`, `fx.column`, `fx.arc`, `fx.vortex` are called if they exist (`fx.column?.()`); none does. | The orb, the nova, the slam and the omen would use them. They fall back to rings, particles and lights. |
+| `src/unbound/services/player.js` | The wound for being "seized" by the calm game (26, kind `seized`) has no warning. Combat now keeps its own wolves, bears and eagles from ever causing it, but the Sleeper's eye still does (`traveller.seize('eye')` in `src/app/events.js`; it struck once in a table fight), and so would a stampede or a fire. | "Nothing kills without a warning" holds (it never takes the last of the health), but it is the one hurt in Unbound that cannot be read. |
+| `src/unbound/services/player.js` (track 3) | Combat reads `S.game.flight.state.spinDir` to know the bird is rolling (a roll slips an eagle's stoop), and `player.legs.man.state.onGround` to know the wizard is in the air. | A named `player.rolling` / `player.airborne` would be safer than reaching into the bodies. |
+| The horse's drawing (track 3 or the art track) | A rearing pose and a kick pose that combat can ask for (`combat.pose` exists for animals, nothing for the player's horse). | The rearing slam and the rear kick have no body language. |
