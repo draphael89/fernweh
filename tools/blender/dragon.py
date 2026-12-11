@@ -106,7 +106,11 @@ def log(*a):
 
 
 class Part:
-    def __init__(self, V, F, col, rough, mat, N=None, weights=None, uv=None, ao=None, name=""):
+    """A piece of the dragon. rough goes into the second free byte (what it means depends on the
+    material: see the head of this file); uv into the third and fourth, 0..1; loom is two floats a
+    vertex, metres or a place on a sail."""
+
+    def __init__(self, V, F, col, rough, mat, N=None, weights=None, uv=None, loom=None, ao=None, name=""):
         self.V, self.F = np.asarray(V, float), np.asarray(F, np.int64)
         n = len(self.V)
         self.col = np.asarray(col, float)
@@ -114,7 +118,8 @@ class Part:
         self.mat = np.full(n, mat)
         self.N = sdf.vertex_normals(self.V, self.F) if N is None else N
         self.weights = weights or {}
-        self.uv = np.zeros((n, 2)) if uv is None else uv
+        self.uv = np.zeros((n, 2)) if uv is None else np.asarray(uv, float)
+        self.loom = np.zeros((n, 2)) if loom is None else np.asarray(loom, float)
         self.ao = ao
         self.name = name
 
@@ -158,10 +163,11 @@ def remeshed(F, triangles, smooth=6):
     return V[used], (np.cumsum(used) - 1)[T]
 
 
-def packed(s):
-    """A run along the body as the two free bytes: sixteen bits of it."""
-    q = np.clip(np.floor(np.asarray(s, float) / A.S_MAX * 65535 + 0.5), 0, 65535)
-    return np.stack([np.floor(q / 256), q % 256], 1) / 255.0
+def scaled_hide(plate, scale):
+    """The hide's free bytes and loom from its scale map. The second byte holds two things: up to
+    a half, how strongly scales are laid (lay); above it, how much this is a belly plate."""
+    mask = np.where(plate > 0.02, 0.5 + 0.5 * plate, 0.5 * scale["lay"])
+    return mask, np.stack([scale["frac"], scale["size"]], 1), scale["loom"] * S
 
 
 def build_skin():
@@ -169,9 +175,10 @@ def build_skin():
     log("field", F.f.shape)
     V, T = remeshed(F, SKIN_TRIS)
     N = sdf.vertex_normals(V, T)
-    col, plate, s = paint.hide(V, N)
+    col, plate, _, scale = paint.hide(V, N)
+    mask, uv, loom = scaled_hide(plate, scale)
     log(f"skin: {len(V)} verts, {len(T)} tris")
-    return Part(V, T, col, plate, MAT["hide"], N=N, uv=packed(s), name="skin")
+    return Part(V, T, col, mask, MAT["hide"], N=N, uv=uv, loom=loom, name="skin")
 
 
 def build_head():
@@ -180,16 +187,17 @@ def build_head():
     for name, bone, field, tris in (("skull", "head", A.build_skull, HEAD_TRIS), ("jaw", "jaw", A.build_jaw, HEAD_TRIS // 2)):
         V, T = remeshed(field(HEAD_VOXEL), tris, smooth=4)
         N = sdf.vertex_normals(V, T)
-        col, mouth = paint.head(V, N, name == "jaw")
-        p = Part(V, T, col, 0.0, MAT["hide"], N=N, weights={bone: np.ones(len(V))}, name=name)
+        col, mouth, scale = paint.head(V, N, name == "jaw")
+        mask, uv, loom = scaled_hide(np.zeros(len(V)), scale)
+        p = Part(V, T, col, mask, MAT["hide"], N=N, weights={bone: np.ones(len(V))}, uv=uv, loom=loom, name=name)
         p.mat = np.where(mouth > 0.5, MAT["mouth"], MAT["hide"])
         parts.append(p)
         log(f"{name}: {len(V)} verts, {len(T)} tris")
     return parts
 
 
-def rigid(V, F, col, rough, mat, bone, name, uv=None):
-    return Part(V, F, col, rough, MAT[mat], weights={bone: np.ones(len(V))}, uv=uv, name=name)
+def rigid(V, F, col, rough, mat, bone, name, loom=None):
+    return Part(V, F, col, rough, MAT[mat], weights={bone: np.ones(len(V))}, loom=loom, name=name)
 
 
 def build_trim():
@@ -208,7 +216,7 @@ def build_trim():
     V, F = A.sphere(c, A.EYE_R)
     d = (V - c) / A.EYE_R
     uv = np.clip(np.stack([0.5 + 0.5 * (d @ A.HU), 0.5 + 0.5 * (d @ A.HN)], 1), 0, 1)
-    left.append(rigid(V, F, np.tile(paint.EYE, (len(V), 1)), 0.1, "eye", "head", "eye", uv=uv))
+    left.append(rigid(V, F, np.tile(paint.EYE, (len(V), 1)), 0.1, "eye", "head", "eye", loom=uv))
     for base, tip, bend, r, bone in A.claws():
         V, F, u = A.spike(base, tip, r, n=7, bend=bend, rows=5)
         left.append(rigid(V, F, paint.horn(u, 0.75), u, "horn", f"{bone}.L", "claw"))
@@ -345,6 +353,7 @@ def assemble(parts, names):
         mat=np.concatenate([p.mat for p in parts]),
         N=np.concatenate([p.N for p in parts]),
         uv=np.concatenate([p.uv for p in parts]),
+        loom=np.concatenate([p.loom for p in parts]),
     )
 
 
@@ -359,6 +368,12 @@ def make_mesh(m, arm, names):
     attr.data.foreach_set("color", np.concatenate([m["col"], m["ao"][:, None]], 1).astype(np.float32).ravel())
     ra = mesh.attributes.new("Rough", "FLOAT", "POINT")
     ra.data.foreach_set("value", m["rough"].astype(np.float32))
+    # Two floats a vertex ride out as a UV layer (hero_io's "loom"): every corner of a vertex gets
+    # the same pair, so the exporter finds no seam and splits nothing.
+    layer = mesh.uv_layers.new(name="Loom")
+    corners = np.zeros(len(mesh.loops), np.int32)
+    mesh.loops.foreach_get("vertex_index", corners)
+    layer.uv.foreach_set("vector", m["loom"][corners].astype(np.float32).ravel())
     for bi, name in enumerate(names):
         g = obj.vertex_groups.new(name=name)
         for vi in np.nonzero(m["W"][:, bi])[0]:
@@ -431,7 +446,7 @@ def main():
     performance = {
         "format": "hero-clips-1", "fps": clips.FPS, "sockets": {"mouth": "mouth"}, "ground": round(A.SOLE * S, 4),
         "hurtboxes": [{"bone": b, "radius": [r0, r1]} for b, r0, r1 in rig.HURTBOXES],
-        "hide": {"along": round(A.S_MAX * S, 4), "throat": [round(v * S, 4) for v in A.throat_span()]},
+        "hide": {"throat": [round(v * S, 4) for v in A.throat_span()]},
         "clips": tracks,
     }
     arm.animation_data.action = None
@@ -441,8 +456,9 @@ def main():
     bpy.context.view_layer.update()
 
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    header = hero_io.export(OUT, obj, arm, "dragon", performance=performance)
+    header = hero_io.export(OUT, obj, arm, "dragon", performance=performance, loom_uv="Loom")
     assert [b["name"] for b in header["bones"]] == order
+    assert header["vertices"] == len(m["V"]), "the loom split a vertex: patch() writes by index"
     patch(OUT, header, m)
     if PROOF:
         json.dump(proof, open(PROOF, "w"), separators=(",", ":"))

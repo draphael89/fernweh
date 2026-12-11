@@ -141,6 +141,19 @@ def legs_tucked(P, amount=1.0):
     P.both("paw", turn(X, 80 * a))
 
 
+def legs_ready(P, amount=1.0):
+    """Hovering over its prey: the hind legs drawn up under the belly with the feet hanging open,
+    the forelegs reaching, claws spread."""
+    a = amount
+    P.both("thigh", turn(X, -22 * a) @ turn(Y, -7 * a))
+    P.both("shin", turn(X, 38 * a))
+    P.both("hock", turn(X, -50 * a))
+    P.both("foot", turn(X, 26 * a))
+    P.both("arm", turn(X, -30 * a) @ turn(Y, -10 * a))
+    P.both("forearm", turn(X, -34 * a))
+    P.both("paw", turn(X, 44 * a))
+
+
 def mixed(a, b, w):
     """The pose part of the way from a to b."""
     P = Pose()
@@ -234,27 +247,30 @@ def stand(t):
 
 
 HOVER_BEAT = 1.5          # seconds a hovering beat takes
-REAR = 32.0               # degrees the body stands up to hover
+REAR = 20.0               # degrees the body stands up to hover
 
 
-def hovering(seconds, rear=REAR, legs=0.5):
-    """What a hovering dragon is doing at a moment: reared up, beating hard, hindquarters and
-    tail hanging, the head held level. The fight's moves are laid over this, so they begin and
+def hovering(seconds, rear=REAR, legs=1.0, reach=38.0, mid=13.0):
+    """What a hovering dragon is doing at a moment: leaning into the air on beating wings held
+    high, the neck coiled with the head low and forward, legs drawn up and ready, the tail
+    streaming out behind in a long curve. The fight's moves are laid over this, so they begin and
     end in it."""
     P = Pose()
     b = beat(seconds / HOVER_BEAT, down=0.46)
-    P.curves["air"] = beating(P, b, reach=40.0, sweep=15.0, fold=0.24, mid=2.0)
+    P.curves["air"] = beating(P, b, reach=reach, sweep=15.0, fold=0.24, mid=mid)
     P.curves["fire"] = 0.0
     P.add("root", pitch(rear))
     P.root = Vector((0, 0, -0.06 * math.cos(TAU * (b - 0.20))))
-    legs_tucked(P, legs)
+    legs_ready(P, legs)
     P.add("chest", pitch(3.0 * math.cos(TAU * (b - 0.10))))
-    P.add("waist", pitch(7 + 3.0 * math.cos(TAU * (b - 0.20))))
-    P.add("hips", pitch(9 + 3.0 * math.cos(TAU * (b - 0.28))))
-    neck(P, up=-rear * 0.62 - 4.0 * math.cos(TAU * (b - 0.12)), s=30)
-    P.add("head", pitch(-rear * 0.38 + 2.0 * math.cos(TAU * (b - 0.12))))
+    P.add("waist", pitch(4 + 3.0 * math.cos(TAU * (b - 0.20))))
+    P.add("hips", pitch(5 + 3.0 * math.cos(TAU * (b - 0.28))))
+    # the neck's root drawn back and up, the head carried low and forward of it: ready to strike
+    neck(P, up=-rear * 0.55 - 4.0 * math.cos(TAU * (b - 0.12)), s=46)
+    P.add("head", pitch(-rear * 0.45 - 7 + 2.0 * math.cos(TAU * (b - 0.12))))
     sway = seconds / (HOVER_BEAT * 2)
-    tail(P, lambda k: (4 - 16 * k - 7 * k * math.cos(TAU * (b - 0.30 - 0.5 * k)), 7 * k * math.sin(TAU * (sway - 0.5 * k))))
+    tail(P, lambda k: (-1.5 - 5.5 * k - 5 * k * math.cos(TAU * (b - 0.30 - 0.5 * k)),
+                       2.2 + 2.0 * k + 6 * k * math.sin(TAU * (sway - 0.5 * k))))
     return P
 
 
@@ -267,17 +283,18 @@ FIRE = (1.0, 2.8, 3.6)    # seconds: the breath begins, the breath ends, the cli
 
 
 def fire(t):
-    """Fire: the neck draws back and the furnace climbs the throat, then the head is thrust out, jaws wide."""
+    """Fire: the neck draws back and the furnace climbs the throat, then the head is thrust out,
+    jaws wide, and held there on wings braced high and beating short while the breath pours."""
     s = t * FIRE[2]
-    P = hovering(s)
     wind = bump(s, 0.0, 0.85, FIRE[0], FIRE[0] + 0.18)
     out = bump(s, FIRE[0], FIRE[0] + 0.16, FIRE[1], FIRE[1] + 0.5)
-    neck(P, up=14 * wind - 22 * out, s=34 * wind - 20 * out)
-    P.add("head", pitch(-22 * wind + 10 * out) @ yaw(3.5 * out * math.sin(TAU * s * 1.7)))
-    P.add("jaw", turn(X, 7 * wind + 36 * out))
-    P.add("chest", pitch(5 * wind - 3 * out))
-    P.add("root", pitch(5 * wind - 4 * out))
-    P.root += Vector((0, 0.05 * out - 0.03 * wind, 0))
+    P = hovering(s, reach=38 - 20 * out, mid=13 + 9 * out + 5 * wind)
+    neck(P, up=16 * wind - 20 * out, s=30 * wind - 34 * out)
+    P.add("head", pitch(-20 * wind + 12 * out) @ yaw(3.5 * out * math.sin(TAU * s * 1.7)))
+    P.add("jaw", turn(X, 6 * wind + 38 * out))
+    P.add("chest", pitch(7 * wind - 4 * out))
+    P.add("root", pitch(8 * wind - 7 * out))
+    P.root += Vector((0, 0.05 * out - 0.05 * wind, 0.02 * wind))
     P.curves["fire"] = ease(s / 0.95) * (1 - ease((s - FIRE[1]) / 0.45))
     return P
 
@@ -370,7 +387,7 @@ def land(t):
     """Coming down: a hard braking hover, legs reaching, weight onto them, wings shut. Ends as stand begins."""
     s = t * 2.8
     flare = bump(s, 0.0, 0.8, 1.3, 1.9)
-    P = mixed(hovering(s, rear=REAR + 12 * flare, legs=0.5 * (1 - ease(s / 1.2))), stand(0.0), ease((s - 1.5) / 0.9))
+    P = mixed(hovering(s, rear=REAR + 14 * flare, legs=1 - ease(s / 1.2)), stand(0.0), ease((s - 1.5) / 0.9))
     squat = bump(s, 1.5, 1.85, 1.95, 2.6)
     P.both("thigh", turn(X, -8 * squat))
     P.both("shin", turn(X, 14 * squat))

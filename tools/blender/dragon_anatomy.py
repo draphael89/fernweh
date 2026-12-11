@@ -62,7 +62,7 @@ FINGERS = [
 FLANK = [v3(0.165, -0.250, 0.130), v3(0.218, 0.080, 0.085), v3(0.186, 0.470, 0.080), v3(0.118, 0.900, 0.052)]   # where the wing's skin joins the body
 PROP = v3(0.150, -0.400, 0.150)                # the front web runs from before the shoulder to the wrist
 
-SOLE = -0.760                                   # the ground under a standing dragon
+SOLE = -0.765                                   # the ground under a standing dragon
 HIND = {
     "hip": v3(0.180, 0.585, -0.030),
     "knee": v3(0.262, 0.300, -0.300),
@@ -123,25 +123,25 @@ def table(rows, x):
 # Along the back from the tail's tip to the skull: (y, z, above, below, half width, upper and lower exponents).
 BODY = [
     (2.840, -0.072, 0.010, 0.009, 0.009, 1.9, 2.0),
-    (2.640, -0.064, 0.020, 0.018, 0.016, 1.7, 2.0),
-    (2.380, -0.052, 0.034, 0.030, 0.028, 1.6, 2.0),
-    (2.050, -0.037, 0.052, 0.046, 0.043, 1.55, 2.1),
-    (1.700, -0.021, 0.074, 0.066, 0.062, 1.55, 2.1),
-    (1.350, -0.006, 0.100, 0.092, 0.088, 1.55, 2.2),
-    (1.040, 0.008, 0.130, 0.126, 0.118, 1.55, 2.2),
-    (0.800, 0.016, 0.156, 0.160, 0.150, 1.6, 2.3),
-    (0.600, 0.022, 0.170, 0.188, 0.176, 1.6, 2.3),
+    (2.640, -0.064, 0.022, 0.020, 0.018, 1.7, 2.0),
+    (2.380, -0.052, 0.040, 0.035, 0.032, 1.6, 2.0),
+    (2.050, -0.037, 0.060, 0.053, 0.050, 1.55, 2.1),
+    (1.700, -0.021, 0.086, 0.076, 0.072, 1.55, 2.1),
+    (1.350, -0.006, 0.116, 0.106, 0.102, 1.55, 2.2),
+    (1.040, 0.008, 0.146, 0.142, 0.134, 1.55, 2.2),
+    (0.800, 0.016, 0.168, 0.176, 0.166, 1.6, 2.3),
+    (0.600, 0.022, 0.180, 0.200, 0.188, 1.6, 2.3),
     (0.400, 0.022, 0.166, 0.180, 0.162, 1.6, 2.4),
     (0.200, 0.016, 0.166, 0.190, 0.164, 1.6, 2.4),
-    (0.000, 0.008, 0.182, 0.234, 0.198, 1.6, 2.4),
-    (-0.200, 0.000, 0.208, 0.296, 0.240, 1.6, 2.3),
-    (-0.360, 0.000, 0.218, 0.322, 0.252, 1.6, 2.2),
-    (-0.500, 0.010, 0.206, 0.288, 0.228, 1.6, 2.2),
-    (-0.620, 0.048, 0.174, 0.222, 0.184, 1.65, 2.2),
-    (-0.740, 0.114, 0.142, 0.166, 0.142, 1.65, 2.2),
-    (-0.880, 0.192, 0.120, 0.132, 0.114, 1.65, 2.2),
-    (-1.030, 0.272, 0.105, 0.113, 0.098, 1.65, 2.2),
-    (-1.180, 0.342, 0.096, 0.103, 0.090, 1.65, 2.2),
+    (0.000, 0.008, 0.184, 0.240, 0.200, 1.6, 2.4),
+    (-0.200, 0.000, 0.212, 0.318, 0.248, 1.6, 2.3),
+    (-0.360, 0.000, 0.224, 0.350, 0.264, 1.6, 2.2),
+    (-0.500, 0.010, 0.218, 0.322, 0.246, 1.6, 2.2),
+    (-0.620, 0.048, 0.194, 0.262, 0.208, 1.65, 2.2),
+    (-0.740, 0.114, 0.162, 0.204, 0.168, 1.65, 2.2),
+    (-0.880, 0.192, 0.134, 0.156, 0.132, 1.65, 2.2),
+    (-1.030, 0.272, 0.113, 0.124, 0.106, 1.65, 2.2),
+    (-1.180, 0.342, 0.098, 0.106, 0.091, 1.65, 2.2),
     (-1.320, 0.398, 0.090, 0.097, 0.085, 1.7, 2.2),
     (-1.440, 0.436, 0.086, 0.092, 0.081, 1.8, 2.2),
     (-1.520, 0.452, 0.078, 0.082, 0.074, 1.9, 2.2),
@@ -198,36 +198,36 @@ def build_field(h):
         m = np.array([side, 1, 1])
         # hind leg: a deep thigh, a lean second thigh, a long hock, a broad foot
         hip, knee, hock, ankle = (HIND[k] * m for k in ("hip", "knee", "hock", "ankle"))
-        lump(F, hip + v3(0.030 * side, -0.090, -0.100), (0.215, 0.135, 0.100), 0.070, long_axis=knee - hip + v3(0, 0.10, 0))
-        lump(F, (hip + knee) / 2 + v3(0.012 * side, 0.060, 0.010), (0.170, 0.105, 0.080), 0.050, long_axis=knee - hip)
-        limb(F, [hip, knee], [0.110, 0.078], 0.050)
-        lump(F, knee + (hock - knee) * 0.30 + v3(0, 0.018, 0.012), (0.150, 0.066, 0.056), 0.040, long_axis=hock - knee)
-        limb(F, [knee, hock, ankle], [0.070, 0.042, 0.040], 0.040)
-        ball(F, hock + v3(0, 0.022, 0.012), 0.046, 0.030)                       # the point of the hock
-        lump(F, ankle + v3(0, -0.035, -0.012), (0.085, 0.072, 0.040), 0.035, long_axis=(0, 1, 0))
+        lump(F, hip + v3(0.030 * side, -0.090, -0.100), (0.250, 0.165, 0.125), 0.070, long_axis=knee - hip + v3(0, 0.10, 0))
+        lump(F, (hip + knee) / 2 + v3(0.012 * side, 0.060, 0.010), (0.195, 0.128, 0.098), 0.050, long_axis=knee - hip)
+        limb(F, [hip, knee], [0.132, 0.096], 0.050)
+        lump(F, knee + (hock - knee) * 0.30 + v3(0, 0.018, 0.012), (0.168, 0.088, 0.072), 0.040, long_axis=hock - knee)
+        limb(F, [knee, hock, ankle], [0.088, 0.056, 0.052], 0.040)
+        ball(F, hock + v3(0, 0.022, 0.012), 0.058, 0.030)                       # the point of the hock
+        lump(F, ankle + v3(0, -0.035, -0.012), (0.102, 0.088, 0.048), 0.035, long_axis=(0, 1, 0))
         for root, tip in HIND_TOES:
             root, tip = root * m, tip * m
             mid = (root + tip) / 2 + v3(0, 0, 0.022)
-            limb(F, [root, mid, tip], [0.030, 0.027, 0.021], 0.016)
+            limb(F, [root, mid, tip], [0.037, 0.033, 0.025], 0.016)
         # foreleg: a heavy shoulder and arm, a long forearm, a hand that grips
         sh, el, wr = (FORE[k] * m for k in ("shoulder", "elbow", "wrist"))
-        lump(F, sh + v3(0.010 * side, 0.040, 0.020), (0.185, 0.130, 0.095), 0.070, long_axis=el - sh + v3(0, 0.05, 0.10))
-        lump(F, (sh + el) / 2 + v3(0.012 * side, 0.040, 0.0), (0.150, 0.092, 0.074), 0.050, long_axis=el - sh)
-        limb(F, [sh, el], [0.096, 0.068], 0.050)
-        lump(F, el + (wr - el) * 0.28 + v3(0, -0.014, 0.0), (0.140, 0.060, 0.052), 0.040, long_axis=wr - el)
-        limb(F, [el, wr], [0.062, 0.040], 0.040)
-        ball(F, el + v3(0, 0.030, 0.010), 0.044, 0.030)                         # the point of the elbow
-        lump(F, wr + v3(0, -0.060, -0.040), (0.080, 0.070, 0.038), 0.035, long_axis=(0, 1, 0))
+        lump(F, sh + v3(0.010 * side, 0.040, 0.020), (0.212, 0.152, 0.116), 0.070, long_axis=el - sh + v3(0, 0.05, 0.10))
+        lump(F, (sh + el) / 2 + v3(0.012 * side, 0.040, 0.0), (0.172, 0.112, 0.090), 0.050, long_axis=el - sh)
+        limb(F, [sh, el], [0.116, 0.084], 0.050)
+        lump(F, el + (wr - el) * 0.28 + v3(0, -0.014, 0.0), (0.156, 0.078, 0.066), 0.040, long_axis=wr - el)
+        limb(F, [el, wr], [0.076, 0.052], 0.040)
+        ball(F, el + v3(0, 0.030, 0.010), 0.054, 0.030)                         # the point of the elbow
+        lump(F, wr + v3(0, -0.060, -0.040), (0.096, 0.084, 0.046), 0.035, long_axis=(0, 1, 0))
         for root, tip in FORE_TOES:
             root, tip = root * m, tip * m
             mid = (root + tip) / 2 + v3(0, 0, 0.024)
-            limb(F, [root, mid, tip], [0.028, 0.025, 0.019], 0.016)
+            limb(F, [root, mid, tip], [0.034, 0.030, 0.023], 0.016)
         # the wing's shoulder: a mound of flight muscle on the back for the arm to spring from
         ws = WING["shoulder"] * m
-        lump(F, ws + v3(-0.035 * side, 0.070, -0.060), (0.235, 0.130, 0.125), 0.080, long_axis=(0.25 * side, 1, 0.1))
-        limb(F, [ws + v3(-0.02 * side, 0, -0.02), ws + (WING["elbow"] * m - ws) * 0.22], [0.090, 0.074], 0.050)
+        lump(F, ws + v3(-0.035 * side, 0.070, -0.050), (0.275, 0.150, 0.150), 0.080, long_axis=(0.25 * side, 1, 0.1))
+        limb(F, [ws + v3(-0.02 * side, 0, -0.02), ws + (WING["elbow"] * m - ws) * 0.30], [0.118, 0.092], 0.050)
         # the breast: two slabs of flight muscle either side of the keel
-        lump(F, v3(0.085 * side, -0.330, -0.200), (0.250, 0.110, 0.105), 0.060, long_axis=(0, 1, 0.25))
+        lump(F, v3(0.090 * side, -0.330, -0.215), (0.270, 0.125, 0.120), 0.060, long_axis=(0, 1, 0.25))
     return F
 
 
@@ -568,21 +568,23 @@ def blade(base, along, normal, height, length, lean=0.55):
 
 
 def tail_blade():
-    """The spear's head the tail ends in: broad flat vanes and a lesser fin above and below."""
-    y0, y1 = 2.640, 3.040
-    n = 14
+    """The tail's weapon: a broad barbed spear head, its vanes swept back to two points, with a
+    keel fin above and below. Returns V, F, how far along it each vertex is."""
+    y0, y1 = 2.560, 3.200
+    n = 18
     V, U = [], []
     for i in range(n + 1):
         t = i / n
         y = y0 + (y1 - y0) * t
-        z = -0.064 - 0.012 * t
-        w = 0.150 * math.sin(math.pi * min(t / 0.36, 1.0) * 0.5) ** 1.3 * (1 - smoothstep(0.30, 1.0, t)) ** 0.85 + 0.004
-        hgt = 0.060 * math.sin(math.pi * min(t / 0.30, 1.0) * 0.5) * (1 - smoothstep(0.25, 1.0, t)) + 0.004
-        core = 0.020 * (1 - t) + 0.003
+        z = -0.062 - 0.014 * t
+        w = 0.262 * math.sin(math.pi * min(t / 0.30, 1.0) * 0.5) ** 1.1 * (1 - smoothstep(0.26, 1.0, t)) ** 0.80 + 0.004
+        hgt = 0.092 * math.sin(math.pi * min(t / 0.26, 1.0) * 0.5) * (1 - smoothstep(0.22, 1.0, t)) + 0.004
+        core = 0.030 * (1 - t) + 0.003
         # eight points round: the vanes' edges and the fin's, with the shaft's thickness between
         ring = [(w, 0), (core, core), (0, hgt), (-core, core), (-w, 0), (-core, -core), (0, -hgt * 0.7), (core, -core)]
         for x, dz in ring:
-            V.append(v3(x, y - 0.10 * abs(x) * (1 - t), z + dz))
+            # the vanes' edges hang back toward the root in barbs
+            V.append(v3(x, y - 0.62 * abs(x) * (1 - t) ** 0.6, z + dz))
             U.append(t)
     F = []
     for i in range(n):
@@ -597,8 +599,8 @@ def claws():
     out = []
     for root, tip in HIND_TOES:
         d = unit(tip - root)
-        out.append((tip - d * 0.012 + v3(0, 0, 0.004), tip + d * 0.085 + v3(0, 0, -0.020), v3(0, 0, 0.030), 0.0195, "foot"))
+        out.append((tip - d * 0.016 + v3(0, 0, 0.006), tip + d * 0.118 + v3(0, 0, -0.022), v3(0, 0, 0.040), 0.0265, "foot"))
     for root, tip in FORE_TOES:
         d = unit(tip - root)
-        out.append((tip - d * 0.012 + v3(0, 0, 0.004), tip + d * 0.080 + v3(0, 0, -0.018), v3(0, 0, 0.030), 0.0180, "paw"))
+        out.append((tip - d * 0.016 + v3(0, 0, 0.006), tip + d * 0.108 + v3(0, 0, -0.020), v3(0, 0, 0.038), 0.0240, "paw"))
     return out

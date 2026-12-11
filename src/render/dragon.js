@@ -34,24 +34,24 @@ import { makeDragon, poseDragon, dragonMouth, dragonHurtboxes } from './dragon-p
 import { V, clamp } from '../core/math.js';
 
 const URL_HERO = new URL('../../assets/dragon.hero', import.meta.url).href;
+const NO_FLAME = [0, 0, 0, 0];
 
 const VS = `
 ${PROJECT_GLSL}
 ${SKIN_GLSL}
+layout(location = 6) in vec2 aLoom;   // hide: metres along the body and round it; sail and eye: a place on it
 uniform vec3 uOffset;         // the dragon relative to the camera
 uniform mat3 uBody;           // its own axes (and size) in the world's
 uniform vec2 uAir;            // right, left: how hard the air fills each sail (below zero: from above)
-uniform float uAlong;         // metres the sixteen bits of "along the body" span
 out vec3 vRel;
 out vec3 vNormal;
 out vec3 vColor;
 out float vAo;
-out vec2 vUV;                 // the two free bytes: on a sail, out from the palm and across the panel
+out vec2 vLoom;
 out vec3 vRest;
 out vec3 vRestN;
-out mat3 vTurn;               // rest axes to the world's, as this vertex is carried
-out float vMask;              // hide: how much this is a belly plate; horn: root to tip; sail: how far it bellies
-out float vAlong;             // hide: metres along the body from the tail's tip
+out float vMask;              // hide: scales laid (to a half) or belly plate (above); horn: root to tip; sail: how far it bellies
+out vec2 vTrunk;              // hide: round the trunk (0 the back, 1 the belly), and how big its scales are
 flat out int vKind;
 void main() {
   int kind = int(aExtra.x * 255.0 + 0.5);
@@ -62,17 +62,15 @@ void main() {
     p += aNormal * (air * aExtra.y * 1.9);
   }
   mat4 skin = skinMatrix();
-  mat3 turn = uBody * mat3(skin);
   vRel = uOffset + uBody * (skin * vec4(p, 1.0)).xyz;
-  vTurn = turn;
-  vNormal = turn * aNormal;
+  vNormal = uBody * mat3(skin) * aNormal;
   vColor = aColor.rgb * aColor.rgb;           // the file holds square roots
   vAo = aColor.a;
-  vUV = aExtra.zw;
+  vLoom = aLoom;
   vRest = aPos;
   vRestN = aNormal;
   vMask = aExtra.y;
-  vAlong = (aExtra.z * 65280.0 + aExtra.w * 255.0) / 65535.0 * uAlong;
+  vTrunk = aExtra.zw;
   vKind = kind;
   gl_Position = project(vRel);
 }`;
@@ -92,160 +90,183 @@ uniform float uFrame;
 uniform float uFire;          // the furnace: 0 cold, rising through the wind-up, 1 while it breathes
 uniform float uHurt;          // a blow just landed
 uniform vec2 uThroat;         // metres along the body where the throat begins and where the skull does
+uniform vec4 uFlameA;         // its own breath lights it: the flame's root relative to the camera, and how bright
+uniform vec4 uFlameB;         // the flame's far end, and how far its light carries (metres)
 in vec3 vRel;
 in vec3 vNormal;
 in vec3 vColor;
 in float vAo;
-in vec2 vUV;
+in vec2 vLoom;
 in vec3 vRest;
 in vec3 vRestN;
-in mat3 vTurn;
 in float vMask;
-in float vAlong;
+in vec2 vTrunk;
 flat in int vKind;
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out float oDist;
 
-vec3 cellPoint(ivec3 c) {
-  uvec3 q = uvec3(c + 4096) * uvec3(1597334673u, 3812015801u, 2798796415u);
-  uint n = (q.x ^ q.y ^ q.z) * 1597334673u;
-  return vec3(uvec3(n, n * 16807u, n * 48271u) >> 8) / 16777216.0;
-}
-
-// Scales as jittered cells of the rest pose: xyz from the nearest cell's middle to here (in
-// cells), w how near its wall this is (0 on the wall). tone is the cell's own.
-vec4 pebbles(vec3 p, out float tone) {
-  ivec3 base = ivec3(floor(p));
-  vec3 f = p - vec3(base);
-  float d1 = 9.0, d2 = 9.0;
-  vec3 to = vec3(0.0);
-  ivec3 best = base;
-  for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    ivec3 o = ivec3(i, j, k);
-    vec3 r = vec3(o) + 0.15 + 0.7 * cellPoint(base + o) - f;
-    float d = dot(r, r);
-    if (d < d1) { d2 = d1; d1 = d; to = r; best = base + o; }
-    else if (d < d2) d2 = d;
-  }
-  tone = cellPoint(best + 77).x;
-  return vec4(-to, sqrt(d2) - sqrt(d1));
+// Scales lapped in rows like roof tiles, each row half a scale off the last: q.x across the body
+// in scale widths, q.y along it in scale lengths, free edges toward +y. Returns the shadow under
+// each lip, the scale's own tone (about zero), and where in the scale this is (across -1..1, along 0..1).
+vec4 scute(vec2 q, out float fade) {
+  float column = floor(q.x);
+  q.y += fract(column * 0.5) + (hash12(ivec2(int(column), 7), 5u) - 0.5) * 0.30;
+  vec2 f = vec2(fract(q.x) * 2.0 - 1.0, fract(q.y));
+  float edge = f.y - (1.0 - 0.45 * f.x * f.x);
+  float w = max(fwidth(q.y), 0.02);
+  float line = smoothstep(-0.36, -0.03, edge) * (1.0 - smoothstep(0.0, 0.07 + w, edge));
+  fade = 1.0 - smoothstep(0.20, 0.62, max(w, fwidth(q.x)));
+  float tone = hash12(ivec2(int(column), int(floor(q.y))), 9u) - 0.5;
+  return vec4(line * fade, tone * fade, f);
 }
 
 void main() {
   vec3 view = normalize(vRel);
   float facing = gl_FrontFacing ? 1.0 : -1.0;
   vec3 n = normalize(vNormal) * facing;
-  // A folded sail crumples between its fingers, and the normal its bones carry can end up behind
-  // the face the eye sees (lit from inside, it goes pale). Where they part, the face itself wins.
-  vec3 face = normalize(cross(dFdx(vRel), dFdy(vRel)));
-  if (dot(face, view) > 0.0) face = -face;
-  if (vKind == 1) {
-    if (dot(n, face) < 0.0) n = -n;
-    n = normalize(mix(face, n, smoothstep(0.0, 0.6, dot(n, face))));
-  }
   vec3 albedo = vColor;
   float ao = vAo;
-  float rough = 0.5;
+  float rough = 0.72;
   vec3 glow = vec3(0.0);
-  // How far the furnace has climbed the throat: 0 at the breast, 1 at the skull.
-  float up = (vAlong - uThroat.x) / (uThroat.y - uThroat.x);
-  float lit = smoothstep(up - 0.30, up, min(uFire * 1.5, 1.0) * 1.3 - 0.05) * smoothstep(-0.35, 0.05, up) * uFire;
+  float thin = 0.0, veins = 0.0;
+  bool top = false;
   if (vKind == 0) {
-    mat3 turn = vTurn / length(vTurn[0]);
-    vec3 restN = normalize(vRestN);
-    // Finer scales on the face and down the legs; two lattices, crossed where they meet.
-    float fine = max(smoothstep(-15.6, -17.2, vRest.z), smoothstep(-3.4, -5.0, vRest.y));
-    float plate = smoothstep(0.35, 0.65, vMask);
-    float seamGlow = 0.0;
-    vec3 tilt = vec3(0.0);
-    float groove = 0.0, tone = 0.5;
-    for (int pass = 0; pass < 2; pass++) {
-      float share = pass == 0 ? 1.0 - fine : fine;
-      if (share < 0.01) continue;
-      float size = pass == 0 ? 0.46 : 0.21;
-      float px = length(fwidth(vRest)) / size;
-      float fade = (1.0 - smoothstep(0.30, 0.85, px)) * share * (1.0 - plate);
-      if (fade < 0.01) continue;
-      float t;
-      vec4 c = pebbles(vRest / size, t);
-      float wall = 1.0 - smoothstep(0.03, 0.15 + px, c.w);
-      groove += wall * fade;
-      tone += (t - 0.5) * fade;
-      tilt += (c.xyz - restN * dot(c.xyz, restN)) * 0.70 * fade;
+    float lay = clamp(vMask * 2.0, 0.0, 1.0);
+    float plate = clamp(vMask * 2.0 - 1.0, 0.0, 1.0);
+    float s = vLoom.x;
+    bool trunk = s < 500.0;                   // a limb's run starts far past the body's
+    // Which way along the body and round it lie here, from how the map runs over the screen.
+    vec3 dp1 = dFdx(vRel), dp2 = dFdy(vRel);
+    vec2 du1 = dFdx(vLoom), du2 = dFdy(vLoom);
+    float det = du1.x * du2.y - du2.x * du1.y;
+    vec3 along = vec3(0.0), round = vec3(0.0);
+    if (abs(det) > 1e-12) {
+      along = normalize((dp1 * du2.y - dp2 * du1.y) * sign(det) + 1e-9);
+      round = normalize((dp2 * du1.x - dp1 * du2.x) * sign(det) + 1e-9);
     }
+    // The saddle: wine-dark down the back with a scalloped hem, breaking into rings toward the tail's tip.
+    if (trunk) {
+      float hem = 0.215 + 0.115 * pow(abs(sin(s * (PI / 3.6))), 0.75);
+      float soft = fwidth(vTrunk.x) * 1.5 + 0.004;
+      float saddle = 1.0 - smoothstep(-soft, soft, vTrunk.x - hem);
+      float ringed = 1.0 - smoothstep(9.0, 18.0, s);
+      float rs = s / 2.6, rw = fwidth(rs) + 0.01;
+      float ring = smoothstep(0.50 - rw, 0.50 + rw, abs(fract(rs) - 0.5) * 2.0) * (1.0 - smoothstep(0.5, 1.2, rw));
+      saddle = max(saddle, ring * ringed) * lay * (1.0 - plate);
+      albedo = mix(albedo, albedo * vec3(0.20, 0.30, 0.52) + vec3(0.004, 0.002, 0.004), saddle);
+    }
+    // Scales in three sizes: fine on the face and feet, broad on the flanks, great down the back.
+    float w0 = 1.0 - smoothstep(0.12, 0.38, vTrunk.y), w2 = smoothstep(0.62, 0.88, vTrunk.y);
+    float line = 0.0, tone = 0.0;
+    vec3 tilt = vec3(0.0);
+    for (int k = 0; k < 3; k++) {
+      float share = (k == 0 ? w0 : k == 1 ? 1.0 - w0 - w2 : w2) * lay * (1.0 - plate);
+      if (share < 0.02) continue;
+      vec2 cell = k == 0 ? vec2(0.27, 0.36) : k == 1 ? vec2(0.60, 0.80) : vec2(1.20, 1.50);
+      float fade;
+      vec4 sc = scute(vec2(vLoom.y / cell.x, -s / cell.y), fade);
+      line += sc.x * share;
+      tone += sc.y * share;
+      // each scale lifts toward its free edge and rounds across
+      tilt += (along * (sc.w - 0.5) * 0.22 + round * sc.z * 0.14) * (share * fade);
+    }
+    float seam = 0.0;
     if (plate > 0.01) {
-      // Broad plates under the neck, belly and tail, each lapping the next.
-      float row = vAlong / 0.78;
+      // Broad plates under the throat, belly and tail, each lapping the one behind.
+      float row = s / 0.95;
       float pw = fwidth(row);
       float fr = fract(row);
       float fade = (1.0 - smoothstep(0.25, 0.7, pw)) * plate;
-      float seam = (1.0 - smoothstep(0.0, 0.09 + pw, min(fr, 1.0 - fr))) * fade;
-      groove += seam;
-      seamGlow = seam;
-      tilt += vec3(0.0, 0.0, (fr - 0.5) * 0.55) * fade;
-      tone += (cellPoint(ivec3(int(floor(row)), 3, 9)).x - 0.5) * 0.6 * fade;
+      seam = (1.0 - smoothstep(0.0, 0.10 + pw, fr)) * fade;
+      line += seam;
+      tone += (hash12(ivec2(int(floor(row)), 3), 9u) - 0.5) * 0.5 * fade;
+      tilt += along * (0.5 - fr) * 0.30 * fade;
     }
-    n = normalize(n + turn * tilt * facing);
-    albedo *= mix(1.0, 0.30, groove) * (0.78 + 0.44 * tone);
-    rough = mix(mix(0.30, 0.44, tone), 0.85, groove);
-    rough = mix(rough, 0.52, plate * (1.0 - groove));
-    ao *= 1.0 - 0.45 * groove;
-    // The furnace shows between the plates of the throat, and faintly between the scales beside them.
-    glow += vec3(1.0, 0.30, 0.045) * lit * (seamGlow * 5.0 + groove * 0.35 * smoothstep(0.15, -0.5, restN.y) + 0.10 * plate);
+    n = normalize(n + tilt * facing);
+    albedo *= (1.0 - 0.36 * line) * (1.0 + 0.24 * tone);
+    ao *= 1.0 - 0.25 * line;
+    rough = mix(0.74, 0.60, plate);
+    // The furnace climbs the throat: its plates warm through like horn held to a lamp, the
+    // seams between them brightest. 0 at the breast, 1 at the skull.
+    float up = (s - uThroat.x) / (uThroat.y - uThroat.x);
+    float lit = trunk ? smoothstep(up - 0.30, up, min(uFire * 1.5, 1.0) * 1.3 - 0.05) * smoothstep(-0.30, 0.12, up) * uFire : 0.0;
+    glow += vec3(1.0, 0.30, 0.045) * lit * (plate * (0.50 + 2.4 * seam) + 0.10 * line * (1.0 - plate));
+  } else if (vKind == 1) {
+    // A sail. vLoom: x from the bones out to the free edge, y across the panel between two fingers.
+    thin = pow(clamp(vMask, 0.0, 1.0), 1.1);
+    top = vRestN.y * facing > 0.0;
+    float lines = (vLoom.y + 0.045 * sin(vLoom.x * 6.0 + vLoom.y * 9.0)) * 5.0;
+    float lw = fwidth(lines);
+    float d1 = abs(fract(lines + 0.5) - 0.5), d2 = abs(fract(lines * 2.0) - 0.5) * 0.5;
+    float v1 = (1.0 - smoothstep(0.018, 0.018 + lw, d1)) * smoothstep(0.02, 0.18, vLoom.x);
+    float v2 = (1.0 - smoothstep(0.010, 0.010 + lw, d2)) * smoothstep(0.42, 0.62, vLoom.x) * 0.7;
+    veins = max(v1, v2) * (1.0 - smoothstep(0.90, 0.98, vLoom.x)) * (1.0 - smoothstep(0.25, 0.8, lw));
+    float blotch = 0.5 + 0.25 * sin(vRest.x * 0.83 + 1.7 * sin(vRest.z * 0.61)) + 0.25 * sin(vRest.z * 1.9 + vRest.x * 1.3);
+    albedo *= (0.86 + 0.28 * blotch) * (1.0 - 0.30 * veins);
+    if (top) albedo *= vec3(0.62, 0.50, 0.56);         // the upper side is the darker
+    rough = 0.90;
+    ao = 1.0;
   } else if (vKind == 2) {
-    rough = mix(0.46, 0.26, vMask);
+    rough = mix(0.66, 0.50, vMask);
   } else if (vKind == 5) {
-    rough = 0.24;
+    rough = 0.42;
   } else if (vKind == 4) {
-    rough = 0.30;
+    rough = 0.55;
   }
 
   vec3 wp = uCamPos + vRel;
   vec4 land = terrainAt(wp.xz, finestLod(wp.xz));
   float near = mix(0.22, 1.0, keyShadow(wp, n, 0.35, ign(gl_FragCoord.xy, uFrame) * TAU));
   float shadow = horizonLight(wp.y, max(land.x, 0.0), shadeAt(wp.xz).r) * cloudShadow(wp) * near;
-  albedo *= mix(1.0, 0.82, uWet);
+  albedo *= mix(1.0, 0.80, uWet);
+  rough = mix(rough, 0.36, uWet);
   float day = step(-0.04, uSunDir.y);
   vec3 sun = sunLight(wp.y) * mix(1.0, shadow, day) * day;
   float ndl = dot(n, uSunDir);
   float toSun = max(dot(view, uSunDir), 0.0);
   float rim = pow(1.0 - max(-dot(view, n), 0.0), 3.0);
+  vec3 skyUp = skyLight(vec3(0.0, 1.0, 0.0));
   vec3 col;
-  if (vKind == 1) {
-    // A sail: thin skin, lit from the front and glowing where the sun stands behind it.
-    // Thin skin: thicker and darker by its bones, ribbed along its fingers, blotched.
-    float thin = pow(clamp(vMask, 0.0, 1.0), 1.4);
-    float lines = vUV.y * 16.0 + 0.35 * sin(vUV.x * 9.0);
-    float rib = abs(fract(lines) - 0.5) * 2.0;
-    float veins = smoothstep(0.22, 0.0, rib) * smoothstep(0.03, 0.30, vUV.x) * (1.0 - smoothstep(0.5, 1.6, fwidth(lines))) * 0.6;
-    float blotch = 0.5 + 0.25 * sin(vRest.x * 0.83 + 1.7 * sin(vRest.z * 0.61)) + 0.25 * sin(vRest.z * 1.9 + vRest.x * 1.3);
-    albedo *= (0.72 + 0.56 * blotch) * (1.0 - 0.4 * veins) * mix(0.42, 0.90, thin);
-    col = litPBR(albedo, n, view, wp.y, shadow, ao, 0.92, 0.0);       // dull as leather: no sheen off a sail
-    float behind = max(-ndl, 0.0);
-    vec3 through = sunLight(wp.y) * day * cloudShadow(wp) * (0.30 + 0.70 * shadow);
-    // What comes through is kept under the brightness where the display turns red to white.
-    float most = max(through.r, max(through.g, through.b));
-    vec3 tint = through / max(most, 1e-3) * smoothstep(0.0, 3.0, most);
-    vec3 ember = mix(vec3(0.42, 0.016, 0.006), vec3(1.0, 0.20, 0.03), thin * (0.5 + 0.5 * toSun * toSun)) * (0.7 + 0.6 * blotch);
-    col += tint * ember * behind * (0.10 + 0.90 * thin) * (0.45 + 0.55 * pow(toSun, 3.0)) * (1.0 - 0.8 * veins) * 0.85;
-  } else if (vKind == 3) {
+  if (vKind == 3) {
     // The eye: a slit in a burning iris.
-    vec2 e = vUV - 0.5;
+    vec2 e = vLoom - 0.5;
     float r = length(e);
     float slit = smoothstep(0.014, -0.014, abs(e.x) - 0.115 * sqrt(max(1.0 - e.y * e.y / 0.17, 0.0)));
     float iris = 1.0 - smoothstep(0.34, 0.47, r);
     vec3 fire = mix(vec3(1.0, 0.62, 0.10), vec3(0.85, 0.16, 0.012), smoothstep(0.08, 0.40, r));
-    col = litPBR(vec3(0.02), n, view, wp.y, shadow, ao, 0.06, 0.0);
-    glow += fire * (0.08 + 1.7 * iris) * (1.0 - slit) * mix(1.0, 1.8, uNight);
+    col = litPBR(vec3(0.02), n, view, wp.y, shadow, ao, 0.10, 0.0);
+    glow += fire * (0.10 + 2.0 * iris) * (1.0 - slit) * mix(1.0, 1.8, uNight);
   } else {
+    // Matte, as the bird and the land are: the light turns softly and the sky fills the shade.
     col = litPBR(albedo * mix(1.0, ao, 0.30), n, view, wp.y, shadow, ao, rough, 0.0);
-    if (vKind == 0) {
-      // Black scales with oil on them: a cold sheen where the light skims.
-      col += skyLight(reflect(view, n)) / PI * pow(1.0 - max(-dot(view, n), 0.0), 4.0) * vec3(0.20, 0.32, 0.42) * 0.22 * ao;
-    }
+    col += albedo * skyUp * (0.30 * max(-n.y, 0.0) / PI) * ao;
+    float wrapped = pow(clamp((ndl + 0.45) / 1.45, 0.0, 1.0), 2.0) - max(ndl, 0.0) * 0.48;
+    col += albedo * sun * max(wrapped, 0.0) * 0.060 * ao;
+    col += rim * (sun * pow(toSun, 2.0) * 0.062 + skyUp * 0.040) * (0.10 + albedo * 1.18) * ao;
   }
-  col += rim * sun * pow(toSun, 2.0) * 0.05 * (0.08 + albedo) * ao;
-  if (vKind == 4) glow += vec3(1.0, 0.34, 0.05) * (0.03 + 3.2 * uFire * uFire);
+  if (vKind == 1) {
+    // The sun through the skin: thick and blood-dark by the bones, thin and golden between them,
+    // the veins standing dark in it.
+    float behind = max(-ndl, 0.0);
+    vec3 through = sunLight(wp.y) * day * cloudShadow(wp) * (0.25 + 0.75 * shadow);
+    // What comes through is kept under the brightness where the display turns red to white.
+    float most = max(through.r, max(through.g, through.b));
+    vec3 tint = through / max(most, 1e-3) * smoothstep(0.0, 3.0, most);
+    vec3 skin = mix(vec3(0.30, 0.012, 0.006), vec3(1.0, 0.30, 0.045), thin * (0.55 + 0.45 * toSun));
+    col += tint * skin * pow(behind, 0.7) * (0.06 + 0.94 * thin) * (1.0 - 0.75 * veins) * (top ? 0.45 : 0.80);
+  }
+  // Its own breath lights it from the mouth outward.
+  if (uFlameA.w > 0.0) {
+    vec3 ab = uFlameB.xyz - uFlameA.xyz;
+    float h = clamp(dot(vRel - uFlameA.xyz, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
+    vec3 toFlame = uFlameA.xyz + ab * h - vRel;
+    float d = length(toFlame);
+    float reach = uFlameB.w;
+    float fall = pow(clamp(1.0 - d / reach, 0.0, 1.0), 2.0) / (1.0 + d * d / (reach * reach * 0.02));
+    float lambert = clamp(dot(n, toFlame / max(d, 1e-3)) * 0.75 + 0.25, 0.0, 1.0);
+    col += (albedo + 0.02) * vec3(1.0, 0.42, 0.10) * (uFlameA.w * fall * lambert * 14.0);
+  }
+  if (vKind == 4) glow += vec3(1.0, 0.34, 0.05) * (0.02 + 3.2 * uFire * uFire);
   col += glow;
   col += vec3(1.0, 0.22, 0.10) * uHurt * (0.22 + rim);
   col += vColor * vec3(0.020, 0.030, 0.050) * uNight * (1.0 + rim * 4.0);
@@ -267,9 +288,8 @@ export class Dragon {
     this.state = null;
     this.posedFor = null;
     this.basis = new Float32Array(9);
-    const hide = hero.header.performance.hide;
-    this.along = hide.along;
-    this.throat = hide.throat;
+    this.throat = hero.header.performance.hide.throat;
+    this.flame = null;
   }
 
   stateOf(view) {
@@ -295,7 +315,7 @@ export class Dragon {
     this.prepare(view, state);
     shader.use(frame, {
       uBones: this.hero.bones, uOffset: V.sub(state.pos, view.camera.pos), uBody: this.basis, uAir: this.air,
-      uAlong: this.along, uThroat: this.throat,
+      uThroat: this.throat, uFlameA: NO_FLAME, uFlameB: NO_FLAME,
       uFire: clamp(state.fire ?? this.body.curves.fire ?? 0), uHurt: clamp(state.hurt ?? 0),
     });
     this.hero.draw();
