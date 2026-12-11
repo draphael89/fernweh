@@ -6,6 +6,7 @@ import { createRng, noise3 } from '../core/rng.js';
 import { BREEZE, shelterAt } from '../world/gust.js';
 import { GROVE_STONE, GROVE_TREES, GROVE_PATH, pathDistance, gapMiss } from '../shaders/grove.js';
 import { FORD_STONES, FORD_CENTRE } from '../shaders/ford.js';
+import { FOLIAGE } from '../../assets/foliage.js';
 
 // Materials; shaders/plants.js uses the same numbers.
 export const MAT = {
@@ -124,6 +125,22 @@ function builder() {
     }
   };
   return { data, tri, tube, card, strip, clump, leafCrown };
+}
+
+// A crown hull sculpted in Blender (tools/blender/foliage.py): one skin over all of a tree's lumps,
+// each vertex shaded by how much sky it sees. Stands in for the leaf cards from a little way off.
+const unpack = (text, Kind) => {
+  const raw = atob(text), bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return new Kind(bytes.buffer);
+};
+function hull(b, name, mat = MAT.BLOB, seed = 0) {
+  const v = unpack(FOLIAGE[name].v, Float32Array), index = unpack(FOLIAGE[name].i, Uint16Array);
+  const at = (k) => ({ p: [v[k * 7], v[k * 7 + 1], v[k * 7 + 2]], n: [v[k * 7 + 3], v[k * 7 + 4], v[k * 7 + 5]], shade: v[k * 7 + 6], uv: [v[k * 7] * 0.9 + seed, v[k * 7 + 2] * 0.9 + v[k * 7 + 1] * 0.6] });
+  for (let t = 0; t < index.length; t += 3) {
+    const A = at(index[t]), B = at(index[t + 1]), C = at(index[t + 2]);
+    b.tri(A.p, B.p, C.p, A.n, B.n, C.n, A.shade, B.shade, C.shade, mat, A.uv, B.uv, C.uv);
+  }
 }
 
 // A branch from a point on the trunk, out and up, as a tapering bent tube.
@@ -366,10 +383,10 @@ function broadleaf(level) {
   }
   if (level === 'close') {
     b.tube([[[0, -0.8, 0], 0.45], [[0.12, 2.6, 0.05], 0.27], [[0.05, 4.6, 0], 0.14]], 6, 0.55);
-    BROAD_CROWN.forEach(([x, y, z, r], i) => b.clump([x + rng.range(-0.2, 0.2), y, z], r * (i < 7 ? 1.0 : 1.08), i < 7 ? 0.8 : 0.72, i < 5 ? 1 : 0, heart, i * 7 + 3, MAT.BLOB, i < 7 ? 0.55 : 0.7));
+    hull(b, 'broadleafClose', MAT.BLOB, 3);
   } else if (level === 'mid') {
     b.tube([[[0, -0.8, 0], 0.42], [[0.05, 4.4, 0], 0.2]], 4, 0.55);
-    [[0, 6.7, 0, 2.6], [1.8, 5.2, 0.6, 2.0], [-1.7, 5.4, -0.6, 2.0], [0.2, 4.9, -1.9, 1.75], [-0.3, 5.0, 1.9, 1.75], [2.5, 3.9, -1.4, 1.4], [-2.6, 4.0, 1.5, 1.4]].forEach(([x, y, z, r], i) => b.clump([x, y, z], r, 0.82, 0, heart, i * 5 + 2));
+    hull(b, 'broadleafMid', MAT.BLOB, 3);
   } else {
     b.clump([0.3, 6.1, 0.2], 2.65, 0.88, 0, heart, 5);
     b.clump([-1.4, 4.9, -0.8], 2.0, 0.82, 0, heart, 9);
@@ -403,10 +420,10 @@ function oak(level) {
   }
   if (level === 'close') {
     b.tube([[[0, -0.8, 0], 0.66], [[0.1, 2.4, 0.04], 0.44], [[0.05, 4.4, 0], 0.22]], 7, 0.52);
-    OAK_CROWN.forEach(([x, y, z, r], i) => b.clump([x + rng.range(-0.2, 0.2), y, z], r * (i < 7 ? 1.0 : 1.08), i < 7 ? 0.76 : 0.68, i < 5 ? 1 : 0, heart, i * 11 + 5, MAT.BLOB, i < 7 ? 0.55 : 0.7));
+    hull(b, 'oakClose', MAT.BLOB, 11);
   } else if (level === 'mid') {
     b.tube([[[0, -0.8, 0], 0.6], [[0.05, 4.2, 0], 0.26]], 4, 0.52);
-    [[0, 7.3, 0, 3.1], [3.0, 6.0, 0.6, 2.6], [-2.9, 6.2, -0.7, 2.6], [0.4, 5.9, -3.0, 2.4], [-0.5, 5.8, 3.0, 2.4], [4.2, 4.5, -1.5, 1.8], [-4.3, 4.6, 1.5, 1.8], [1.6, 4.4, 4.2, 1.7], [-1.8, 4.4, -4.2, 1.7]].forEach(([x, y, z, r], i) => b.clump([x, y, z], r, 0.78, 0, heart, i * 5 + 7));
+    hull(b, 'oakMid', MAT.BLOB, 11);
   } else {
     b.clump([0.2, 6.9, 0.1], 3.4, 0.8, 0, heart, 15);
     b.clump([-2.9, 5.2, -1.2], 2.6, 0.76, 0, heart, 19);
@@ -437,8 +454,8 @@ function birch(level) {
     });
     return b.data;
   }
-  if (level === 'close') BIRCH_CROWN.forEach(([x, y, z, r], i) => b.clump([x, y, z], r * 1.02, 0.95, i < 3 ? 1 : 0, heart, i * 13 + 1, MAT.BLOB, 0.7));
-  else if (level === 'mid') [[0.3, 9.6, 0, 1.6], [0.6, 7.7, 0.3, 1.75], [-0.3, 6.2, -0.3, 1.7], [0.3, 4.8, 0.2, 1.35]].forEach(([x, y, z, r], i) => b.clump([x, y, z], r, 1.0, 0, heart, i * 5 + 11, MAT.BLOB, 0.7));
+  if (level === 'close') hull(b, 'birchClose', MAT.BLOB, 17);
+  else if (level === 'mid') hull(b, 'birchMid', MAT.BLOB, 17);
   else {
     b.clump([0.3, 8.6, 0], 1.9, 1.15, 0, heart, 31);
     b.clump([0.2, 5.6, 0.1], 1.7, 1.1, 0, heart, 35);
@@ -521,7 +538,7 @@ function shrub(level) {
       b.leafCrown([x, y, z], [r, r * 0.8, r], Math.round(14 + r * 12), 0.7, heart, rng, MAT.BROAD, 0.5);
     });
   } else if (level === 'close') {
-    lumps.forEach(([x, y, z, r], i) => b.clump([x, y, z], r, 0.78, 1, heart, 41 + i));
+    hull(b, 'shrubClose', MAT.BLOB, 41);
   } else {
     b.clump([0, 0.9, 0], 1.55, 0.7, 0, heart, 47);
   }
@@ -732,6 +749,44 @@ function bush() {
   return b.data;
 }
 
+// A bloom seen from a way off: a small tilted diamond of the flower's colour.
+function bloom(b, at, w, turn) {
+  const c = Math.cos(turn), sn = Math.sin(turn);
+  const side = [c * w, 0, sn * w], fore = [-sn * w * 0.8, w * 0.75, c * w * 0.8];
+  const n = V.norm([-sn * 0.5, 1, c * 0.5]);
+  const p0 = V.sub(at, side), p1 = V.sub(at, fore), p2 = V.add(at, side), p3 = V.add(at, fore);
+  b.tri(p0, p1, p2, n, n, n, 1, 1, 1, MAT.PETAL + 100, [0, 0], [1, 0], [0, 1]);
+  b.tri(p0, p2, p3, n, n, n, 1, 1, 1, MAT.PETAL + 100, [0, 0], [0, 1], [1, 1]);
+}
+
+// The meadow as it is seen from across the valley or from the air: one tussock stands for a few
+// square metres of grass, its blades as broad as a hand so they still cover a pixel far away.
+export function grassTuft() {
+  const b = builder();
+  const rng = createRng(59);
+  for (let fan = 0; fan < 5; fan++) {
+    const angle = fan * TAU / 5 + rng.range(-0.4, 0.4), out = rng.range(0.45, 1.25);
+    const axis = [Math.cos(angle), 0, Math.sin(angle)];
+    const across = [-axis[2], 0, axis[0]];
+    const normal = V.norm([axis[0] * 0.3, 1, axis[2] * 0.3]);
+    for (let blade = 0; blade < 2; blade++) {
+      const root = V.mad(V.scale(axis, out), across, (blade - 0.5) * 0.42);
+      root[1] = -0.04;
+      const width = rng.range(0.13, 0.2);
+      const tip = V.mad(V.mad(root, across, rng.range(-0.25, 0.25)), axis, rng.range(0.1, 0.4));
+      tip[1] += rng.range(0.42, 0.8);
+      const id = rng.range(0.02, 0.96);
+      b.tri(V.mad(root, across, -width), V.mad(root, across, width), tip,
+        normal, normal, normal, 0.2, 0.28, 0.92, MAT.BLADE, [id, 0], [id, 0], [id, 1]);
+    }
+  }
+  for (let k = 0; k < 3; k++) {
+    const a = rng() * TAU, r = rng.range(0.2, 1.1);
+    bloom(b, [Math.cos(a) * r, rng.range(0.5, 0.72), Math.sin(a) * r], 0.19, rng() * TAU);
+  }
+  return b.data;
+}
+
 // A few broad fans hold the silhouette on the middle slope. Each blade ends in a real
 // point, so there is no alpha-tested lawn of intersecting rectangular cards.
 export function grassClump(fine = false) {
@@ -754,6 +809,11 @@ export function grassClump(fine = false) {
         b.tri(V.mad(root, across, -width), V.mad(root, across, width), tip,
           normal, normal, normal, 0.16, 0.24, 0.90, MAT.BLADE, [id, 0], [id, 0], [id, 1]);
       }
+    }
+    // Two blooms standing in the blades, shown only where the planting pass marks flowers.
+    for (let k = 0; k < 2; k++) {
+      const a = rng() * TAU, r = rng.range(0.1, 0.3), h = rng.range(0.33, 0.47), w = 0.062;
+      bloom(b, [Math.cos(a) * r, h, Math.sin(a) * r], w, rng() * TAU);
     }
     return b.data;
   }
@@ -818,12 +878,101 @@ export function grassClump(fine = false) {
   return b.data;
 }
 
+// The understory: what stands between the grass and the crowns, out to where a wood is one mass.
+// A thicket of hazel or thorn.
+function thicket() {
+  const b = builder();
+  const rng = createRng(151);
+  const heart = [0, 0.5, 0];
+  const lumps = [[0, 1.3, 0, 1.0], [0.95, 0.85, 0.35, 0.8], [-0.85, 0.9, -0.45, 0.82], [0.1, 0.75, -0.95, 0.7], [-0.2, 0.8, 0.95, 0.72]];
+  for (let i = 0; i < 3; i++) {
+    const a = i * 2.1 + 0.3;
+    b.tube([[[0, -0.25, 0], 0.07], [[Math.cos(a) * 0.4, 0.55, Math.sin(a) * 0.4], 0.04], [[Math.cos(a) * 0.75, 1.15, Math.sin(a) * 0.75], 0.015]], 3, 0.4, MAT.BARK, 0.6);
+  }
+  hull(b, 'thicket', MAT.BLOB, 151);
+  lumps.forEach(([x, y, z, r]) => b.leafCrown([x, y, z], [r * 1.08, r * 0.88, r * 1.08], 5, 0.66, heart, rng, MAT.BROAD, 0.92));
+  return b.data;
+}
+
+// A young tree reaching for a gap in the canopy.
+function sapling() {
+  const b = builder();
+  const rng = createRng(157);
+  const heart = [0, 2.2, 0];
+  b.tube([[[0, -0.25, 0], 0.07], [[0.05, 1.3, 0.03], 0.045], [[0.0, 3.0, -0.04], 0.012]], 3, 0.5, MAT.BARK, 0.7);
+  [[0.05, 2.9, 0, 0.62], [0.5, 2.25, 0.2, 0.66], [-0.45, 2.0, -0.25, 0.68], [0.0, 1.6, 0.5, 0.56]].forEach(([x, y, z, r], i) => {
+    b.clump([x, y, z], r * 0.82, 0.9, 0, heart, 157 + i * 3, MAT.BLOB, 0.6);
+    b.leafCrown([x, y, z], [r * 1.1, r, r * 1.1], 4, 0.6, heart, rng, MAT.BROAD, 0.9);
+  });
+  return b.data;
+}
+
+// Bracken, waist high: the fern of the wood's edge, a few broad fronds arching from one crown.
+function bracken() {
+  const b = builder();
+  const rng = createRng(163);
+  const fronds = 7;
+  for (let f = 0; f < fronds; f++) {
+    const a = (f / fronds) * TAU + rng.range(-0.3, 0.3);
+    const dir = [Math.cos(a), 0, Math.sin(a)], side = [-dir[2], 0, dir[0]];
+    const len = rng.range(1.0, 1.55), rise = rng.range(0.62, 1.05);
+    const SEGS = 4;
+    const spine = (u) => [dir[0] * len * u, len * (rise * u * 1.5 - u * u * rise * 1.02) + 0.03, dir[2] * len * u];
+    const width = (u) => len * 0.27 * Math.sin(Math.min(u * 0.9 + 0.11, 1) * Math.PI) * (1 - u * 0.24) + 0.01;
+    const id = rng.int(8);
+    for (const hand of [-1, 1]) {
+      const edge = (u) => {
+        const w = width(u), p = spine(u);
+        return [p[0] + side[0] * hand * w + dir[0] * w * 0.4, p[1] + w * 0.24, p[2] + side[2] * hand * w + dir[2] * w * 0.4];
+      };
+      const n = V.norm([-side[0] * hand * 0.4 + dir[0] * 0.18, 1, -side[2] * hand * 0.4 + dir[2] * 0.18]);
+      for (let s = 0; s < SEGS; s++) {
+        const u0 = s / SEGS, u1 = (s + 1) / SEGS;
+        const sh0 = 0.3 + u0 * 0.7, sh1 = 0.3 + u1 * 0.7;
+        const mid = id + 0.5, out = id + 0.5 + hand * 0.499;
+        b.tri(spine(u0), edge(u0), spine(u1), n, n, n, sh0, sh0, sh1, MAT.FERN, [mid, u0], [out, u0], [mid, u1]);
+        b.tri(spine(u1), edge(u0), edge(u1), n, n, n, sh1, sh0, sh1, MAT.FERN, [mid, u1], [out, u0], [out, u1]);
+      }
+    }
+  }
+  return b.data;
+}
+
+// A bush in flower: gorse, heather, dog rose. Dark leaves, and the planted colour in sprays of
+// petals over whatever faces the light.
+function bloomBush() {
+  const b = builder();
+  const rng = createRng(167);
+  const heart = [0, 0.15, 0];
+  hull(b, 'bush', MAT.BLOB, 167);
+  const lumps = [[0, 0.55, 0, 0.85], [0.62, 0.4, 0.3, 0.62], [-0.58, 0.42, -0.34, 0.64], [-0.15, 0.4, 0.6, 0.5], [0.2, 0.38, -0.6, 0.5]];
+  lumps.forEach(([x, y, z, r]) => b.leafCrown([x, y, z], [r * 1.1, r * 0.84, r * 1.1], 3, 0.5, heart, rng, MAT.BROAD, 0.95));
+  // Petals stand just proud of the leaves, on the upper half only.
+  lumps.forEach(([x, y, z, r], i) => {
+    const count = i === 0 ? 14 : 8;
+    for (let k = 0; k < count; k++) {
+      const up = rng.range(0.12, 1), around = rng() * TAU, flat = Math.sqrt(1 - up * up);
+      const dir = [Math.cos(around) * flat, up, Math.sin(around) * flat];
+      const at = [x + dir[0] * r * 1.06, y + dir[1] * r * 0.8, z + dir[2] * r * 1.06];
+      const ref = Math.abs(dir[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+      const along = V.norm(V.cross(dir, ref)), across = V.cross(dir, along);
+      const size = rng.range(0.15, 0.24), spin = rng() * TAU;
+      const a = V.add(V.scale(along, Math.cos(spin)), V.scale(across, Math.sin(spin)));
+      const c = V.cross(dir, a);
+      b.card(V.mad(at, a, -size * 0.5), V.scale(a, size), V.scale(c, size * 0.5), dir, 0.95, MAT.PETAL, rng.int(8), 1);
+    }
+  });
+  return b.data;
+}
+
 const levels = (f) => ({ near: () => f('near'), close: () => f('close'), mid: () => f('mid'), far: () => f('far') });
 // Existing species IDs are also used by the shader and the authored grove.
 // Seven and eight, the oak and the birch, are broadleaves the planting pass sets apart by stand.
 export const SPECIES = [conifer, broadleaf, palm, shrub, boulder, veteranPine, floweringTree, oak, birch].map(levels);
 // Ground clutter: stones, fern, flowers, mushrooms, fallen log, bush.
 export const CLUTTER = [stones, fern, flowers, mushrooms, fallenLog, bush];
+// The understory: thicket, sapling, bracken, flowering bush.
+export const UNDERSTORY = [thicket, sapling, bracken, bloomBush];
 // Trunk radius at scale 1 for walking collision, by SPECIES index (0 = walk through).
 export const TRUNK_RADIUS = [0.4, 0.46, 0.3, 0, 0.9, 0.52, 0.39, 0.6, 0.2];
 

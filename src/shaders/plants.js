@@ -22,7 +22,7 @@ ${WORLD_GLSL}
 ${GROUND_GLSL}
 ${GUST_GLSL}
 ${GROVE_GLSL}
-uniform int uKind;          // 0 trees, 1 grass, 2 things at your feet
+uniform int uKind;          // 0 trees, 1 grass, 2 things at your feet, 3 the understory
 uniform int uN;
 uniform float uCell, uLod;
 uniform sampler2D uTiles;
@@ -42,8 +42,8 @@ void main() {
   ivec2 cell = ivec2(floor(tile + 0.5)) + ivec2(k % uN, k / uN);
   oA = oB = oC = oD = vec4(0.0);
 
-  vec4 r = hash42(cell, uKind == 0 ? 201u : uKind == 1 ? 301u : 401u);
-  vec4 r2 = hash42(cell, uKind == 2 ? 411u : 211u);
+  vec4 r = hash42(cell, uKind == 0 ? 201u : uKind == 1 ? 301u : uKind == 2 ? 401u : 501u);
+  vec4 r2 = hash42(cell, uKind == 2 ? 411u : uKind == 3 ? 511u : 211u);
   vec2 wp = (vec2(cell) + (uKind == 0 ? 0.12 + 0.76 * r.xy : r.xy)) * uCell;
   float lod = max(uLod, finestLod(wp));
   vec4 t = terrainAt(wp, lod);
@@ -234,6 +234,55 @@ void main() {
     return;
   }
 
+  if (uKind == 3) {
+    // The understory: thickets and saplings where the wood lets light in, bracken along its edge
+    // and across its floor, and heath in flower out on the open hill.
+    if (t.x < 2.5 || cutFrom < CUT_HALF + 3.0 || grove.x > 0.02 || grove.w > 0.2 || grove.y < 7.0) return;
+    float forest = treeStands(wp, t, steep, b);
+    float grassy = (1.0 - smoothstep(0.3, 0.45, steep)) * (1.0 - smoothstep(line - 60.0, line + 260.0, t.x)) * smoothstep(3.0, 7.0, t.x + n2 * 2.0);
+    float snow = snowAt(t.x, clim, b) * smoothstep(snowHeight - 60.0, snowHeight + 60.0, t.x + 90.0);
+    float live = grassy * (1.0 - snow * 0.85) * (1.0 - b.desert * 0.9) * (1.0 - b.frost * 0.7);
+    if (live < 0.02) return;
+    float edge = smoothstep(0.02, 0.22, forest) * (1.0 - smoothstep(0.45, 0.85, forest));
+    float inside = smoothstep(0.3, 0.7, forest);
+    float heath = smoothstep(0.1, 0.55, gnoise(wp / 47.0 + 83.0) + gnoise(wp / 13.0 + 7.0) * 0.35) * (1.0 - smoothstep(0.0, 0.3, forest));
+    float bloomy = flowerPatch(wp + 31.0, b);
+    float w0 = (edge * 0.34 + inside * 0.10 + heath * 0.05) * live;
+    float w1 = (edge * 0.16 + inside * 0.16) * live * (1.0 - b.steppe * 0.4);
+    float w2 = (edge * 0.30 + inside * 0.26 + heath * 0.10) * live * (1.0 - b.steppe * 0.5);
+    float w3 = (heath * (0.16 + 0.3 * bloomy) + edge * 0.08 + bloomy * 0.05 * (1.0 - inside)) * live;
+    float pick = r.z;
+    int species = pick < w0 ? 0 : pick < w0 + w1 ? 1 : pick < w0 + w1 + w2 ? 2 : pick < w0 + w1 + w2 + w3 ? 3 : -1;
+    if (species < 0) return;
+    vec3 leaf = mix(vec3(0.040, 0.112, 0.022), vec3(0.120, 0.180, 0.030), r2.x);
+    leaf = mix(leaf, meadowColor(b, n1, n2) * 0.8, 0.3);
+    leaf = mix(leaf, mix(vec3(0.52, 0.14, 0.02), vec3(0.66, 0.36, 0.03), r2.z), b.steppe * step(r.y, 0.7));
+    vec3 col = leaf;
+    float scale = 1.0;
+    if (species == 0) scale = mix(0.7, 1.55, r.w * r.w) * (1.0 + 0.3 * edge);
+    else if (species == 1) {
+      scale = mix(0.6, 1.5, r.w);
+      col = leaf * vec3(1.15, 1.12, 1.0);
+    } else if (species == 2) {
+      scale = mix(0.65, 1.3, r.w);
+      col = mix(vec3(0.050, 0.130, 0.022), vec3(0.135, 0.215, 0.032), r2.x);
+      col = mix(col, vec3(0.40, 0.17, 0.035), b.steppe * 0.85);
+    } else {
+      // What is in flower goes by the stand: gorse, heather or dog rose, and a white thorn here and there.
+      float k = gnoise(wp / 120.0 + 17.0) + (r2.y - 0.5) * 0.5;
+      col = k > 0.18 ? vec3(0.86, 0.62, 0.03) : k < -0.2 ? vec3(0.50, 0.16, 0.46) : vec3(0.84, 0.36, 0.48);
+      col = mix(col, vec3(0.90, 0.86, 0.80), step(0.86, r2.x));
+      col = mix(col, vec3(0.90, 0.42, 0.55), b.blossom * 0.8);
+      col = mix(col, r2.x > 0.5 ? vec3(0.70, 0.10, 0.03) : vec3(0.84, 0.42, 0.03), b.steppe);
+      scale = mix(0.6, 1.4, r.w);
+    }
+    float shelter = shelterAt(vec3(wp.x, t.x + 1.0, wp.y));
+    oA = vec4(wp.x, t.x - cutDrop(wp) - 0.06 * scale, wp.y, scale);
+    oB = vec4(col, float(species) + 1.0 + shelter * 0.49);
+    oC = vec4(r2.y * TAU, 0.85 + 0.35 * r2.z, snow, r.x);
+    return;
+  }
+
   float density = (1.0 - smoothstep(0.27, 0.5, steep + n2 * 0.06)) * smoothstep(3.0, 5.5, t.x + n2 * 2.0)
                 * (1.0 - b.desert * 0.9) * (1.0 - b.frost * 0.75) * (1.0 - smoothstep(line, line + 330.0, t.x))
                 * (1.0 - smoothstep(snowHeight - 60.0, snowHeight + 40.0, t.x));
@@ -244,14 +293,18 @@ void main() {
   float stand = meadowStand(wp, t.x, n2);
   density *= mix(0.51, 0.98, stand);
   if (r.z > density * thin) return;
-  bool fine = uCell < 0.8;
+  bool fine = uCell < 0.8, tussock = uCell > 2.5;
+  float wood = treeStands(wp, t, steep, b);
+  // Under a closed canopy the far tussocks are never seen from above.
+  if (tussock && r.x < wood * 0.85) return;
   float flowers = max(flowerPatch(wp, b) * smoothstep(3.0, 8.0, t.x), grove.z * smoothstep(0.0, 0.5, gnoise(wp / 3.0 + 4.0)) * 0.5) * (fine ? 0.5 : 1.0);
   // Mostly ankle to knee; lusher in patches, short on dry or high ground.
   float lush = smoothstep(-0.35, 0.45, gnoise(wp / 19.0)) * 0.7 + smoothstep(-0.2, 0.6, gnoise(wp / 5.0 + 9.0)) * 0.3;
   float tall = mix(0.55, 1.2, r.w) * (0.71 + 0.45 * lush + 0.35 * stand) * (1.0 - b.desert * 0.35) * (1.0 - b.steppe * 0.2) * (1.0 - 0.4 * smoothstep(line - 200.0, line + 200.0, t.x));
   tall *= (1.0 - 0.3 * shade) * (1.0 - 0.34 * grove.z) * mix(0.5, 1.0, smoothstep(1.2, 3.2, grove.y)) * (1.0 - 0.34 * smoothstep(0.2, 0.42, steep));
   vec3 base = standColor(meadowColor(b, n1, n2), stand, b) * (0.89 + 0.22 * r.y);
-  base = mix(base, base * 0.55, treeStands(wp, t, steep, b));
+  // In the wood the sward is darker and greener: less straw, more moss.
+  base = mix(base, base * vec3(0.46, 0.66, 0.46), wood);
   base = mix(base, base * vec3(0.7, 0.92, 0.72), shade);
   if (cut.y > 0.0) {
     // Short at the lip; and round about, heath and sedge among the straw.
@@ -266,8 +319,9 @@ void main() {
   float shelter = shelterAt(vec3(wp.x, t.x + 0.45, wp.y));
   oA = vec4(wp.x, t.x - cutDrop(wp) - 0.04, wp.y, tall);
   oB = vec4(base, 1.0 + shelter * 0.49);
-  oC = vec4(ground.x, ground.z, r.x * 91.0, fract(r.y * 13.7) <= flowers ? 1.0 : 0.0);
-  oD = vec4(flowerColor(wp + r.xy * 9.0, b) * 1.08, mix(0.006, 0.033, stand) * (1.0 - b.karst));
+  // A tussock stands for a few square metres, so where anything is in flower it carries some.
+  oC = vec4(ground.x, ground.z, r.x * 91.0, fract(r.y * 13.7) <= flowers * (tussock ? 1.7 : 1.0) ? 1.0 : 0.0);
+  oD = vec4(flowerColor(wp + r.xy * 9.0, b) * 1.08, mix(0.006, 0.033, stand) * (1.0 - b.karst) * (1.0 - 0.8 * wood));
 }`;
 
 const SHARED = `
@@ -301,7 +355,7 @@ float plantLee() { return clamp(fract(aB.w) * 2.04, 0.0, 1.0); }
 `;
 
 const TREE_PLACE = `
-uniform float uGroup;     // 0 trees, 1 things at your feet
+uniform float uGroup;     // 0 trees, 1 things at your feet, 2 the understory
 uniform float uBlend;     // inner hand-over width
 uniform float uBlendOut;  // outer hand-over width
 struct Placed { vec3 world, p, n; vec2 scorch; float burnt, gust, fade; };
@@ -346,7 +400,7 @@ bool place(out Placed o) {
   // Keep full physical scale while fading clutter via IGN screen-door dither (no balloon-shrinking).
   p *= aA.w * vec3(aC.y, 1.0, aC.y);
   // Align fallen logs and stones flush with the local ground slope.
-  if (uGroup > 0.5 && (species == 4 || species == 0)) {
+  if (uGroup > 0.5 && uGroup < 1.5 && (species == 4 || species == 0)) {
     float glod = finestLod(wp);
     float h0 = terrainAt(wp, glod).x;
     float hx = terrainAt(wp + vec2(1.2, 0.0), glod).x;
@@ -442,7 +496,13 @@ void main() {
   else if (mat == 10) col = vec3(0.09, 0.17, 0.035);
   else if (mat == 9) col = vec3(0.06, 0.14, 0.03);
   else if (mat == 12) col = dot(aB.rgb, vec3(0.3, 0.6, 0.1)) > 0.45 || aB.b > aB.r ? vec3(0.80, 0.52, 0.04) : vec3(0.06, 0.04, 0.02);
-  else if (mat == 1 && uGroup > 0.5 && species == 4) col = vec3(0.07, 0.15, 0.025);
+  else if (mat == 1 && uGroup > 0.5 && uGroup < 1.5 && species == 4) col = vec3(0.07, 0.15, 0.025);
+  else if (uGroup > 1.5 && species == 3 && (mat == 1 || mat == 3)) {
+    // A bush in flower is leaf up close; from across the hill its bloom tints the whole of it.
+    vec3 leaf = mix(vec3(0.040, 0.105, 0.022), vec3(0.085, 0.150, 0.028), fract(aC.w * 5.3));
+    float far = smoothstep(18.0, 80.0, distance(aA.xyz, uCamPos)) * smoothstep(0.35, 0.8, aExtra.x) * smoothstep(-0.1, 0.5, aNormal.y);
+    col = mix(leaf, aB.rgb, 0.62 * far);
+  }
   // Leaves turned over by a gust show their pale sides, a spray at a time.
   if (mat == 3 || mat == 4 || mat == 5 || mat == 8 || (mat == 1 && soft)) {
     float turned = fract(floor(aUv.x) * 0.381 + aC.w * 13.0 + floor(aPos.y * 1.7) * 0.27);
@@ -540,8 +600,9 @@ void main() {
   vec2 wp = aA.xz;
   float d = distance(vec3(wp.x, aA.y, wp.y), uCamPos);
   float j = fract(aC.z * 3.7);
-  float fade = 1.0 - smoothstep(uOuter * (uFine > 0.5 ? 0.68 : 0.56), uOuter, d + j * (uFine > 0.5 ? 1.8 : 7.0));
-  if (uInner > 0.5) fade *= smoothstep(uInner, uInner + 5.0, d + j * 2.0);
+  bool tussock = uOuter > 150.0;
+  float fade = 1.0 - smoothstep(uOuter * (uFine > 0.5 ? 0.68 : tussock ? 0.62 : 0.56), uOuter, d + j * (uFine > 0.5 ? 1.8 : tussock ? 30.0 : 7.0));
+  if (uInner > 0.5) fade *= smoothstep(uInner, uInner * 1.5 + 5.0, d + j * (tussock ? 8.0 : 2.0));
   int mat = int(aExtra.y + 0.5);
   bool bloom = mat >= 100;
   if (bloom) mat -= 100;
@@ -968,9 +1029,14 @@ void main() {
   if (thin > 0.0) {
     float into = max(dot(view, uSunDir), 0.0);
     float through = pow(into, 4.0) * 0.27 + max(-dot(n, uSunDir), 0.0) * 0.085 + 0.012;
+    // Golden hour: with the sun low every crown held against it is lit through, across half the sky.
+    float low = (1.0 - smoothstep(0.06, 0.42, uSunDir.y)) * smoothstep(-0.05, 0.05, uSunDir.y);
+    through += (into * into * 0.2 + max(-dot(n, uSunDir), 0.0) * 0.07) * low;
     float greenness = clamp((albedo.g - max(albedo.r, albedo.b)) * 4.5 + 0.35, 0.0, 1.0);
     vec3 sssTint = mix(vec3(1.45, 1.16, 1.04), vec3(1.75, 1.55, 0.42), greenness);
     col += albedo * sssTint * sun * through * thin * (0.35 + 0.65 * vLight.z);
+    // And whatever turns its edge to the eye takes a warm rim.
+    col += albedo * vec3(1.7, 1.3, 0.6) * sun * pow(1.0 - abs(dot(n, view)), 2.0) * (0.25 + 0.75 * into) * low * 0.11 * min(thin, 1.0) * vLight.z;
     // The waxed face of a leaf throws back a little of the sun.
     col += sun * pow(max(dot(reflect(view, n), uSunDir), 0.0), 14.0) * 0.014 * thin;
   }
@@ -1008,6 +1074,9 @@ void main() {
   col += (albedo + 0.012) * uMoonLight * pow(1.0 - abs(dot(n, view)), 3.0) * 0.22 * vLight.z;
   float into = max(dot(view, uSunDir), 0.0);
   float through = pow(into, 4.0) * 0.27 + max(-dot(n, uSunDir), 0.0) * 0.085 + 0.012;
+  // Golden hour: blades held against a low sun are lit through.
+  float low = (1.0 - smoothstep(0.06, 0.42, uSunDir.y)) * smoothstep(-0.05, 0.05, uSunDir.y);
+  through += (into * into * 0.2 + max(-dot(n, uSunDir), 0.0) * 0.07) * low;
   col += albedo * vec3(1.75, 1.55, 0.42) * sun * through * 0.9 * (0.35 + 0.65 * vLight.z);
   col += sun * pow(max(dot(reflect(view, n), uSunDir), 0.0), 14.0) * 0.0108;
   col += albedo * vec3(0.62, 0.6, 0.3) * sunLight(wp.y) * max(0.55 - n.y * 0.55, 0.0) * max(uSunDir.y, 0.0) * 0.045 * vLight.y;

@@ -4,7 +4,7 @@
 import { program, texture, target, bindTarget, fullscreen, weldMesh, setCull } from '../gl/gl.js';
 import { PLANT_PASS_FS, TREE_VS, TREE_DEPTH_VS, GRASS_VS, PLANT_DEPTH_FS, plantFs, GRASS_COARSE_FS, BATCH_WIDTH, MOTE_VS, MOTE_FS, MOTE_SIDE } from '../shaders/plants.js';
 import { boxVisible } from '../core/math.js';
-import { SPECIES, CLUTTER, TRUNK_RADIUS, FLOATS, grassClump, layGrove } from './plant-meshes.js';
+import { SPECIES, CLUTTER, UNDERSTORY, TRUNK_RADIUS, FLOATS, grassClump, grassTuft, layGrove } from './plant-meshes.js';
 import { TreeImpostors } from './tree-impostors.js';
 import { bakeFoliageAtlas } from './foliage-atlas.js';
 import { EDITS_ON, edits, markedPlanting, firstDraw } from '../world/edits.js';
@@ -30,6 +30,10 @@ const GRASS_RINGS = [
   { n: 16, cell: 0.46, inner: 0, outer: 18, lod: 0, grass: true, fine: true, margin: 8, ceiling: 40 },
   { n: 10, cell: 1.42, inner: 9, outer: 88, lod: 0, grass: true, margin: 28, ceiling: 115 },
 ];
+// Thickets, saplings, bracken and flowering bushes: the wood's edge and floor, and heath on the open hill.
+const UNDER_RING = { n: 12, cell: 4.2, inner: 0, outer: 170, lod: 0, under: true, margin: 40, ceiling: 280 };
+// Tussocks that carry the meadow out past the blades, so it has a grain from the air.
+const FAR_GRASS_RING = { n: 20, cell: 2.6, inner: 40, outer: 300, lod: 0, grass: true, far: true, margin: 60, ceiling: 380 };
 const CLEAR = { uClear: 1 };
 const NONE = [];
 // Says only which is nearer: a whole number, where the difference would be a new one each time.
@@ -104,10 +108,13 @@ export class Vegetation {
     this.prevTime = null;
     this.vel = [0, 0, 0];
 
-    this.rings = [...TREE_RINGS, CLUTTER_RING, ...GRASS_RINGS].map((spec, index) => {
+    // New rings go last: the first is the near trees, which walking and the checks find by its place.
+    this.rings = [...TREE_RINGS, CLUTTER_RING, ...GRASS_RINGS, UNDER_RING, FAR_GRASS_RING].map((spec, index) => {
       let kinds;
       // Capacities are ceilings, not allocations: buffers start small and grow as a view fills.
-      if (spec.grass) kinds = [this.kind(grassClump(spec.fine), spec.fine ? 12000 : 24000, 16)];
+      if (spec.far) kinds = [this.kind(grassTuft(), 60000, 16, null, 4096)];
+      else if (spec.grass) kinds = [this.kind(grassClump(spec.fine), spec.fine ? 12000 : 24000, 16)];
+      else if (spec.under) kinds = UNDERSTORY.map((f) => this.kind(f(), 14000, 12, null, 1024));
       else if (spec.clutter) kinds = CLUTTER.map((f) => this.kind(f(), 6000, 12));
       else if (spec.impostor && this.impostors) {
         kinds = SPECIES.map((_, i) => this.impostorKind(spec.sparse ? 110000 : 150000, 12, i >= 5 ? 256 : 8192));
@@ -125,6 +132,7 @@ export class Vegetation {
     this.inReach = this.rings.map(() => NONE);
     this.stamps = 0;              // a tile's stamp changes whenever its records do
     this.clutterRing = this.rings.findIndex((r) => r.clutter);
+    this.underRing = this.rings.findIndex((r) => r.under);
     // The journey's grove: trees, undergrowth and roots set by hand.
     this.grove = land.seed === 42 ? layGrove(land, groveGap) : null;
     // Things set by hand that are drawn on their own: the grove's roots and the ford's stones.
@@ -241,7 +249,7 @@ export class Vegetation {
     gl.bindTexture(gl.TEXTURE_2D, this.tileTex.tex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, tiles.length, 1, gl.RG, gl.FLOAT, list);
     const rows = Math.ceil((tiles.length * ring.n * ring.n) / WIDTH);
-    const mine = { uKind: ring.grass ? 1 : ring.clutter ? 2 : 0, uN: ring.n, uCell: ring.cell, uLod: ring.lod, uTiles: this.tileTex };
+    const mine = { uKind: ring.grass ? 1 : ring.clutter ? 2 : ring.under ? 3 : 0, uN: ring.n, uCell: ring.cell, uLod: ring.lod, uTiles: this.tileTex };
     if (this.sowMarked && !this.sownMarked) {
       this.sownMarked = true;
       this.sowMarked.use(this.frame, mine);
@@ -298,7 +306,7 @@ export class Vegetation {
     const stride = ring.grass ? 16 : 12;
     const attachments = stride / 4;
     const kindOf = (k) => (ring.grass ? 0 : Math.floor(B[k * 4 + 3]) - 1);
-    const hand = !this.grove || ring.grass || ring.sparse ? null : ring.clutter ? this.grove.clutter : this.grove.trees;
+    const hand = !this.grove || ring.grass || ring.sparse || ring.under ? null : ring.clutter ? this.grove.clutter : this.grove.trees;
     tiles.forEach((tile, t) => {
       if (tile.again) {
         tile.again = tile.asked = false;
@@ -339,7 +347,7 @@ export class Vegetation {
       tile.stamp = ++this.stamps;
       tile.lo = lo;
       tile.hi = hi;
-      if (!ring.grass && !ring.clutter) for (const [x, z] of this.felled) if (x >= tile.x && x < tile.x + tile.size && z >= tile.z && z < tile.z + tile.size) this.clear(tile, x, z);
+      if (!ring.grass && !ring.clutter && !ring.under) for (const [x, z] of this.felled) if (x >= tile.x && x < tile.x + tile.size && z >= tile.z && z < tile.z + tile.size) this.clear(tile, x, z);
     });
   }
 
@@ -426,7 +434,7 @@ export class Vegetation {
     this.felled.push([x, z]);
     if (this.felled.length > 4000) this.felled.shift();
     for (const ring of this.rings) {
-      if (ring.grass || ring.clutter) continue;
+      if (ring.grass || ring.clutter || ring.under) continue;
       const size = ring.n * ring.cell;
       const tile = ring.cache.rows.get(Math.floor(z / size))?.get(Math.floor(x / size));
       if (tile?.data) this.clear(tile, x, z);
@@ -510,7 +518,7 @@ export class Vegetation {
       }
       const inViewGap = missing.length > 0 && ring.nearest < ring.outer && (!ring.ceiling || clear <= ring.ceiling);
       if (inViewGap) visibleGapCount += missing.length;
-      const treeBoost = !ring.grass && !ring.clutter ? 2 : 0;
+      const treeBoost = !ring.grass && !ring.clutter && !ring.under ? 2 : 0;
       ring.urgency = missing.length
         ? (inViewGap ? 10 + treeBoost : 0) + (1 - ring.nearest / (ring.outer + effMargin + 60)) + Math.min(missing.length, 400) / 4000
         : -1;
@@ -575,8 +583,8 @@ export class Vegetation {
   // Gathers the records of one ring that fall inside the planes into one set of buffers.
   // `useAlt` gathers Ring 0's `close` crown tiles separately from its `near` leaf-card tiles.
   gather(ring, tiles, cam, planes, cascade, useAlt = false) {
-    const top = ring.grass ? 2 : ring.clutter ? 8 : 30;
-    const pad = ring.grass ? 1.7 : 9;
+    const top = ring.grass ? 2 : ring.clutter || ring.under ? 8 : 30;
+    const pad = ring.grass ? (ring.far ? 3 : 1.7) : 9;
     const { kinds } = ring;
     const slotIdx = (useAlt ? 4 : 0) + cascade + 1;
     const g = ring.gathered[slotIdx] ||= {
@@ -693,7 +701,7 @@ export class Vegetation {
     };
     for (let i = 0; i < this.rings.length; i++) {
       // Cast Ring 0 trees (all cascades, up to 210 m) and clutter (Cascades 0-1).
-      if (i !== 0 && (i !== this.clutterRing || cascade === 2)) continue;
+      if (i !== 0 && ((i !== this.clutterRing && i !== this.underRing) || cascade === 2)) continue;
       const ring = this.rings[i];
       if (ring.clutter) {
         const views = this.gather(ring, this.visible[i], cam, planes, cascade, false);
@@ -701,6 +709,14 @@ export class Vegetation {
           const v = views[s];
           if (!v.count || (cascade > 0 && (s === 2 || s === 3))) return;
           draw(v.vao, kind.shape, v.count, 1, 0, ring.outer, 0, 0, false);
+        });
+      } else if (ring.under) {
+        // Thickets and saplings shade the ground they stand on; bracken only at your feet.
+        const views = this.gather(ring, this.visible[i], cam, planes, cascade, false);
+        ring.kinds.forEach((kind, s) => {
+          const v = views[s];
+          if (!v.count || (cascade > 0 && s === 2)) return;
+          draw(v.vao, kind.shape, v.count, 2, 0, ring.outer, 0, 0, false);
         });
       } else {
         // Ring 0 split: Cascade 0 (28 m) only needs near leaf-card tiles; Cascade 2 only needs close crowns.
@@ -802,7 +818,11 @@ export class Vegetation {
             uOuter: ring.outer, uInner: ring.inner, uSoft: 0.7, uFine: ring.fine ? 1 : 0, uClear: 0,
             uGrassDensity: ring.fine ? 1 : this.grassReach,
           });
-          this.stats.grass += v.count;
+          // The far tussocks are cheap; the count the pacer reads stays the blades near at hand.
+          if (!ring.far) this.stats.grass += v.count;
+        } else if (ring.under) {
+          use(pNear, CLEAR, { uOuter: ring.outer, uInner: 0, uSoft: 0.55, uGroup: 2, uBlend: 0, uBlendOut: 0, uPixelLit: 1 });
+          this.stats.clutter += v.count;
         } else if (ring.clutter) {
           use(pNear, CLEAR, { uOuter: ring.outer, uInner: 0, uSoft: 0.55, uGroup: 1, uBlend: 0, uBlendOut: 0, uPixelLit: 1 });
           this.stats.clutter += v.count;
