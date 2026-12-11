@@ -203,9 +203,10 @@ never is. In the widest map, near trees cast with their lighter mesh and clutter
 out; flowers and mushrooms cast only into the nearest map. Plants that are not lit per
 pixel read the object shadow once per vertex with the single-tap lookup.
 
-Each kind of plant has a fixed capacity of instances (Fernweh: 60 000 far trees per
-species, 16 000 nearer, 24 000 coarse grass clumps, 12 000 fine). Tiles that would exceed
-it are skipped.
+Each kind of plant has a fixed capacity of instances (Fernweh: 150 000 far trees per
+species, 40 000 nearer, 24 000 coarse grass clumps, 12 000 fine, 60 000 far tussocks,
+14 000 of each understory kind). Tiles that would exceed it are skipped, and counted:
+`plants.dropped` is the number of plants left out of the last frame for want of room.
 
 ## 8. Traps
 
@@ -218,8 +219,8 @@ it are skipped.
   mid rings read different levels, so a cell's height, and in marginal cases whether it
   holds a tree, can differ slightly between them. If trees visibly change at a ring
   boundary, make the rings read the same level for the decision.
-- **Capacity overflow is silent.** A dense forest seen from a height can lose whole tiles
-  of trees. Count what was skipped while tuning.
+- **Capacity overflow draws nothing and says nothing on screen.** A dense forest seen from
+  a height can lose whole tiles of trees. Read `plants.dropped` while tuning; it should be 0.
 - **Editing instance data in place** (burning a tree, cutting one) without marking the
   tile as changed leaves stale records on the GPU if uploads are skipped for unchanged
   tiles.
