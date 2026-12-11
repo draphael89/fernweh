@@ -115,7 +115,7 @@ export function maw(S, air, target) {
     air.column(mid, { r: N.r * 0.42, high: 620, life: 34, climb: 8, thick: 0.9, hue: [0.3, 0.26, 0.36], fire: 0, wait: 1.2 });
     // A flash over the land and not a light left on it (track 4: for 2 s and more it coloured the whole picture of anyone within its reach).
     fx.light(mouth, { colour: fx.HUES.arc, power: 240, reach: N.r * 7, life: 1.3 });
-    fx.debris?.(mouth, { n: 150, speed: 120, size: 4, kind: 'rock', up: 60, life: 7 });
+    fx.debris?.(mouth, { n: 150, speed: 120, size: 4, kind: 'rock', up: 1, life: 7 });
     for (let k = 0; k < 5; k++) game.living.fire.ignite(x + Math.cos(k * 1.257) * N.r * 1.5, z + Math.sin(k * 1.257) * N.r * 1.5, null, 1);
   });
   act.on(bursts + 0.7, () => audio.at('thunder', mid, { size: 1 }));

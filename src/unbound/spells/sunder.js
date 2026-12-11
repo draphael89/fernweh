@@ -80,7 +80,7 @@ export function sunder(S, air, target) {
         air.heat(act.edit, { glow: 1, life: 50, reach: N.r, own: 0 });
         // A flash over the land and not a light left on it (track 4: for 2 s and more it coloured the whole picture of anyone within its reach).
         fx.light(V.add(mid, [0, 40, 0]), { colour: fx.HUES.ember, power: 200, reach: N.r * 2.4, life: 1.3 });
-        fx.debris?.(mid, { n: 110, speed: 80, size: 3.5, kind: 'rock', up: 70, life: 6 });
+        fx.debris?.(mid, { n: 110, speed: 80, size: 3.5, kind: 'rock', up: 1, life: 6 });
       } else {
         act.strike({ at: mid, radius: N.radius, beyond: N.r * from, upto: N.r * g, damage: N.damage, fling: N.fling, lift: N.lift, heavy: false, fx: false, sound: false, shock: i === 3, startle: false, scorch: false });
         fx.shake(0.9 - 0.08 * i);
@@ -96,7 +96,7 @@ export function sunder(S, air, target) {
         // Four of the cracks stand up as curtains of dust with fire at their feet, so that the
         // breaking is seen from the ground as well as from over it.
         if ((i === 1 && j % 2 === 0 && j < 6) || (i === 3 && j === 1)) air.column(p, { r: 24, high: 300, life: 18, climb: 7, thick: 0.9, hue: HUE.dust, fire: 0.9 });
-        fx.debris?.(p, { n: 10, speed: 34, size: 2.4, kind: 'earth', up: 30, life: 3.5 });
+        fx.debris?.(p, { n: 10, speed: 34, size: 2.4, kind: 'earth', up: 0.8, life: 3.5 });
       });
     });
   });

@@ -93,7 +93,7 @@ export function pyre(S, air, target) {
         air.heat(act.edit, { glow: 1, life: 90, reach: N.r, own: 0.2, to: 0.95, flow: 30 });
         // A flash over the land and not a light left on it (track 4: for 2 s and more it coloured the whole picture of anyone within its reach).
         fx.light(V.add(mid, [0, 60, 0]), { colour: fx.HUES.ember, power: 220, reach: N.r * 2.6, life: 1.3 });
-        fx.debris?.(mid, { n: 120, speed: 90, size: 4, kind: 'rock', up: 110, life: 6 });
+        fx.debris?.(mid, { n: 120, speed: 90, size: 4, kind: 'rock', up: 1, life: 6 });
       } else {
         // What stands on it as it heaves is thrown up with it.
         act.strike({ at: mid, radius: foot, damage: 46, fling: 10, lift: 30, heavy: false, fx: false, sound: false, shock: false, startle: false, scorch: false });
@@ -133,7 +133,7 @@ export function pyre(S, air, target) {
         fx.shake(0.25);
         fx.light(V.add(to, [0, 10, 0]), { colour: fx.HUES.ember, power: 70, reach: 260, life: 1.0 });
         if (i % 2 === 0) game.living.fire.ignite(to[0], to[2], null, 1);
-        fx.debris?.(to, { n: 18, speed: 40, size: 2.4, kind: 'rock', up: 30, life: 3.5 });
+        fx.debris?.(to, { n: 18, speed: 40, size: 2.4, kind: 'rock', up: 0.8, life: 3.5 });
         fx.fire?.(to, { radius: 18, life: 9, power: 1 });
         return true;
       });

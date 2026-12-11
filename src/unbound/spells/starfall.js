@@ -82,7 +82,7 @@ export function starfall(S, air, target) {
       fx.particles('spark', 40, up, { spread: 40, up: 30, size: 0.2, life: 1.5, colour: fx.HUES.gold, glow: 3.4, drag: 0.6, fall: 13, radius: pit.r * 0.3 });
       fx.shake(0.4 + 0.05 * i);
       if (i % 3 !== 0) audio.play('thud', { strength: 0.8 });
-      fx.debris?.(to, { n: 22, speed: 42, size: 2.2, kind: 'rock', up: 34, life: 4 });
+      fx.debris?.(to, { n: 22, speed: 42, size: 2.2, kind: 'rock', up: 0.8, life: 4 });
       fx.fire?.(to, { radius: pit.r, life: 9, power: 0.8 });
     });
   });
@@ -121,7 +121,7 @@ export function starfall(S, air, target) {
     fx.light(V.add(mid, [0, 80, 0]), { colour: fx.HUES.ember, power: 240, reach: N.r * 7, life: 1.3 });
     // What is burning round the rim, where there is anything left to burn.
     for (let k = 0; k < 8; k++) game.living.fire.ignite(x + Math.cos(k * 0.785 + 0.3) * N.r * 1.9, z + Math.sin(k * 0.785 + 0.3) * N.r * 1.9, null, 2);
-    fx.debris?.(mid, { n: 170, speed: 115, size: 4.5, kind: 'rock', up: 85, life: 7 });
+    fx.debris?.(mid, { n: 170, speed: 115, size: 4.5, kind: 'rock', up: 1, life: 7 });
   });
   act.on(lands + 0.75, () => audio.at('thunder', mid, { size: 1 }));
   return { ok: true, act };
