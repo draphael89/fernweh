@@ -19,7 +19,7 @@ const MOST = 10;
 export const BODY = Object.freeze({ column: 0, ball: 1, whirl: 2, ring: 3, star: 4, blaze: 5 });
 // What each is made of: its colour, and how thick it is.
 export const AIRS = Object.freeze({
-  dust: { colour: [0.5, 0.42, 0.32], thick: 0.75 },
+  dust: { colour: [0.43, 0.35, 0.26], thick: 0.75 },
   smoke: { colour: [0.085, 0.08, 0.08], thick: 1.25 },
   ash: { colour: [0.3, 0.29, 0.29], thick: 1 },
   steam: { colour: [0.9, 0.92, 0.95], thick: 0.6 },
@@ -175,7 +175,7 @@ vec3 fireOf(float t) {
 // (rgb: what it gives off, times how thick the flame is; a: how thick the flame is, per metre),
 // how deep in a hollow between puffs it is (0) or out on one (1), and how wide the puffs are.
 float airAt(vec3 p, float over, bool fine, out vec3 colour, out vec4 fire, out float lump, out float size) {
-  float sum = 0.0;
+  float sum = 0.0, weight = 0.0;
   colour = vec3(0.0);
   fire = vec4(0.0);
   lump = 0.0;
@@ -201,6 +201,8 @@ float airAt(vec3 p, float over, bool fine, out vec3 colour, out vec4 fire, out f
       float flame = smoothstep(0.06, mix(1.5, 0.6, blaze), t) * shape * uFxC[i].w * mix(1.6, 3.0, blaze) * (1.0 - star);
       vec3 gives = star > 0.5 ? hue * t * 3.0 * shape * uFxC[i].w : fireOf(t) * mix(vec3(1.0), hue * 1.5, 0.55) * flame;
       fire += vec4(gives, flame);
+      size += puff * flame;
+      weight += flame;
       // What is burning is flame and not yet smoke.
       if (star < 0.5) d *= 1.0 - mix(0.92, 0.985, blaze) * smoothstep(0.08, 0.7, t);
     }
@@ -210,8 +212,10 @@ float airAt(vec3 p, float over, bool fine, out vec3 colour, out vec4 fire, out f
     colour += uFxD[i].rgb * thick;
     lump += n * thick;
     size += puff * thick;
+    weight += thick;
   }
-  if (sum > 0.0) { colour /= sum; lump /= sum; size /= sum; }
+  if (sum > 0.0) { colour /= sum; lump /= sum; }
+  if (weight > 0.0) size /= weight;
   return sum;
 }
 
@@ -268,6 +272,11 @@ void main() {
     vec4 fire, f2;
     float lump, size, l2, s2;
     float air = airAt(p, over, true, colour, fire, lump, size);
+    // Up against the eye it thins, the more the greater the body: standing in a cloud of dust or
+    // at the edge of a ball of fire you see into it, not a flat colour.
+    float close = smoothstep(1.0, 1.0 + clamp(size * 1.1, 4.0, 30.0), t - dt);
+    air *= close;
+    fire *= close;
     float all = air + fire.a;
     if (all <= 0.0005) { light += through * fire.rgb * dt * uFxDim; continue; }
     // How much of the same air stands between here and the key light: a puff away, and further.
