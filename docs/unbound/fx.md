@@ -1,0 +1,127 @@
+# Unbound, track 4: fx
+
+The violence of the picture and the sound. Everything other tracks call is on `S.fx`
+(`src/unbound/services/fx.js`) and `S.audio` (`src/unbound/services/audio.js`); what stands behind
+them is `src/unbound/fx/`. Nothing here is loaded without `?unbound`.
+
+## What is drawn
+
+Four passes, each drawn only while it has something to show (the check counts them):
+
+| file | what | where in the frame |
+| --- | --- | --- |
+| `fx/debris.js` | chunks of rock, earth, wood, ice: thrown, tumbling, bouncing, at rest on the drawn ground, hot from a fire | a solid, in the land's own pass (lit and shadowed as the land is) |
+| `fx/media.js` | bodies of air walked through by a ray: column, ball of fire, whirlwind, ring of dust, dark star, blaze | a veil at half size, laid on the scene before it is steadied |
+| `fx/scars.js` | the black a blast leaves on the ground, kept per seed | a veil, only over the patch of the picture the scar lies in |
+| `fx/motes.js` | one pool of 14 000 on the GPU: sparks, streaks, embers, puffs, chips, spray, tongues of flame, glare; and bolts | an overlay, after the picture is steadied |
+
+Flame in `media.js` is a medium that gives off light and hides what is behind it (so a ball of
+fire has a surface and does not burn the picture white); smoke is lit by the sun through
+itself, by the sky, by Unbound's lamps and by the fire beside it. Sizes are metres: the same
+recipe makes a blast 6 m across and one 300 m across.
+
+`fx/index.js` is the rig: what each call is made of, and the knocking of the eye.
+
+## The calls
+
+All positions `[x, y, z]` in metres, life in seconds.
+
+- `S.fx.debris(at, { n, speed, size, kind: 'rock'|'earth'|'wood'|'ice', up, life, heat, radius })`
+- `S.fx.column(at, { radius, height, life, kind: 'dust'|'smoke'|'ash'|'steam', rise, cap, heat })` returns the body
+- `S.fx.fire(at, { radius, life, power, colour })` returns `{ at, end() }`; write to `at` to carry it
+- `S.fx.arc(from, to, { power, life, branches, colour })`
+- `S.fx.vortex(at, { radius, height, life, power, kind: 'dark'|'wind' })` returns `{ at, body, end() }`
+- `S.fx.wave(at, { reach, life, power, kind: 'dust'|'water' })`
+- `S.fx.explosion(at, r, { colour, wet })`: the flash and three lights, a ball of fire, a column
+  with a head, low dust, a wall of dust, rock and earth thrown hot, streaks, embers, flames, a
+  fire left in the hole, the ring and the bending of the picture, the knock. `S.blast` calls it.
+- `S.fx.hit(at, { heavy, killed, amount, kind })`: sparks, a puff, a ring, a light, a jar of the eye.
+- `S.fx.shake(strength, { tight, at })`: goes to the rig's knock when the rig is there. A knock
+  with a place is felt less the further off it is, and again when its sound arrives.
+
+The eye is knocked in the track's `eye` hook with seeded noise (`SHAKE` in `fx/index.js`: up to
+0.05 rad of yaw, 0.044 of pitch, 0.085 of roll, 0.55 m, and the lens thrown open). The base
+game's shake (`src/view/juice.js`) is not touched. Under `?calm=1` nothing of it happens.
+
+## Sound
+
+`fx/sound.js` makes every voice from sines and noise: `blast, collapse, thunder, fire, howl,
+whoosh, hit, thud, zap, charge`. They go into the game's mix through `audio.voice(make)` in
+`src/audio/audio.js` (16 lines; nothing in the base game calls it). Each is placed by distance:
+quieter, duller, more of it in the hall, and late by distance / 343 m/s (5 s at most).
+
+## How it is proved
+
+- `npm run check:unbound -- --only fx` (`tools/unbound/fx.mjs`): 34 claims, 11 of them controls.
+  Without the flag the Smite key changes 5.8% of a 96 by 54 grey picture (grass and cloud);
+  with it 78%. Idle: 0 passes in 8 frames. The Smite by its key (4): 116 chunks, 6 bodies of
+  air, over 1400 motes, 4 lights, a fire, a scar; all at rest 13 s on; a minute on only the scar;
+  with your back to the scar 0 passes. The eye: 20 px at the worst (1280 by 720) from a Smite
+  41 m off, 0.5 px from a blast 1.2 km off whose knock comes 3.5 s late; 0 px under `?calm=1`.
+  The px are the rig's own count of the angle it turned the eye by, not measured off pictures.
+- `node tools/unbound/fx/sound.mjs --out <folder>`: each voice rendered in an
+  OfflineAudioContext, through the game's own master and bare. Last run:
+
+  | take | first heard | lasts | peak | rms, 1st s | bare peak | <60 / 60-300 / 300-2k / >2k Hz |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | blast, 60 m | 0.185 s | 6.0 s | 0.93 | 0.309 | 2.67 | 56 / 42 / 2 / 0 % |
+  | blast, great, 1 km | 2.927 s | 8.1 s | 0.85 | 0.315 | 1.97 | 76 / 23 / 1 / 0 % |
+  | collapse | 0.251 s | 5.1 s | 0.47 | 0.112 | 0.56 | 35 / 65 / 1 / 0 % |
+  | thunder, 300 m | 0.887 s | 5.5 s | 0.61 | 0.156 | 1.15 | 37 / 60 / 3 / 0 % |
+  | fire | 0.075 s | 5.3 s | 0.44 | 0.083 | 0.89 | 23 / 55 / 15 / 7 % |
+  | howl | 0.135 s | 5.2 s | 0.36 | 0.076 | 0.53 | 38 / 53 / 8 / 0 % |
+  | whoosh | 0.050 s | 2.0 s | 0.20 | 0.037 | 0.28 | 30 / 53 / 14 / 3 % |
+  | hit, heavy | 0.025 s | 2.9 s | 0.86 | 0.162 | 1.76 | 23 / 76 / 1 / 0 % |
+  | hit, light | 0.025 s | 2.1 s | 0.49 | 0.065 | 0.62 | 0 / 93 / 7 / 0 % |
+  | thud | 0.095 s | 1.6 s | 0.22 | 0.034 | 0.22 | 3 / 96 / 1 / 0 % |
+  | zap | 0.070 s | 0.9 s | 0.23 | 0.014 | 0.30 | 0 / 3 / 51 / 46 % |
+
+  No take is held at its top for more than 3 samples (a cut 60 Hz wave is held for 245; the
+  bar is 40). Nothing asked for is silence. The blast 1 km off is first heard 2.741 s after
+  the one at 60 m (940 m / 343 m/s = 2.741 s). The blast's bare peak of 2.67 means the game's
+  compressor and soft top are working hard on it: it is loud by design, not flattened.
+  Nobody has listened to these: they are judged in numbers only.
+- `node tools/unbound/fx/cost.mjs`: 1600 by 900, arms by turns in one page (nothing live; live
+  but not drawn; drawn), each scene set again before every measure. Last run, 3 rounds, ms a frame:
+
+  | scene | none | hidden | drawn | drawing it | share of the frame |
+  | --- | --- | --- | --- | --- | --- |
+  | the Smite 60 m off, its ball of fire | 6.3 | 6.4 | 9.0 | +2.6 | 30% |
+  | the same 3 s on | 6.3 | 6.1 | 7.9 | +1.8 | 20% |
+  | 210 m from a blast 300 m across, in its dust | 6.3 | 6.5 | 9.8 | +3.3 | 36% |
+  | that blast from 2 km in the air | 6.3 | 5.7 | 7.2 | +1.5 | 13% |
+  | every call at once, 100 m off | 6.0 | 6.0 | 6.6 | +0.6 | 9% |
+  | a scar and nothing else | 5.9 | 6.0 | 6.1 | +0.1 | 3% |
+
+  The control (1.5 ms added to each tick) is seen as +2.5 ms a frame. Other sessions were
+  benching on the machine: trust the differences and shares more than the totals. The blasts
+  are set off with `S.fx.explosion`, so the cost of cutting the crater is not in these.
+
+## What is weak or missing
+
+- A blast into water (`wet: true`) is a white dome, spray and a column of steam. It is drawn
+  but it was not worked on, and no claim covers it.
+- The whirlwind reads thin from far off, and the dark star is small. Both work and are in the
+  pictures; neither is a spectacle yet.
+- Chunks have no least size on the screen: from 2 km a blast reads by its fire and smoke, not
+  its stones. Sparks, chips and spray are drawn no smaller than a dot.
+- `S.terrain.height()` is only true to about 4 km from the player: stones thrown further off
+  than that fall through and are gone when their time is up.
+- Scars are kept per seed in storage on a live page; that they come back after a reload was
+  not checked (a stepped page keeps nothing).
+- The keys kept for this track (`[` and `,`) are not used.
+- A close Smite (the default lands about 40 m ahead) fills the screen with dust for about two
+  seconds. That is the blast washing over you; it also hides the fire for that time.
+
+## Asked of others
+
+- Track 1, `src/unbound/services/blast.js`: pass the place to the shake,
+  `fx.shake(strength, { at })`, and the true radius to `audio.blast` (its size stops at 1.5).
+  Until then the rig takes a shake with no place in the same tick as an explosion to be that
+  explosion's, and `S.audio.expect(at, r)` carries the radius.
+- The lead, `src/main.js` `addFlash`: the flash fades at 0.9 a second whatever it was for. A
+  blast wants a flash that is gone in a fifth of a second; with a rate to give it, the flash
+  could be brighter without hiding the ball of fire. The rig keeps its flashes small meanwhile.
+- Track 5, the renderer: overlays are drawn after the picture is steadied, so bolts and sparks
+  have hard edges and no bloom of their own. A place for bright things before the bloom would
+  let them glow.
