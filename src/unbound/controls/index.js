@@ -125,6 +125,13 @@ export function create(S) {
     else if (target === me && hit.by) fought.set(hit.by, time.now);
   });
   bus.on('respawn', () => { fought.clear(); due.clear(); });
+  // One that has left the fight altogether is not looked for where it stood.
+  bus.on('combatant', ({ c, added }) => {
+    if (added) return;
+    fought.delete(c);
+    due.delete(c);
+    if (last?.c === c) last = null;
+  });
 
   let soft = true, give = 0;
   /** @type {{ c: any, winding: boolean, far: number, front: number } | null} */
