@@ -318,10 +318,13 @@ export default async (kit) => {
 
     // The dive-bomb. A hand aims its dive at the pack; the script cannot, so it flies the dive once
     // alone to learn where it comes down, and then stands the pack there for the same dive again.
+    // The pack is stood there fed (under the 0.3 at which a wolf picks a quarry): with track 7's
+    // herds in the world, a hungry pack is off after whatever bolted from the last scene's blows
+    // before the dive comes down, and the row would say nothing about the dive.
     const dive = async ({ arm, at }) => {
       await quiet(); await wing(170, 40);
       const t = await ticks();
-      const pack = at ? await evaluate(`[[0, 0], [5, 3], [-4, 5], [3, -6]].map(([dx, dz]) => { const S = ${S}, c = S.life.spawn('wolf', ${at[0]} + dx, ${at[1]} + dz, { size: 1, hunger: 0.4 }); S.combat.adopt(c); return c.id; })`) : [];
+      const pack = at ? await evaluate(`[[0, 0], [5, 3], [-4, 5], [3, -6]].map(([dx, dz]) => { const S = ${S}, c = S.life.spawn('wolf', ${at[0]} + dx, ${at[1]} + dz, { size: 1, hunger: 0.25 }); S.combat.adopt(c); return c.id; })`) : [];
       await kit.key('ShiftLeft', true);
       let armed = false, pressed = false, lowest = 999, low = null, burst = null, speed = 0;
       for (let i = 0; i < 900 && !burst; i += 4) {
