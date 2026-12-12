@@ -193,6 +193,10 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
 
   /** @param {LandingSpot} spot @param {any} cmd */
   function setDown(spot, cmd) {
+    if (spot.h <= SWIM_ENTRY && ext?.canDive?.() === false) {
+      if (loco.tag === 'bird') loco.swoop = null;
+      return;
+    }
     const s = flight.state;
     /** @type {Vec3} */
     const p0 = [s.pos[0], s.pos[1], s.pos[2]];
@@ -209,6 +213,10 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     const end = Math.max(touching(L), 3);
     // Long enough, too, that the speed comes off no faster than it may.
     L.T = Math.max(clamp((2 * d) / (Math.min(s.speed, 38) + end), 0.75, 2.5), (s.speed - Math.max(end, 4)) / 125);
+    if (spot.heading !== undefined) {
+      L.T = clamp(d / 77, 1.15, 5.2);
+      L.intent = 'halt';
+    }
     L.yaw = Math.atan2(p1[0] - p0[0], -(p1[2] - p0[2]));
     L.v0 = V.scale(forwardOf(s.yaw, s.pitch), Math.min(s.speed, (d / L.T) * 1.8));
     loco = { tag: 'landing', landing: L };
@@ -218,9 +226,14 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   // F: set down. Straight there if a place lies just ahead; otherwise a long swoop to one.
   /** @param {any} cmd */
   function comeDown(cmd) {
+    const perch = ext?.perch?.();
+    if (perch) {
+      setDown(perch, cmd);
+      return;
+    }
     // Over open sea, take the water just ahead instead of searching out a distant shore.
     const { pos, yaw, speed } = flight.state;
-    if (land.heightAt(pos[0], pos[2]) <= SWIM_ENTRY) {
+    if (ext?.canDive?.() !== false && land.heightAt(pos[0], pos[2]) <= SWIM_ENTRY) {
       const ahead = clamp(pos[1] * 0.7 + speed * 0.65, 12, 390);
       const x = pos[0] + Math.sin(yaw) * ahead, z = pos[2] - Math.cos(yaw) * ahead;
       const spot = { x, z, h: land.heightAt(x, z) };
@@ -281,7 +294,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
   /** @param {LandingState} L @param {number} dt @param {any} cmd */
   function glide(L, dt, cmd) {
     L.t += dt;
-    L.intent = intent(cmd, L.intent);
+    if (L.spot.heading === undefined) L.intent = intent(cmd, L.intent);
     const k = clamp(L.t / L.T);
     const end = touching(L);
     const v1 = [Math.sin(L.yaw) * Math.max(end, 2.5), L.wet ? -end * 0.35 : -1.4, -Math.cos(L.yaw) * Math.max(end, 2.5)];
@@ -297,7 +310,8 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
     const floor = (L.wet ? h : Math.max(h, -1.1)) + 1.2 + (1 - k) * 0.5;
     const round = 3.5 * (1 - k) + 0.3;
     pos[1] = (pos[1] + floor + Math.hypot(pos[1] - floor, round)) / 2;
-    const yaw = L.yaw0 + turnTo(L.yaw0, L.yaw) * smoothstep(0, 0.5, k);
+    const yaw = L.yaw0 + turnTo(L.yaw0, L.yaw) * smoothstep(0, 0.5, k)
+      + turnTo(L.yaw, L.spot.heading ?? L.yaw) * smoothstep(0.46, 0.97, k);
     // A skim stays flat; a halt rears back hard against the air.
     const flare = L.intent === 'halt' ? 0.75 : L.intent === 'gallop' ? 0.12 : 0.42;
     const pitch = L.wet ? lerp(L.pitch0, -0.42, smoothstep(0, 0.6, k)) : k < 0.6 ? lerp(L.pitch0, -0.18, smoothstep(0, 0.4, k)) : lerp(-0.18, flare, smoothstep(0.6, 0.95, k));
@@ -311,7 +325,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
         return;
       }
     }
-    if (k >= 1) arrive(L.spot.x, L.spot.z, L.yaw, { speed: end });
+    if (k >= 1) arrive(L.spot.x, L.spot.z, yaw, { speed: end });
   }
 
   // Four hooves on the ground at (x, z), still carrying whatever speed was brought.
@@ -331,6 +345,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
 
   /** @param {any} opts */
   function dive({ quiet = false, crossing = false, ...at }) {
+    if (ext?.canDive?.() === false) return false;
     if (!swimmer.place(/** @type {any} */ (at))) return false;
     t.setSinging(false);
     loco = { tag: 'dolphin', leap: null };
@@ -558,7 +573,7 @@ export function createTraveller({ land, flight, camera, effects, seed }) {
           }
           const s = flight.state;
           const before = s.pos;
-          const plunge = !wings.auto && loco.lift <= 0 && (wings.dive || wings.y < -0.32 || s.pitch < -0.42) && ground(s.pos[0], s.pos[2]) <= SWIM_ENTRY;
+          const plunge = !wings.auto && loco.lift <= 0 && (wings.dive || wings.y < -0.32 || s.pitch < -0.42) && ext?.canDive?.() !== false && ground(s.pos[0], s.pos[2]) <= SWIM_ENTRY;
           flight.update(dt, plunge ? { ...wings, plunge: true } : wings, obstacles, simTime);
           if (plunge && before[1] >= 0 && s.pos[1] <= 0 && !held) {
             const velocity = V.scale(V.sub(s.pos, before), 1 / dt);

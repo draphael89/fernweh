@@ -8,6 +8,7 @@ const KEYS = {
   KeyQ: 'rollLeft', KeyE: 'rollRight', KeyT: 'hurry',
   KeyF: 'transform', KeyC: 'crouch', KeyR: 'sing',
 };
+const JOURNEY = { Digit1: 'wing', Digit2: 'gallop', Digit3: 'walk', KeyX: 'dodge', KeyG: 'spell', KeyZ: 'wind' };
 
 // The hunt's verbs (docs/wear-what-you-eat.md section 3), and who does each: one table for keys, mouse
 // and pad. Nothing below reads it until the mode turns the verbs on, so today's game is today's code.
@@ -47,6 +48,8 @@ export function createInput(canvas) {
   // Set by a mode that aims with the mouse on the wing (Unbound, src/unbound/controls): the mouse is
   // then left for whoever asks with takeLook(), and is no stick. Never set, nothing here changes.
   let mouseAim = false;
+  let keeper = false;
+  const actionOf = code => KEYS[code] || (keeper && JOURNEY[code]);
 
   const emit = (key) => listeners.forEach((fn) => fn(key));
   // Keys down now, and those that were down when the input was cleared. A spent key does
@@ -74,7 +77,7 @@ export function createInput(canvas) {
     // Title choices retain native Tab, Enter and Space activation.
     if (document.querySelector('#title:not([hidden]):not(.gone)') &&
         (e.code === 'Tab' || (e.target instanceof HTMLButtonElement && (e.code === 'Enter' || e.code === 'Space')))) return;
-    const action = KEYS[e.code];
+    const action = actionOf(e.code);
     if (action || e.code === 'Tab') e.preventDefault();
     pressed.add(e.code);
     idle = 0;
@@ -87,7 +90,7 @@ export function createInput(canvas) {
   addEventListener('keyup', (e) => {
     pressed.delete(e.code);
     spent.delete(e.code);
-    const action = KEYS[e.code];
+    const action = actionOf(e.code);
     if (!action) return;
     // Another key may still hold the same action.
     held.delete(action);
@@ -120,6 +123,7 @@ export function createInput(canvas) {
     padActive = false;
     mouse.buttons.add(e.button);
     if (e.button === 0) taps.add('wingClick');
+    if (keeper && e.button === 2) taps.add('dodge');
     idle = 0;
     setTouch(false);
   });
@@ -198,11 +202,110 @@ export function createInput(canvas) {
     return verbs;
   }
 
+  function padMenu(fresh, ax, ay) {
+    const axis = Math.abs(ay) > Math.abs(ax) ? ay : ax;
+    const direction = Math.abs(axis) > .55 ? Math.sign(axis) : 0;
+    const step = direction === titleStick ? 0 : direction;
+    titleStick = direction;
+    if (fresh(0) || fresh(9)) return 'accept';
+    if (fresh(12) || fresh(14) || step < 0) return 'previous';
+    if (fresh(13) || fresh(15) || step > 0) return 'next';
+    return null;
+  }
+
+  function padPage(fresh, book) {
+    if (fresh(9)) return 'KeyH';
+    if (fresh(8)) return 'KeyJ';
+    if (!book) return null;
+    if (fresh(1)) return 'Escape';
+    if (fresh(14)) return 'ArrowLeft';
+    if (fresh(15)) return 'ArrowRight';
+    return null;
+  }
+
+  // A held bumper rolls continuously in free flight. In the story a roll
+  // must be a fresh press, like a dodge. X is the Keeper's strike and call.
+  function padActions(cmd, pressed, fresh, journey) {
+    if (journey) {
+      cmd.rollLeft ||= fresh(4);
+      cmd.rollRight ||= fresh(5);
+      cmd.spell ||= fresh(3);
+      cmd.wind ||= fresh(15);
+      cmd.walk ||= fresh(13);
+      cmd.sing ||= pressed(2);
+    } else {
+      cmd.rollLeft ||= pressed(4);
+      cmd.rollRight ||= pressed(5) || fresh(2);
+      cmd.hurry ||= pressed(3);
+      cmd.sing ||= pressed(8);
+    }
+  }
+
+  function readPad(cmd, pad, title, journey, book, swimming) {
+    if (!pad) {
+      padActive = acceptHeld = false;
+      titleStick = 0;
+      padWas.clear();
+      return;
+    }
+    const dead = v => Math.abs(v) < .14 ? 0 : v;
+    const ax = dead(pad.axes[0] || 0), ay = dead(pad.axes[1] || 0);
+    cmd.x += ax;
+    cmd.y += ay * (invert ? 1 : -1);
+    const pressed = i => !!pad.buttons[i]?.pressed;
+    const fresh = i => pressed(i) && !padWas.has(i);
+    if (title) cmd.titleAction = padMenu(fresh, ax, ay);
+    else {
+      titleStick = 0;
+      if (journey) cmd.pageAction = padPage(fresh, book);
+    }
+    acceptHeld = pressed(0) && (acceptHeld || title);
+    // RT beats wings and spurs a mount. A swimmer can thrust independently.
+    const trigger = pad.buttons[7]?.value > .3;
+    cmd.flap ||= (!acceptHeld && pressed(0)) || (!swimming && trigger);
+    cmd.dive ||= pad.buttons[6]?.value > .3;
+    cmd.transform ||= fresh(1);
+    cmd.jump ||= !acceptHeld && fresh(0);
+    cmd.run ||= pressed(10) || trigger;
+    cmd.crouch ||= pressed(11);
+    padActions(cmd, pressed, fresh, journey);
+    cmd.lookX = dead(pad.axes[2] || 0);
+    cmd.lookY = dead(pad.axes[3] || 0);
+    padWas.clear();
+    pad.buttons.forEach((b, i) => { if (b.pressed) padWas.add(i); });
+    if (ax || ay || cmd.lookX || cmd.lookY || padWas.size) {
+      idle = 0;
+      padActive = true;
+      setTouch(false);
+    }
+  }
+
+  function readHands(freeLook, journey) {
+    const onFoot = journey && freeLook;
+    const cmd = {
+      x: stick.x + thumb.x + (down('right') ? 1 : 0) - (down('left') ? 1 : 0),
+      y: stick.y + thumb.y * (invert && !freeLook ? -1 : 1) + (down('up') ? 1 : 0) - (down('down') ? 1 : 0),
+      flap: taps.has('flap') || down('flap') || (!onFoot && mouse.buttons.has(0)) || (!freeLook && taps.has('wingClick')),
+      dive: down('dive') || (!onFoot && mouse.buttons.has(2)),
+      hurry: down('hurry'), rollLeft: taps.has('rollLeft'), rollRight: taps.has('rollRight'),
+      transform: taps.has('transform'), jump: taps.has('flap'), run: down('dive'), crouch: down('crouch'),
+      // A brief tap can land wholly between two ticks, especially on glass.
+      sing: down('sing') || taps.has('sing') || (onFoot && (mouse.buttons.has(0) || taps.has('wingClick'))),
+      lookX: 0, lookY: 0, titleAction: null,
+    };
+    if (journey) Object.assign(cmd, {
+      pageAction: null, spell: taps.has('spell'), walk: taps.has('walk'), wind: taps.has('wind'),
+      dodge: taps.has('dodge'), wing: taps.has('wing'), gallop: taps.has('gallop'),
+    });
+    return cmd;
+  }
+
   return {
     onKey: (fn) => listeners.push(fn),
     // A key pressed by something that is not a key: a word tapped in a menu.
     key: (code) => { idle = 0; emit(code); },
     enableHunt,
+    journey(on) { keeper = on; },
     clear() {
       for (const code of pressed) spent.add(code);
       scripted.clear();
@@ -222,6 +325,21 @@ export function createInput(canvas) {
     },
     get idle() { return idle; },
     get usingPad() { return padActive; },
+    // The two motors feel different. A glance off a shield uses the
+    // quicker, light motor. Wounds and finishing blows hit the heavy one.
+    async rumble(duration, strongMagnitude, weakMagnitude) {
+      if (document.hidden) return;
+      try {
+        if (padActive) {
+          const pad = navigator.getGamepads?.().find(p => p?.connected);
+          await pad?.vibrationActuator?.playEffect?.('dual-rumble', { duration, strongMagnitude, weakMagnitude });
+        } else if (touch && navigator.userActivation?.hasBeenActive) {
+          navigator.vibrate?.(Math.round(duration * .36));
+        }
+      } catch {
+        // The pad may have disconnected, or the browser disabled feedback.
+      }
+    },
     wake() { idle = 0; },
     // The hands that are not keys speak through these four (src/ui/touch.js): a thing held down
     // and let go, the stick under a thumb, and a finger dragged to look, in the mouse's own units.
@@ -261,7 +379,7 @@ export function createInput(canvas) {
       return out;
     },
     // Sampled once per simulation tick.
-    sample(dt, { freeLook = false, swimming = false, title = false, journey = false } = {}) {
+    sample(dt, { freeLook = false, swimming = false, title = false, journey = false, book = false } = {}) {
       idle += dt;
       inWater = swimming;
       const pad = navigator.getGamepads?.().find((p) => p && p.connected);
@@ -277,71 +395,16 @@ export function createInput(canvas) {
       const ease = Math.exp(-dt * 1.35);
       stick.x *= ease;
       stick.y *= ease;
-      let x = stick.x + thumb.x + (down('right') ? 1 : 0) - (down('left') ? 1 : 0);
-      let y = stick.y + thumb.y * (invert && !freeLook ? -1 : 1) + (down('up') ? 1 : 0) - (down('down') ? 1 : 0) * 1;
-      let flap = taps.has('flap') || down('flap') || mouse.buttons.has(0) || (!freeLook && taps.has('wingClick'));
-      let dive = down('dive') || mouse.buttons.has(2);
-      let hurry = down('hurry');
-      let rollLeft = taps.has('rollLeft'), rollRight = taps.has('rollRight');
-      // On foot.
-      let transform = taps.has('transform');
-      let jump = taps.has('flap');
-      let run = down('dive');
-      let crouch = down('crouch');
-      // A brief tap can land wholly between two ticks, especially on glass.
-      let sing = down('sing') || taps.has('sing');
-      let lookX = 0, lookY = 0, titleAction = null;
-      if (pad) {
-        const dead = (v) => (Math.abs(v) < 0.14 ? 0 : v);
-        const ax = dead(pad.axes[0] || 0), ay = dead(pad.axes[1] || 0);
-        x += ax;
-        y += ay * (invert ? 1 : -1);
-        const pressed = (i) => !!pad.buttons[i]?.pressed;
-        const fresh = (i) => pressed(i) && !padWas.has(i);
-        const axis = Math.abs(ay) > Math.abs(ax) ? ay : ax;
-        const direction = title && Math.abs(axis) > .55 ? Math.sign(axis) : 0;
-        if (title) {
-          if (fresh(0) || fresh(9)) titleAction = 'accept';
-          else if (fresh(12) || fresh(14) || (direction < 0 && direction !== titleStick)) titleAction = 'previous';
-          else if (fresh(13) || fresh(15) || (direction > 0 && direction !== titleStick)) titleAction = 'next';
-        }
-        titleStick = direction;
-        acceptHeld = pressed(0) && (acceptHeld || title);
-        // RT flaps in flight and spurs a mount. Underwater it is independent
-        // thrust, so a swimmer can sprint down a slope or hold a level course.
-        flap ||= (!acceptHeld && pressed(0)) || (!swimming && pad.buttons[7]?.value > 0.3);
-        dive ||= !!(pad.buttons[6]?.value > 0.3);
-        rollLeft ||= journey ? fresh(4) : pressed(4);
-        rollRight ||= journey ? fresh(5) : pressed(5);
-        hurry ||= !!pad.buttons[3]?.pressed;
-        transform ||= fresh(1);
-        jump ||= !acceptHeld && fresh(0);
-        // Keep X for reading on foot. On the wing the bumpers roll and
-        // the face button under the thumb answers short combat windows.
-        if (journey && !freeLook) sing ||= pressed(2);
-        else rollRight ||= fresh(2);
-        run ||= pressed(10) || pad.buttons[7]?.value > 0.3;
-        crouch ||= pressed(11);
-        sing ||= pressed(8);
-        lookX = dead(pad.axes[2] || 0);
-        lookY = dead(pad.axes[3] || 0);
-        padWas.clear();
-        pad.buttons.forEach((b, i) => { if (b.pressed) padWas.add(i); });
-        if (ax || ay || lookX || lookY || padWas.size) {
-          idle = 0;
-          padActive = true;
-        }
-      } else {
-        padActive = acceptHeld = false;
-        titleStick = 0;
-        padWas.clear();
-      }
+      const cmd = readHands(freeLook, journey);
+      readPad(cmd, pad, title, journey, book, swimming);
+      cmd.x = clamp(cmd.x, -1, 1);
+      cmd.y = clamp(cmd.y, -1, 1);
       let hunt = null;
       if (hunting) {
         hunt = huntVerbs(dt, freeLook, pad);
         // The mouth is the left button on foot and the pad's X: neither also beats a wing or reads.
-        if (freeLook && hunting.buttons.has(0)) flap = false;
-        if (pad?.buttons[2]?.pressed && !pad.buttons[5]?.pressed) rollRight = false;
+        if (freeLook && hunting.buttons.has(0)) cmd.flap = false;
+        if (pad?.buttons[2]?.pressed && !pad.buttons[5]?.pressed) cmd.rollRight = false;
         if (Object.values(hunt).some(Boolean)) idle = 0;
       }
       if (held.size || mouse.buttons.size || scripted.size) idle = 0;
@@ -350,11 +413,10 @@ export function createInput(canvas) {
         else scripted.set(a, n - 1);
       }
       taps.clear();
-      const cmd = { x: clamp(x, -1, 1), y: clamp(y, -1, 1), flap, dive, hurry, rollLeft, rollRight, transform, jump, run, crouch, sing, lookX, lookY, titleAction };
       if (glance) {
         cmd.glance = [
-          (mouse.dx + mouse.glanceX) * .0024 * sensitivity + clamp(cmd.x + lookX, -1, 1) * dt * 2.35,
-          -(mouse.dy + mouse.glanceY) * .002 * sensitivity * (invert ? -1 : 1) + clamp(cmd.y - lookY, -1, 1) * dt * 1.65,
+          (mouse.dx + mouse.glanceX) * .0024 * sensitivity + clamp(cmd.x + cmd.lookX, -1, 1) * dt * 2.35,
+          -(mouse.dy + mouse.glanceY) * .002 * sensitivity * (invert ? -1 : 1) + clamp(cmd.y - cmd.lookY, -1, 1) * dt * 1.65,
         ];
         mouse.dx = mouse.dy = 0;
         cmd.x = cmd.y = cmd.lookX = cmd.lookY = 0;

@@ -132,7 +132,7 @@ async function boot() {
 
   ui.loading('Scattering wonders', 0.66);
   await breathe();
-  const wonders = new Wonders(land, seed, spawn, { persist: !stepped });
+  const wonders = new Wonders(land, seed, spawn, { persist: !stepped, editor: EDITS_ON });
   const homeArch = wonders.list.find(w => w.id === 'home-arch');
   const revealEnabled = params.get('reveal') !== '0';
   // Survey the lands around the waking place now, so nothing stalls the first flight.
@@ -143,7 +143,7 @@ async function boot() {
   land.update(departure.x, departure.z, first.key, { all: true, immediate: true });
   const flight = createFlight(land);
   flight.place(departure);
-  const camera = createCamera(land);
+  const camera = createCamera(land, { aimedSpells: EDITS_ON });
   const input = createInput(canvas);
   // Thumbs on glass, where there are no keys (src/ui/touch.js). On a held picture they move the eye.
   const touch = createTouch({
@@ -161,9 +161,14 @@ async function boot() {
   renderer.dolphin = dolphin;
   renderer.dolphinWake = new DolphinWake(gl, seed);
   const effects = new Effects(gl, bird, land, seed);
+  let mode = params.get('mode') || (stepped || left ? 'fly' : 'title');
+  // A solo journey has its own approach to the listening stone. Invitations
+  // share a world, and the playgrounds retain their own combat rules.
+  const story = !params.has('hunt') && !EDITS_ON && !params.has('zoo') && !params.has('room') && !params.has('roam') && !startAt
+    && (mode === 'title' || left?.journey || params.has('campaign'));
   const groveGap = groveSightline(homeArch.pos);
   renderer.ground.groveGap = groveGap;
-  const plants = new Vegetation(gl, land, groveGap, renderer.noise.detail);
+  const plants = new Vegetation(gl, land, groveGap, renderer.noise.detail, story);
   const wonderView = new WonderView(gl, wonders, land, seed, coastalArch);
   const creatureView = new CreatureView(gl);
   renderer.solids.push(plants, wonderView, creatureView, bird, horse);
@@ -182,7 +187,13 @@ async function boot() {
     iceDraft: (x, z) => land.iceDraftAt(x, z),
     reefAt: (x, y, z) => seaObstacleAt(seed, x, y, z, land),
     onStory: (s) => witness(s),
-    onCaught: (by) => traveller.seize(by),
+    onCaught: (by, attacker) => {
+      // In the Crossing even a stampede spends hearts. Only the last
+      // wound invokes the traveller's full capture and waking sequence.
+      if (migration?.survive(traveller.body(), !!flight.state.spinDir, attacker)) {
+        living.life.mercy = living.life.time + 5;
+      } else traveller.seize(by);
+    },
     onDanger: (by) => danger(by),
     onMoment: (text) => { if (mode === 'fly' && !sheet && traveller.form !== 'dolphin') ui.toast(text); },
   });
@@ -205,11 +216,16 @@ async function boot() {
       renderer.resetHistory();
     },
   });
-  // A companion is drawn with a second bird and a second horse, fetched when there is a room.
-  let companyViews = null;
-  const bringCompany = () => (companyViews ||= Promise.all([OtherBird.load(gl, 'friend'), OtherHorse.load(gl)])
-    .then((views) => { renderer.solids.push(...views); }));
-  if (coop.active) await bringCompany();
+  // The companion and mare get independent poses on the player's geometry.
+  let otherBird = null, otherHorse = null;
+  function bringHorse() {
+    if (!otherHorse) renderer.solids.push(otherHorse = new OtherHorse(gl, horse));
+  }
+  function bringCompany() {
+    bringHorse();
+    if (!otherBird) renderer.solids.push(otherBird = new OtherBird(bird, 'friend'));
+  }
+  if (coop.active) bringCompany();
   const mystery = createMystery({ land: living.habitat, life: living.life, weather: living.weather, seed, spawn, persist: !stepped });
   for (let i = 0; i < 30; i++) mystery.sites.update(spawn.x, spawn.z, 1);
   // The tall one, asleep as a hill (docs/sleeper.md). It keeps clear of what is already there.
@@ -244,31 +260,23 @@ async function boot() {
   const signs = new Signs(gl, land, seed);
   // ?hunt preloads Hunt mode from the address bar; &duel=1 adds a rival to it.
   let hunt = null;
-  async function loadHunt(wantDuel = false) {
-    const addDuel = (wantDuel || params.get('duel') === '1') && !hunt?.hasDuel;
-    if (hunt && !addDuel) return;
-    const [{ createHunt }, duel, other] = await Promise.all([
-      import('./hunt/index.js'), addDuel ? import('./hunt/duel.js') : null, addDuel ? OtherBird.load(gl) : null,
+  if (params.has('hunt') && !coop.active && !UNBOUND) {
+    const [{ createHunt }, duel] = await Promise.all([
+      import('./hunt/index.js'), params.get('duel') === '1' ? import('./hunt/duel.js') : null,
       creatureView.loadWizard(),
     ]);
-    if (!hunt) {
-      // The hunt's own notices name keys too. Where thumbs are the hands they are said for fingers.
-      const notices = Object.create(ui, { toast: { value: (text) => ui.toast(input.touch ? forFingers(String(text), shape()) : text) } });
-      hunt = createHunt({
-        seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui: notices, calm, recordTale,
-        onFlowEvent: (name, data) => { happened.push([name, data]); juice.event(name, data); },
-      });
-      input.enableHunt();
-      ui.hunt(true);
-    }
+    const notices = Object.create(ui, { toast: { value: (text) => ui.toast(input.touch ? forFingers(String(text), shape()) : text) } });
+    hunt = createHunt({
+      seed, land, living, traveller, flight, camera, mystery, effects, juice, audio, ui: notices, calm, recordTale,
+      onFlowEvent: (name, data) => { happened.push([name, data]); juice.event(name, data); },
+    });
+    input.enableHunt();
+    ui.hunt(true);
     if (duel) {
       hunt.attachDuel(duel.createDuel);
-      renderer.solids.push(other);
+      renderer.solids.push(new OtherBird(bird));
     }
   }
-  // Unbound (?unbound=1, docs/unbound.md) has the traveller's one extension, so the hunt is not
-  // loaded beside it.
-  if (params.has('hunt') && !coop.active && !UNBOUND) await loadHunt();
   // Unbound: the mode that holds the god powers and the fighting (src/unbound/index.js), made
   // below once everything it is handed exists. Without ?unbound=1 none of it is fetched and
   // this stays null. Everything it does to the game it does through the few calls on this one
@@ -308,7 +316,6 @@ async function boot() {
   let echoAt = -99;
   let whaleSparkAt = -99;
 
-  let mode = params.get('mode') || (stepped || left ? 'fly' : 'title');
   let sheet = null;               // 'journal' | 'help'
   let journalFrames = 0, restorePointer = false;
   let simTime = 0, titleTime = 0;
@@ -339,18 +346,33 @@ async function boot() {
     seed, land, camera, traveller, wonders, living, abyssalEye, glassGarden,
     renderer, audio, ui, log, getSheet: () => sheet, getSimTime: () => simTime,
   });
-  // The crossing belongs to a solo traveller. Invitations keep their shared
-  // weather and wildlife, and the playgrounds retain their own combat rules.
-  let migration = !hunt && !EDITS_ON && !zoo && !params.has('room') ? createMigration({
-    seed, persist: !stepped, land, wonders, mystery, traveller, flight, audio, juice, living, effects, recordTale,
+  let migration = story ? createMigration({
+    seed, persist: !stepped, land, wonders, mystery, calls, traveller, flight, camera, input, audio, juice, living, effects, recordTale, calm, bringDragon,
+    onDriven() { dangerAt = -99; ui.warn(''); },
   }) : null;
+  async function bringDragon() {
+    const [{ Dragon }, { mountainRig }] = await Promise.all([
+      import('./render/dragon.js'), import('./render/dragon-pose.js'),
+    ]);
+    const dragon = await Dragon.load(gl);
+    const rig = mountainRig(dragon.header);
+    if (migration) {
+      renderer.solids.push(dragon);
+      renderer.overlays.push(dragon.fire);
+    }
+    return rig;
+  }
   if (migration) {
-    const { HollowView } = await import('./render/hollow.js');
-    const hollow = new HollowView(gl);
-    renderer.solids.push(hollow);
+    const [{ HollowView }, hart, mantles] = await Promise.all([
+      import('./render/hollow.js'), import('./render/hart.js').then(m => m.HartView.load(gl)),
+      import('./render/mantle.js').then(m => m.Mantles.load(gl, horse, bird, creatureView)), creatureView.loadWizard(),
+    ]);
+    const hollow = new HollowView(gl, hart);
+    bringHorse();
+    renderer.solids.push(hollow, hart, mantles);
     renderer.overlays.push(hollow.overlay());
   }
-  ui.journey(migration?.state);
+  ui.journey(migration?.state, calm);
 
   function resize() {
     journalFrames = 0;
@@ -420,7 +442,7 @@ async function boot() {
     crossings.length = 0;
     const from = [...traveller.body().pos];
     const where = region.name || 'the open country';
-    const retry = by === 'hollow' && migration?.recover();
+    const retry = migration?.recover();
     const a = chance() * Math.PI * 2, d = 2900 + chance() * 1700;
     const x = retry ? retry.x : from[0] + Math.cos(a) * d, z = retry ? retry.z : from[2] + Math.sin(a) * d;
     // With a companion the hour is the one you share, and stays.
@@ -428,7 +450,11 @@ async function boot() {
     if (!retry && !coop.company) clock.hours = (clock.hours + later) % 24;
     const sky = clock.state();
     land.update(x, z, sky.key, { all: true, immediate: true });
-    traveller.wake(retry || { x, y: land.surfaceAt(x, z) + 380, z, yaw: Math.atan2(sky.sun[0], -sky.sun[2]), pitch: -0.05, speed: 43 });
+    traveller.wake({ x, y: land.surfaceAt(x, z) + 380, z, yaw: retry?.heading ?? Math.atan2(sky.sun[0], -sky.sun[2]), pitch: -0.05, speed: 43, ...retry });
+    if (retry?.form) {
+      traveller.arrive(x, z, retry.heading, { quiet: true });
+      migration.ground(retry);
+    }
     effects.clear();
     trail.length = 0;
     wonderView.stream(flight.state.pos, true);
@@ -486,6 +512,22 @@ async function boot() {
   // The line that says what there is to do. Where thumbs are the hands, a line that names a key
   // names the thing under the thumb instead (src/ui/touch.js).
   function shape() {
+    if (migration) {
+      const c = migration.state;
+      if (c.choice) return 'oath';
+      if (migration.onFoot()) return c.done.hart ? 'shifter' : 'keeper';
+      if (traveller.form === 'human') {
+        if (!c.done.stone) return 'rider';
+        return c.hart?.variant || c.wyrm?.active || c.predator ? 'knight' : 'steed';
+      }
+      if (traveller.form === 'bird' && !traveller.swoop) {
+        if (c.done.home && input.touch && !c.fight) {
+          const [x, , z] = flight.state.pos;
+          if (land.heightAt(x, z) <= SWIM_ENTRY) return 'tidal';
+        }
+        return c.done.gate ? 'singer' : 'bird';
+      }
+    }
     if (traveller.form === 'human' || traveller.form === 'dolphin') return traveller.form;
     if (traveller.swoop) return 'swoop';
     const [x, , z] = flight.state.pos;
@@ -522,6 +564,10 @@ async function boot() {
       return say(strange);
     }
     if (traveller.form === 'human') {
+      if (migration?.onFoot()) {
+        if (hunted) return ui.prompt(input.touch ? 'Horse, then Fly' : input.usingPad ? 'B twice to take wing' : '1   ·   Take wing');
+        return say(null);
+      }
       if (hunted) return say('F — take wing');
       // After any danger: the one thing the Sleeper, stirring, asks of hooves by its head.
       const asked = sleeper.prompt(me);
@@ -542,7 +588,11 @@ async function boot() {
     // with nobody at the controls.
     const away = mode === 'photo' || !!sheet;
     if (away && !coop.company) {
-      if (sheet === 'help') input.sample(dt);
+      if (sheet && migration) {
+        const page = input.sample(dt, { journey: true, book: true });
+        if (page.pageAction) input.key(page.pageAction);
+        else if (page.lookY) ui.scrollSheet(sheet, page.lookY * 560 * dt);
+      } else if (sheet === 'help') input.sample(dt);
       return;
     }
     if (mode === 'title') {
@@ -557,27 +607,60 @@ async function boot() {
     }
     if (hunt?.frozen(dt)) return;
     if (unbound?.frozen(dt)) return;
+    if (migration?.frozen(dt)) return;
     simTime += dt;
     while (crossings.length && simTime - crossings[0].time > 7) crossings.shift();
     fade = Math.min(1, fade + dt / 2.6);
+    const controls = readControls(dt, away);
+    if (!controls) return;
+
+    // A landing can change bodies within a tick. Every system after movement
+    // sees the same arrival and departure, even if combat initiates a retry.
+    const step = advanceTraveller(dt, controls);
+    const { sky, climate } = explore(dt, step);
+    stepLife(dt, step, sky, climate, away);
+    frameCamera(dt, step, sky);
+    deliverEvents(dt, step);
+    tailwind(dt, step);
+    const { me, swimming } = step;
+    if (!away) prompts(me);
+    if (hunt && mode === 'fly' && !swimming) {
+      hunt.after(dt);
+      const line = hunt.prompt(traveller.body());
+      if (line) say(line);
+    }
+    if (unbound && mode === 'fly') {
+      unbound.after(dt);
+      const line = unbound.prompt();
+      if (line) say(line);
+    }
+    const marked = spells?.each();
+    if (marked) say(marked);
+  }
+
+  function readControls(dt, away) {
     const walking = traveller.form === 'human';
-    let cmd = input.sample(dt, { freeLook: walking, swimming: traveller.form === 'dolphin', title: mode === 'title', journey: !!migration });
-    if (cmd.titleAction) {
-      ui.navigateTitle(cmd.titleAction);
-      if (mode !== 'title') return;
+    let cmd = input.sample(dt, { freeLook: walking, swimming: traveller.form === 'dolphin', journey: !!migration });
+    if (cmd.pageAction) {
+      input.key(cmd.pageAction);
+      return;
     }
     let look = walking ? input.takeLook() : [0, 0];
     if (mode !== 'fly' || away) {
-      cmd = { ...cmd, x: 0, y: 0, flap: false, dive: false, jump: false, run: false, transform: false, rollRight: false, sing: false, lookX: 0, lookY: 0, glance: null };
+      cmd = { ...cmd, x: 0, y: 0, flap: false, dive: false, jump: false, run: false, transform: false, rollLeft: false, rollRight: false, sing: false, lookX: 0, lookY: 0, glance: null };
       look = [0, 0];
     }
-    const drift = !walking && traveller.form === 'bird' && !stepped && !migration?.busy && (away || input.idle > 45);
+    const drift = traveller.form === 'bird' && !stepped && !migration?.busy && (away || input.idle > 45);
     if (drift && !drifting && mode === 'fly' && !away) ui.toast('The wind takes you');
     drifting = drift;
     if (drift) cmd = { ...flight.autopilot(simTime), hurry: cmd.hurry, transform: cmd.transform };
     if (hunt && mode === 'fly' && traveller.form !== 'dolphin') cmd = hunt.input(cmd, dt);
     if (unbound && mode === 'fly') cmd = unbound.input(cmd, dt, look);
+    if (migration && mode === 'fly') cmd = migration.command(cmd, dt);
+    return { cmd, walking, look, drift };
+  }
 
+  function advanceTraveller(dt, { cmd, walking, look, drift }) {
     const was = traveller.body();
     const previous = [...was.pos];
     // When stepping, the collision texels are refreshed every tick so runs repeat exactly.
@@ -600,6 +683,7 @@ async function boot() {
       blockers: walking ? solidsAround(was) : [],
       obstacles: was.form === 'bird' ? standing(previous) : [],
     });
+    migration?.after();
     const me = traveller.body();
     const human = traveller.form === 'human';
     const swimming = traveller.form === 'dolphin';
@@ -608,6 +692,10 @@ async function boot() {
       sightline.aspect = renderer.width / Math.max(1, renderer.height);
       abyssalEye.step(dt, me, sightline, simTime, abyssReady && mode === 'fly' && !sheet, sea.hearAbyss, !!reefArt?.loaded, reef, reefArt);
     } else if (abyssalEye.view) abyssalEye.reset();
+    return { cmd, drift, previous, was, me, human, swimming, reef };
+  }
+
+  function explore(dt, { cmd, previous, was, me, human, swimming, reef }) {
     const climate = land.infoAt(me.pos[0], me.pos[2]);
     clock.advance(dt, { hurry: cmd.hurry && !coop.company, climate });   // the sun is not one companion's to hurry
     const sky = clock.state();
@@ -630,6 +718,10 @@ async function boot() {
     if (swimming || soundings.pulse || was.form === 'dolphin') {
       soundings.update(dt, cmd.sing && mode === 'fly' && !sheet, me, sea.sites, camera.right, sea.hearSounding, wonders.found, simTime, sky.night, abyssalEye.view, renderer.undersea?.garden.ribs ? glassGarden : null, reef);
     }
+    return { sky, climate };
+  }
+
+  function stepLife(dt, { cmd, drift, was, me, human, swimming }, sky, climate, away) {
     // In the world to be seen: by a companion always, by the creatures only while at the controls.
     const present = (mode === 'fly' || mode === 'photo') && !traveller.caught;
     const active = present && !swimming && !away;
@@ -640,7 +732,7 @@ async function boot() {
     if (swimming && me.swimming) renderer.dolphinWake.update(dt, traveller.pose(1), simTime, sky.night, land, living.life);
     else if (was.form === 'dolphin' && was.swimming) renderer.dolphinWake.clear();
     if (mode === 'fly' && !away) migration?.update(dt, me, {
-      sing: !!cmd.sing, spin: !!flight.state.spinDir, caught: !!traveller.caught, quiet: mystery.phase === 'quiet' && !drift,
+      sing: !!cmd.sing, spell: !!cmd.spell, spin: !!flight.state.spinDir, caught: !!traveller.caught, quiet: mystery.phase === 'quiet' && !drift,
     });
     // The wandering eye has its own long vigil. Do not start that second
     // demand for silence over the story's stone or the returning family.
@@ -666,7 +758,9 @@ async function boot() {
       p.age += dt;
       wake.set([p.x, p.z, p.age, p.strength * Math.max(0, 1 - p.age / 2.6)], i * 4);
     });
+  }
 
+  function frameCamera(dt, { cmd, me, human, swimming }, sky) {
     if (mode === 'photo') photo.repose();
     else {
       const aim = {
@@ -678,15 +772,14 @@ async function boot() {
           !cmd.dive && Math.max(Math.abs(cmd.x), Math.abs(cmd.y)) < 0.42 && !cmd.lookX && !cmd.lookY
           ? homeArch?.pos : null,
       };
-      if (human && migration?.state.listen && !migration.state.escape) {
-        const [x, y, z] = migration.state.mark.pos;
-        aim.focus = { x, y: y + 2.8, z };
-        aim.soft = { near: 22, far: 35, most: 0.74, back: 1.4, wide: 0.08, give: migration.state.listen };
-      }
+      if (human) migration?.frameGround(aim);
       // Unbound may say what the eye should keep in the picture (a foe, softly: never a lock).
       unbound?.aim(aim, dt);
       traveller.aim(dt, aim);
     }
+  }
+
+  function deliverEvents(dt, { cmd, me, swimming }) {
     flash = Math.max(0, flash - dt * 0.9);
     for (const [name, data] of [...flight.drain(), ...wonders.drain()]) {
       if (name === 'discover' && Number.isFinite(data.depth)) calls.seaFind(data);
@@ -698,7 +791,7 @@ async function boot() {
     for (const [name, data] of calls.drain()) events.called(name, data);
     // Diegetic resonant World Calling (R) outside Hunt/Sea: sends a soft light-ripple across the
     // land and draws a subtle panned harmonic answer from the nearest unfound wonder or stone.
-    if (mode === 'fly' && !hunt && !migration?.busy && !swimming && !sheet && !traveller.caught && cmd.sing && simTime - echoAt > 3.2) {
+    if (mode === 'fly' && !hunt && !migration?.busy && (!migration || me.form === 'bird') && !swimming && !sheet && !traveller.caught && cmd.sing && simTime - echoAt > 3.2) {
       echoAt = simTime;
       let nearest = null, bestD = 3200;
       for (const m of marks(false)) {
@@ -714,6 +807,9 @@ async function boot() {
       juice.event('worldEcho', { reach: 320 });
       audio.event('worldEcho', { pan, resonance, distance: nearest?.distance ?? null });
     }
+  }
+
+  function tailwind(dt, { me, human, swimming }) {
     // Shimmering stardust slipstream motes when soaring close alongside the Sky Whale.
     if (!calm && mode === 'fly' && !swimming && !human && wonders.whale?.pos && simTime - whaleSparkAt > 0.25 && V.dist(me.pos, wonders.whale.pos) < 170) {
       whaleSparkAt = simTime;
@@ -732,19 +828,6 @@ async function boot() {
     for (const [name, data] of flow.drain()) { juice.event(name, data); audio.event(name, data); }
     flight.state.flow = flow.value;
     juice.update(dt, body, flow.value);
-    if (!away) prompts(me);
-    if (hunt && mode === 'fly' && !swimming) {
-      hunt.after(dt);
-      const line = hunt.prompt(traveller.body());
-      if (line) say(line);
-    }
-    if (unbound && mode === 'fly') {
-      unbound.after(dt);
-      const line = unbound.prompt();
-      if (line) say(line);
-    }
-    const marked = spells?.each();
-    if (marked) say(marked);
   }
 
   // What the world last sounded like. Under a sheet the world holds still, so its sound is held
@@ -771,7 +854,7 @@ async function boot() {
     // a square one has, and sees more above and below instead.
     const tall = canvas.height / canvas.width;
     if (tall > 1) eye.fov = Math.min(1.95, 2 * Math.atan(Math.tan(eye.fov / 2) * tall));
-    touch.update(shape(), !!hunt, reading, mode === 'fly' && !sheet && !traveller.caught, mode === 'photo');
+    touch.update(shape(), !!hunt, reading, mode === 'fly' && !sheet && !traveller.caught, mode === 'photo', migration?.state.done.herd);
     const dolphin = me.form === 'dolphin';
     const submerged = eye.pos[1] < 0 && (dolphin || crossings.length > 0 && land.heightAt(eye.pos[0], eye.pos[2]) < 0);
     const daylight = clock.state();
@@ -833,6 +916,7 @@ async function boot() {
     };
     if (!submerged) hunt?.view(picture, alpha);
     unbound?.view(picture, alpha, dt);
+    migration?.view(picture, alpha);
     if (!shown) coop.view(picture, { submerged, wind: living.life.wind });
     renderer.render(picture);
     if (immediate || loop.paused || stepped) return;
@@ -935,6 +1019,7 @@ async function boot() {
     ui.title(false);
     ui.hud(true);
     if (inSea === true) {
+      leaveJourney();
       prepareGiantKelp();
       // The home bay has a reef gate looking out over the shelf.
       land.update(10, 48, clock.state().key, { all: true, immediate: true });
@@ -943,6 +1028,9 @@ async function boot() {
       changedAt = simTime;
       living.relocate(10, 48);
       renderer.resetHistory();
+    } else if (migration) {
+      beginJourney();
+      ui.clue(9500, input.usingPad);
     } else {
       ui.clue();
       // Invited: you arrive on the wing beside the one who asked you.
@@ -951,8 +1039,7 @@ async function boot() {
     }
     living.life.mercy = living.life.time + 60;
     input.wake();
-    // The title never samples the keys, so whatever was pressed there is still waiting. None of
-    // it was meant for the bird: a tap of F would set it down three ticks into the flight.
+    // A title press should never spend an action in the world.
     input.clear();
     camera.snap();
     traveller.aim(STEP);
@@ -962,12 +1049,35 @@ async function boot() {
     unbound?.begin();
   }
 
+  function beginJourney() {
+    const spot = migration.checkpoint();
+    if (spot.form) {
+      stand(spot);
+      migration.ground(spot);
+    } else goTo(spot);
+    migration.after();
+    changedAt = simTime;
+  }
+
+  function leaveJourney() {
+    if (!migration) return;
+    migration.leave();
+    wonders.gates = wonders.gates.filter(g => g.chain !== 'tide');
+    wonders.whale.travel = null;
+    wonders.whale.reunion = null;
+    migration = null;
+    ui.journey(null);
+  }
+
   // A title button that belongs to the other address: the page is opened again under it, every
   // other word of the address kept (?seed and the rest), and begins at once when it has loaded.
   function reopen(godly) {
     const next = new URLSearchParams(location.search);
     if (godly) next.set('unbound', '1');
-    else next.delete('unbound');
+    else {
+      next.delete('unbound');
+      next.set('roam', '1');
+    }
     writeJson(BEGIN, 1, { session: true });
     location.search = next.toString();
   }
@@ -999,21 +1109,21 @@ async function boot() {
 
   // L: opens this world to one companion, and puts the way in on the clipboard.
   async function invite() {
+    if (migration && !migration.state.done.stone) {
+      ui.toast('Recover your wings to fly with a companion');
+      return { ok: false };
+    }
     if (hunt || EDITS_ON || migration?.busy) {
       ui.toast(hunt ? 'A hunt is for one traveller' : EDITS_ON ? 'This world is for one traveller' : 'Finish the encounter before inviting a companion');
       return { ok: false };
     }
     try {
       // Asked at once, while the key is still being handled: only then may the clipboard be written.
-      // A companion's body is fetched only when there is a way for one to come.
+      // Prepare a second pose only once there is a way for a companion to come.
       const made = await coop.invite();
       if (made.ok) {
-        wonders.gates = wonders.gates.filter(g => g.chain !== 'tide');
-        wonders.whale.travel = null;
-        wonders.whale.reunion = null;
-        migration = null;
-        ui.journey(null);
-        await bringCompany();
+        leaveJourney();
+        bringCompany();
       }
       ui.toast(made.text);
       return made;
@@ -1035,7 +1145,7 @@ async function boot() {
 
   function openSheet(next, resumePointer = true) {
     if (!sheet && next) restorePointer = document.pointerLockElement === canvas;
-    if (sheet === 'journal' || next === 'journal') input.clear();
+    if (migration || sheet === 'journal' || next === 'journal') input.clear();
     sheet = next;
     journalFrames = 0;
     // The world is held under a sheet, so nothing would take a waiting line away: do it here.
@@ -1044,7 +1154,7 @@ async function boot() {
     audio.setPaused(document.hidden || mode === 'photo' || !!sheet);
     if (next === 'journal') survey.visit(traveller.body().pos, traveller.body().agl);
     ui.menu(next === 'menu');
-    ui.help(next === 'help');
+    ui.help(next === 'help', migration?.state, input);
     if (next === 'journal') {
       const body = traveller.body();
       const diveMarks = Object.entries(wonders.found)
@@ -1057,8 +1167,9 @@ async function boot() {
         signs: mystery.journal(), entries: Object.values(wonders.found).sort((a, b) => a.at - b.at),
         stars: calls.stars(),
         crossing: migration?.state,
+        onPin: id => migration?.pin(id, body),
         marks: [
-          ...Object.entries(wonders.found).map(([id, w]) => ({ ...w, refuge: migration?.state.freed.has(id) })),
+          ...Object.entries(wonders.found).map(([id, w]) => ({ ...w, refuge: migration?.state.freed.has(id) || migration?.state.awakened.has(id) })),
           ...mystery.sites.stones.filter((s) => mystery.read.includes(s.id)).map((s) => ({
             x: s.x, z: s.z, kind: 'stone', name: s.id === mystery.read[0] ? 'The first stone' : 'Standing stone',
           })),
@@ -1102,10 +1213,10 @@ async function boot() {
     if (code === 'KeyP') photo.setPhoto(true);
     else if (code === 'KeyJ' || code === 'Tab') openSheet(sheet === 'journal' ? null : 'journal');
     else if (code === 'KeyH') openSheet(sheet === 'help' ? null : 'help');
-    else if (code === 'Escape') openSheet(null, false);
+    else if (code === 'Escape') openSheet(migration && !sheet ? 'help' : null, false);
     else if (code === 'Menu') openSheet(sheet === 'menu' ? null : 'menu');
     else if (code === 'Screen') fill();
-    else if (sheet === 'journal') return;
+    else if (sheet === 'journal') ui.routeKey(code);
     else if (code === 'KeyL') invite();
     else if (code === 'KeyV') ui.toast({ chase: 'Following', eyes: 'Through your own eyes', wide: 'From afar' }[camera.cycle()]);
     else if (code === 'KeyN') {
@@ -1134,15 +1245,15 @@ async function boot() {
   }
   // A word tapped in the menu, on a sheet or under a held picture is the key it stands for.
   ui.onWord((code) => {
-    if (sheet === 'menu') openSheet(null);
+    if (sheet === 'menu' && code !== 'Escape') openSheet(null);
     input.key(code);
   });
-  // "Take wing" is always the calm journey, and "Unbound" always the other: whichever of them
-  // this page is not opens the page again as itself. A companion's world has no Unbound.
+  // A solo crossing offers Unbound after the reunion. The playground's
+  // other button opens free flight. A companion's world has no Unbound.
   ui.onBegin(() => (UNBOUND ? reopen(false) : begin()));
   ui.onUnbound(() => (UNBOUND ? begin() : reopen(true)));
   // Unbound has no verbs for thumbs yet (docs/unbound.md): where there are no keys it is not offered.
-  ui.offerUnbound(!params.has('room') && !inHand);
+  ui.offerUnbound(!params.has('room') && !inHand && (!migration || migration.state.done.home));
   canvas.addEventListener('click', () => {
     if (mode !== 'fly' || sheet) return;
     sound();
@@ -1172,7 +1283,7 @@ async function boot() {
   const keep = () => {
     if (stepped || leaving || mode === 'title') return;
     const me = traveller.body();
-    writeJson(LEFT, { seed, hours: clock.hours, form: traveller.form, at: [me.pos[0], me.pos[1], me.pos[2], me.yaw] }, { session: true });
+    writeJson(LEFT, { seed, hours: clock.hours, form: traveller.form, journey: !!migration, at: [me.pos[0], me.pos[1], me.pos[2], me.yaw] }, { session: true });
   };
   const forget = () => {
     removeKey(LEFT, { session: true });
@@ -1266,8 +1377,9 @@ async function boot() {
     begin, openSheet,
   });
 
-  if (left) {
-    if (left.form === 'human') stand({ x: left.at[0], z: left.at[2], heading: left.at[3] });
+  if (left || migration && mode !== 'title') {
+    if (migration) beginJourney();
+    else if (left.form === 'human') stand({ x: left.at[0], z: left.at[2], heading: left.at[3] });
     // A swimmer is put back in the water where it was, never a bird under the sea.
     else if (left.form === 'dolphin') {
       traveller.dive({ x: left.at[0], y: Math.min(left.at[1], -1), z: left.at[2], yaw: left.at[3], pitch: 0, speed: 9, quiet: true });

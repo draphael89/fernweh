@@ -82,6 +82,7 @@ ${BIOME_GLSL}
 ${WORLD_GLSL}
 uniform float uNight;
 uniform float uFlow;
+uniform float uOath;
 uniform float uFrame;
 in vec3 vRel;
 in vec3 vNormal;
@@ -132,6 +133,23 @@ void main() {
     float u = vFeather.x;
     float d = abs(vFeather.y - 0.5) * 2.0;
     float fw = fwidth(vFeather.y) * 2.0 + 1e-4;
+    // The two long streamers take the colour of the Keeper's coat. From
+    // behind, the lines on individual vanes meet to make a second chevron.
+    if (uOath > .5 && (vKind == 1 || vKind == 7 || vKind == 8 || vKind == 9)) {
+      vec3 silk = vec3(.39,.018,.029), brass = vec3(.64,.33,.083);
+      vec3 stone = uOath > 1.5 ? vec3(.59,.057,.015) : vec3(.019,.21,.31);
+      float band = u - .05 * d;
+      float w = clamp(fwidth(band),.006,.13);
+      if (vKind == 7) {
+        albedo = mix(silk, stone, smoothstep(.57,.85,band));
+        albedo = mix(albedo, brass, 1.-smoothstep(.025,.035+w,abs(band-.72)));
+      } else {
+        albedo = mix(albedo, vec3(.01,.021,.063), smoothstep(.57-w,.63+w,band)*.96);
+        albedo = mix(albedo, silk, 1.-smoothstep(.041,.056+w,abs(band-.7)));
+        albedo = mix(albedo, brass, 1.-smoothstep(.006,.015+w,abs(band-.8)));
+        albedo = mix(albedo, stone, smoothstep(.83,.96,band)*.34);
+      }
+    }
     // The shaft.
     float wide = mix(0.100, 0.040, u) * (vKind == 7 ? 1.4 : 1.0);
     float shaft = (1.0 - smoothstep(wide * 0.5, wide * 0.5 + fw, d)) * clamp(wide / fw, 0.0, 1.0) * (1.0 - smoothstep(0.74, 0.97, u));
@@ -293,6 +311,7 @@ export class Bird {
   render(shader, frame, view, extra) {
     shader.use(frame, {
       uBones: this.hero.bones,
+      uOath: !view.crossing?.oath ? 0 : view.crossing.oath === 'thorn' ? 2 : 1,
       uOffset: V.sub(view.pose.pos, view.camera.pos),
       uBendPrimary: this.posed.bendPrimary, uBendSecondary: this.posed.bendSecondary,
       uBendTail: this.posed.bendTail, uFlutter: this.posed.flutter,
@@ -338,10 +357,10 @@ export class Bird {
 // whatever the traveller is doing or hiding. `who` is where in the picture to look: view.rival for
 // the other wizard (src/hunt/duel.js), view.friend for a companion (src/net/coop.js).
 export class OtherBird extends Bird {
-  static async load(gl, who = 'rival') {
-    const bird = new OtherBird(gl, await fetchHero(URL_HERO), true);
-    bird.who = who;
-    return bird;
+  constructor(source, who = 'rival') {
+    // Share the immutable vertex array with the player, never the pose.
+    super(source.gl, source.hero, true);
+    this.who = who;
   }
 
   render(shader, frame, view, extra) {

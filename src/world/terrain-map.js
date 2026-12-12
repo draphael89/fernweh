@@ -276,7 +276,7 @@ export class TerrainMap {
   // lands rose: home's own generator on every texel.
   lay(by, origin, texel, box, first = false) {
     const { gl } = this;
-    const uniforms = { uSeed: this.seed, uMode: 0, uOrigin: origin, uTexel: texel, uPoints: this.points };
+    const uniforms = { uSeed: this.seed, uMode: 0, uSurvey: 0, uOrigin: origin, uTexel: texel, uPoints: this.points };
     const parts = first ? { home: box, far: false } : landParts(origin, texel, box);
     gl.enable(gl.SCISSOR_TEST);
     if (parts.home) {
@@ -296,7 +296,7 @@ export class TerrainMap {
   // for the land as it was before the far lands rose: home's own generator, everywhere.
   ask(by, texel, points, first = false) {
     const { gl } = this;
-    const uniforms = { uSeed: this.seed, uMode: 1, uOrigin: [0, 0], uTexel: texel, uPoints: this.points };
+    const uniforms = { uSeed: this.seed, uMode: 1, uSurvey: first === 'chart' ? 1 : 0, uOrigin: [0, 0], uTexel: texel, uPoints: this.points };
     const parts = first ? { home: true, far: false } : pointParts(points);
     if (parts.home) {
       by.use(uniforms, edits.uniforms);
@@ -506,6 +506,8 @@ export class TerrainMap {
   // seed places must stand where it always stood. `now` asks for the land as it is. `first`
   // asks for the land as it was before the far lands rose (src/world/provinces.js): what was
   // placed about home was chosen on that land, and is chosen on it still.
+  // The 'chart' survey also omits the later reshaping of the home coast.
+  // Only placement uses it. Collision and remote height reads need today's ground.
   query(list, texel = 8, now = false, first = false) {
     const { gl } = this;
     const out = [];

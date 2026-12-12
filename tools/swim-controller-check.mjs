@@ -1,4 +1,4 @@
-// A standard Gamepad through the ordinary title, reef discovery and return to flight.
+// A standard Gamepad through free flight, reef discovery and return to flight.
 import assert from 'node:assert/strict';
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
@@ -7,7 +7,7 @@ const server = await startServer({ quiet: true });
 try {
   await withPage({ width: 800, height: 450 }, async ({ send, evaluate, waitFor, logs }) => {
     const title = async () => {
-      await send('Page.navigate', { url: server.url + '?mode=title&paused=1&quality=1&seed=42' });
+      await send('Page.navigate', { url: server.url + '?roam=1&mode=title&paused=1&quality=1&seed=42' });
       await waitFor('window.__fernweh?.ready && __fernweh.info().mode === "title"', 'title');
       await evaluate(`window.pad = {mapping:'standard',connected:true,axes:[0,0,0,0],
         buttons:Array.from({length:17},()=>({pressed:false,value:0}))};
@@ -42,24 +42,42 @@ try {
     }
 
     await title();
-    // From Take Wing, backwards wraps to Wizard Duel, then Hunt. Forward visits both ends.
+    // Free flight has two choices. A held stick moves once, even across a wrap.
     await press(14, 24);
-    assert.equal(await focused(), 'duel-btn');
+    assert.equal(await focused(), 'unbound');
     await press(14);
-    assert.equal(await focused(), 'hunt');
+    assert.equal(await focused(), 'begin');
     await press(15);
-    assert.equal(await focused(), 'duel-btn');
+    assert.equal(await focused(), 'unbound');
     await press(15);
     assert.equal(await focused(), 'begin');
     await evaluate('pad.axes[1]=.9;true');
     await step(40);
-    assert.equal(await focused(), 'sea', 'a held stick moves one option');
+    assert.equal(await focused(), 'unbound', 'a held stick moves one option');
     assert.equal(await evaluate('document.activeElement.matches(":focus-visible")'), true);
     await evaluate('pad.axes[1]=0;true');
     await step(2);
-    const entry = await press(0, 85);
+    await press(13);
+    assert.equal(await focused(), 'begin');
+    assert.equal((await press(0, 85)).form, 'bird');
+    assert(await evaluate('__fernweh.debug.flight.state.flapEffort < .01'), 'holding A to begin must not flap');
+    await press(1);
+    assert.equal((await step(520)).form, 'dolphin', 'B over open water must plunge');
+    await press(1);
+    assert.equal((await step(260)).form, 'bird');
+
+    // The former sea shortcut remains a fixture for repeatable comparisons
+    // at the gate. The public dive above has to work independently of it.
+    async function reef() {
+      await title();
+      await evaluate('__fernweh.begin(true); true');
+    }
+    await reef();
+    const entry = await step(85);
     assert.equal(entry.form, 'dolphin');
-    assert.ok(entry.depth >= 10, 'holding A to accept must not rise out of the reef');
+    assert.ok(entry.depth >= 10);
+    await button(8, true);
+    await step(1);
     assert.match(await evaluate("document.getElementById('prompt').innerText"), /View.*Back/);
     await press(8, 150);
     const landscapeGap = await checkNotices();
@@ -77,11 +95,9 @@ try {
       await waitFor(audioState + ' === "running"', 'keyboard audio activation', 5000);
     }
 
-    // Repeat the same public reef entry for the two throttle hands and pitch combinations.
+    // Repeat the fixed reef entry for the two throttle hands and pitch combinations.
     async function thrust(i, vertical, rise = false) {
-      await title();
-      await press(13);
-      await press(9);
+      await reef();
       await evaluate(`pad.axes[1]=${vertical};true`);
       if (rise) await button(0, true);
       return press(i, 160);
@@ -105,9 +121,12 @@ try {
       await send('Input.dispatchKeyEvent', { type: 'keyUp', code, key, windowsVirtualKeyCode });
     }
     await key('Tab', 'Tab', 9);
-    await key('Tab', 'Tab', 9);
-    assert.equal(await focused(), 'sea');
+    assert.equal(await focused(), 'begin');
     await key('Enter', 'Enter', 13, '\r');
+    assert.equal((await step(120)).form, 'bird');
+    await key('KeyF', 'f', 70, 'f');
+    assert.equal((await step(520)).form, 'dolphin');
+    await reef();
     assert.equal((await step(14)).form, 'dolphin');
     await key('KeyR', 'r', 82, 'r', 150);
     const portraitGap = await checkNotices();

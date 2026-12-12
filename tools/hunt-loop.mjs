@@ -1,8 +1,7 @@
 // G1: one whole loop of the hunt, by a bot that has only keys.
 //   node tools/hunt-loop.mjs [--seed 42] [--at x,y,z,yaw] [--minutes 8] [--trace] [--via title] [--control]
 // The control is the same bot in today's game (--control).
-// --via title boots as a player does, with no hunt parameter and the title showing (paused, so the bird
-// holds still), clicks the Hunt button with a real click, and plays from there.
+// --via title opens the Hunt URL, then clicks Take wing on its title.
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
 
@@ -13,14 +12,14 @@ const seed = arg('--seed', '42'), at = arg('--at', '3500,200,1500,0'), minutes =
 const server = await startServer({ quiet: true });
 try {
   await withPage({ width: 640, height: 360 }, async ({ send, evaluate, waitFor, logs }) => {
-    const door = via === 'title' ? 'mode=title' : `mode=fly${control ? '' : '&hunt=a'}`;
+    const door = `mode=${via === 'title' ? 'title' : 'fly'}${control ? '&roam=1' : '&hunt=a'}`;
     await send('Page.navigate', { url: `${server.url}index.html?seed=${seed}&paused=1&${door}&quality=1&at=${at}` });
     await waitFor('window.__fernweh && window.__fernweh.ready', 'boot', 240000);
     if (via === 'title') {
       // The button must be under the pointer (the curtain lifts slowly), then a real press and release.
-      const [x, y] = await waitFor(`(() => { const b = document.getElementById('hunt'); if (!b) return false; const r = b.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; return document.elementFromPoint(x, y) === b ? [x, y] : false; })()`, 'the Hunt button under the pointer');
+      const [x, y] = await waitFor(`(() => { const b = document.getElementById('begin'); if (!b) return false; const r = b.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; return document.elementFromPoint(x, y) === b ? [x, y] : false; })()`, 'the flight button under the pointer');
       for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
-      await waitFor(`window.__fernweh.hunt && window.__fernweh.info().mode === 'fly'`, 'the hunt to begin');
+      await waitFor(`window.__fernweh.info().mode === 'fly'`, 'the flight to begin');
     }
     if (control) {
       console.log(await evaluate('typeof __fernweh.hunt'), 'hunt handle in today\'s game: no loop to play');

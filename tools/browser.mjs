@@ -80,6 +80,9 @@ export async function withPage({ width = 1600, height = 900, scale = 1, mobile =
       throw new Error(`did not reach: ${what}\n${logs.slice(-30).join('\n')}`);
     };
     await send('Page.enable');
+    // The game and deferred artwork now exceed the browser's default 250
+    // entries. Keep late fetches visible to the asset lifetime checks.
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: 'performance.setResourceTimingBufferSize(2048)' });
     await send('Runtime.enable');
     await send('Log.enable');
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile });

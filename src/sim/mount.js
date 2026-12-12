@@ -291,7 +291,11 @@ export function createMount(land) {
       if (iy < -0.3) ix = iy = 0;
       else m.braced = false;
     }
-    const urged = !!cmd.run && m.busy <= 0;
+    // In the journey the down key is a positive stop. In particular, the
+    // agile body mustn't take it as an order to wheel round a stone.
+    const brake = A?.limit && iy < -0.5 && Math.abs(ix) < 0.42;
+    if (brake) ix = iy = 0;
+    const urged = !!cmd.run && m.busy <= 0 && !brake;
     // Urged with no hand on the rein, it keeps the pace it has and goes where the eyes go.
     const keeping = urged && Math.hypot(ix, iy) <= 0.18 && m.speed > 6 && !m.braced;
     if (keeping) iy = 1;
@@ -317,7 +321,7 @@ export function createMount(land) {
       else if (!urged && (land.cutAt?.(m.x, m.z) > 0.25 || (!A && m.held < 1.1 && m.speed < 5))) want = PACE.trot;
       else {
         want = urged ? PACE.gallop : PACE.canter;
-        free = urged || !!A;
+        free = urged || !!(A && !A.limit);
       }
     }
 
@@ -328,6 +332,10 @@ export function createMount(land) {
     m.slope = damp(m.slope, (ahead - here) / 1.8, 8, dt);
     const grade = clamp(1 - Math.max(0, m.slope - 0.16) * 0.95, 0.22, 1) * (1 + clamp(-m.slope - 0.05, 0, 0.2) * 0.5) * (1 - 0.2 * m.wading);
     if (want > 0 && !keeping) want *= grade;
+    if (A?.pace && urged && going && !pulling && !backing) {
+      want = A.pace;
+      free = false;
+    }
     if (m.swimming) {
       want = clamp(want, -0.8, PACE.swim);
       free = false;
@@ -342,13 +350,14 @@ export function createMount(land) {
         // most of it but never all: while it runs it is always gaining.
         const hill = m.slope / Math.hypot(1, m.slope);
         const gather = (GATHER + RUNAWAY * v) * (urged ? SPUR : 1) * grade;
-        const headroom = A ? 1 : smoothstep(STRIDE_LIMIT, STRIDE_LIMIT - 12, v);
+        const headroom = A && !A.limit ? 1 : smoothstep(STRIDE_LIMIT, STRIDE_LIMIT - 12, v);
         m.speed += Math.max(gather * CLIMB, gather - GRAVITY * hill) * dt * headroom;
       } else {
         let rate = want > v ? (v < 8 ? 8.4 : 9.8) : going ? 9.5 + REIN * over : 5.2 + EASE * over;
         if (A) rate *= want > v ? A.gather : pulling ? A.wheel : A.rein;
+        if (brake) rate = Math.max(rate, 26);
         m.speed += clamp(want - v, -rate * dt, rate * dt);
-        if (going && want < v - 1) m.skid = clamp(over / 25);
+        if ((going || brake) && want < v - 1) m.skid = clamp(over / 25);
       }
     } else if (A && going) {
       // In the air it keeps the pace it left the ground (or the sky) with. Reined right back, that

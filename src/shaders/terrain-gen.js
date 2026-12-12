@@ -5,6 +5,7 @@ import { BIOME_GLSL } from './biome.js';
 
 // The land itself, as functions; the clipmap pass and the habitat map both use them.
 export const LAND_GLSL = `${BLUE_HOLE_GLSL}
+uniform bool uSurvey;
 // Octaves damped where the slope has already built up: sharp crests, calm valley floors.
 float erodedFbm(vec2 x, int octaves) {
   float a = 0.0, b = 1.0;
@@ -288,9 +289,70 @@ vec4 land(vec2 p, float texel) {
 
   h = limestoneWell(p, h, clim.x);
 
-  // One authored place in the home world: a sill of sand and gravel across the mouth of
-  // the gorge past the arch, shallow enough to run through.
+  // Keep sightlines and chart pins chosen by the original survey stable.
+  // Everything a player stands on or sees uses the reshaped land.
+  if (uSeed == 42u && !uSurvey) {
+    // A high pass through the eastern escarpment. From the den it opens
+    // onto the sky. From the air the folds point back towards the sea.
+    if (p.x > 1750. && p.x < 3090. && p.y > 4640. && p.y < 6900. && h > 12.) {
+      vec2 q = p - vec2(1820.,5640.);
+      float along = smoothstep(-70.,79.,q.x) * (1. - smoothstep(840.,1270.,q.x));
+      float keep = along * smoothstep(12.,139.,h) * (1.-smoothstep(790.,990.,abs(q.y)));
+      float fold = gnoise(p / vec2(174.,58.)) * 52. + 22.*gnoise(p/38.);
+      float creek = q.y + q.x*.26 + sin(q.x/142.)*55. + fold*.61;
+      float fork = q.y - .72*q.x - 319. + 39.*sin(q.x/104.) + fold*.85;
+      float pass = max(1. - smoothstep(76.,385.,abs(creek)), .89*(1.-smoothstep(38.,284.,abs(fork))));
+      float spurs = 1.-abs(gnoise((q+fold*.56)/vec2(218.,123.)));
+      float tooth = smoothstep(.22,.91,spurs);
+      float cut = mix(.22,.93,tooth) * (1. - pass);
+      float sill = 78. + q.x*.13 + 16.*gnoise(p/67.) + fold*.29;
+      float face = (h-sill)*cut + sill + fold*(1.-pass)*1.74;
+      h = mix(h, min(h, max(17.,face)),keep);
+    }
+
+    // A small wind-scoured summit east of the Needle. Keep the lips
+    // craggy where the shelf drops into the unmodified mountain.
+    vec2 top = p - vec2(-2792.0, 3224.0);
+    if (dot(top, top) < 112.0 * 112.0) {
+      float outside = smoothstep(42.0, 91.0, length(top) + 7.0 * gnoise(p / 19.0));
+      float height = 841.0 - dot(top, top) * 0.0009 + 0.5 * gnoise(p / 8.0) + 0.82 * gnoise(p / 23.0);
+      h = mix(height, h, outside);
+      ridge *= outside;
+    }
+
+    // The top of the headland. A shallow saddle for the first hunt, then a
+    // spine of high grass that runs down to the standing stone. Cut the same
+    // bench into every LOD and collision sample so feet and hooves agree.
+    if (p.y > 5352.0 && p.y < 5880.0 && abs(p.x - 1520.0) < 178.0) {
+      float t = clamp((p.y - 5352.0) / 340.0, 0.0, 1.0);
+      float side = p.x - (1548.0 - 48.0 * t + 9.0 * sin(t * 6.283));
+      float edge = max(abs(side) - 35.0 * t, p.y - 5745.0);
+      float turf = 1.0 - smoothstep(36.0, 120.0, edge);
+      float track = smoothstep(0.0, 56.0, p.y - 5352.0) * turf;
+      float crest = 53.0 + 115.0 * (t + 0.45 * t * t * (1.0 - t));
+      float ripple = gnoise(p / 32.0) * 2.3 + gnoise(p / 9.0) * 0.44;
+      float lawn = 1.0 - smoothstep(39.0, 74.0, length(p - vec2(1500.0, 5710.0)));
+      float hillside = crest + ripple - side * side * 0.0016;
+      h = mix(h, mix(hillside, 168.0 + ripple * 0.26 + (p.y - 5710.0) * 0.052, lawn), track);
+      ridge *= 1.0 - track;
+    }
+
+    // A saddle behind the den. Leave the distant crags high on either
+    // side, but keep the skyline visible when the crown charges past.
+    if (p.y > 5770. && p.y < 6070. && abs(p.x - 1470.) < 165.) {
+      vec2 q = p - vec2(1470.,5770.);
+      float gully = abs(q.x + .24*q.y + 13.*sin(q.y*.043));
+      float keep = smoothstep(0.,58.,q.y) * (1. - smoothstep(178.,300.,q.y));
+      keep *= 1. - smoothstep(57.,164.,abs(q.x));
+      float ledge = 165. + .065*q.y + 1.6*gnoise(p/13.) + 5.7*gnoise(p/37.);
+      ledge += smoothstep(31.,139.,gully) * (32. + gnoise(p/22.)*31.);
+      h = mix(h, min(h,ledge),keep);
+    }
+
+  }
   if (uSeed == 42u) {
+    // A sill of sand and gravel across the mouth of the gorge past the arch,
+    // shallow enough to run through.
     vec2 a = vec2(1606.0, 5890.0), ab = vec2(180.0, -17.0);
     float s = clamp(dot(p - a, ab) / dot(ab, ab), -0.2, 1.2);
     float across = length(p - a - ab * s) + gnoise(p / 23.0) * 9.0 + gnoise(p / 61.0 + 7.0) * 18.0;

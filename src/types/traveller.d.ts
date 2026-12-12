@@ -15,6 +15,7 @@ export interface LandingSpot {
   h: number;
   cost?: number;
   rank?: number;
+  heading?: number;
 }
 
 export interface SwoopState {
@@ -86,6 +87,8 @@ export interface TravellerExtension {
   figure?(alpha: number, breeze: Vec2): Record<string, any> | null;
   aim?(dt: number, opts: Record<string, any>): void;
   canSeize?(by: string): boolean;
+  canDive?(): boolean;
+  perch?(): LandingSpot | null;
   onSeized?(by: string): void;
   onDive?(): void;
   onWake?(): void;

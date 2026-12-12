@@ -12,12 +12,37 @@ const FLICK = { far: 46, within: 240 };   // a roll: this far sideways, in pixel
 // What the right thumb can hold, by the shape you are in. Each: where it sits (a letter the
 // stylesheet places), the word on it, what it says to the input (two things where one key did two),
 // and how it is held.   hold: down while the finger is; tap: once; toggle: on, and off at the next touch
-const SHAPES = ['bird', 'sea', 'swoop', 'human', 'dolphin'];
+const SHAPES = ['bird', 'sea', 'swoop', 'human', 'dolphin', 'keeper', 'shifter', 'rider', 'steed', 'knight', 'singer', 'tidal', 'oath'];
+const walking = shape => ['human', 'keeper', 'shifter', 'rider', 'steed', 'knight', 'oath'].includes(shape);
 const CHANGE = { bird: 'Land', sea: 'Plunge', swoop: 'Rise', human: 'Fly', dolphin: 'Surface' };
 const BEAT = { at: 'a', word: 'Beat', act: ['flap'], kind: 'hold' }, DIVE = { at: 'b', word: 'Dive', act: ['dive'], kind: 'hold' };
 const CALL = { at: 'e', word: 'Call', act: ['sing'], kind: 'hold' };
 const wing = word => [BEAT, DIVE, { at: 'c', word, act: ['transform'], kind: 'tap' }, CALL];
+const tap = (at, word, action) => ({ at, word, act: [action], kind: 'tap' });
+const WIND = tap('f', 'Dash', 'wind');
+const READ = tap('f', 'Read', 'rollRight');
+const WARD = tap('d', 'Ward', 'spell');
+const feet = [
+  { at: 'a', word: 'Strike', act: ['sing'], kind: 'hold' },
+  tap('b', 'Dodge', 'dodge'), { at: 'd', word: 'Leap', act: ['flap'], kind: 'hold' },
+  { at: 'e', word: 'Run', act: ['dive'], kind: 'hold' },
+];
+const ride = [
+  { at: 'a', word: 'Spur', act: ['dive'], kind: 'hold' },
+  { at: 'b', word: 'Leap', act: ['flap'], kind: 'hold' },
+  tap('d', 'Flare', 'spell'), CALL,
+];
+const steed = [...ride, tap('c', 'Fly', 'transform'), tap('g', 'Human', 'walk')];
+const SIDESTEP = tap('h', 'Dodge', 'dodge');
 const PADS = {
+  keeper: feet,
+  shifter: [...feet, tap('c', 'Horse', 'transform'), tap('g', 'Flare', 'spell')],
+  oath: [tap('a', 'Spare', 'sing'), tap('b', 'Take', 'spell')],
+  rider: [...ride, tap('c', 'Human', 'walk'), SIDESTEP],
+  steed,
+  knight: [...steed, SIDESTEP],
+  singer: [...wing('Land'), WARD],
+  tidal: [...wing('Plunge'), WARD],
   bird: wing(CHANGE.bird),
   sea: wing(CHANGE.sea),
   swoop: [BEAT, DIVE, { at: 'c', word: CHANGE.swoop, act: ['transform'], kind: 'tap' }],
@@ -79,7 +104,7 @@ export function createTouch({ canvas, root, input, onOrbit = () => {}, onFinger 
   const held = new Map();           // pointer id -> the thing it holds down, and where the finger was last
   let steer = null, eyes = null;    // the finger on the stick, and the one turning the eyes
   let playing = false, photo = false;
-  let shape = 'bird', hunt = false, read = false;
+  let shape = 'bird', hunt = false, read = false, wind = false;
   let laid = -1;                    // what is laid out now, as one number
 
   const lift = (id) => {
@@ -168,7 +193,7 @@ export function createTouch({ canvas, root, input, onOrbit = () => {}, onFinger 
     onFinger(e);
     if (f === steer) return push(f);
     // On foot a dragged finger turns the eyes. On the wing a quick stroke to one side is a roll.
-    if (shape === 'human') input.look(dx * LOOK, dy * LOOK);
+    if (walking(shape)) input.look(dx * LOOK, dy * LOOK);
     else if (!f.rolled && e.timeStamp - f.t0 < FLICK.within && Math.abs(f.x - f.x0) > FLICK.far && Math.abs(f.x - f.x0) > 1.6 * Math.abs(f.y - f.y0)) {
       f.rolled = true;
       const roll = f.x > f.x0 ? 'rollRight' : 'rollLeft';
@@ -206,7 +231,7 @@ export function createTouch({ canvas, root, input, onOrbit = () => {}, onFinger 
   pads.addEventListener('pointermove', (e) => {
     const h = held.get(e.pointerId);
     if (!h) return;
-    if (shape === 'human') input.look((e.clientX - h.x) * LOOK, (e.clientY - h.y) * LOOK);
+    if (walking(shape)) input.look((e.clientX - h.x) * LOOK, (e.clientY - h.y) * LOOK);
     h.x = e.clientX;
     h.y = e.clientY;
   });
@@ -225,13 +250,17 @@ export function createTouch({ canvas, root, input, onOrbit = () => {}, onFinger 
   // Lays out what there is to hold now. What was already there stays as it is, with the thumb on it.
   function lay() {
     const on = input.touch && playing;
-    const next = on ? 1 + SHAPES.indexOf(shape) * 4 + (hunt ? 2 : 0) + (read ? 1 : 0) : 0;
+    const next = on ? 1 + SHAPES.indexOf(shape) * 8 + (wind ? 4 : 0) + (hunt ? 2 : 0) + (read ? 1 : 0) : 0;
     if (next === laid) return;
     laid = next;
     box.classList.toggle('idle', !on);
     if (!on) dropAll();
     const set = on ? [...PADS[shape], ...(hunt ? PADS.hunt.filter((p) => !p.foot || shape === 'human') : [])]
       .filter(p => (!p.when || read) && !(hunt && p === CALL && shape !== 'human')) : [];
+    if (on && ['shifter', 'steed', 'knight', 'singer', 'tidal'].includes(shape)) {
+      if (read && walking(shape)) set.push(READ);
+      else if (wind) set.push(WIND);
+    }
     for (const b of [...pads.children]) {
       if (set.includes(b.pad)) continue;
       for (const [id, h] of held) if (h.button === b) lift(id);
@@ -246,6 +275,7 @@ export function createTouch({ canvas, root, input, onOrbit = () => {}, onFinger 
       b.className = `pad ${p.at}`;
       b.textContent = p.word;
       b.pad = p;
+      if (p.act[0] === 'spell' || p.act[0] === 'wind') b.dataset.cast = p.act[0];
       pads.append(b);
     }
   }
@@ -260,13 +290,14 @@ export function createTouch({ canvas, root, input, onOrbit = () => {}, onFinger 
     // Told each frame what there is to hold: the shape you are in, whether the hunt is on and whether
     // there is something to read; whether you are in the world with nothing open over it; and
     // whether the moment is held for a photograph, when fingers move the eye instead.
-    update(as, hunting, reading, inWorld, still = false) {
+    update(as, hunting, reading, inWorld, still = false, windstep = false) {
       if (photo !== still && fingers.size) dropAll();
       playing = inWorld;
       photo = still;
       shape = as;
       hunt = hunting;
       read = reading;
+      wind = windstep;
       lay();
     },
     get fingers() { return fingers.size + held.size; },

@@ -120,6 +120,9 @@ void main() {
 export const ECHO_VS = `
 ${PROJECT_GLSL}
 uniform vec3 uFrom, uTo, uCamRight, uCamUp;
+uniform vec3 uCamPos;
+uniform highp sampler2DArray uHeight;
+uniform vec4 uClip[7];
 uniform vec4 uEcho;    // kind, progress, size, intensity
 uniform float uTime;
 out vec3 vRel;
@@ -127,6 +130,9 @@ out vec2 vUv;
 out float vLight;
 const float PI = 3.14159265;
 const float TAU = 6.28318531;
+float ground(vec2 rel) {
+  return textureLod(uHeight,vec3((uCamPos.xz + rel - uClip[0].xy)*uClip[0].z,0.),0.).x-uCamPos.y;
+}
 void main() {
   const vec2 corners[6] = vec2[6](vec2(0,-1),vec2(1,-1),vec2(0,1),vec2(0,1),vec2(1,-1),vec2(1,1));
   int patchId = gl_VertexID / 6;
@@ -166,12 +172,67 @@ void main() {
     vec3 shaft = mix(uFrom,uTo,s) + radius * vec3(cos(a),0.0,sin(a)) * 0.63;
     vRel = shaft + uCamRight * size * c.y * (line == 0.0 ? 0.88 : 0.32);
     vLight *= max(0.0,sin(PI * s)) * (0.33 + pow(0.5+0.5*sin(18.0*s-uTime*3.0+line*2.0),4.0));
-  } else {
+  } else if (uEcho.x < 4.5) {
     // A head of fire and trailing threads pulled from the far wing.
     float a = line * 2.4 + s * 1.4;
     vec3 p = mix(uFrom,uTo,s);
     vRel = p + size * (c.y * uCamRight + vec3(cos(a),sin(a),sin(a*2.0))*(1.0-s)*2.5);
-    vLight *= s*s;
+    vLight *= s*s*(1.-smoothstep(.94,1.,s));
+  } else if (uEcho.x < 5.5) {
+    // The leading edge rides the actual hillside. The second band of
+    // sparks climbs above the grass so the wave is visible at a low angle.
+    float a = TAU*s;
+    float spark = pow(0.5+0.5*sin(8.*a+uTime*6.),3.);
+    float k = smoothstep(.18,1.5,size);
+    float radius = size - line*.29*k + c.y*(.18+.086*line)*k;
+    vec2 p = uFrom.xz + vec2(cos(a),sin(a))*radius;
+    vRel = vec3(p.x,ground(p)+.27+line*(.12+spark*.26)+c.y*.13*k,p.y);
+    vLight *= (1.-line*.26) * (.62 + spark*.38)*k;
+  } else if (uEcho.x < 6.5) {
+    // A pair of hot seams advance with the line of the charge.
+    vec2 axis = uTo.xz-uFrom.xz;
+    vec2 side = vec2(-axis.y,axis.x)/max(.001,length(axis));
+    float offset = line == 0. ? 0. : (line == 1. ? -size : size);
+    vec2 p = mix(uFrom.xz,uTo.xz,s) + side*(offset+c.y*(line==0. ? .57 : .24));
+    vRel = vec3(p.x,ground(p)+.24+.12*sin(s*7.),p.y);
+    vLight *= (.27+.73*smoothstep(s-.1,s+.1,t*1.9))*(.84+.16*sin(s*24.-uTime*13.));
+  } else if (uEcho.x < 7.5) {
+    // Three curling ribbons. The centre hits first, the outside lengths
+    // peel away and burn to nothing behind it.
+    vec3 d = uTo-uFrom;
+    vec3 side = normalize(cross(d, uCamUp)+vec3(.0001,0.,0.));
+    vec3 high = normalize(cross(side,d));
+    float a = line*2.4 - t*4.5 + s*4.21;
+    float along = mix(max(0.,t*1.4-.4),1.,s);
+    float reach = (line == 0. ? .04 : .51) * sin(PI*along)*size;
+    float width = (line == 0. ? .16 : .088) * (.27+.73*sin(PI*s));
+    vRel = mix(uFrom,uTo,along) + reach*(side*cos(a)+high*sin(a)) + high*c.y*width*size;
+    vLight *= (1.-t)*(line == 0. ? 1.26 : .75) * smoothstep(0.,.12,s);
+  } else if (uEcho.x < 8.5) {
+    // An arc left behind a moving hand, hoof or wing.
+    float a = (s*.75+t*.64+line*.39)*TAU;
+    vec3 p = mix(uFrom,uTo,s);
+    float r = (size + c.y*size*.053)*(.45+.55*s);
+    vRel = p + r*(uCamUp*sin(a)+uCamRight*cos(a));
+    vLight *= s*(1.-t);
+  } else if (uEcho.x < 9.5) {
+    // Splinters fan out instantly on contact and shear off at the root.
+    float a = line*2.39996 + t*.18;
+    vec3 along = uCamRight*cos(a) + uCamUp*sin(a);
+    vec3 side = uCamUp*cos(a) - uCamRight*sin(a);
+    float rnd = fract(.37 + line*4.381);
+    float r = size * (.67 + rnd*.63) * mix(t*t, .29 + .7*(1.-(1.-t)*(1.-t)), s);
+    float width = size * (.014 + .062*rnd) * (1.-s*s);
+    vRel = uFrom + r*along + side*width*c.y;
+    vLight *= smoothstep(0.,.15,s)*(1.-t)*(1.-t);
+  } else {
+    // The falling star leaves branching filaments above the strike.
+    float a = line * 2.4 + s * 12.;
+    float off = (line == 0. ? 0. : 1.) * (.18 + 8.*(1.-s)) * s;
+    off *= .62 + .28*sin(23.*a) + .21*sin(10.*a);
+    vec3 p = mix(uFrom,uTo,s) + vec3(cos(a),0.,sin(a))*off;
+    vRel = p + uCamRight*c.y*size*(line == 0. ? 1.3 : .26);
+    vLight *= s*(1.-t)*(1.-smoothstep(.98,1.,s))*(line == 0. ? 1. : .68);
   }
   gl_Position = project(vRel);
 }`;

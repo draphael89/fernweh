@@ -28,6 +28,11 @@ export const SPREAD = 0.13;       // radians from a figure's middle to its edge
 export const STARS = 7;
 export const WHOLE = SHAPES.map((_, i) => (i + 1) * STARS);
 
+// The Keeper's gifts are earned by complete figures, not by individual
+// stars. The HUD and the movement controller share this clock.
+export const windDelay = c => c.stars >= WHOLE[1] ? 4 : 6;
+export const fillsBreath = c => c.stars >= WHOLE[0];
+
 // Every distinct place lights one star. Old books already contain the visits.
 export function gathered(n) {
   const sets = SHAPES.map(({ name }, i) => ({ name, filled: clamp(n - i * STARS, 0, STARS) }));

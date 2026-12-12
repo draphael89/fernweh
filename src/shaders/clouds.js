@@ -26,11 +26,11 @@ float cloudDensity(vec3 p, float lod, bool fine) {
   d *= profile;
   if (d <= 0.0) return 0.0;
   if (fine) {
-    vec3 q = (p + drift * 1.7) / vec3(635.0, 440.0, 635.0);
-    vec3 f = textureLod(uCloudDetail, q + n.gbr * 0.36, max(lod - 0.3, 0.0)).rgb;
+    vec3 q = (p + drift * 1.7) / 690.0;
+    vec3 f = textureLod(uCloudDetail, q + n.gbr * 0.23, max(lod - 0.3, 0.0)).rgb;
     float erode = f.r * 0.6 + f.g * 0.28 + f.b * 0.12;
     erode = mix(1.0 - erode, erode, clamp(h * 5.0, 0.0, 1.0));
-    d = (d - erode * 0.56) / (1.0 - erode * 0.56);
+    d = (d - erode * 0.42) / (1.0 - erode * 0.42);
   }
   return clamp(d, 0.0, 1.0) * mix(0.55, 1.0, smoothstep(0.0, 0.5, h));
 }

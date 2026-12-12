@@ -167,7 +167,9 @@ try {
   }
 
   await withPage(SIZE, async (A) => {
-    await A.send('Page.navigate', { url: `${site.url}index.html?seed=${SEED}&server=${encodeURIComponent(rooms.url)}&quality=0.6` });
+    // The host is already in free flight. The Crossing checks the locked
+    // invitation before a new Keeper earns wings.
+    await A.send('Page.navigate', { url: `${site.url}index.html?roam=1&seed=${SEED}&server=${encodeURIComponent(rooms.url)}&quality=0.6` });
     await A.waitFor(READY, 'the first traveller to boot');
     await run(A, 'F.setTime(9); F.begin(); return true;');
     // Before there is a room: how many bodies this game can draw, and a count of the ways it opens out of the page.
@@ -481,7 +483,7 @@ try {
   // ---- no way to a companion (the meeting place cannot be reached): L says so, and nothing of
   // a companion's is fetched to draw them with.
   const lone = await withPage(SIZE, async (U) => {
-    await U.send('Page.navigate', { url: `${site.url}index.html?seed=${SEED}&server=${encodeURIComponent('ws://127.0.0.1:1')}&quality=0.6` });
+    await U.send('Page.navigate', { url: `${site.url}index.html?roam=1&seed=${SEED}&server=${encodeURIComponent('ws://127.0.0.1:1')}&quality=0.6` });
     await U.waitFor(READY, 'a traveller with no meeting place to boot');
     return run(U, 'F.begin(); const before = D.renderer.solids.length; const made = await F.invite(); await new Promise((r) => setTimeout(r, 1200)); return { before, after: D.renderer.solids.length, ok: made.ok, active: C.active, said: document.querySelector("#toast").textContent };');
   });

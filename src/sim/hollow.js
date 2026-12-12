@@ -10,15 +10,15 @@ const heading = b => forwardOf(b.yaw, b.pitch);
 const DURATIONS = { arrive: 2.85, open: 2.65, warn: 1.35, rush: 0.9, pass: 1.85, scatter: 1.8, hush: 2.5, echo: 1.95 };
 const GOLD = 0.61; // seconds from a fresh roll to the end of the counter
 
-export function createHollow({ body, elder, surface, emit, haunt = null }) {
+export function createHollow({ body, elder, surface, emit, haunt = null, capacity = 3, health = capacity, oath = null, echo = false }) {
   const at = (b, forward, across, lift) => {
     const p = V.mad(V.mad(b.pos, heading(b), forward), right(b.yaw), across);
     p[1] = Math.max(p[1] + lift, surface(p[0], p[2]) + 13);
     return p;
   };
-  const life = haunt ? 6 : elder ? 8 : 3;
+  const life = haunt ? 6 : elder ? 12 : 3;
   const h = {
-    elder, life, hearts: life, feathers: 3, phase: 'arrive', age: 0, time: 0, cycle: 0, side: 1,
+    elder, life, hearts: life, feathers: health, capacity, ward: 0, phase: 'arrive', age: 0, time: 0, cycle: 0, side: 1,
     pos: at(body, 240, -98, 65), facing: V.scale(heading(body), -1), bank: 0, wing: 0,
     red: 0, open: 0, aimed: false, ready: false, hit: 0, sting: 0, counter: 0, power: 0,
     haunt, follow: false, shot: null, dart: null, volley: haunt === 'spire', last: '', feedback: 0, result: null, rolling: false, timing: 0,
@@ -26,7 +26,7 @@ export function createHollow({ body, elder, surface, emit, haunt = null }) {
   };
   let rollAge = 5, recovery = 0, buffer = 0, spent = false;
   let approach = body.yaw, height = body.pitch;
-  let launch, mark, exit, caught;
+  let launch, mark, exit, caught, double = false;
   const enter = phase => {
     h.phase = phase;
     h.time = 0;
@@ -84,12 +84,19 @@ export function createHollow({ body, elder, surface, emit, haunt = null }) {
     if (caught) return;
     caught = true;
     const miss = V.dist(mark, b.pos);
-    if (rollAge < GOLD && miss < 24) {
+    if (h.ward > 0 || (rollAge < GOLD && miss < 24)) {
+      const warded = h.ward > 0;
+      h.ward = 0;
       h.counter = 1;
       h.power = 5;
       report('reflect', b.pos, 'Turned back');
-      cut(1);
+      cut(warded && oath === 'thorn' ? 2 : 1);
       h.last = 'Turned back';
+      if (echo && !warded && h.feathers < capacity) {
+        h.feathers++;
+        echo = false;
+        report('unseal', b.pos, 'Echo restored a heart');
+      }
     } else if (miss > (h.volley ? 7 : 10)) {
       report('evade', b.pos, 'Clear');
     } else wound(b);
@@ -117,17 +124,22 @@ export function createHollow({ body, elder, surface, emit, haunt = null }) {
     if (held && !h.broken) {
       h.returned = true;
       h.counter = 1;
-      h.feathers = Math.min(3, h.feathers + 1);
+      h.feathers = Math.min(capacity, h.feathers + 1);
       h.dart = null;
       report('reflect', b.pos);
-      enter('pass');
       cut(2);
       h.last = 'The calf sings with you';
     } else if (fraction >= 1 || h.broken) {
       h.dart = null;
       if (!h.broken) wound(b);
-      enter('pass');
-    }
+    } else return;
+    // In the silence the mother has closed the distance. A dart and
+    // then the body itself, before the heart opens again.
+    if (h.phase === 'scatter' || h.result) return;
+    h.cycle++;
+    double = h.volley = true;
+    enter('warn');
+    report('cry', h.pos);
   }
 
   function move(dt, b) {
@@ -188,7 +200,8 @@ export function createHollow({ body, elder, surface, emit, haunt = null }) {
         h.dart = null;
         impact(b);
         if (h.phase !== 'scatter') {
-          if (haunt === 'spire' && !h.follow) {
+          if ((haunt === 'spire' || double) && !h.follow) {
+            double = false;
             h.follow = true;
             h.volley = false;
             enter('warn');
@@ -211,7 +224,7 @@ export function createHollow({ body, elder, surface, emit, haunt = null }) {
         h.follow = false;
         h.volley = haunt ? haunt === 'spire' : elder && h.cycle % 2 === 1;
         spent = false;
-        if (elder && !haunt && h.hearts <= 3 && !h.heard) {
+        if (elder && !haunt && h.hearts <= h.life / 2 && !h.heard) {
           h.heard = true;
           h.volley = true;
           enter('hush');
@@ -235,6 +248,7 @@ export function createHollow({ body, elder, surface, emit, haunt = null }) {
     h.sting = Math.max(0, h.sting - dt * 1.55);
     h.counter = Math.max(0, h.counter - dt * 1.6);
     h.power = Math.max(0, h.power - dt);
+    h.ward = Math.max(0, h.ward - dt);
     h.feedback = Math.max(0, h.feedback - dt);
     rollAge = rolled ? 0 : rollAge + dt;
     recovery -= dt;
@@ -270,7 +284,12 @@ export function createHollow({ body, elder, surface, emit, haunt = null }) {
     }
   }
 
-  return { state: h, advance };
+  function ward() {
+    if (h.phase !== 'warn' && h.phase !== 'rush') return false;
+    h.ward = oath === 'mercy' ? 2.35 : 1.35;
+    return true;
+  }
+  return { state: h, advance, ward };
 }
 
 function occluded(a, b, ground) {

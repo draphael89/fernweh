@@ -61,6 +61,20 @@ export function makeDragon(header) {
   };
 }
 
+// A separate solution for the rules, even on a tick between pictures.
+// The stream stops at its moving front. A clip need not be visible for
+// its breath to arrive on the correct frame.
+export function mountainRig(header) {
+  const d = makeDragon(header);
+  return {
+    clips: d.rig.clips, ground: d.rig.ground,
+    sample(actor) {
+      poseDragon(d, actor);
+      return { mouth: dragonMouth(d, actor).pos, cone: dragonBreath(d, actor)?.cone };
+    },
+  };
+}
+
 const turned = (state, v) => (state.quat ? Q.rotate(state.quat, v) : v);
 const place = (state, p) => V.add(state.pos, V.scale(turned(state, p), state.scale ?? 1));
 

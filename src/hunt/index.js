@@ -598,7 +598,6 @@ export function createHunt({ seed, land, living, traveller, flight, camera, myst
   }
 
   return {
-    get hasDuel() { return !!duel; },
     attachDuel,
     frozen: feel.frozen,
     input,

@@ -2,7 +2,7 @@
 import { drawChart } from './chart.js';
 import { drawDiveChart, drawDiveProfile } from './dive-chart.js';
 import { createJourneyUI, WAY } from './crossing.js';
-import { SHAPES, STARS } from '../world/constellations.js';
+import { SHAPES, STARS, WHOLE } from '../world/constellations.js';
 
 // The places the calls add, which have no banner of their own (src/world/calls.js).
 const NEWFOUND = { breath: 'Where the air rises', spout: 'A spout', wisp: 'A wandering light', choir: 'A singing ring' };
@@ -46,10 +46,12 @@ const MARKUP = `
 <div id="keys" class="sheet" hidden>
   <button type="button" class="close fingers" data-key="Escape" aria-label="Close"></button>
   <h2>Flight, land and sea</h2>
-  <p class="crossing-help">The Crossing &nbsp;·&nbsp; Strike when the heart opens gold. Roll as the red wings reach you to turn the blow back. A fast dive or a counter can double your next hit. Change shape to escape.</p>
+  <div class="crossing-help">
+    <h2>The Keeper</h2>
+    <dl></dl>
+    <p></p>
+  </div>
   <dl class="fingers">
-    <dt>Call</dt><dd>Tap to strike in flight. Swipe sideways with the right thumb to roll through an attack.</dd>
-    <dt>In the sea</dt><dd>Pull the stick down to dive. Sound sends an echo. Rise, Sprint and Surface do what they say.</dd>
     <dt>Left thumb</dt><dd>Steer. It lands anywhere on its side of the picture. Push up to climb, down to sink.</dd>
     <dt>Beat (hold)</dt><dd>Beat your wings. Keep beating to sprint, while your breath lasts.</dd>
     <dt>Dive (hold)</dt><dd>Fold and dive. Pull up to turn speed back into height.</dd>
@@ -64,7 +66,7 @@ const MARKUP = `
     <dt>Space or left button</dt><dd>Beat your wings. Keep beating to sprint, while your breath lasts.</dd>
     <dt>Shift or right button</dt><dd>Fold and dive. Pull up sharply for a burst of speed.</dd>
     <dt>Q &middot; E</dt><dd>Roll through an incoming strike. On a controller, use either bumper.</dd>
-    <dt>R &middot; View on a pad</dt><dd>Call toward a landmark. In a fight, aim at the gold heart and tap to strike.<span class="crossing-help"> X also calls in the air and sea.</span></dd>
+    <dt>R &middot; View on a pad</dt><dd>Call toward a landmark.</dd>
     <dt>F</dt><dd>Land as a horse or plunge as a dolphin. Press again to take wing.</dd>
     <dt>Swim</dt><dd>A and D turn, S dives, W or Space rises. Hold Shift to sprint. Follow a beach onto land.</dd>
     <dt>Look and listen</dt><dd>Hold C or press the right stick to look around underwater. Tap R or View to sound ahead. A pod may whistle back.</dd>
@@ -98,7 +100,14 @@ const MARKUP = `
         <h3>The Crossing</h3>
         <strong></strong>
         <p></p>
-        <div><span data-note="gate">Arch</span><span data-note="stone">Stone</span><span data-note="deep">Salt</span><span data-note="home">Home</span></div>
+        <nav class="routes" hidden aria-label="Choose a bearing">
+          <button type="button" data-route="home-isles"></button>
+          <button type="button" data-route="home-spire"></button>
+          <button type="button" data-route="mountain"></button>
+          <i></i>
+        </nav>
+        <em></em>
+        <div><span data-note="hart">Hart</span><span data-note="stone">Stone</span><span data-note="gate">Arch</span><span data-note="home-isles">Isles</span><span data-note="home-spire">Spire</span><span data-note="home">Home</span></div>
         <small></small>
       </section>
       <section class="soundings" hidden>
@@ -109,6 +118,7 @@ const MARKUP = `
       <section class="stars" hidden>
         <h3>The gathered stars</h3>
         <canvas id="figures" width="720" height="250"></canvas>
+        <p class="promise"></p>
         <p class="places"></p>
       </section>
       <ol></ol>
@@ -299,6 +309,24 @@ export function createUi() {
   for (const button of selector.children) {
     button.addEventListener('click', () => { chartLayer = button.dataset.chart; showChart(); });
   }
+  for (const button of $('#journey .routes').querySelectorAll('button')) {
+    button.addEventListener('click', () => {
+      if (!journalPage) return;
+      journalPage.onPin(button.dataset.route);
+      journey.page(journalPage.crossing);
+      showChart();
+    });
+    button.addEventListener('keydown', event => {
+      if (event.code === 'Enter' || event.code === 'Space') event.stopPropagation();
+    });
+  }
+  function routeKey(code) {
+    if (!journalPage || $('#journey .routes').hidden) return;
+    if (code === 'ArrowLeft' || code === 'ArrowRight') {
+      const id = !$('#journey [data-route="mountain"]').hidden ? 'mountain' : code === 'ArrowLeft' ? 'home-isles' : 'home-spire';
+      $('#journey [data-route="' + id + '"]').click();
+    }
+  }
 
   selector.addEventListener('keydown', (event) => {
     if (['Enter', 'Space'].includes(event.code)) {
@@ -314,6 +342,7 @@ export function createUi() {
 
   return {
     ...journey,
+    routeKey,
     hunt(on) { root.classList.toggle('hunting', on); },
     // What the places and their signs did (src/world/calls.js).
     call(name, data = {}) {
@@ -396,7 +425,14 @@ export function createUi() {
     },
     hud(show) { hud.hidden = !show; },
     compass(show) { compass.style.visibility = show ? '' : 'hidden'; root.classList.toggle('no-needle', !show); },
-    clue(ms = 16000) { flash($('#clue'), ms); },
+    clue(ms = 16000, pad = false) {
+      $('#clue .keys').textContent = pad ? 'Start  ·  Controls     View  ·  Journal' : 'H controls   ·   J journal';
+      flash($('#clue'), ms);
+    },
+    scrollSheet(sheet, amount) {
+      const el = $(sheet === 'help' ? '#keys' : '#' + sheet);
+      if (el) el.scrollTop += amount;
+    },
     frame({ yaw, marks, height, speed, quiet, walking = false, depth = null, pace = null }) {
       drawCompass(yaw, marks);
       const h = depth === null ? `${Math.round(height)} m` : `${Math.round(depth)} m deep`;
@@ -479,14 +515,19 @@ export function createUi() {
     },
     warn(text) {
       $('#warn').textContent = text;
-      flash($('#warn'), 3400);
+      if (text) flash($('#warn'), 3400);
+      else $('#warn').classList.remove('show');
     },
     wake(text) {
       $('#wake').textContent = text;
       flash($('#wake'), 6500);
     },
-    help(show) {
+    help(show, crossing, input) {
       $('#keys').hidden = !show;
+      if (show && crossing) {
+        journey.controls(crossing, input);
+        $('#keys').scrollTop = 0;
+      }
       if (show) for (const id of ['#found', '#region', '#chime', '#witness', '#wake']) $(id).classList.remove('show');
     },
     journal(data) {
@@ -497,10 +538,19 @@ export function createUi() {
       el.scrollTop = 0;
       for (const id of ['#found', '#region', '#chime', '#witness', '#wake']) $(id).classList.remove('show');
       journey.page(data.crossing);
+      $('#journal .small.keys').textContent = data.crossing?.controls === 'pad' ? 'Right stick to scroll   ·   B to close' : 'J to close';
       const gathered = data.stars || sky;
       el.querySelector('.stars').hidden = !gathered?.found;
       if (gathered?.found) {
         drawFigures(gathered.sets);
+        const promise = el.querySelector('.promise');
+        promise.hidden = !data.crossing?.done.gate;
+        if (!promise.hidden) {
+          const i = WHOLE.findIndex(n => n > gathered.found);
+          const gifts = ['restores your breath with Windstep', 'shortens the wait between Windsteps', 'gives you a heart'];
+          promise.textContent = i < 0 ? 'All three figures are whole. You carry an extra heart.'
+            : `${gathered.found} / ${WHOLE[i]} places   ·   ${SHAPES[i].name} ${gifts[i]}.`;
+        }
         const names = (gathered.visited || []).filter((v) => NEWFOUND[v.kind]).map((v) => v.name);
         // The latest few by name; a long game would otherwise fill the page.
         el.querySelector('.places').textContent = names.length ? names.slice(-4).join(' · ') : '';

@@ -1,11 +1,15 @@
 // The chart is inked as the journal opens. Each contour ends at the edge of the survey.
 const SYMBOL = {
+  hart: 'M-2 0 Q-12 -2 -12 -12 M-8 -4 L-6 -12 M2 0 Q12 -2 12 -12 M8 -4 L6 -12 M-4 -1 L4 -1 L2 8 L0 11 L-2 8 Z',
+  herd: 'M-7 10 L-3 1 L-11 3 L-12 0 L-5 -8 L-6 -13 L0 -9 Q10 -9 10 10 M4 -7 Q9 -10 13 4 M-6 -4 L-5 -4',
+  bell: 'M-10 5 Q-7 3 -7 -3 Q-6 -11 0 -10 Q7 -10 7 -3 Q7 3 10 5 Z M-2 9 L2 9 M0 -13 L0 -10',
   arch: 'M-12 7 L-10 -2 Q-4 -15 5 -10 Q11 -6 12 7 L7 7 Q6 -5 0 -5 Q-5 -5 -6 7 Z',
   stone: 'M-5 8 L-4 -10 L2 -13 L6 8 Z M-9 9 L10 9',
   figure: 'M1 1 Q2 -3 -2 -3 Q-8 -2 -5 4 Q0 11 7 4 Q13 -7 3 -11 M7 4 L13 9',
   tree: 'M0 10 L0 -6 M0 3 Q-12 3 -11 -4 Q-15 -9 -6 -10 Q0 -19 6 -11 Q18 -10 11 -4 Q12 1 1 3',
   isles: 'M-12 -2 Q0 -8 12 -3 L3 7 L-3 2 Z M-10 5 L-8 9',
   spire: 'M-5 8 L-2 -9 L2 -13 L5 8 Z M-9 9 L9 9',
+  mountain: 'M-12 8 L-3 -5 L1 -3 L4 -6 L12 8 Z M-2 -8 Q-6 -11 -1 -14 M3 -10 L5 -13',
   whale: 'M-13 0 Q-5 -7 3 -2 Q7 1 11 -6 L11 0 L15 2 L8 4 Q-5 13 -13 0 Z',
   deep: 'M-13 -4 Q-9 -9 -4 -4 Q0 1 4 -4 Q9 -9 13 -4 M-13 4 Q-9 -1 -4 4 Q0 9 4 4 Q9 -1 13 4',
 };
@@ -16,7 +20,9 @@ export function drawChart(chart, data) {
   const target = data.crossing?.mark;
   const distance = target ? Math.hypot(target.pos[0] - x, target.pos[2] - z) : 0;
   const distant = Math.max(0, ...data.marks.map((m) => Math.hypot(m.x - x, m.z - z)).filter((d) => d < 4800));
-  const reach = Math.max(1650, distant * 1.18, Math.min(distance * 1.5, 5600)), scale = (mid - 17) / reach;
+  const other = data.crossing?.routes?.find(p => p !== target);
+  const alternate = other ? Math.hypot(other.pos[0] - x, other.pos[2] - z) : 0;
+  const reach = Math.max(1650, distant * 1.18, Math.min(Math.max(distance, alternate) * 1.5, 6800)), scale = (mid - 17) / reach;
   const at = (p) => [mid + (p[0] - x) * scale, mid + (p[1] - z) * scale];
   const polygon = (path, poly) => {
     if (poly.length < 3) return;
@@ -88,21 +94,22 @@ export function drawChart(chart, data) {
   const placed = [[mid - 18, mid - 18, mid + 18, mid + 18]];
   g.font = 'italic 21px "Iowan Old Style", Palatino, serif';
   const marks = [...data.marks].sort((a, b) => Math.hypot(a.x-x, a.z-z) - Math.hypot(b.x-x, b.z-z));
-  if (target && distance * scale > 32) {
-    const k = Math.min(1, reach * 0.83 / distance);
-    const kind = { gate: 'arch', singer: 'whale' }[target.kind] || target.kind;
-    const m = { x: x + k * (target.pos[0] - x), z: z + k * (target.pos[2] - z), name: target.name, kind, goal: true };
+  for (const [p, d] of [[other, alternate], [target, distance]]) {
+    if (!p || d * scale <= 32) continue;
+    const k = Math.min(1, reach * 0.83 / d);
+    const kind = { gate: 'arch', singer: 'whale', voice: 'isles', grove: 'tree' }[p.kind] || p.kind;
+    const m = { x: x + k * (p.pos[0] - x), z: z + k * (p.pos[2] - z), name: p.name, kind, goal: p === target, alternative: p === other };
     const end = at([m.x, m.z]);
-    g.strokeStyle = '#c4efff';
+    g.strokeStyle = m.goal ? '#c4efff' : '#f3d5a5ad';
     g.lineWidth = 2.4;
     g.setLineDash([1, 9]);
-    g.beginPath(); g.moveTo(mid, mid); g.lineTo(...end); g.stroke();
+    if (m.goal) { g.beginPath(); g.moveTo(mid, mid); g.lineTo(...end); g.stroke(); }
     g.setLineDash([]);
     g.beginPath(); g.arc(...end, 17, 0, Math.PI * 2); g.stroke();
     marks.unshift(m);
   }
   for (const m of marks) {
-    if (!m.goal && target && Math.hypot(m.x - target.pos[0], m.z - target.pos[2]) * scale < 26) continue;
+    if (!m.goal && !m.alternative && [target, other].some(p => p && Math.hypot(m.x - p.pos[0], m.z - p.pos[2]) * scale < 26)) continue;
     const [px, py] = at([m.x, m.z]);
     if (Math.hypot(px - mid, py - mid) > mid - 30) continue;
     g.save(); g.translate(px, py); g.lineWidth = 3;

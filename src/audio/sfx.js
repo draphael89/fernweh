@@ -741,6 +741,21 @@ export function createSfx(ctx, buses, noise, rng, voices) {
   function crossing(rootMidi, part, now) {
     if (voices.count('crossing') >= 8) return;
     const root = rootMidi > 54 ? rootMidi - 12 : rootMidi;
+    // A beaten bell has a hum an octave down and a minor-third partial.
+    // Its little false fifth beats against the low voice as the wave passes.
+    if (part === 'toll' || part === 'belfry') {
+      const hard = part === 'toll';
+      tone('crossing', root - 5, now + .003,
+        [[.5,.125,3.9],[1,.123,3.3],[1.193,.072,1.77],[1.507,.058,2.45],[2.002,.038,1.61],[2.75,.028,.86],[4.13,.017,.36]],
+        { vel: hard ? 1 : .64, attack: hard ? .004 : .27, air: 1.5 });
+      if (hard) rush(now, .31, .42, -.18, .18, 94, 440);
+      return;
+    }
+    if (part === 'inhale') {
+      rush(now, 2.3, .23, -.65, .38, 156, 2240);
+      tone('crossing', root + 11, now, [[1,.084,2.2],[1.016,.058,2.32],[2.31,.028,1.57]], { attack: 1.13, air: 1.2 });
+      return;
+    }
     const low = [[1, 0.118, 3.4], [1.005, 0.048, 3.6], [1.999, 0.026, 2.4], [3.01, 0.014, 1.7]];
     const high = [[1, 0.087, 2.2], [2.002, 0.024, 1.8], [3.992, 0.008, 0.93]];
     const sing = (offset, when, calf, where) => tone('crossing', root + offset, now + when,
@@ -752,6 +767,11 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     if (part === 'hollow') {
       sing(6, 0.03, false, 0.25);
       sing(0, 0.75, false, -0.31);
+    }
+    if (part === 'unseal') {
+      sing(12, .01, true, -.41);
+      sing(19, .22, true, .38);
+      sing(24, .41, true, 0);
     }
     if (part === 'calf' || part === 'home') {
       const delay = part === 'home' ? 1.9 : 0.01;

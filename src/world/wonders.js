@@ -41,8 +41,8 @@ export function landName(biome, x, z, seed) {
 }
 
 export class Wonders {
-  constructor(land, seed, spawn, { persist = true } = {}) {
-    Object.assign(this, { land, seed, spawn, persist });
+  constructor(land, seed, spawn, { persist = true, editor = false } = {}) {
+    Object.assign(this, { land, seed, spawn, persist, editor });
     this.key = `fernweh:${seed}`;
     this.found = persist ? readJson(this.key, {}) : {};
     this.cells = new Map();
@@ -86,12 +86,19 @@ export class Wonders {
       spot = this.bestSpot(kind, x, z, rng, spread * (1 + tries * 0.8));
       if (fits(spot)) break;
     }
-    if (Math.hypot(spot.x, spot.z) > FAR_FROM) spot = this.asItIs(spot, this.land.query([[spot.x, spot.z]], 16)[0]);
+    if (this.reshaped(spot)) spot = this.asItIs(spot, this.land.query([[spot.x, spot.z]], 16)[0]);
     return { ...spot, fits: fits(spot) };
   }
 
-  // A spot chosen in the far lands, on the ground that is there now; `first` keeps the height
-  // it was chosen at. Ground the far lands have not moved is the ground it always was.
+  // The far lands, the new summit and the headland can all have moved
+  // under a pin. Keep its chart location, then check its actual height.
+  reshaped({ x, z }) {
+    return Math.hypot(x, z) > FAR_FROM || this.seed === 42 && (
+      Math.abs(x + 2792) < 112 && Math.abs(z - 3224) < 112 ||
+      x > 1300 && x < 3090 && z > 4640 && z < 6900
+    );
+  }
+
   asItIs(spot, real) {
     return Math.abs(real.h - spot.h) < 0.01 ? spot : { ...spot, ...real, first: spot.h };
   }
@@ -112,7 +119,7 @@ export class Wonders {
   bestSpot(kind, x, z, rng, spread) {
     const points = [[x, z]];
     for (let i = 0; i < 40; i++) points.push([x + rng.range(-spread, spread), z + rng.range(-spread, spread)]);
-    return this.scoreSpot(kind, points, this.land.query(points, 16, false, true));
+    return this.scoreSpot(kind, points, this.land.query(points, 16, false, 'chart'));
   }
 
   settleAsync(kind, x, z, rng, spread, onDone) {
@@ -125,14 +132,14 @@ export class Wonders {
       this.land.queryAsync(points, 16, (info) => {
         const spot = this.scoreSpot(kind, points, info);
         if (!fits(spot) && tries < 3) attempt(tries + 1);
-        else if (Math.hypot(spot.x, spot.z) <= FAR_FROM) onDone({ ...spot, fits: fits(spot) });
+        else if (!this.reshaped(spot)) onDone({ ...spot, fits: fits(spot) });
         else {
           this.land.queryAsync([[spot.x, spot.z]], 16, ([real]) => {
             const stands = this.asItIs(spot, real);
             onDone({ ...stands, fits: fits(stands) });
           });
         }
-      }, false, true);
+      }, false, 'chart');
     };
     attempt(0);
   }
@@ -155,6 +162,8 @@ export class Wonders {
     const at = (d, off) => [x + Math.sin(yaw + off) * d, z - Math.cos(yaw + off) * d];
     const arch = this.settle('arch', ...at(1500, -0.12), rng, 420);
     this.departure = this.frameArch(arch);
+    // Unbound sites and saved cuts depend on its original opening heading.
+    if (this.editor) this.departure.yaw -= 0.085;
     this.add('arch', arch, 'home-arch', rng, { yaw: -this.departure.bearing });
     const isles = this.settle('isles', ...at(4300, 0.42), rng, 600);
     const high = this.add('isles', isles, 'home-isles', rng);
@@ -179,7 +188,7 @@ export class Wonders {
       const angle = bearing + offset;
       return { angle, offset, points: range.map((r) => [arch.x + Math.sin(angle) * r, arch.z - Math.cos(angle) * r]) };
     });
-    const samples = this.land.query(shots.flatMap((s) => s.points), 18);
+    const samples = this.land.query(shots.flatMap((s) => s.points), 18, false, 'chart');
     // Frame the shot with the camera. Steering the bird to one side for composition
     // puts it straight into the pier on a hands-off approach.
     let best = { ...this.spawn, bearing, yaw: bearing }, low = Infinity;
@@ -227,10 +236,10 @@ export class Wonders {
     const coords = pts.map((p) => [p[0], p[2]]);
     if (async && this.land.queryAsync) {
       this.land.queryAsync(coords, 8, (info) => {
-        if (was) this.land.queryAsync(coords, 8, (before) => finish(info, before), false, true);
+        if (was) this.land.queryAsync(coords, 8, (before) => finish(info, before), false, 'chart');
         else finish(info);
       });
-    } else finish(this.land.query(coords, 8), was ? this.land.query(coords, 8, false, true) : null);
+    } else finish(this.land.query(coords, 8), was ? this.land.query(coords, 8, false, 'chart') : null);
   }
 
   // A tree that found only water is an arch. Where the far lands have raised the ground under

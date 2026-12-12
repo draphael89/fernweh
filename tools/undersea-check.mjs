@@ -6,7 +6,7 @@ import { withPage } from './browser.mjs';
 const server = await startServer({ quiet: true });
 try {
   await withPage({ width: 960, height: 540 }, async ({ send, evaluate, waitFor, logs }) => {
-    await send('Page.navigate', { url: server.url + '?paused=1&mode=title&calm=1&seed=42' });
+    await send('Page.navigate', { url: server.url + '?roam=1&paused=1&mode=title&calm=1&seed=42' });
     await waitFor('window.__fernweh?.ready', 'title');
     const key = (code, down) => send('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp', code });
     const tap = async (code) => {
@@ -20,7 +20,7 @@ try {
       return { body: b.y - land.heightAt(b.x,b.z), eye: eye[1] - land.heightAt(eye[0],eye[2]),
         eyeDepth: -eye[1], graphics: renderer.gl.getError() };
     })()`);
-    // From the public title, enter the water over the bay with F.
+    // From free flight, enter the water over the bay with F.
     await evaluate("document.getElementById('begin').focus()");
     await send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'Enter', key: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 36, text: '\r' });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'Enter', key: 'Enter', windowsVirtualKeyCode: 13 });

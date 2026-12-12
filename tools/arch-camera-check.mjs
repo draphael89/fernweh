@@ -9,7 +9,7 @@ try {
   await withPage({ width: 960, height: 540 }, async ({ send, evaluate, waitFor, logs }) => {
     async function fly(query, turn, { width = 960, height = 540, cycles = 0 } = {}) {
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-      await send('Page.navigate', { url: server.url + '?seed=42&mode=title&paused=1&quality=1' + query });
+      await send('Page.navigate', { url: server.url + '?seed=42&roam=1&mode=title&paused=1&quality=1' + query });
       await waitFor('window.__fernweh?.ready', 'title');
       return evaluate(`(() => {
         const f = __fernweh, { camera, traveller } = f.debug;

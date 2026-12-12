@@ -39,6 +39,10 @@ function placed(k, data, { loud = 1, reach = 1600, bright = 2400, floor = 0.1, h
   const input = ctx.createGain();
   input.gain.value = loud * Math.max(floor, 1 / (1 + d / reach));
   const lp = ctx.createBiquadFilter();
+  // The stereo breath can start and stop partway through a mono note.
+  // Avoid switching the running filter between mono and stereo.
+  lp.channelCount = 2;
+  lp.channelCountMode = 'explicit';
   lp.type = 'lowpass';
   lp.frequency.value = lerp(bright, bright * 0.22, smoothstep(300, 5000, d));
   lp.Q.value = 0.4;
