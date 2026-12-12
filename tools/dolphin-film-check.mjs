@@ -64,7 +64,7 @@ try {
   await withPage({ width: 960, height: 540 }, async ({ send, evaluate, waitFor, logs }) => {
     await send('Page.navigate', { url: server.url + '?seed=42&mode=title&paused=1&quality=1&time=14' });
     await waitFor('window.__fernweh?.ready', 'title');
-    await evaluate("document.getElementById('sea').click(); __fernweh.step(140); true");
+    await evaluate("__fernweh.begin(true); __fernweh.step(140); true");
     async function checkFilm(label) {
       const { changed, error } = await evaluate('(' + measureFilm.toString() + ')()');
       assert.equal(error, 0);

@@ -86,7 +86,7 @@ try {
         };
         window.state=()=>{const v=d.abyssalEye.view;return {pos:[...d.traveller.body().pos],gaze:v?.gaze,
           folded:!!v?.folding,grace:v?.grace,pupil:v?.pupil,mode:game.info().mode}};
-        document.getElementById('sea').click(); game.step(1);d.renderer.undersea.kelp.ready.then(()=>true)`);
+        __fernweh.begin(true); game.step(1);d.renderer.undersea.kelp.ready.then(()=>true)`);
       await step(600);
       await key('ShiftLeft', true); await step(85); await key('ShiftLeft', false);
       await step(35); await key('KeyS', true); await step(90); await key('KeyS', false);

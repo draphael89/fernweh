@@ -53,7 +53,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
       stars.push({ id, kind, name });
     };
     for (const [id, w] of Object.entries(wonders.found || {}).sort((a, b) => a[1].at - b[1].at)) {
-      if (WONDER[w.kind]) take(id, w.kind, w.name);
+      if (WONDER[w.kind] || Number.isFinite(w.depth)) take(id, w.kind, w.name);
     }
     for (const id of mystery?.read || []) take(id, 'stone', 'A standing stone');
     for (const u of mystery?.understood || []) take(u.id, 'figure', 'A figure in the hill');
@@ -282,8 +282,6 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
         found: n,
         figure: g.figure,       // the one now gathering
         filled: g.filled,
-        need: g.need,           // first visits to a star of it, and how many of them are in
-        have: g.have,
         active: g.active,
         sets: g.sets,
         visited: stars,
@@ -348,23 +346,27 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     events.push(['light', { to: to.id }]);
   }
 
-  function visit(p, body) {
-    p.found = true;
-    if (visited.has(p.id)) return;        // already set among the stars
+  function remember(p, sea = false) {
+    if (!enabled || visited.has(p.id)) return false;
     visited.add(p.id);
     stars.push({ id: p.id, kind: p.kind, name: p.name });
     save();
-    events.push(['visit', { id: p.id, kind: p.kind, name: p.name, line: p.line, x: p.x, y: p.y, z: p.z, stars: summary() }]);
+    // A sighting already sounds underwater. No second chime or path of
+    // floating lights, and never flash over a deep-sea creature's reveal.
+    if (sea) events.push(['stars', { stars: summary() }]);
+    else events.push(['visit', { id: p.id, kind: p.kind, name: p.name, line: p.line, x: p.x, y: p.y, z: p.z, stars: summary() }]);
     const whole = WHOLE.indexOf(stars.length);
     if (whole >= 0) {
       flare = now;
-      events.push(['constellation', { figure: FIGURE_NAMES[whole], stars: summary() }]);
+      if (!sea) events.push(['constellation', { figure: FIGURE_NAMES[whole], stars: summary() }]);
       beasts.call(whole);
-    } else {
-      // A figure already whole when the save was loaded: its creature comes at the next find.
-      const owed = WHOLE.findIndex((w, i) => stars.length > w && !came.includes(i));
-      if (owed >= 0) beasts.call(owed);
     }
+    return true;
+  }
+
+  function visit(p, body) {
+    p.found = true;
+    if (!remember(p)) return;
     // The thread: a caught wisp becomes it; otherwise a light leaves unless you are still
     // close behind one that is on its way elsewhere.
     const L = thread.light;
@@ -399,12 +401,15 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     }
   }
 
-  function update(dt, body, time) {
+  function update(dt, body, time, quiet = true) {
     now = time;
     if (!enabled) return;
     if (!restored) {
       restored = true;
       if (stars.length) events.push(['stars', { stars: summary() }]);
+      // A book carried over from a longer constellation may already have
+      // several complete figures. The visitors take turns.
+      WHOLE.forEach((n, i) => { if (stars.length >= n && !came.includes(i)) beasts.call(i); });
     }
     wait -= dt;
     const jumped = Math.hypot(body.x - surveyedAt[0], body.z - surveyedAt[1]) > 1500;
@@ -429,7 +434,7 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
     thread.update(dt, body, (id) => !!byId.get(id)?.found, events);
     ridge.update(dt, body);
     rideFace(dt, body);
-    beasts.update(dt, body, events);
+    if (quiet || beasts.body) beasts.update(dt, body, events);
     const down = beasts.body;
     if (down && down.age > 5 && !came.includes(down.index)) {
       came.push(down.index);
@@ -534,10 +539,11 @@ export function createCalls({ land, seed, wonders, sites, mystery, clues = [], p
 
   const calls = {
     update,
+    seaFind: p => remember(p, true),
     lift,
     signs,
     windwardBank: seed === 42 ? GORGE.flat() : [0, 0, 0, 0],
-    stars: () => (enabled ? summary() : { found: 0, figure: null, filled: 0, need: 1, have: 0, active: 0, creature: null, beast: null, sets: [], visited: [], flare: 1e9 }),
+    stars: () => (enabled ? summary() : { found: 0, figure: null, filled: 0, active: 0, creature: null, beast: null, sets: [], visited: [], flare: 1e9 }),
     // For judges and pictures: bring a figure's creature down now, `age` seconds into its visit.
     summon: (index, body, age = 0) => beasts.summon(index, body, age),
     drain: () => events.splice(0),

@@ -115,7 +115,7 @@ try {
     for (const course of courses) {
       await send('Page.navigate', { url: server.url + '?paused=1&mode=title&quality=1&seed=' + course.seed });
       await waitFor('window.__fernweh?.ready && __fernweh.debug.land.seed === ' + course.seed, 'coast');
-      await evaluate("document.querySelector('#sea').click()");
+      await evaluate("__fernweh.begin(true)");
       await evaluate('(' + setCourse + ')(' + JSON.stringify(course) + ')');
       await send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyR', key: 'r' });
       await evaluate('__fernweh.tick(1)');

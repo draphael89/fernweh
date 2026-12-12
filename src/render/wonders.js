@@ -10,6 +10,7 @@ import { Q, V, boxVisible, clamp } from '../core/math.js';
 import { gustAt, BREEZE } from '../world/gust.js';
 import { createRng } from '../core/rng.js';
 import { BUILDERS, buildWhale } from './landmark-meshes.js';
+import { pod } from '../world/pod.js';
 
 const SHARED = `
 ${COMMON}
@@ -27,8 +28,9 @@ uniform float uTime;
 uniform float uWhale;
 vec3 move(vec3 p, float material, float group) {
   if (uWhale > 0.5) {
-    p.y += sin(p.z * 0.055 - uTime * 1.05) * smoothstep(-14.0, 56.0, p.z) * 6.5;
-    if (group > 0.5 && abs(p.z) < 30.0) p.y += sin(uTime * 1.05 + 1.4) * abs(p.x) * 0.17;
+    float beat = uTime * 1.05 + uWhale - 1.0;
+    p.y += sin(p.z * 0.055 - beat) * smoothstep(-14.0, 56.0, p.z) * 6.5;
+    if (group > 0.5 && abs(p.z) < 30.0) p.y += sin(beat + 1.4) * abs(p.x) * 0.17;
   } else if (group > 1.5) {
     p.y += sin(uTime * 0.23 + group * 1.93) * 3.4;
   } else if (group > 0.5) {
@@ -157,8 +159,8 @@ void main() {
   col += leafy * albedo * vec3(1.65, 1.30, 0.48) * sun * pow(max(dot(view, uSunDir), 0.0), 3.0) * 0.34 * ao;
   // The Sky Whale carries softly pulsing harmonic bioluminescence along its flanks.
   if (uWhale > 0.5) {
-    float wave = pow(0.5 + 0.5 * sin(vLocal.z * 0.14 - uTime * 1.35 + abs(vLocal.x) * 0.08), 5.0);
-    float band = smoothstep(0.25, 0.9, abs(n.x)) * smoothstep(-35.0, 28.0, vLocal.z) * (1.0 - smoothstep(28.0, 52.0, vLocal.z));
+    float wave = pow(0.5 + 0.5 * sin(vLocal.z * 0.14 - uTime * 1.35 + abs(vLocal.x) * 0.08 + uWhale), 5.0);
+    float band = smoothstep(0.25, 0.9, length(n.xz)) * smoothstep(-35.0, 28.0, vLocal.z) * (1.0 - smoothstep(28.0, 52.0, vLocal.z));
     col += mix(vec3(0.18, 0.72, 0.92), vec3(0.95, 0.82, 0.44), 0.35 + 0.35 * sin(vLocal.z * 0.05)) * wave * band * (0.28 + 1.85 * uNight) * uGlow;
   }
   if (m == 4) {
@@ -334,8 +336,8 @@ void main() {
     vTint = vec4(mix(warm, pale, h.w), sin(t * PI) * 0.64 * (1.0 - smoothstep(320.0, 880.0, d)));
     vKind = 2.0;
   }
-  // Thins away against the eye and dissolves smoothly at the 9 km horizon.
-  vTint.a *= smoothstep(4.0, 22.0, length(vRel)) * (1.0 - smoothstep(7500.0, 9000.0, d));
+  // Only the next couple of gusts should read as rings.
+  vTint.a *= smoothstep(4.0, 22.0, length(vRel)) * (1.0 - smoothstep(220.0, 690.0, d));
   gl_Position = project(vRel);
 }`;
 const RING_FS = `
@@ -386,8 +388,9 @@ out vec3 vRel;
 void main() {
   float beat = sin(uTime * (8.0 + aBeat.x) + aBeat.x * 7.0) * (0.55 + 0.45 * sin(uTime * 0.7 + aBeat.x * 3.0));
   vec3 p = aPos;
-  p.y += abs(p.x) * beat * 0.62;
-  p *= aBeat.y;
+  float span = abs(p.x);
+  p.y += span * (0.12 + beat * 0.58) - span * span * (0.18 + sin(uTime * 8.0 + aBeat.x - 0.6) * 0.12);
+  p *= aBeat.y * smoothstep(9.0, 43.0, distance(aPlace.xyz, uCamPos));
   float c = cos(aPlace.w), s = sin(aPlace.w);
   vec3 q = vec3(p.x * c - p.z * s, p.y, p.x * s + p.z * c);
   vRel = aPlace.xyz - uCamPos + q;
@@ -520,6 +523,18 @@ export class WonderView {
 
   makeReady(frame, view) {
     this.stream(view.camera.pos, view.immediate);
+    this.school = pod(this.wonders.whale, view.crossing, view.time, (x, z) => this.land.surfaceAt(x, z));
+  }
+
+  drawSchool(frame, cam, planes, p, range) {
+    for (const w of this.school) {
+      const o = V.sub(w.pos, cam);
+      const r = 80 * w.size;
+      if (w.size < 0.001 || V.len(o) > range || !boxVisible(planes, o[0] - r, o[1] - r, o[2] - r, o[0] + r, o[1] + r, o[2] + r)) continue;
+      const basis = this.basis(-w.yaw, w.pitch).map(n => n * w.size);
+      p.use(frame, { uOffset: o, uBasis: basis, uWhale: 1 + w.phase, uGlow: w.glow });
+      this.whale.draw();
+    }
   }
 
   // The arch, the great tree, the isles and the old singer all throw shadows.
@@ -532,12 +547,7 @@ export class WonderView {
       p.use(frame, { uOffset: o, uBasis: this.basis(w.yaw), uWhale: 0 });
       solid.draw();
     }
-    const wh = this.wonders.whale;
-    const o = V.sub(wh.pos, cam);
-    if (Math.hypot(o[0], o[2]) < 900 && boxVisible(planes, o[0] - 70, o[1] - 40, o[2] - 70, o[0] + 70, o[1] + 40, o[2] + 70)) {
-      p.use(frame, { uOffset: o, uBasis: this.basis(-wh.yaw, wh.pitch), uWhale: 1 });
-      this.whale.draw();
-    }
+    this.drawSchool(frame, cam, planes, p, 1000);
   }
 
   // The whale's shape runs head to tail along +z, so it faces -z like the bird.
@@ -550,12 +560,7 @@ export class WonderView {
       p.use(frame, { uOffset: o, uBasis: this.basis(w.yaw), uWhale: 0, uGlow: 1 });
       solid.draw();
     }
-    const wh = this.wonders.whale;
-    const o = V.sub(wh.pos, cam);
-    if (Math.hypot(...o) < 22000 && boxVisible(planes, o[0] - 70, o[1] - 40, o[2] - 70, o[0] + 70, o[1] + 40, o[2] + 70)) {
-      p.use(frame, { uOffset: o, uBasis: this.basis(-wh.yaw, wh.pitch), uWhale: 1, uGlow: 0.8 });
-      this.whale.draw();
-    }
+    this.drawSchool(frame, cam, planes, p, 22000);
     this.programs.flock.use(frame);
     this.flockMesh.update(1, this.place);
     this.flockMesh.draw(FLOCKS * EACH);
@@ -569,7 +574,7 @@ export class WonderView {
     for (let i = 0; i < this.wonders.gates.length; i++) {
       const g = this.wonders.gates[i];
       const o = V.sub(g.pos, cam);
-      if (Math.hypot(...o) > 9000 || (planes && !boxVisible(planes, o[0] - 26, o[1] - 26, o[2] - 26, o[0] + 26, o[1] + 26, o[2] + 26))) continue;
+      if (Math.hypot(...o) > 705 || (planes && !boxVisible(planes, o[0] - 26, o[1] - 26, o[2] - 26, o[0] + 26, o[1] + 26, o[2] + 26))) continue;
       if (!used) {
         programs.ring.use(frame, { uSceneDist: distTex, uExposure: view.sky.exposure });
         gl.bindVertexArray(this.empty);
@@ -609,12 +614,17 @@ export class WonderView {
   }
 
   initFlocks() {
-    const shape = [
-      // two swept wings and a sliver of body
-      [0, 0, -0.35], [1.1, 0, 0.28], [0, 0, 0.12],
-      [0, 0, -0.35], [0, 0, 0.12], [-1.1, 0, 0.28],
-      [-0.09, 0, -0.1], [0.09, 0, -0.1], [0, 0, 0.55],
-    ].flat();
+    const shape = [];
+    for (const side of [-1, 1]) {
+      const wing = [[0, -0.23, 0.12], [0.44, -0.28, 0.06], [0.86, -0.08, 0.13], [1.2, 0.26, 0.26]];
+      for (let j = 1; j < wing.length; j++) {
+        const [x, a, b] = wing[j - 1], [y, c, d] = wing[j];
+        const face = [x, 0, a, y, 0, c, x, 0, b, x, 0, b, y, 0, c, y, 0, d];
+        shape.push(...face.map((n, i) => i % 3 === 0 ? n * side : n));
+      }
+      shape.push(0, 0.04, -0.48, side * 0.1, -0.06, -0.12, 0, 0, 0.47,
+        0, 0, 0.15, side * 0.16, 0.04, 0.57, 0, 0.03, 0.49);
+    }
     this.place = new Float32Array(FLOCKS * EACH * 4);
     const beat = new Float32Array(FLOCKS * EACH * 2);
     const { rng } = this;

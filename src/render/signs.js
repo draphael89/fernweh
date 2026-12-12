@@ -245,12 +245,6 @@ export class Signs {
         this.to.set([0, 0, 0, 0], dots * 4);
         dots++;
       }
-      // The next star, gathering: brighter with each find that goes into it.
-      if (f === stars.active && !whole && set.have > 0) {
-        this.from.set([...this.dirs[f][set.filled], 0.14 + 0.4 * (set.have / set.need)], dots * 4);
-        this.to.set([0, 0, 0, 0], dots * 4);
-        dots++;
-      }
       for (const [a, c] of SHAPES[f].lines) if (a < set.filled && c < set.filled) lines.push([this.dirs[f][a], this.dirs[f][c], ((whole ? 1.6 : 0.8) + fresh * 3) * here]);
     });
     if (!dots) return;

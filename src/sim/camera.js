@@ -417,12 +417,12 @@ export function createCamera(land) {
       // Looking partway toward the low sun, with the bird off to the right of the words.
       c.orbit += dt * 0.06;
       const toSun = sunYaw === null ? 0.7 : Math.atan2(Math.sin(sunYaw - pose.yaw), Math.cos(sunYaw - pose.yaw));
-      const a = pose.yaw + clamp(toSun * 0.62, -1.05, 1.05) + Math.sin(c.orbit) * 0.22;
+      const a = pose.yaw + clamp(toSun * 0.32, -0.51, 0.51) + Math.sin(c.orbit) * 0.17;
       const look = forwardOf(a, 0);
       const eye = place(dt, pose.pos, [pose.pos[0] - look[0] * 17, pose.pos[1] + 2.6 + Math.sin(c.orbit * 1.7) * 1.1, pose.pos[2] - look[2] * 17], null, 2);
       c.pos = eye;
       const left = [-Math.cos(a), 0, -Math.sin(a)];
-      aim(eye, [pose.pos[0] + left[0] * 4.6, pose.pos[1] + 2.7, pose.pos[2] + left[2] * 4.6], 0);
+      aim(eye, [pose.pos[0] + left[0] * 4.6, pose.pos[1] + 4.15, pose.pos[2] + left[2] * 4.6], 0);
       c.fov = 0.9;
       unlean();
       return 0;
@@ -442,7 +442,7 @@ export function createCamera(land) {
       unlean();
     } else {
       const wide = c.mode === 'wide';
-      const wantDist = (wide ? 52 : 12.6) + rush * (wide ? 8 : 3.4) - bird.tuck * 1.6;
+      const wantDist = (wide ? 52 : 14.6) + rush * (wide ? 8 : 3.4) - bird.tuck * 1.6;
       c.dist = damp(c.dist, wantDist, 2.4, dt);
       let lookYaw = c.look[0], lookPitch = c.look[1], aheadYaw = c.yaw, aheadPitch = c.pitch;
       if (gaze || gazing) {
@@ -457,7 +457,7 @@ export function createCamera(land) {
         aheadPitch = clamp(c.pitch + gazed[1], -1.4, 1.4);
       }
       const dir = forwardOf(c.yaw + lookYaw, clamp(c.pitch + lookPitch, -1.4, 1.4));
-      const lift = (wide ? 11 : 3.9) - rush * 0.7;
+      const lift = (wide ? 11 : 3.25) - rush * 0.7;
       const baseFov = 0.98 + rush * 0.46 + bird.skim * 0.09;
       const wanted = wide || foe ? 0 : archApproach(pose, bird, arch);
       reveal = wide || c.calm ? 0 : damp(reveal, wanted, wanted > reveal ? 1.8 : 5.5, dt);

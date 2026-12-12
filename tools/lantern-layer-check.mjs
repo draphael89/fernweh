@@ -75,16 +75,13 @@ try {
     const view = () => evaluate(`(${fishPixels.toString()})()`);
     await send('Page.navigate', { url: server.url + '?seed=42&mode=title&time=19.3&quality=1&paused=1' });
     await waitFor('window.__fernweh?.ready', 'coast');
-    const button = await evaluate(`window.game = __fernweh; window.returns = [];
+    await evaluate(`window.game = __fernweh; window.returns = [];
       const audio = game.debug.audio, original = audio.event.bind(audio);
       audio.event = (name, data) => {
         if (name === 'dolphinEcho') returns.push(data);
         return original(name, data);
       };
-      const r = document.querySelector('#sea').getBoundingClientRect();
-      ({ x: r.x+r.width/2, y: r.y+r.height/2 })`);
-    for (const type of ['mousePressed','mouseReleased'])
-      await send('Input.dispatchMouseEvent', { type, ...button, button: 'left', clickCount: 1 });
+      game.begin(true);true`, { userGesture: true });
     await swim(601);
     await evaluate('Promise.all([game.debug.renderer.undersea.kelp.ready,game.debug.renderer.undersea.lanternfish.ready]).then(() => true)');
     await key('ShiftLeft', true); await swim(85); await key('ShiftLeft', false);
@@ -123,7 +120,7 @@ try {
     assert.ok(day.visible * 4 < outer.visible && deep.visible > 400 && deepInfo.depth > 125);
     await send('Page.navigate', { url: server.url + '?seed=42&mode=title&time=22&quality=1&paused=1' });
     await waitFor('window.__fernweh?.ready && __fernweh.info().hours === 22', 'night coast');
-    await evaluate(`document.getElementById('sea').click(); __fernweh.step(900);
+    await evaluate(`__fernweh.begin(true); __fernweh.step(900);
       Promise.all([__fernweh.debug.renderer.undersea.kelp.ready, __fernweh.debug.renderer.undersea.lanternfish.ready]).then(() => true)`);
     const fins = await evaluate(`(${inspectNightFins.toString()})()`);
     assert.deepEqual(fins, { affected: 0, floating: true, active: true, error: 0 });

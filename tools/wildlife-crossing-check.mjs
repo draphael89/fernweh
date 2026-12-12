@@ -52,7 +52,7 @@ try {
     await waitFor('window.__fernweh?.ready', 'game');
     await evaluate(`(() => {
       const f = __fernweh;
-      document.getElementById('sea').click();
+      __fernweh.begin(true);
       f.step(2);
       f.teleport({x:0,y:33,z:0});
       f.teleport({x:-100,y:33,z:-800});
@@ -63,6 +63,13 @@ try {
         const live = c => c.sp === species && c.alive && !c.gone;
         let c = living.life.creatures.find(live);
         if (species === 'dolphin') {
+          // Following a serpent can carry the survey beyond the original pod.
+          // Relocate to the reef before starting the next independent plunge.
+          if (!c) {
+            f.teleport({ x: 0, y: 33, z: 0 });
+            c = living.life.creatures.find(live);
+          }
+          if (!c) throw new Error('no wild dolphin in the reef survey');
           // Wait for a real breath before attempting to follow a pod from the air.
           const pod = c.group;
           for (let i = 0; i < 630; i++) {
@@ -156,7 +163,7 @@ try {
     await send('Page.navigate', { url: server.url + '?hunt=a&seed=42&paused=1&mode=title' });
     await waitFor('window.__fernweh?.ready', 'hunt');
     const hunt = await evaluate(`(() => {
-      document.getElementById('sea').click();
+      __fernweh.begin(true);
       __fernweh.step(16);
       const { life } = __fernweh.debug.living;
       const eagle = life.creatures.find(c => c.sp === 'eagle' && c.alive);

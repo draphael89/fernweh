@@ -101,7 +101,7 @@ try {
     await waitFor('window.__fernweh?.ready', 'world');
     await evaluate(`(() => {
       const f = __fernweh, { living, land, traveller, clock } = f.debug;
-      document.getElementById('sea').click();
+      __fernweh.begin(true);
       f.step(2);
       f.teleport({ x:0, y:33, z:0 });
       f.teleport({ x:-100, y:33, z:-800 });

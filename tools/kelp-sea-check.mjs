@@ -40,11 +40,8 @@ try {
     const kelpRequests = () => evaluate(`performance.getEntriesByType('resource')
       .filter(entry => new URL(entry.name).pathname.endsWith('/giant-kelp.bin')).length`);
     assert.equal(await kelpRequests(), 0, 'the title flight should not fetch underwater geometry');
-    const button = await evaluate(`window.game = __fernweh;
-      const rect = document.getElementById('sea').getBoundingClientRect();
-      ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 })`);
-    for (const type of ['mousePressed', 'mouseReleased'])
-      await send('Input.dispatchMouseEvent', { type, ...button, button: 'left', clickCount: 1 });
+    await evaluate(`window.game = __fernweh;
+      game.begin(true);true`, { userGesture: true });
     assert.equal(await evaluate('game.info().form'), 'dolphin');
     await evaluate('game.step(1);game.debug.renderer.undersea.kelp.ready.then(() => true)');
     assert.equal(await kelpRequests(), 1, 'the sea entry must fetch the forest once');

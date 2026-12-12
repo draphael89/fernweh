@@ -7,13 +7,16 @@ const SYMBOL = {
   isles: 'M-12 -2 Q0 -8 12 -3 L3 7 L-3 2 Z M-10 5 L-8 9',
   spire: 'M-5 8 L-2 -9 L2 -13 L5 8 Z M-9 9 L9 9',
   whale: 'M-13 0 Q-5 -7 3 -2 Q7 1 11 -6 L11 0 L15 2 L8 4 Q-5 13 -13 0 Z',
+  deep: 'M-13 -4 Q-9 -9 -4 -4 Q0 1 4 -4 Q9 -9 13 -4 M-13 4 Q-9 -1 -4 4 Q0 9 4 4 Q9 -1 13 4',
 };
 
 export function drawChart(chart, data) {
   const g = chart.getContext('2d'), s = chart.width, mid = s / 2;
   const [x, , z] = data.pos;
+  const target = data.crossing?.mark;
+  const distance = target ? Math.hypot(target.pos[0] - x, target.pos[2] - z) : 0;
   const distant = Math.max(0, ...data.marks.map((m) => Math.hypot(m.x - x, m.z - z)).filter((d) => d < 4800));
-  const reach = Math.max(1650, distant * 1.18), scale = (mid - 17) / reach;
+  const reach = Math.max(1650, distant * 1.18, Math.min(distance * 1.5, 5600)), scale = (mid - 17) / reach;
   const at = (p) => [mid + (p[0] - x) * scale, mid + (p[1] - z) * scale];
   const polygon = (path, poly) => {
     if (poly.length < 3) return;
@@ -25,9 +28,10 @@ export function drawChart(chart, data) {
   g.save();
   g.beginPath(); g.arc(mid, mid, mid - 4, 0, Math.PI * 2); g.clip();
   const surveyed = new Path2D(), land = new Path2D(), coast = new Path2D(), hills = new Path2D();
+  const shoals = new Path2D(), deep = new Path2D();
   data.survey.eachTriangle(x, z, reach, (triangle) => {
     polygon(surveyed, triangle);
-    for (const level of [0, 80, 220]) {
+    for (const level of [-120, -28, 0, 80, 220]) {
       const outline = [], crossing = [];
       for (let i = 0; i < 3; i++) {
         const a = triangle[i], b = triangle[(i + 1) % 3];
@@ -39,14 +43,37 @@ export function drawChart(chart, data) {
       }
       if (level === 0) polygon(land, outline);
       if (crossing.length !== 2) continue;
-      const line = level === 0 ? coast : hills;
+      const line = level === 0 ? coast : level > 0 ? hills : level === -120 ? deep : shoals;
       line.moveTo(...at(crossing[0])); line.lineTo(...at(crossing[1]));
     }
   });
-  g.fillStyle = '#283e46'; g.fill(surveyed);
-  g.fillStyle = '#555948'; g.fill(land);
+  const sea = g.createRadialGradient(mid, mid, 0, mid, mid, mid);
+  sea.addColorStop(0, '#234859'); sea.addColorStop(1, '#172f3e');
+  g.fillStyle = sea; g.fill(surveyed);
+  g.strokeStyle = '#6692a577'; g.lineWidth = 1.5; g.stroke(shoals);
+  g.strokeStyle = '#75afcc88'; g.stroke(deep);
+  g.fillStyle = '#505c4f'; g.fill(land);
   g.strokeStyle = '#78765d'; g.lineWidth = 1.2; g.stroke(hills);
   g.strokeStyle = '#ccc2a0'; g.lineWidth = 2; g.stroke(coast);
+  g.save();
+  g.translate(mid, mid);
+  g.lineWidth = 1;
+  g.strokeStyle = '#aed4e225';
+  for (const r of [mid / 3, mid * 2 / 3]) {
+    g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.stroke();
+  }
+  for (let i = 0; i < 120; i++) {
+    const major = i % 10 === 0;
+    g.strokeStyle = major ? '#ffe6bcad' : '#ffe6bc56';
+    g.lineWidth = major ? 1.8 : 1;
+    g.beginPath(); g.moveTo(0, mid - 11); g.lineTo(0, mid - (major ? 25 : 17)); g.stroke();
+    if (major) {
+      g.strokeStyle = '#bfe3ef19';
+      g.beginPath(); g.moveTo(0, 21); g.lineTo(0, mid - 32); g.stroke();
+    }
+    g.rotate(Math.PI / 60);
+  }
+  g.restore();
 
   g.lineJoin = g.lineCap = 'round';
   g.strokeStyle = '#e8c391'; g.lineWidth = 2; g.setLineDash([4, 8]);
@@ -60,13 +87,32 @@ export function drawChart(chart, data) {
   g.stroke(); g.setLineDash([]);
   const placed = [[mid - 18, mid - 18, mid + 18, mid + 18]];
   g.font = 'italic 21px "Iowan Old Style", Palatino, serif';
-  for (const m of [...data.marks].sort((a, b) => Math.hypot(a.x-x, a.z-z) - Math.hypot(b.x-x, b.z-z))) {
+  const marks = [...data.marks].sort((a, b) => Math.hypot(a.x-x, a.z-z) - Math.hypot(b.x-x, b.z-z));
+  if (target && distance * scale > 32) {
+    const k = Math.min(1, reach * 0.83 / distance);
+    const kind = { gate: 'arch', singer: 'whale' }[target.kind] || target.kind;
+    const m = { x: x + k * (target.pos[0] - x), z: z + k * (target.pos[2] - z), name: target.name, kind, goal: true };
+    const end = at([m.x, m.z]);
+    g.strokeStyle = '#c4efff';
+    g.lineWidth = 2.4;
+    g.setLineDash([1, 9]);
+    g.beginPath(); g.moveTo(mid, mid); g.lineTo(...end); g.stroke();
+    g.setLineDash([]);
+    g.beginPath(); g.arc(...end, 17, 0, Math.PI * 2); g.stroke();
+    marks.unshift(m);
+  }
+  for (const m of marks) {
+    if (!m.goal && target && Math.hypot(m.x - target.pos[0], m.z - target.pos[2]) * scale < 26) continue;
     const [px, py] = at([m.x, m.z]);
     if (Math.hypot(px - mid, py - mid) > mid - 30) continue;
     g.save(); g.translate(px, py); g.lineWidth = 3;
+    if (m.refuge) {
+      g.strokeStyle = '#96eada';
+      g.beginPath(); g.arc(0, 0, 17, 0, 2 * Math.PI); g.stroke();
+    }
     const glyph = new Path2D(SYMBOL[m.kind] || SYMBOL.stone);
     g.strokeStyle = '#192a2f'; g.lineWidth = 6; g.stroke(glyph);
-    g.strokeStyle = '#f3d5a5'; g.lineWidth = 2.3; g.stroke(glyph); g.restore();
+    g.strokeStyle = m.goal ? '#c4efff' : '#f3d5a5'; g.lineWidth = 2.3; g.stroke(glyph); g.restore();
     const w = g.measureText(m.name).width + 8;
     for (const dy of [-22, 31]) {
       const box = [px - w/2, py + dy - 18, px + w/2, py + dy + 3];
@@ -82,7 +128,7 @@ export function drawChart(chart, data) {
   const wing = new Path2D('M0 -14 L9 10 L0 5 L-9 10 Z'); g.fill(wing); g.stroke(wing); g.restore();
   g.strokeStyle = 'rgba(234,221,193,0.5)'; g.lineWidth = 1.5;
   g.beginPath(); g.arc(mid, mid, mid-12, 0, Math.PI*2); g.stroke();
-  g.textAlign = 'center'; g.font = '22px Georgia, serif'; g.fillStyle = '#f0dfc1'; g.fillText('N', mid, 40);
+  g.textAlign = 'center'; g.font = '22px Georgia, serif'; g.fillStyle = '#f0dfc1'; g.fillText('N', mid, 49);
   const bar = (reach > 3200 ? 1000 : 500) * scale, y = s - 44;
   g.beginPath(); g.moveTo(mid-bar/2,y-5); g.lineTo(mid-bar/2,y); g.lineTo(mid+bar/2,y); g.lineTo(mid+bar/2,y-5); g.stroke();
   g.font = '17px Georgia, serif'; g.fillText(reach > 3200 ? '1 km' : '500 m', mid, y-8);

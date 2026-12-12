@@ -28,7 +28,7 @@ try {
     const profile = () => evaluate("document.getElementById('profile').getAttribute('aria-label')");
     await send('Page.navigate', { url: server.url + '?paused=1&mode=title&quality=1&seed=42' });
     await waitFor('window.__fernweh?.ready', 'game');
-    await evaluate("document.getElementById('sea').click();true");
+    await evaluate("__fernweh.begin(true);true");
     await advance(3);
     for (const [x,z] of [[10,48],[-18000.7,19500.25]]) {
       const result = await evaluate('(' + checkSurvey.toString() + ')(' + [x,z].join(',') + ')');

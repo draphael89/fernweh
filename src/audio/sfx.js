@@ -736,6 +736,34 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     });
   }
 
+  // Mother and calf sing the same fifth in opposite directions. The Hollow
+  // gets the interval wrong by a semitone. Both voices follow the local score.
+  function crossing(rootMidi, part, now) {
+    if (voices.count('crossing') >= 8) return;
+    const root = rootMidi > 54 ? rootMidi - 12 : rootMidi;
+    const low = [[1, 0.118, 3.4], [1.005, 0.048, 3.6], [1.999, 0.026, 2.4], [3.01, 0.014, 1.7]];
+    const high = [[1, 0.087, 2.2], [2.002, 0.024, 1.8], [3.992, 0.008, 0.93]];
+    const sing = (offset, when, calf, where) => tone('crossing', root + offset, now + when,
+      calf ? high : low, { attack: calf ? 0.075 : 0.22, vel: 0.92, air: 1.18, where });
+    if (part === 'singer' || part === 'stone' || part === 'home') {
+      sing(0, 0.02, false, -0.34);
+      sing(7, 0.88, false, -0.12);
+    }
+    if (part === 'hollow') {
+      sing(6, 0.03, false, 0.25);
+      sing(0, 0.75, false, -0.31);
+    }
+    if (part === 'calf' || part === 'home') {
+      const delay = part === 'home' ? 1.9 : 0.01;
+      sing(19, delay, true, 0.45);
+      sing(12, delay + 0.56, true, 0.24);
+      if (part === 'home') {
+        sing(7, 3.63, false, -0.1);
+        sing(19, 3.64, true, 0.11);
+      }
+    }
+  }
+
   // Diegetic World Calling ripple + distant panned harmonic answer from the nearest unfound landmark.
   function worldEcho(rootMidi, panDir, resonance, now) {
     if (voices.count('echo') >= 4) return;
@@ -749,5 +777,5 @@ export function createSfx(ctx, buses, noise, rng, voices) {
     }
   }
 
-  return { flap, gate, roll, splash, dolphinClick, abyssalEye, choirNote, reefBreath, ridgeLift, gillTurn, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch, skybolt, cinderbolt, parry, clash, groundSlash, victory, worldEcho };
+  return { flap, gate, roll, splash, dolphinClick, abyssalEye, choirNote, reefBreath, ridgeLift, gillTurn, thud, whale, shutter, rush, link, wisp, bell, phrase, whoosh, launch, skybolt, cinderbolt, parry, clash, groundSlash, victory, worldEcho, crossing };
 }

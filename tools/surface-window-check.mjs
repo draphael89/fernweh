@@ -7,7 +7,7 @@ import { withPage } from './browser.mjs';
 async function lookThrough({ x, z, yaw, polar, ascent }) {
   const f = window.__fernweh, { renderer, camera, traveller, land, clock } = f.debug;
   if (ascent) {
-    document.getElementById('sea').click();
+    __fernweh.begin(true);
     f.step(455);
     f.input.hold('dive');
     f.step(100);

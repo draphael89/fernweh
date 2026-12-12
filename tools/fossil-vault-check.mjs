@@ -134,10 +134,8 @@ try {
     await waitFor('window.__fernweh?.ready', 'title');
     const requests = () => evaluate("performance.getEntriesByType('resource').filter(r => new URL(r.name).pathname.endsWith('/fossil-vault.bin')).length");
     assert.equal(await requests(), 0, 'flight should not fetch the vault mesh');
-    const button = await evaluate(`window.game = __fernweh; game.setTime(14);
-      const b = document.getElementById('sea').getBoundingClientRect(); ({ x: b.x+b.width/2, y: b.y+b.height/2 })`);
-    for (const type of ['mousePressed', 'mouseReleased'])
-      await send('Input.dispatchMouseEvent', { type, ...button, button: 'left', clickCount: 1 });
+    await evaluate(`window.game = __fernweh; game.setTime(14);
+      game.begin(true);true`, { userGesture: true });
     assert.equal(await evaluate('game.info().form'), 'dolphin');
     let held = '';
     async function swim(ticks, keys = '') {

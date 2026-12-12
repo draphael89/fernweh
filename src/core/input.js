@@ -261,7 +261,7 @@ export function createInput(canvas) {
       return out;
     },
     // Sampled once per simulation tick.
-    sample(dt, { freeLook = false, swimming = false, title = false } = {}) {
+    sample(dt, { freeLook = false, swimming = false, title = false, journey = false } = {}) {
       idle += dt;
       inWater = swimming;
       const pad = navigator.getGamepads?.().find((p) => p && p.connected);
@@ -288,7 +288,8 @@ export function createInput(canvas) {
       let jump = taps.has('flap');
       let run = down('dive');
       let crouch = down('crouch');
-      let sing = down('sing');
+      // A brief tap can land wholly between two ticks, especially on glass.
+      let sing = down('sing') || taps.has('sing');
       let lookX = 0, lookY = 0, titleAction = null;
       if (pad) {
         const dead = (v) => (Math.abs(v) < 0.14 ? 0 : v);
@@ -310,12 +311,15 @@ export function createInput(canvas) {
         // thrust, so a swimmer can sprint down a slope or hold a level course.
         flap ||= (!acceptHeld && pressed(0)) || (!swimming && pad.buttons[7]?.value > 0.3);
         dive ||= !!(pad.buttons[6]?.value > 0.3);
-        rollLeft ||= !!pad.buttons[4]?.pressed;
-        rollRight ||= !!pad.buttons[5]?.pressed;
+        rollLeft ||= journey ? fresh(4) : pressed(4);
+        rollRight ||= journey ? fresh(5) : pressed(5);
         hurry ||= !!pad.buttons[3]?.pressed;
         transform ||= fresh(1);
         jump ||= !acceptHeld && fresh(0);
-        rollRight ||= fresh(2);
+        // Keep X for reading on foot. On the wing the bumpers roll and
+        // the face button under the thumb answers short combat windows.
+        if (journey && !freeLook) sing ||= pressed(2);
+        else rollRight ||= fresh(2);
         run ||= pressed(10) || pad.buttons[7]?.value > 0.3;
         crouch ||= pressed(11);
         sing ||= pressed(8);

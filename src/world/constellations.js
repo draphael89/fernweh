@@ -26,22 +26,14 @@ export const SPREAD = 0.13;       // radians from a figure's middle to its edge
 // ------------------------------------------------------------------ how stars are gathered
 
 export const STARS = 7;
-// First visits that go into one star: each figure takes longer than the one before.
-export const NEED = [1, 3, 7];
-// The visit at which each figure begins, and the one that makes it whole.
-export const BEGINS = NEED.map((_, i) => NEED.slice(0, i).reduce((a, n) => a + n * STARS, 0));
-export const WHOLE = NEED.map((n, i) => BEGINS[i] + n * STARS);
+export const WHOLE = SHAPES.map((_, i) => (i + 1) * STARS);
 
-// What n first visits have gathered. `have` of `need` visits are in the star now gathering.
+// Every distinct place lights one star. Old books already contain the visits.
 export function gathered(n) {
-  const sets = SHAPES.map((shape, i) => {
-    const into = clamp(n - BEGINS[i], 0, NEED[i] * STARS);
-    const filled = Math.floor(into / NEED[i]);
-    return { name: shape.name, filled, need: NEED[i], have: filled >= STARS ? 0 : into % NEED[i] };
-  });
+  const sets = SHAPES.map(({ name }, i) => ({ name, filled: clamp(n - i * STARS, 0, STARS) }));
   const active = sets.findIndex((s) => s.filled < STARS);
   const now = sets[active < 0 ? sets.length - 1 : active];
-  return { sets, active, figure: now.name, filled: now.filled, need: now.need, have: now.have };
+  return { sets, active, figure: now.name, filled: now.filled };
 }
 
 // The direction of every star in the sky.

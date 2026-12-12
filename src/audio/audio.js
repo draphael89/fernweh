@@ -384,6 +384,10 @@ export function createAudio(options = {}) {
           graph.sfx.link(graph.score.gateMidi(2), now + 0.02, 0.7);
           break;
         }
+        case 'crossing':
+          graph.wind.duckFor(now, 0.58, d.part === 'home' ? 6 : 2.4);
+          graph.sfx.crossing(graph.score.tonic(), d.part, now);
+          break;
         case 'skybolt':
           graph.sfx.skybolt(!!d.empowered, now);
           break;

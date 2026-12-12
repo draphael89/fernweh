@@ -86,7 +86,7 @@ try {
   await withPage({ width: 960, height: 540 }, async ({ send, evaluate, waitFor, logs }) => {
     await send('Page.navigate', { url: server.url + '?mode=title&quality=1&paused=1&time=13' });
     await waitFor('window.__fernweh?.ready', 'title');
-    await evaluate("document.getElementById('sea').click(); __fernweh.step(24); true");
+    await evaluate("__fernweh.begin(true); __fernweh.step(24); true");
     const { result, count, error } = await evaluate('(' + measure.toString() + ')()');
     console.log('Iris field samples', count, 'WebGL light responses', result);
     assert.ok(count > 1000 && result[0].bright > 100 && result[1].dark > 100);

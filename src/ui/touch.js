@@ -12,18 +12,28 @@ const FLICK = { far: 46, within: 240 };   // a roll: this far sideways, in pixel
 // What the right thumb can hold, by the shape you are in. Each: where it sits (a letter the
 // stylesheet places), the word on it, what it says to the input (two things where one key did two),
 // and how it is held.   hold: down while the finger is; tap: once; toggle: on, and off at the next touch
-const SHAPES = ['bird', 'swoop', 'human'];
-const CHANGE = { bird: 'Land', swoop: 'Rise', human: 'Fly' };
+const SHAPES = ['bird', 'sea', 'swoop', 'human', 'dolphin'];
+const CHANGE = { bird: 'Land', sea: 'Plunge', swoop: 'Rise', human: 'Fly', dolphin: 'Surface' };
 const BEAT = { at: 'a', word: 'Beat', act: ['flap'], kind: 'hold' }, DIVE = { at: 'b', word: 'Dive', act: ['dive'], kind: 'hold' };
+const CALL = { at: 'e', word: 'Call', act: ['sing'], kind: 'hold' };
+const wing = word => [BEAT, DIVE, { at: 'c', word, act: ['transform'], kind: 'tap' }, CALL];
 const PADS = {
-  bird: [BEAT, DIVE, { at: 'c', word: CHANGE.bird, act: ['transform'], kind: 'tap' }],
+  bird: wing(CHANGE.bird),
+  sea: wing(CHANGE.sea),
   swoop: [BEAT, DIVE, { at: 'c', word: CHANGE.swoop, act: ['transform'], kind: 'tap' }],
+  dolphin: [
+    { at: 'a', word: 'Rise', act: ['flap'], kind: 'hold' },
+    { at: 'b', word: 'Sprint', act: ['dive'], kind: 'hold' },
+    { at: 'c', word: CHANGE.dolphin, act: ['transform'], kind: 'tap' },
+    { at: 'd', word: 'Look', act: ['crouch'], kind: 'hold' },
+    { at: 'e', word: 'Sound', act: ['sing'], kind: 'hold' },
+  ],
   human: [
     { at: 'a', word: 'Spur', act: ['dive'], kind: 'hold' },
     { at: 'b', word: 'Leap', act: ['flap'], kind: 'hold' },
     { at: 'c', word: CHANGE.human, act: ['transform'], kind: 'tap' },
     { at: 'd', word: 'Creep', act: ['crouch'], kind: 'toggle' },
-    { at: 'e', word: 'Call', act: ['sing'], kind: 'hold' },
+    CALL,
     { at: 'f', word: 'Read', act: ['rollRight'], kind: 'tap', when: 'read' },
   ],
   // The hunt's verbs (src/core/input.js): the mouth is one thing to press, struck with or held to eat.
@@ -37,10 +47,9 @@ const PADS = {
 
 // The lines that name a key, said for fingers: the word on the thing to press.
 const SAID = [
-  [/^F take wing {2}· {2}W run.*$/, 'Stick up to run, ever faster  ·  Spur  ·  Leap  ·  Creep  ·  Call'],
+  [/^F take wing {2}· {2}W run.*$/, 'Stick up to run  ·  Spur to gallop  ·  Fly to take wing'],
   [/\(hold Shift to keep your speed, S to halt\)/, '(hold Dive to keep your speed, stick down halts)'],
-  // In the sea the flight's things are held to other ends; there is nothing yet to sound with.
-  [/^S dive {2}· {2}W rise.*$/, 'Stick steers  ·  Beat rises  ·  Dive sprints  ·  Land surfaces'],
+  [/^S dive {2}· {2}W rise.*$/, 'Stick down to dive  ·  Sound for echoes  ·  Surface to fly'],
   // The duel's spells (R, C) and the dash on foot (Q/E) have nothing on the glass yet, so a line said
   // for fingers leaves them out and names only what can be done: Bite strikes, a stroke aside rolls.
   [/^(Another wizard is in the sky\.).*$/, '$1 Bite strikes  ·  a quick stroke to the side rolls'],
@@ -221,7 +230,8 @@ export function createTouch({ canvas, root, input, onOrbit = () => {}, onFinger 
     laid = next;
     box.classList.toggle('idle', !on);
     if (!on) dropAll();
-    const set = on ? [...PADS[shape], ...(hunt ? PADS.hunt.filter((p) => !p.foot || shape === 'human') : [])].filter((p) => !p.when || read) : [];
+    const set = on ? [...PADS[shape], ...(hunt ? PADS.hunt.filter((p) => !p.foot || shape === 'human') : [])]
+      .filter(p => (!p.when || read) && !(hunt && p === CALL && shape !== 'human')) : [];
     for (const b of [...pads.children]) {
       if (set.includes(b.pad)) continue;
       for (const [id, h] of held) if (h.button === b) lift(id);
