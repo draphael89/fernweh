@@ -10,8 +10,8 @@ const params = typeof location !== 'undefined' ? new URLSearchParams(location.se
 // Unbound (docs/unbound.md): the mode that holds the god powers and the fighting. It is one
 // traveller's own, so an invitation to a companion's world (?room=) turns it off whole.
 export const UNBOUND = !!params && params.get('unbound') === '1' && !params.has('room');
-export const SANDBOX = !!params?.has('sandbox') || UNBOUND;
-export const EDITS_ON = SANDBOX || !!params?.has('edits');
+export const SANDBOX = (!!params?.has('sandbox') && !params.has('room')) || UNBOUND;
+export const EDITS_ON = SANDBOX || (!!params?.has('edits') && !params.has('room'));
 // How many edits one world may hold. A mountain split can use up to four (part, cleft, two fans).
 export const EDITS_MAX = 128;
 const ROWS = 3;

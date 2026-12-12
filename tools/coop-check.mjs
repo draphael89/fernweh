@@ -83,7 +83,9 @@ async function picture(A, B, arrange) {
     ${SHOT}
     const a = window.__first, b = (await shot(false)).data, again = (await shot(false)).data;
     // Where on the picture the companion is: three metres around them.
-    const eye = D.camera.sample(1), at = window.__where, W = D.renderer.width, H = D.renderer.height;
+    // Quality scales the intermediate buffers. capture() returns the full
+    // drawing buffer, so project into the decoded image's coordinate system.
+    const eye = D.camera.sample(1), at = window.__where, W = c.width, H = c.height;
     const v = at.map((n, i) => n - eye.pos[i]), dot = (u) => v[0] * u[0] + v[1] * u[1] + v[2] * u[2];
     const deep = dot(eye.forward), tan = Math.tan(eye.fov / 2);
     const cx = W / 2 * (1 + dot(eye.right) / (deep * tan * W / H)), cy = H / 2 * (1 - dot(eye.up) / (deep * tan));
@@ -97,7 +99,9 @@ async function picture(A, B, arrange) {
       return n;
     };
     F.pause(false);
-    return { body: differ(a, b), noise: differ(b, again), ahead: deep, sized: W === c.width && H === c.height };`);
+    const gl = D.renderer.gl;
+    return { body: differ(a, b), noise: differ(b, again), ahead: deep,
+      sized: W === gl.drawingBufferWidth && H === gl.drawingBufferHeight && a.length === b.length };`);
   return { ...shot, url };
 }
 
@@ -110,7 +114,11 @@ const place = (page, wet, along = 0) => run(page, `
   const me = { x: o.x + (b.x - o.x) * k, z: o.z + (b.z - o.z) * k }, H = D.living.habitat, ok = (x, z) => H.covers(x, z) && (${wet ? 'H.height(x, z) < -14' : 'H.height(x, z) > 5 && H.height(x, z) < 400'});
   for (let r = 60; r < 2400; r += 60) for (let a = 0; a < 6.28; a += 0.3) {
     const x = me.x + Math.cos(a) * r, z = me.z + Math.sin(a) * r;
-    if (ok(x, z) && ok(x + 30, z) && ok(x - 30, z) && ok(x, z + 30) && ok(x, z - 30)) return { x, z };
+    if (!(ok(x, z) && ok(x + 30, z) && ok(x - 30, z) && ok(x, z + 30) && ok(x, z - 30))) continue;
+    // The second rider looks north from eight metres south. A ridge in this
+    // gap can hide the whole first horse even with all five samples on land.
+    if (${!wet} && [2, 4, 6, 8, 10, 12].some(d => Math.abs(H.height(x, z + d) - H.height(x, z)) > 1.3)) continue;
+    return { x, z };
   }
   return null;`);
 const DIVE = (x, z, more = '') => `
@@ -159,7 +167,9 @@ try {
   }
 
   await withPage(SIZE, async (A) => {
-    await A.send('Page.navigate', { url: `${site.url}index.html?seed=${SEED}&server=${encodeURIComponent(rooms.url)}&quality=0.6` });
+    // The host is already in free flight. The Crossing checks the locked
+    // invitation before a new Keeper earns wings.
+    await A.send('Page.navigate', { url: `${site.url}index.html?roam=1&seed=${SEED}&server=${encodeURIComponent(rooms.url)}&quality=0.6` });
     await A.waitFor(READY, 'the first traveller to boot');
     await run(A, 'F.setTime(9); F.begin(); return true;');
     // Before there is a room: how many bodies this game can draw, and a count of the ways it opens out of the page.
@@ -473,7 +483,7 @@ try {
   // ---- no way to a companion (the meeting place cannot be reached): L says so, and nothing of
   // a companion's is fetched to draw them with.
   const lone = await withPage(SIZE, async (U) => {
-    await U.send('Page.navigate', { url: `${site.url}index.html?seed=${SEED}&server=${encodeURIComponent('ws://127.0.0.1:1')}&quality=0.6` });
+    await U.send('Page.navigate', { url: `${site.url}index.html?roam=1&seed=${SEED}&server=${encodeURIComponent('ws://127.0.0.1:1')}&quality=0.6` });
     await U.waitFor(READY, 'a traveller with no meeting place to boot');
     return run(U, 'F.begin(); const before = D.renderer.solids.length; const made = await F.invite(); await new Promise((r) => setTimeout(r, 1200)); return { before, after: D.renderer.solids.length, ok: made.ok, active: C.active, said: document.querySelector("#toast").textContent };');
   });

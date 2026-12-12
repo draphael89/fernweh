@@ -56,7 +56,7 @@ function drawShape(gl, vao, shape, count) {
 }
 
 export class Vegetation {
-  constructor(gl, land, groveGap, cloudDetail = null) {
+  constructor(gl, land, groveGap, cloudDetail = null, story = false) {
     Object.assign(this, { gl, land, groveGap });
     this.felled = [];             // trees run down, by where they stood
     this.sow = program(gl, 'planting', null, PLANT_PASS_FS);
@@ -134,7 +134,7 @@ export class Vegetation {
     this.clutterRing = this.rings.findIndex((r) => r.clutter);
     this.underRing = this.rings.findIndex((r) => r.under);
     // The journey's grove: trees, undergrowth and roots set by hand.
-    this.grove = land.seed === 42 ? layGrove(land, groveGap) : null;
+    this.grove = land.seed === 42 ? layGrove(land, groveGap, story) : null;
     // Things set by hand that are drawn on their own: the grove's roots and the ford's stones.
     this.set = [];
     if (this.grove) {
@@ -467,7 +467,18 @@ export class Vegetation {
   makeReady(frame, view) {
     const { gl, rings } = this;
     const cam = view.camera.pos;
-    const f = this.frame ||= { uGroveGap: this.groveGap };
+    const f = this.frame ||= { uGroveGap: this.groveGap, uBell: [0, 0, 0] };
+    if (view.crossing && !f.uRun) {
+      const { eyrie, road } = view.crossing.valleys;
+      const { den, stone } = view.crossing.path;
+      f.uHunt = [...den, stone.x, stone.z];
+      const xs = road.points.map(p => p[0]), zs = road.points.map(p => p[1]);
+      f.uRun = road.points.flat();
+      f.uBell = [eyrie.pos[0], eyrie.pos[2], 1];
+      f.uMeadow = [Math.min(...xs) - 55, Math.min(...zs) - 55, Math.max(...xs) + 55, Math.max(...zs) + 55];
+    }
+    const grove = view.crossing?.grove;
+    f.uGlade = grove ? [grove.pos[0], grove.pos[2], 1] : [0, 0, 0];
     f.uSeed = frame.uSeed;
     f.uHeight = frame.uHeight;
     f.uClip = frame.uClip;

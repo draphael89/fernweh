@@ -85,12 +85,10 @@ try {
       held = [];
       await send('Page.navigate', { url: server.url + '?mode=title&seed=42&time=16&quality=1&paused=1&calm='+Number(calm) });
       await waitFor("window.__fernweh?.ready && __fernweh.info().mode==='title'", 'public title coast');
-      const xy = await evaluate(`window.game=__fernweh;window.d=game.debug;window.eyeAudio=[];
+      await evaluate(`window.game=__fernweh;window.d=game.debug;window.eyeAudio=[];
         const original=d.audio.event.bind(d.audio);d.audio.event=(n,data)=>{
           if(n==='abyssalEye') eyeAudio.push(data);return original(n,data)};
-        const rect=document.getElementById('sea').getBoundingClientRect();({x:rect.x+rect.width/2,y:rect.y+rect.height/2})`);
-      for (const type of ['mousePressed','mouseReleased'])
-        await send('Input.dispatchMouseEvent', { type, ...xy, button: 'left', clickCount: 1 });
+        game.begin(true);true`, { userGesture: true });
       await swim(1);
       await evaluate('d.renderer.undersea.kelp.ready');
       await swim(600); await swim(85,'ShiftLeft'); await swim(35);

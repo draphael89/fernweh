@@ -1,4 +1,4 @@
-// Exercise the title's lazy modes in Chromium, including a preloaded Hunt and a failed model fetch.
+// The human story owns the title. Hunt and Duel are separate, direct entries.
 import assert from 'node:assert/strict';
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
@@ -21,47 +21,49 @@ try {
       assert.equal(await evaluate('__fernweh.hunt.rules.shapes'), false);
     }
 
+    // A second bird download used to be needed before the Duel could start.
+    // Reject one if it is attempted. Both birds should share the first upload.
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+      const nativeFetch = window.fetch;
+      window.birdsFetched = 0;
+      window.fetch = (...args) => {
+        if (String(args[0]).endsWith('/bird.hero') && ++birdsFetched > 1) {
+          return Promise.resolve(new Response(null, { status: 503 }));
+        }
+        return nativeFetch(...args);
+      };` });
+
     await title();
+    assert.deepEqual(await evaluate('[...document.querySelectorAll("#title button:not([hidden])")].map(b => b.id)'), ['begin']);
     assert.equal(await loaded('/hunt/index.js'), false);
     assert.equal(await loaded('/hunt/duel.js'), false);
-    await click('hunt', 'duel-btn');
+    await click('begin', 'begin');
     await flight();
-    assert.equal(await evaluate('!!__fernweh.hunt && !__fernweh.hunt.duel && __fernweh.hunt.rules.shapes'), true);
-    assert.equal(await loaded('/hunt/duel.js'), false);
+    assert(await evaluate('__fernweh.step(3); !__fernweh.hunt && __fernweh.debug.crossing.form === "human"'));
 
     await title('&hunt=a');
     assert.equal(await loaded('/hunt/duel.js'), false);
-    await evaluate(`window.originalHunt = __fernweh.hunt;
-      window.solidsBefore = __fernweh.debug.renderer.solids.length;
-      const originalFetch = window.fetch;
-      window.fetch = (...args) => {
-        if (String(args[0]).endsWith('/bird.hero')) {
-          window.fetch = originalFetch;
-          return Promise.resolve(new Response(null, {status: 503}));
-        }
-        return originalFetch(...args);
-      }; true`);
-    await click('duel-btn', 'begin');
-    await waitFor("document.getElementById('toast').textContent.includes('try again')", 'retry after a failed model fetch');
-    assert.equal(await evaluate('__fernweh.info().mode'), 'title');
-    assert.equal(await evaluate('__fernweh.hunt === originalHunt && !originalHunt.duel && originalHunt.rules.shapes'), true);
-    assert.equal(await evaluate('__fernweh.debug.renderer.solids.length - solidsBefore'), 0);
-    await click('duel-btn', 'hunt', 'sea', 'duel-btn');
-    await checkDuel();
-    assert.equal(await evaluate('__fernweh.hunt === originalHunt'), true);
-    assert.equal(await evaluate('__fernweh.debug.renderer.solids.length - solidsBefore'), 1);
+    await click('begin', 'begin');
+    await flight();
+    assert(await evaluate('!!__fernweh.hunt && !__fernweh.hunt.duel && __fernweh.hunt.rules.shapes'));
+    assert.equal(await loaded('/hunt/duel.js'), false);
 
-    await title();
-    await click('duel-btn', 'begin');
-    await checkDuel();
+    await title('&duel=1');
+    assert.equal(await loaded('/hunt/duel.js'), false, 'a stray duel flag cannot bypass the story');
     await title('&hunt=a&duel=1');
     await evaluate('window.originalDuel = __fernweh.hunt.duel; window.solidsBefore = __fernweh.debug.renderer.solids.length; true');
-    await click('duel-btn');
+    await click('begin', 'begin');
     await checkDuel();
-    assert.equal(await evaluate('__fernweh.hunt.duel === originalDuel && __fernweh.debug.renderer.solids.length === solidsBefore'), true);
-
+    assert(await evaluate('__fernweh.hunt.duel === originalDuel && __fernweh.debug.renderer.solids.length === solidsBefore'));
+    assert.equal(await evaluate('birdsFetched'), 1);
+    assert(await evaluate(`(() => {
+      const bodies = __fernweh.debug.renderer.solids;
+      const rival = bodies.find(b => b.who === 'rival');
+      const player = bodies.find(b => b !== rival && b.hero?.vao === rival.hero.vao);
+      return player && player.hero.bones !== rival.hero.bones;
+    })()`));
     assert.deepEqual(logs.filter(s => /^(error|exception):/.test(s)), []);
-    console.log('Passed lazy Hunt, cold Duel, preloaded Hunt → Duel with retry, direct Duel URL and rapid title choices.');
+    console.log('Passed human opening, separate Hunt and Duel URLs, repeated clicks, and two independent poses on one bird mesh.');
   });
 } finally {
   await server.close();

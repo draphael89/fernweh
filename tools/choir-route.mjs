@@ -1,15 +1,13 @@
-// Reproduce the wide-camera approach from the title to the first three-eye encounter.
+// Reproduce the wide-camera approach from the reef to the first three-eye encounter.
 import assert from 'node:assert/strict';
 
 export async function swimToChoir(url, { send, evaluate, waitFor }) {
   await send('Page.navigate', { url: url+'?mode=title&seed=42&time=16&paused=1&quality=1' });
   await waitFor('window.__fernweh?.ready', 'public title');
-  const point = await evaluate(`window.game=__fernweh;window.d=game.debug;window.calls=[];
+  await evaluate(`window.game=__fernweh;window.d=game.debug;window.calls=[];
     const live=d.audio.event.bind(d.audio);d.audio.event=(name,data)=>{
       if(name==='abyssalEye')calls.push({...data,tick:game.info().tick});return live(name,data)};
-    const box=document.querySelector('#sea').getBoundingClientRect();({x:box.x+box.width/2,y:box.y+box.height/2})`);
-  for (const type of ['mousePressed','mouseReleased'])
-    await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+    game.begin(true);true`, { userGesture: true });
   let held = [];
   async function swim(ticks, ...keys) {
     for (const code of new Set([...held,...keys])) {

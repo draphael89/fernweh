@@ -86,7 +86,7 @@ try {
   await withPage({ width: 800, height: 450 }, async ({ send, evaluate, waitFor, logs }) => {
     await send('Page.navigate', { url: server.url + '?mode=title&seed=42&quality=1&paused=1' });
     await waitFor('window.__fernweh?.ready', 'title');
-    await evaluate("document.querySelector('#sea').click(); __fernweh.setTime(14); __fernweh.step(1); true");
+    await evaluate("__fernweh.begin(true); __fernweh.setTime(14); __fernweh.step(1); true");
     const r = await evaluate('(' + checkVentLight.toString() + ')()');
     assert.ok(r.plume > 3000, JSON.stringify(r));
     assert.equal(r.leaked, 0, JSON.stringify(r));

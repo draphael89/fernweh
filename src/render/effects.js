@@ -842,15 +842,8 @@ export class Effects {
         break;
       }
       case 'visit':
-        // A wheel of light opens around you, a ring rolls out over the land, and motes rise.
-        this.halo(x + fx * 5, y + 0.5, z + fz * 5, 1.5, 30, 1.5, 0.45, GOLD, 0.8, 'wheel', fx * d.speed, fz * d.speed, d.yaw);
-        this.halo(x, y, z, 8, 640, 3.6, 5, GOLD, 0.26, 'wave', cx * 0.8, cz * 0.8);
-        this.halo(x, y, z, 4, 380, 3.4, 2.5, PALE, 0.12, 'wave', cx * 0.8, cz * 0.8);
-        for (let i = 0; i < 100; i++) {
-          const a = r() * 6.283, rad = 3 + r() * 13;
-          this.bit(SPARK, x + Math.cos(a) * rad + fx * 7, y - 3 + r() * 4, z + Math.sin(a) * rad + fz * 7,
-            cx * 1.15, 1.5 + r() * 3.5, cz * 1.15, 0.09 + r() * 0.14, 1.4 + r() * 1.6, r() < 0.7 ? GOLD : PALE, 1, 0.35, -0.4, 0, 3.4, r() * 0.8);
-        }
+        // An ordinary sighting only ripples the surface beneath the bird.
+        this.halo(x, y, z, 5, 172, 1.8, 1.3, PALE, 0.09, 'wave', cx * 0.8, cz * 0.8);
         break;
       case 'constellation':
         this.halo(x, y, z, 10, 1100, 5.8, 10, BLUE, 0.8, 'wave', cx * 0.8, cz * 0.8);

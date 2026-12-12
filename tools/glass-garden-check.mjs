@@ -51,13 +51,11 @@ try {
   await withPage({ width: 960, height: 540 }, async ({ evaluate, send, waitFor, logs }) => {
     await send('Page.navigate', { url: server.url + '?seed=42&mode=title&time=16&quality=1&paused=1' });
     await waitFor("window.__fernweh?.ready && __fernweh.info().mode === 'title'", 'title coast');
-    const point = await evaluate(`window.game=__fernweh;window.d=game.debug;window.events=[];
+    await evaluate(`window.game=__fernweh;window.d=game.debug;window.events=[];
       const audio=d.audio.event.bind(d.audio);d.audio.event=(name,data)=>{
         if(name==='abyssalEye'||name==='dolphinEcho'||name==='dolphinClick')events.push({name,...data});
         return audio(name,data)};
-      const r=document.getElementById('sea').getBoundingClientRect();({x:r.x+r.width/2,y:r.y+r.height/2})`);
-    for (const type of ['mousePressed', 'mouseReleased'])
-      await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+      game.begin(true);true`, { userGesture: true });
     const key = (code, down) => send('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp', code });
     let held = [];
     async function swim(ticks, ...controls) {

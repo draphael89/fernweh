@@ -46,12 +46,22 @@ export class HeroMesh {
     return new HeroMesh(gl, await fetchHero(url));
   }
 
-  constructor(gl, { header, bytes, base }) {
+  constructor(gl, { header, bytes, base, vao }) {
     Object.assign(this, { gl, header, count: header.indices });
     if (header.bones.length > MAX_BONES) throw new Error(`${header.name}: too many bones`);
     this.byName = Object.fromEntries(header.bones.map((b, i) => [b.name, i]));
-    this.vao = gl.createVertexArray();
-    gl.bindVertexArray(this.vao);
+    // Twins share immutable geometry, but need independent poses for the
+    // colour and shadow passes. A second horse only costs one bone palette.
+    this.vao = vao || this.geometry(header, bytes, base);
+    this.matrices = new Float32Array(header.bones.length * 16);
+    for (let i = 0; i < header.bones.length; i++) this.matrices.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], i * 16);
+    this.bones = texture(gl, { w: 4, h: header.bones.length, format: 'rgba32f', filter: 'nearest', data: this.matrices });
+  }
+
+  geometry(header, bytes, base) {
+    const { gl } = this;
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
     const buffer = (target, from, length) => {
       const b = gl.createBuffer();
       gl.bindBuffer(target, b);
@@ -69,9 +79,7 @@ export class HeroMesh {
     });
     buffer(gl.ELEMENT_ARRAY_BUFFER, header.index.offset, header.indices * 4);
     gl.bindVertexArray(null);
-    this.matrices = new Float32Array(header.bones.length * 16);
-    for (let i = 0; i < header.bones.length; i++) this.matrices.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], i * 16);
-    this.bones = texture(gl, { w: 4, h: header.bones.length, format: 'rgba32f', filter: 'nearest', data: this.matrices });
+    return vao;
   }
 
   // matrices: column-major, 16 numbers a bone, in the order of header.bones.

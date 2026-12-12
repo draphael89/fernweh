@@ -5,7 +5,9 @@ export function findSpawn(land, sunDir) {
   const N = 75, step = 260, half = (N - 1) / 2;
   const points = [];
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) points.push([(i - half) * step, (j - half) * step]);
-  const samples = land.query(points, 24);
+  // Use the first survey. Changing a single distant peak can otherwise
+  // re-roll the home coast and every landmark relative to it.
+  const samples = land.query(points, 24, false, 'chart');
   const at = (x, z) => {
     const i = Math.round(x / step + half), j = Math.round(z / step + half);
     return i < 0 || j < 0 || i >= N || j >= N ? 0 : samples[j * N + i].h;

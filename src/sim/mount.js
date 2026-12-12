@@ -1,14 +1,14 @@
 // The traveller on four legs: walking, trotting, cantering and galloping, leaping, wading
-// and swimming. It never tires and has no top speed: for as long as it runs it gathers pace,
-// and the faster it goes the faster it gathers. What takes the pace off is the land, the
-// rein, and whatever it runs into. Footfalls follow the one table in gaits.js, so what is
+// and swimming. A forward rein holds a canter. Spur it to carry a run into
+// takeoff. Only Unbound's agile mount runs away. Footfalls follow gaits.js, so what is
 // heard and seen is the same beat.
 import { clamp, damp, lerp, smoothstep, wrap } from '../core/math.js';
 import { GAITS, LEGS, gaitFor, strideFor } from './gaits.js';
 
 export const PACE = { back: -1.1, creep: 1.35, walk: 1.7, trot: 4.4, canter: 8.4, gallop: 18.5, swim: 3.0 };
 const GRAVITY = 17, LEAP = 5.8, LOFT = 9;
-const GATHER = 1.6, RUNAWAY = 0.075;   // past its asked pace it gathers GATHER + RUNAWAY x speed, m/s^2: no top
+const GATHER = 1.6, RUNAWAY = 0.075;
+const STRIDE_LIMIT = 48;           // a little above the fastest run carried out of a landing
 const CLIMB = 0.3;                     // the least share of that gather a hill can leave it
 const SPUR = 1.5;                 // urged, it gathers that much harder
 const REIN = 0.9, EASE = 0.25;    // pulled up, or let be: what comes off each second, per m/s over a canter
@@ -291,7 +291,11 @@ export function createMount(land) {
       if (iy < -0.3) ix = iy = 0;
       else m.braced = false;
     }
-    const urged = !!cmd.run && m.busy <= 0;
+    // In the journey the down key is a positive stop. In particular, the
+    // agile body mustn't take it as an order to wheel round a stone.
+    const brake = A?.limit && iy < -0.5 && Math.abs(ix) < 0.42;
+    if (brake) ix = iy = 0;
+    const urged = !!cmd.run && m.busy <= 0 && !brake;
     // Urged with no hand on the rein, it keeps the pace it has and goes where the eyes go.
     const keeping = urged && Math.hypot(ix, iy) <= 0.18 && m.speed > 6 && !m.braced;
     if (keeping) iy = 1;
@@ -305,7 +309,7 @@ export function createMount(land) {
     if (going && !backing) turnWant = wrap(camYaw + Math.atan2(ix, iy) - m.heading);
     // Asked to turn right round at speed, it pulls up first.
     const pulling = Math.abs(turnWant) > 2.2 && m.speed > 3;
-    // `free` is the run itself: asked for a pace and already past it, it only goes faster.
+    // A sustained gallop can still run out over water and give lift to the wings.
     let want = 0, free = false;
     if (backing) want = PACE.back;
     else if (pulling) want = 2.5;
@@ -317,7 +321,7 @@ export function createMount(land) {
       else if (!urged && (land.cutAt?.(m.x, m.z) > 0.25 || (!A && m.held < 1.1 && m.speed < 5))) want = PACE.trot;
       else {
         want = urged ? PACE.gallop : PACE.canter;
-        free = true;
+        free = urged || !!(A && !A.limit);
       }
     }
 
@@ -328,6 +332,10 @@ export function createMount(land) {
     m.slope = damp(m.slope, (ahead - here) / 1.8, 8, dt);
     const grade = clamp(1 - Math.max(0, m.slope - 0.16) * 0.95, 0.22, 1) * (1 + clamp(-m.slope - 0.05, 0, 0.2) * 0.5) * (1 - 0.2 * m.wading);
     if (want > 0 && !keeping) want *= grade;
+    if (A?.pace && urged && going && !pulling && !backing) {
+      want = A.pace;
+      free = false;
+    }
     if (m.swimming) {
       want = clamp(want, -0.8, PACE.swim);
       free = false;
@@ -342,12 +350,14 @@ export function createMount(land) {
         // most of it but never all: while it runs it is always gaining.
         const hill = m.slope / Math.hypot(1, m.slope);
         const gather = (GATHER + RUNAWAY * v) * (urged ? SPUR : 1) * grade;
-        m.speed += Math.max(gather * CLIMB, gather - GRAVITY * hill) * dt;
+        const headroom = A && !A.limit ? 1 : smoothstep(STRIDE_LIMIT, STRIDE_LIMIT - 12, v);
+        m.speed += Math.max(gather * CLIMB, gather - GRAVITY * hill) * dt * headroom;
       } else {
         let rate = want > v ? (v < 8 ? 8.4 : 9.8) : going ? 9.5 + REIN * over : 5.2 + EASE * over;
         if (A) rate *= want > v ? A.gather : pulling ? A.wheel : A.rein;
+        if (brake) rate = Math.max(rate, 26);
         m.speed += clamp(want - v, -rate * dt, rate * dt);
-        if (going && want < v - 1) m.skid = clamp(over / 25);
+        if ((going || brake) && want < v - 1) m.skid = clamp(over / 25);
       }
     } else if (A && going) {
       // In the air it keeps the pace it left the ground (or the sky) with. Reined right back, that

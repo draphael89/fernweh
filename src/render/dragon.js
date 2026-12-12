@@ -102,6 +102,7 @@ uniform float uNight;
 uniform float uFrame;
 uniform float uFire;          // the furnace: 0 cold, rising through the wind-up, 1 while it breathes
 uniform float uHurt;          // a blow just landed
+uniform float uAsh;           // the red star, released when the bond breaks
 uniform vec2 uThroat;         // metres along the body where the throat begins and where the skull does
 uniform vec4 uFlameA;         // its own breath lights it: the flame's root relative to the camera, and how bright
 uniform vec4 uFlameB;         // the flame's far end, and how far its light carries (metres)
@@ -204,6 +205,16 @@ void main() {
     float up = (s - uThroat.x) / (uThroat.y - uThroat.x);
     float lit = trunk ? smoothstep(up - 0.30, up, min(uFire * 1.5, 1.0) * 1.3 - 0.05) * smoothstep(-0.30, 0.12, up) * uFire : 0.0;
     glow += vec3(1.0, 0.30, 0.045) * lit * (plate * (0.50 + 2.4 * seam) + 0.10 * line * (1.0 - plate));
+    if (uAsh > 0.) {
+      // The same scale relief carries a second, hot surface below the
+      // cooled plates. Heat travels along the undersides toward the jaw.
+      vec3 glass = albedo * vec3(.15, .23, .53) + vec3(.003, .006, .016) * (1. + tone);
+      albedo = mix(albedo, glass * (1. - .56 * line), uAsh);
+      rough = mix(rough, .37 + .15 * plate, uAsh);
+      float hot = trunk ? smoothstep(-.28, .7, up) : .21;
+      glow += uAsh * vec3(1., .165, .026) * (line * (.025 + .07 * hot)
+          + hot * (seam * .55 + .011) + uHurt * .16 * line);
+    }
   } else if (vKind == 1) {
     // A sail. vLoom: x from the bones out to the free edge, y across the panel from one finger
     // to the next (behind the arm: from the flank to the last finger).
@@ -227,6 +238,17 @@ void main() {
     albedo *= (0.94 + 0.12 * blotch) * (1.0 - 0.15 * veins) * mix(1.0, 0.66, rooted) * (1.0 + 0.20 * middle);
     thin = clamp(thin * (1.0 - 0.40 * rooted) + 0.20 * middle, 0.0, 1.0);
     if (top) albedo *= vec3(0.62, 0.50, 0.56);         // the upper side is the darker
+    if (uAsh > 0.) {
+      albedo *= mix(vec3(1.), mix(vec3(.10,.10,.40), vec3(.46,.23,.51), blotch * thin), uAsh);
+      thin *= 1. - uAsh * .35;
+      // A few points of hot ash suspended in the membranes. Sample in
+      // rest space so each spark follows the folding skin of the wing.
+      vec2 atlas = vRest.xz * 1.87;
+      float seed = hash12(ivec2(floor(atlas)), 31u);
+      float star = (1. - smoothstep(.01, .105 + fwidth(atlas.x) * .26, length(fract(atlas) - .5))) * step(.83, seed);
+      float dust = star * (1. - smoothstep(.11, .72, fwidth(atlas.x))) * middle;
+      glow += vec3(1., .28, .054) * uAsh * (dust * 1.34 + veins * .09 + blotch * blotch * thin * .036);
+    }
     rough = 0.90;
     ao = 1.0;
   } else if (vKind == 2) {
@@ -365,6 +387,7 @@ export class Dragon {
       uBones: this.hero.bones, uOffset: V.sub(state.pos, view.camera.pos), uBody: this.basis, uAir: this.air,
       uThroat: this.throat, uFlameA: this.jet?.flameA ?? NO_FLAME, uFlameB: this.jet?.flameB ?? NO_FLAME,
       uFire: clamp(state.fire ?? this.body.curves.fire ?? 0), uHurt: clamp(state.hurt ?? 0),
+      uAsh: clamp(state.ash ?? 0),
     });
     this.hero.draw();
   }

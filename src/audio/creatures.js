@@ -9,11 +9,15 @@ const CREATURE_CAP = 8;
 
 export function createCreatures(ctx, buses, noise, rng, voices) {
   // buses: { near, far }
-  function place(distance, pan, loud = 1) {
+  function place(distance, pan, loud = 1, channels = 1) {
     const d = clamp(distance, 0, 20000);
     const out = ctx.createGain();
     out.gain.value = loud / (1 + d / 220);
     const lp = ctx.createBiquadFilter();
+    // A bark's stereo noise and mono tone can end at different times.
+    // Keep the filter stable and preserve mono panning for pure tones.
+    lp.channelCount = channels;
+    lp.channelCountMode = 'explicit';
     lp.type = 'lowpass';
     lp.frequency.value = lerp(14000, 900, smoothstep(30, 2500, d));
     lp.Q.value = 0.4;
@@ -148,7 +152,7 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
 
   function roar(d, now) {
     if (!room('roar', 2)) return;
-    const pl = place(d.distance, d.pan, 0.75);
+    const pl = place(d.distance, d.pan, 0.75, 2);
     const t = now + 0.03;
     const end = rough(t, 105 + rng() * 20, 1.9 + rng() * 0.6, pl, 0.6, 560, pl.nodes);
     // breath through the chest
@@ -231,7 +235,7 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
     const sp = typeof d.sp === 'string' ? d.sp : 'deer';
     if (sp === 'raven' || sp === 'crow') return caw(d, now);
     if (!room('alarm', 3)) return;
-    const pl = place(d.distance, d.pan, 1.0);
+    const pl = place(d.distance, d.pan, 1.0, sp === 'flamingo' ? 1 : 2);
     let t = now + 0.02, end = t;
     if (sp === 'flamingo') {
       // nasal honks
@@ -263,7 +267,7 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
   // ------------------------------------------------------------- water
   function chitter(d, now) {
     if (!room('water', 3)) return;
-    const pl = place(d.distance, d.pan, 0.8);
+    const pl = place(d.distance, d.pan, 0.8, 2);
     const t = now + 0.02;
     // click train
     const n = noiseSrc(noise.white);
@@ -329,7 +333,7 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
 
   function breach(d, now) {
     if (!room('water', 3)) return;
-    const pl = place(d.distance, d.pan, 0.75);
+    const pl = place(d.distance, d.pan, 0.75, 2);
     const t = now + 0.02;
     const n = noiseSrc(noise.white);
     const lp = filt('lowpass', 2500, 0.5);
@@ -405,7 +409,7 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
   function stampede(d, now) {
     if (!room('stampede', 1)) return;
     const size = clamp(typeof d.size === 'number' ? d.size : 0.5, 0, 1);
-    const pl = place(d.distance, d.pan, 0.7 + 0.7 * size);
+    const pl = place(d.distance, d.pan, 0.7 + 0.7 * size, 2);
     const t = now + 0.05;
     const dur = 3 + 5 * size;
     const n = noiseSrc(noise.brown);
@@ -477,7 +481,7 @@ export function createCreatures(ctx, buses, noise, rng, voices) {
     const delay = Math.min(dist / 343, 30);
     const t = now + 0.02 + delay;
     const near = 1 - smoothstep(300, 2500, dist);
-    const pl = place(dist * 0.35, d.pan, 2.2);
+    const pl = place(dist * 0.35, d.pan, 2.2, 2);
     const nodes = pl.nodes;
     // the crack, only when close
     let end = t;

@@ -135,7 +135,7 @@ async function swimTrip() {
 const server = await startServer({ quiet: true });
 try {
   await withPage({ width: 820, height: 460 }, async ({ send, waitFor, evaluate, logs }) => {
-    await send('Page.navigate', { url: server.url + '?seed=217&mode=title&paused=1&quality=.7&calm=1' });
+    await send('Page.navigate', { url: server.url + '?roam=1&seed=217&mode=title&paused=1&quality=.7&calm=1' });
     await waitFor('window.__fernweh?.ready', 'polar coast');
     const model = await evaluate(`(${swimTrip})()`);
 

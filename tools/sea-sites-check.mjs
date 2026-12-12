@@ -41,7 +41,7 @@ try {
       { seed: 1701, x: -3116, z: 9643, id: 'sea--11.34', name: 'Liodra Gate' },
       { seed: 217, x: 7193, z: 7422, id: 'sea-25.26', name: 'Orowen Gate' },
     ]) {
-      await send('Page.navigate', { url: server.url + '?mode=title&paused=1&quality=1&seed=' + site.seed });
+      await send('Page.navigate', { url: server.url + '?roam=1&mode=title&paused=1&quality=1&seed=' + site.seed });
       await waitFor('window.__fernweh?.ready && __fernweh.debug.land.seed === ' + site.seed, 'seed ' + site.seed);
       const seen = await evaluate('(' + approach.toString() + ')(' + JSON.stringify(site) + ')');
       assert.deepEqual(seen.before, seen.after, site.name + ' foundation moved on approach');

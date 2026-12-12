@@ -14,6 +14,38 @@ import { BIOME_GLSL } from '../shaders/biome.js';
 const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 const fract = (x) => x - Math.floor(x);
 
+// Keep the legs in their current stride. A cast turns the thorax against the
+// plant, drives a palm past the opposite shoulder, then follows through at
+// the wrist. The next strike comes from the other side of the silhouette.
+function cast(a, h) {
+  const gather = sstep(0, 0.41, h.charge);
+  const elapsed = h.release - h.swing;
+  const follow = h.swing > 0 ? sstep(0, h.release * 0.68, h.swing) : 0;
+  const strike = follow * (0.53 + 0.47 * sstep(0, 0.064, elapsed));
+  const weight = Math.max(gather, strike);
+  if (weight <= 0) return;
+  const both = h.burst?.age < 0.48 || h.shot?.power >= 2;
+  const arm = h.combo === 1 ? 0 : 1;
+  const side = arm === 1 ? 1 : -1;
+  const mix = (p, q) => p.map((v, i) => v + (q[i] - v) * weight);
+  const twist = side * (0.46 * gather - 0.62 * strike);
+  a.chest = mix(a.chest, [-0.23 * gather + 0.28 * strike, twist, side * 0.14]);
+  a.head = mix(a.head, [0.15 * gather - 0.22 * strike, -twist * 0.72, 0]);
+  a.pelvis[1] -= twist * 0.18;
+  a.drop -= 0.09 * weight;
+  for (const i of [0, 1]) {
+    const lead = both || i === arm, sign = i === 0 ? 1 : -1;
+    a.arm[i] = mix(a.arm[i], lead
+      ? [-0.51 - 1.08 * strike, -twist * 0.55, sign * (0.47 + 0.44 * gather)]
+      : [0.23, 0, sign * 0.71]);
+    const bend = lead ? -0.22 - 1.86 * gather : -0.58;
+    a.fore[i] += (bend - a.fore[i]) * weight;
+    a.twist[i] += sign * 0.57 * weight;
+  }
+  a.cast = weight;
+  a.sing = weight * 1.52;
+}
+
 const SCARF = [0.58, 0.265, 0.053];
 const SCARF_DEEP = [0.28, 0.095, 0.027];
 const RIBBON_CROSS = [-1, -0.91, -0.75, -0.38, 0, 0.38, 0.75, 0.91, 1];
@@ -120,6 +152,7 @@ uniform float uRead;
 uniform vec4 uEclipse;     // body-space bulb position and relative intensity
 uniform vec3 uCelestial;   // starlight, umbra, corona material slots
 uniform float uPulse;
+uniform vec2 uOath;
 uniform mat3 uBasis;
 in vec3 vRel;
 in vec3 vNormal;
@@ -219,9 +252,18 @@ void main() {
          * uEclipse.w * (0.016 / (0.024 + r2)) * (1.0 - smoothstep(0.11, 0.49, r2));
   }
   col += vec3(1.0, 0.62, 0.25) * edge * 3.0 * (1.0 - uAppear * 0.6);
+  if (uOath.y > 0. || abs(uOath.x) > 0.) {
+    vec3 tint = uOath.x < 0. ? vec3(1.,.14,.022) : vec3(.17,.78,1.);
+    float pulse = .5+.5*cos(vRest.y*11.-uPulse);
+    col += tint * (.16*abs(uOath.x)*metal*pulse + uOath.y*(.21*metal + rim*.59));
+  }
   oColor = vec4(col, 1.0);
   oDist = -dist;
 }`;
+
+// A rotation into world space preserves the costume's asymmetric cut
+// and winding. The Hart's crown shares this basis and the live head bone.
+export const keeperBasis = h => [-Math.cos(h), 0, -Math.sin(h), 0, 1, 0, Math.sin(h), 0, -Math.cos(h)];
 
 export class Wanderer {
   static async load(gl) {
@@ -508,6 +550,7 @@ export class Wanderer {
       }
     }
     a.sing = this.songBlend * (0.80 + 0.20 * Math.sin(time * 0.9));
+    if (w.hero && w.anim !== 'hurt' && w.anim !== 'dodge') cast(a, w.hero);
     return a;
   }
 
@@ -550,7 +593,8 @@ export class Wanderer {
       if (gaitWeight) {
         const key = this.gait.sample(name);
         const carryingBook = w.anim === 'read' && i > 0 && i < 7;
-        if (key && !carryingBook) local = { ...mixPose(local, key, gaitWeight) };
+        const weight = a.cast && i > 0 && i < 7 ? gaitWeight * (1 - a.cast) : gaitWeight;
+        if (key && !carryingBook) local = { ...mixPose(local, key, weight) };
         if (i === 0) local.q = compose(axis(Z, -(w.lean || 0) * this.gait.weight * 0.14), local.q);
       }
       if (keys && blend > 0) {
@@ -883,6 +927,14 @@ export class Wanderer {
     this.gait?.advance(w, dt);
     const a = this.pose(w, time);
     const B = this.bones(a, w, dt);
+    if (w.hero?.shot || w.hero?.charge > 0 || w.hero?.counter) {
+      // Use the posed hand after the gait, gesture and cast have blended.
+      // Only this picture gets an attachment. Gameplay never reads the rig.
+      const arm = B[w.hero.combo === 1 ? 5 : 6];
+      const [x, y, z] = add(arm.t, mv(arm.R, [0, -FORE - .095, .033]));
+      const c = Math.cos(w.heading), s = Math.sin(w.heading);
+      w.palm = [w.x - c*x + s*z, w.y + y, w.z - s*x - c*z];
+    }
     if (this.drape) {
       const wind = w.wind || [0,0];
       const ground = w.groundAt ? (x,z) => w.groundAt(-x,-z) : null;
@@ -911,9 +963,9 @@ export class Wanderer {
     const h = w.heading;
     const uniforms = {
       uOffset: [w.x - cam[0], w.y - cam[1], w.z - cam[2]],
-      // A rotation into world space preserves the costume's asymmetric cut and winding.
-      uBasis: [-Math.cos(h), 0, -Math.sin(h), 0, 1, 0, Math.sin(h), 0, -Math.cos(h)],
+      uBasis: keeperBasis(h),
       uAppear: w.appear ?? 1, uSing: this.sing, uRead: this.read, uEclipse: this.eclipse, uPulse: this.pulse, uCelestial: this.celestial,
+      uOath: [w.oath === 'mercy' ? 1 : w.oath === 'thorn' ? -1 : 0, w.hero ? Math.max(w.hero.flare, this.sing * 0.75) : 0],
     };
     (depth ? this.bodyDepth : this.bodyProgram).use(frame, uniforms, { uBones: this.hero.bones });
     this.hero.draw();

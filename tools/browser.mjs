@@ -64,8 +64,8 @@ export async function withPage({ width = 1600, height = 900, scale = 1, mobile =
       pending.set(id, { r, j });
       ws.send(JSON.stringify({ id, method, params }));
     });
-    const evaluate = async (expr) => {
-      const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+    const evaluate = async (expr, { userGesture = false } = {}) => {
+      const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true, userGesture });
       if (res.exceptionDetails) throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text);
       return res.result.value;
     };
@@ -80,6 +80,9 @@ export async function withPage({ width = 1600, height = 900, scale = 1, mobile =
       throw new Error(`did not reach: ${what}\n${logs.slice(-30).join('\n')}`);
     };
     await send('Page.enable');
+    // The game and deferred artwork now exceed the browser's default 250
+    // entries. Keep late fetches visible to the asset lifetime checks.
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: 'performance.setResourceTimingBufferSize(2048)' });
     await send('Runtime.enable');
     await send('Log.enable');
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile });

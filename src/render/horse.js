@@ -218,6 +218,9 @@ ${WORLD_GLSL}
 ${CUT_GLSL_HORSE}
 uniform float uNight;
 uniform float uWetCoat;
+uniform float uSpirit;
+uniform float uOath;
+uniform float uTime;
 uniform float uFrame;
 in vec3 vRel;
 in vec3 vNormal;
@@ -349,6 +352,10 @@ void main() {
     float wet = uWetCoat * (1.0 - smoothstep(0.05, 0.5, wp.y));
     col = mix(col, col * 0.62 + skyLight(r) / PI * 0.06, wet);
   } else if (vKind == 3) {
+    if (uOath > .5 && uSpirit < -1.5) {
+      vec3 ends = uOath > 1.5 ? vec3(.65,.064,.029) : vec3(.03,.23,.31);
+      albedo = mix(albedo, ends, smoothstep(.42,1.,vCard.x)*.82);
+    }
     float wrapped = pow(clamp((ndl + 0.75) / 1.75, 0.0, 1.0), 1.5);
     float deep = mix(1.0, ao, 0.55);
     col = albedo * (sun * wrapped * deep + skyLight(n) * ao * 0.96 + uMoonLight * max(dot(n, uMoonDir) * 0.6 + 0.4, 0.0)) / PI;
@@ -385,6 +392,15 @@ void main() {
   }
   col += rim * (sun * (0.025 + pow(toSun, 2.0) * 0.070) + skyLight(vec3(0.0, 1.0, 0.0)) * 0.032) * (0.14 + albedo * 1.15) * ao;
   col += vColor * vec3(0.020, 0.036, 0.064) * uNight * (1.0 + rim * 5.0);
+  if (uSpirit > -1.5) {
+    // A dark mare with the night sky under her skin. The crests of the
+    // mane and the tail catch light first when a star is turned aside.
+    vec3 tint = mix(vec3(1.0,0.047,0.012),vec3(0.21,0.79,1.0),smoothstep(-0.6,0.65,uSpirit));
+    vec3 p = vRest * 28.0;
+    float glint = smoothstep(0.74,0.99,noise3h(p)) * (0.4+0.4*cos(uTime*3.1+vRest.y*14.0));
+    float hair = vKind == 3 ? .57 + .36 * sin(vRest.y * 8.0 + uTime) : 0.0;
+    col = col * vec3(.07,.14,.31) + tint * (.055 + .82 * rim + hair + glint + max(0.,uSpirit-1.));
+  }
   if (uAppear < 0.999) col += vec3(1.0, 0.72, 0.34) * (1.0 - smoothstep(0.0, 0.16, born)) * 2.2;
   oColor = vec4(col, 1.0);
   oDist = -length(vRel);
@@ -401,6 +417,15 @@ export class HorseView {
 
   constructor(gl, hero) {
     this.gl = gl;
+    if (hero instanceof HorseView) {
+      this.program = hero.program;
+      this.depth = hero.depth;
+      this.hero = new HeroMesh(gl, hero.hero);
+      this.strands = hero.strands;
+      this.warmed = hero.warmed;
+      this.snap();
+      return;
+    }
     this.program = program(gl, 'horse', VS, FS);
     this.depth = program(gl, 'horse-shadow', VS, SHADOW_FS);
     this.hero = new HeroMesh(gl, hero);
@@ -446,7 +471,8 @@ export class HorseView {
     shader.use(frame, {
       uBones: this.hero.bones, uStrands: this.strands,
       uOffset: V.sub([m.x, m.y, m.z], view.camera.pos),
-      uAppear: m.appear ?? 1, uStir: this.stir,
+      uAppear: m.appear ?? 1, uStir: this.stir, uSpirit: m.spirit ?? -2,
+      uOath: !view.crossing?.oath ? 0 : view.crossing.oath === 'thorn' ? 2 : 1,
       uWetCoat: m.anim === 'swim' || m.y < 0 ? 1 : 0,
     }, extra);
     this.hero.draw();
@@ -516,7 +542,8 @@ export class OtherHorse extends HorseView {
   theirs(view) {
     if (this.asked !== view) {
       this.asked = view;
-      this.seenAs = view.friendMount ? { ...view, mount: view.friendMount } : null;
+      const mount = view.friendMount || view.crossing?.herd?.mare || view.crossing?.parting?.mare;
+      this.seenAs = mount ? { ...view, mount } : null;
     }
     return this.seenAs;
   }

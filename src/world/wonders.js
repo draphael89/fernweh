@@ -4,6 +4,7 @@ import { V, TAU, clamp, lerp, smoothstep } from '../core/math.js';
 import { readJson, writeJson } from '../core/storage.js';
 import { dominantBiome } from './biomes.js';
 import { FAR_FROM, HOME_RADIUS } from './provinces.js';
+import { reunion } from './pod.js';
 
 // How high a wonder stands on ground of height h; isles float `lift` above theirs.
 const standing = (kind, h, lift) => (kind === 'arch' ? clamp(h, -6, 40) : kind === 'isles' ? Math.max(h, 0) + lift : kind === 'tree' ? Math.max(h, 1) : Math.max(h, 0));
@@ -40,8 +41,8 @@ export function landName(biome, x, z, seed) {
 }
 
 export class Wonders {
-  constructor(land, seed, spawn, { persist = true } = {}) {
-    Object.assign(this, { land, seed, spawn, persist });
+  constructor(land, seed, spawn, { persist = true, editor = false } = {}) {
+    Object.assign(this, { land, seed, spawn, persist, editor });
     this.key = `fernweh:${seed}`;
     this.found = persist ? readJson(this.key, {}) : {};
     this.cells = new Map();
@@ -85,12 +86,19 @@ export class Wonders {
       spot = this.bestSpot(kind, x, z, rng, spread * (1 + tries * 0.8));
       if (fits(spot)) break;
     }
-    if (Math.hypot(spot.x, spot.z) > FAR_FROM) spot = this.asItIs(spot, this.land.query([[spot.x, spot.z]], 16)[0]);
+    if (this.reshaped(spot)) spot = this.asItIs(spot, this.land.query([[spot.x, spot.z]], 16)[0]);
     return { ...spot, fits: fits(spot) };
   }
 
-  // A spot chosen in the far lands, on the ground that is there now; `first` keeps the height
-  // it was chosen at. Ground the far lands have not moved is the ground it always was.
+  // The far lands, the new summit and the headland can all have moved
+  // under a pin. Keep its chart location, then check its actual height.
+  reshaped({ x, z }) {
+    return Math.hypot(x, z) > FAR_FROM || this.seed === 42 && (
+      Math.abs(x + 2792) < 112 && Math.abs(z - 3224) < 112 ||
+      x > 1300 && x < 3090 && z > 4640 && z < 6900
+    );
+  }
+
   asItIs(spot, real) {
     return Math.abs(real.h - spot.h) < 0.01 ? spot : { ...spot, ...real, first: spot.h };
   }
@@ -111,7 +119,7 @@ export class Wonders {
   bestSpot(kind, x, z, rng, spread) {
     const points = [[x, z]];
     for (let i = 0; i < 40; i++) points.push([x + rng.range(-spread, spread), z + rng.range(-spread, spread)]);
-    return this.scoreSpot(kind, points, this.land.query(points, 16, false, true));
+    return this.scoreSpot(kind, points, this.land.query(points, 16, false, 'chart'));
   }
 
   settleAsync(kind, x, z, rng, spread, onDone) {
@@ -124,14 +132,14 @@ export class Wonders {
       this.land.queryAsync(points, 16, (info) => {
         const spot = this.scoreSpot(kind, points, info);
         if (!fits(spot) && tries < 3) attempt(tries + 1);
-        else if (Math.hypot(spot.x, spot.z) <= FAR_FROM) onDone({ ...spot, fits: fits(spot) });
+        else if (!this.reshaped(spot)) onDone({ ...spot, fits: fits(spot) });
         else {
           this.land.queryAsync([[spot.x, spot.z]], 16, ([real]) => {
             const stands = this.asItIs(spot, real);
             onDone({ ...stands, fits: fits(stands) });
           });
         }
-      }, false, true);
+      }, false, 'chart');
     };
     attempt(0);
   }
@@ -154,6 +162,8 @@ export class Wonders {
     const at = (d, off) => [x + Math.sin(yaw + off) * d, z - Math.cos(yaw + off) * d];
     const arch = this.settle('arch', ...at(1500, -0.12), rng, 420);
     this.departure = this.frameArch(arch);
+    // Unbound sites and saved cuts depend on its original opening heading.
+    if (this.editor) this.departure.yaw -= 0.085;
     this.add('arch', arch, 'home-arch', rng, { yaw: -this.departure.bearing });
     const isles = this.settle('isles', ...at(4300, 0.42), rng, 600);
     const high = this.add('isles', isles, 'home-isles', rng);
@@ -178,8 +188,10 @@ export class Wonders {
       const angle = bearing + offset;
       return { angle, offset, points: range.map((r) => [arch.x + Math.sin(angle) * r, arch.z - Math.cos(angle) * r]) };
     });
-    const samples = this.land.query(shots.flatMap((s) => s.points), 18);
-    let best = { ...this.spawn, bearing, yaw: bearing - 0.085 }, low = Infinity;
+    const samples = this.land.query(shots.flatMap((s) => s.points), 18, false, 'chart');
+    // Frame the shot with the camera. Steering the bird to one side for composition
+    // puts it straight into the pier on a hands-off approach.
+    let best = { ...this.spawn, bearing, yaw: bearing }, low = Infinity;
     for (const [i, shot] of shots.entries()) {
       const heights = samples.slice(i * range.length, (i + 1) * range.length).map((s) => s.h);
       if (heights[0] >= -1 || Math.max(...heights.slice(0, 4)) > y - 30) continue;
@@ -187,7 +199,7 @@ export class Wonders {
       const score = horizon + Math.abs(shot.offset) * 0.015;
       if (score >= low) continue;
       low = score;
-      best = { x: shot.points[0][0], y, z: shot.points[0][1], yaw: shot.angle - 0.085, bearing: shot.angle };
+      best = { x: shot.points[0][0], y, z: shot.points[0][1], yaw: shot.angle, bearing: shot.angle };
     }
     return best;
   }
@@ -224,10 +236,10 @@ export class Wonders {
     const coords = pts.map((p) => [p[0], p[2]]);
     if (async && this.land.queryAsync) {
       this.land.queryAsync(coords, 8, (info) => {
-        if (was) this.land.queryAsync(coords, 8, (before) => finish(info, before), false, true);
+        if (was) this.land.queryAsync(coords, 8, (before) => finish(info, before), false, 'chart');
         else finish(info);
       });
-    } else finish(this.land.query(coords, 8), was ? this.land.query(coords, 8, false, true) : null);
+    } else finish(this.land.query(coords, 8), was ? this.land.query(coords, 8, false, 'chart') : null);
   }
 
   // A tree that found only water is an arch. Where the far lands have raised the ground under
@@ -300,12 +312,28 @@ export class Wonders {
   }
 
   makeWhale() {
-    const { x, z, yaw } = this.spawn;
+    const { x, z, yaw } = this.departure;
+    const arch = this.list.find(w => w.id === 'home-arch');
+    const along = Math.hypot(arch.pos[0] - x, arch.pos[2] - z) - 710;
     this.whale = {
-      centre: [x + Math.sin(yaw - 0.55) * 3000, 760, z - Math.cos(yaw - 0.55) * 3000],
-      angle: 1.2, radius: 820, pos: [0, 0, 0], yaw: 0, pitch: 0, song: 14, found: !!this.found.whale,
+      centre: [x + Math.sin(yaw) * along, 230, z - Math.cos(yaw) * along],
+      angle: yaw + Math.PI * 1.5 - 0.31, radius: 510, pos: [0, 0, 0], yaw: 0, pitch: 0, song: 22, found: !!this.found.whale,
       id: 'whale', kind: 'whale', name: 'The Old Singer', line: LINES.whale[0], away: 0,
     };
+    this.roost(...this.whale.centre);
+  }
+
+  // The singer circles a whole valley. Sample the rim once on arrival, including
+  // on the far plateau where sea level can be kilometres below the ground.
+  roost(x, height, z, duration = 0) {
+    const w = this.whale;
+    w.travel = duration ? { from: w.pos, yaw: w.yaw, time: 0, duration } : null;
+    const rim = Array.from({ length: 64 }, (_, i) => {
+      const a = TAU * i / 64;
+      return [x + Math.cos(a) * w.radius, z + Math.sin(a) * w.radius];
+    });
+    const floor = this.land.query(rim, 16);
+    w.centre = [x, Math.max(height, ...floor.map(p => p.h + 202)), z];
     this.moveWhale(0);
   }
 
@@ -319,6 +347,19 @@ export class Wonders {
     // Facing along the circle.
     w.yaw = Math.atan2(-Math.sin(w.angle), -Math.cos(w.angle));
     w.pos = [x, y, z];
+    if (w.travel) {
+      const trip = w.travel;
+      trip.time += dt;
+      const u = smoothstep(0, trip.duration, trip.time);
+      const course = Math.atan2(x - trip.from[0], trip.from[2] - z);
+      const turn = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
+      w.yaw = turn(turn(trip.yaw, course, smoothstep(0, 0.1, u)), w.yaw, smoothstep(0.9, 1, u));
+      w.pos = V.lerp(trip.from, w.pos, u);
+      w.pos[1] += Math.sin(u * Math.PI) * 170;
+      w.pos[1] = Math.max(w.pos[1], this.land.surfaceAt(w.pos[0], w.pos[2]) + 85);
+      if (trip.time >= trip.duration) w.travel = null;
+    }
+    if (w.reunion) reunion(w.reunion, w, (px, pz) => this.land.surfaceAt(px, pz));
   }
 
   discover(w) {
@@ -327,7 +368,8 @@ export class Wonders {
     this.found[w.id] = { name: w.name, kind: w.kind, line: w.line, x: Math.round(w.pos[0]), z: Math.round(w.pos[2]), at: Object.keys(this.found).length };
     if (Number.isFinite(w.depth)) this.found[w.id].depth = w.depth;
     this.save();
-    const entry = { kind: w.kind, name: w.name, line: w.line };
+    const entry = { id: w.id, kind: w.kind, name: w.name, line: w.line };
+    if (Number.isFinite(w.depth)) entry.depth = w.depth;
     if (w.quiet) entry.quiet = true;
     this.events.push(['discover', entry]);
   }
@@ -374,7 +416,7 @@ export class Wonders {
       w.away += dt;
       if (w.away > 25) {
         w.away = 0;
-        w.centre = [p[0] + Math.sin(bird.yaw + 0.5) * 6500, 820, p[2] - Math.cos(bird.yaw + 0.5) * 6500];
+        this.roost(p[0] + Math.sin(bird.yaw + 0.5) * 6500, 820, p[2] - Math.cos(bird.yaw + 0.5) * 6500);
       }
     } else w.away = 0;
   }

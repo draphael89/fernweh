@@ -20,7 +20,7 @@ const far = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
 const server = await startServer({ quiet: true, root: arg('--root', undefined) });
 try {
   await withPage(PHONE, async ({ send, evaluate, waitFor, logs, sleep }) => {
-    const url = `${server.url}index.html?seed=7&quality=0.3&music=0`;
+    const url = `${server.url}index.html?roam=1&seed=7&quality=0.3&music=0`;
     const load = async (how) => {
       await how();
       await waitFor('window.__fernweh && window.__fernweh.ready && !window.old', 'the world');

@@ -1,5 +1,5 @@
-// The judge of speed, through the real inputs: standing to full gallop, a run that never
-// stops gathering, and the bird's sprint from cruise. Each claim has a control: no input must
+// The judge of speed, through the real inputs: canter, full gallop, a sustained
+// sprint, and the bird's sprint from cruise. Each claim has a control: no input must
 // show no speed, and a pace only kept must not grow.   node tools/speed.mjs
 import { startServer } from './serve.mjs';
 import { withPage } from './browser.mjs';
@@ -66,12 +66,8 @@ try {
     say(h0.top < 2, 'control: no input, no gallop', `top ${h0.top.toFixed(1)} m/s`);
     const r = await run(['up']), u = await run(['up', 'dive']);
     const list = (a) => a.map((v) => v.toFixed(0)).join(', ');
-    // Over real ground a hill or a tree broken through costs a little, so the claim is not
-    // that every stretch gains more than the last: it never loses, and the last ten seconds
-    // gain more than the first ten.
-    const rising = (a) => a.every((v, i) => i === 0 || v > a[i - 1]) && a[4] - a[2] > a[2] - a[0];
-    say(rising(r.at) && r.at[4] > 100, 'forward alone runs without a top, and the faster the faster', `m/s at 5, 10, 15, 20, 25 s: ${list(r.at)}`);
-    say(rising(u.at) && u.at.every((v, i) => v > r.at[i]), 'urged, it gathers harder', `m/s at 5, 10, 15, 20, 25 s: ${list(u.at)}`);
+    say(r.at.every(v => v > 5 && v < 12), 'forward holds a steerable canter on uneven ground', `m/s at 5, 10, 15, 20, 25 s: ${list(r.at)}`);
+    say(u.at[0] > 17 && u.at[4] > 40 && u.at.every((v, i) => v > r.at[i] && v <= 48.01), 'spurring builds to a bounded gallop', `m/s at 5, 10, 15, 20, 25 s: ${list(u.at)}`);
     say(Math.abs(r.kept - r.at[4]) < r.at[4] * 0.05, 'control: a pace only kept does not grow', `${r.at[4].toFixed(0)} m/s, then ${r.kept.toFixed(0)} after five seconds kept`);
     const b = await bird(true), b0 = await bird(false);
     say(b.reach !== null && b.reach <= 3, 'bird sprint from cruise', `from ${b.from.toFixed(0)} m/s, 90 m/s after ${b.reach?.toFixed(2)} s, top ${b.top.toFixed(0)}`);

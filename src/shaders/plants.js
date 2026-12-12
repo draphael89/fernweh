@@ -28,6 +28,11 @@ uniform int uKind;          // 0 trees, 1 grass, 2 things at your feet, 3 the un
 uniform int uN;
 uniform float uCell, uLod;
 uniform sampler2D uTiles;
+uniform vec2 uRun[9];
+uniform vec3 uBell;
+uniform vec4 uHunt;
+uniform vec3 uGlade;
+uniform vec4 uMeadow;
 layout(location = 0) out vec4 oA;
 layout(location = 1) out vec4 oB;
 layout(location = 2) out vec4 oC;
@@ -35,6 +40,34 @@ layout(location = 3) out vec4 oD;
 
 float snowAt(float h, vec2 clim, Biome b) {
   return max(smoothstep(0.0, 160.0, h - snowLine(clim.x) + 90.0), b.frost * 0.8);
+}
+
+// An open swathe of flowers through the wood. The lengths and the bend of
+// the path are the same ones the mare follows, even in a different seed.
+float clearing(vec2 p) {
+  if (uBell.z < 0.5) return 1.0;
+  float gap = smoothstep(40.0, 63.0, length(p - uBell.xy));
+  // In other seeds the den may lie inside a forest. Keep enough space
+  // to read a charge and ride from the clearing to the stone. The trail
+  // fans out downhill past it so the first wingbeat clears the canopy.
+  vec2 trail = uHunt.zw - uHunt.xy;
+  float len = max(length(trail), .1);
+  vec2 dir = trail / len;
+  float run = clamp(dot(p - uHunt.zw, dir), -len, 145.);
+  float side = length(p - uHunt.zw - dir * run);
+  float flare = smoothstep(-16., 78., run);
+  gap = min(gap, smoothstep(10.,19.,side - 16. * flare));
+  gap = min(gap, smoothstep(45.,65.,length(p-uHunt.xy)));
+  gap = min(gap, smoothstep(22.,35.,length(p-uHunt.zw)));
+  if (uGlade.z > .5) gap = min(gap, smoothstep(43., 65., length(p - uGlade.xy)));
+  if (any(lessThan(p, uMeadow.xy)) || any(greaterThan(p, uMeadow.zw))) return gap;
+  float d = 100.0;
+  for (int i = 1; i <= 8; i++) {
+    vec2 a = uRun[i - 1], b = uRun[i] - a;
+    d = min(d, length(p - a - clamp(dot(p - a, b) / max(dot(b, b), 0.1), 0.0, 1.0) * b));
+  }
+  d += gnoise(p / 27.0) * 6.0 + gnoise(p / 9.0) * 2.0;
+  return min(gap, smoothstep(23.0, 42.0, d));
 }
 
 void main() {
@@ -57,6 +90,8 @@ void main() {
   vec4 grove = groveAt(wp);
   vec3 cut = cutStroke(wp);
   float cutFrom = cut.y > 0.0 ? cutReach(cut.x, cut.z) : 1000.0;
+  float cover = clearing(wp);
+  if ((uKind == 0 || uKind == 3) && r2.x >= cover) return;
 
   if (uKind == 0) {
     if (cutFrom < CUT_HALF + 2.5) return;
@@ -65,6 +100,17 @@ void main() {
     float pineShare = coniferShare(wp, t.x, clim, b);
     int species = r2.z < b.lagoon * 0.8 ? 2 : r2.z < b.lagoon * 0.8 + b.desert ? 3 : (r2.w < pineShare ? 0 : 1);
     float density = treeStands(wp, t, steep, b);
+    // Broken stands ring the saddle above the bay. Leave the whole
+    // approach sightline to the Hart and the downhill ride clear.
+    if (uSeed == 42u && uBell.z > .5 && wp.y > 5510. && wp.y < 6010. && abs(wp.x - 1490.) < 175.) {
+      float d = length(wp - vec2(1500.,5710.));
+      float rim = smoothstep(54.,78.,d) * (1.-smoothstep(126.,183.,d));
+      rim *= smoothstep(5740.,5775.,wp.y) + (1.-smoothstep(5740.,5775.,wp.y))*smoothstep(38.,98.,abs(wp.x-1500.));
+      float patchy = smoothstep(-.52,.31,gnoise(wp / 39.)+.31*gnoise(wp/12.));
+      float stand = rim * (1.-smoothstep(.12,.33,steep)) * (.05+.57*patchy);
+      if (stand > density && r2.w < .63) species = 0;
+      density = max(density,stand);
+    }
     if (species == 3) density = max(density, b.desert * 0.06 * step(steep, 0.18) * step(4.0, t.x));
     // Where the canopy shuts the wood is tall: fewer stems, further apart, their crowns high over
     // clear boles, with room to ride between them. (Palms and desert scrub keep their own ways.)
@@ -183,7 +229,7 @@ void main() {
   if (uKind == 2) {
     // Stones, ferns, flowers, mushrooms, fallen wood and bushes, by what the land is like.
     if (t.x < 0.35) return;
-    float forest = treeStands(wp, t, steep, b);
+    float forest = treeStands(wp, t, steep, b) * cover;
     float beach = (1.0 - smoothstep(2.6, 6.2, t.x + n2 * 2.2)) * (1.0 - smoothstep(0.12, 0.3, steep));
     float grassy = (1.0 - smoothstep(0.3, 0.45, steep)) * (1.0 - smoothstep(line + 150.0, line + 450.0, t.x));
     float snow = snowAt(t.x, clim, b) * smoothstep(snowHeight - 60.0, snowHeight + 60.0, t.x + 90.0);
@@ -314,7 +360,7 @@ void main() {
   density *= mix(0.51, 0.98, stand);
   if (r.z > density * thin) return;
   bool fine = uCell < 0.8, tussock = uCell > 2.0;
-  float wood = treeStands(wp, t, steep, b);
+  float wood = treeStands(wp, t, steep, b) * cover;
   // Under a closed canopy the far tussocks are never seen from above.
   if (tussock && r.x < wood * 0.85) return;
   // Thick in their patches, and a scatter of them through every meadow.

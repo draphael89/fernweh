@@ -665,7 +665,9 @@ async function live(kit) {
     await mouse('mouseReleased', at[0], at[1], 'left', 0);
   };
   const ready = (what) => waitFor(`!window.__gone && window.__fernweh && window.__fernweh.ready && document.querySelector('#begin')`, what, BOOT);
-  await kit.open(BASE, { stepped: false });
+  // The two sandbox choices live on the free-flight title. The journey
+  // starts on foot and keeps the shortcut hidden until the reunion.
+  await kit.open(BASE + '&roam=1', { stepped: false });
   await ready('the title');
   const title = await evaluate(`({ begin: document.querySelector('#begin')?.textContent, unbound: document.querySelector('#unbound')?.textContent, shown: !document.querySelector('#unbound')?.hidden, first: document.querySelector('#title .ways button')?.id, mode: __fernweh.info().mode, fetched: ${FETCHED} })`);
   claim('the title offers Take wing, and Unbound beside it', title.begin === 'Take wing' && title.unbound === 'Unbound' && title.shown && title.first === 'begin' && title.mode === 'title');
@@ -769,7 +771,7 @@ async function live(kit) {
 async function thumbs(kit) {
   const { evaluate, waitFor } = kit;
   console.log('\nIn the hand');
-  await kit.open(BASE, { stepped: false });
+  await kit.open(BASE + '&roam=1', { stepped: false });
   await waitFor(`!window.__gone && window.__fernweh && window.__fernweh.ready && document.querySelector('#begin')`, 'the title, in the hand', BOOT);
   const title = await evaluate(`({ coarse: matchMedia('(hover: none) and (pointer: coarse)').matches, begin: document.querySelector('#begin')?.textContent, hidden: document.querySelector('#unbound')?.hidden, seen: (() => { const r = document.querySelector('#unbound').getBoundingClientRect(); return r.width * r.height > 0; })(), mode: __fernweh.info().mode, fetched: ${FETCHED} })`);
   claim('where there are thumbs and no keys the title offers Take wing and not Unbound', title.coarse && title.begin === 'Take wing' && title.hidden === true && !title.seen && title.mode === 'title' && title.fetched.length === 0, `a touch screen: ${title.coarse}; the Unbound button: ${title.seen ? 'on the screen' : 'not offered'}`);

@@ -10,7 +10,7 @@ import { withPage } from './browser.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const trace = process.argv.includes('--trace');
-const GAME = 'index.html?seed=42&paused=1&quality=1&compass=0';
+const GAME = 'index.html?roam=1&seed=42&paused=1&quality=1&compass=0';
 const STEP = 1 / 120;
 // Every key the game binds to an action (KEYS in src/core/input.js) but Space, which on the title
 // is one of the two keys that begin, and is pressed last for that.

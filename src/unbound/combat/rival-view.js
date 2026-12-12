@@ -1,6 +1,6 @@
 // How a rival wizard is drawn: with the game's own figure on foot (src/render/creature-wanderer.js)
 // and the game's own bird on the wing (src/render/bird.js OtherBird), a second and third of each
-// that are fetched the first time a rival stands in the world and never before. The glow the
+// that are prepared the first time a rival stands in the world and never before. The glow the
 // figure wears is turned up while a cast gathers, so that the warning is on the body too.
 import { Wanderer } from '../../render/creature-wanderer.js';
 import { OtherBird } from '../../render/bird.js';
@@ -17,7 +17,7 @@ export function createRivalView(S) {
     if (fig.asked) return fig;
     fig.asked = true;
     Wanderer.load(gl).then((w) => { fig.foot = w; }).catch((e) => console.warn('unbound combat: no figure for a rival', e));
-    OtherBird.load(gl, `ubRivalWing${slot}`).then((b) => { fig.wing = b; }).catch((e) => console.warn('unbound combat: no bird for a rival', e));
+    fig.wing = new OtherBird(S.game.bird, `ubRivalWing${slot}`);
     return fig;
   }
   const each = (view, fn) => {

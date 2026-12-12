@@ -9,7 +9,7 @@ try {
   await withPage({ width: 960, height: 540 }, async ({ send, evaluate, waitFor, logs }) => {
     await send('Page.navigate', { url: server.url + '?seed=42&paused=1&quality=1&mode=title' });
     await waitFor('window.__fernweh?.ready', 'game');
-    await evaluate("document.getElementById('sea').click(); __fernweh.step(8); true");
+    await evaluate("__fernweh.begin(true); __fernweh.step(8); true");
     const key = (code) =>
       send('Input.dispatchKeyEvent', { type: 'keyDown', code }).then(() =>
         send('Input.dispatchKeyEvent', { type: 'keyUp', code }),
@@ -63,7 +63,7 @@ try {
     const sounding = await evaluate(`(async () => {
       const f = __fernweh, d = f.debug;
       const { blueHoleCell, nearbyBlueHole } = await import('/src/world/blue-holes.js');
-      document.getElementById('sea').click();
+      __fernweh.begin(true);
       const { x, z, radius } = blueHoleCell(1701, -7, 18);
       f.teleport({ x, y: 35, z });
       const r = radius * 1.13;

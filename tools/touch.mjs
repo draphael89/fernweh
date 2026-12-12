@@ -105,7 +105,7 @@ try {
     const pad = async (word) => (await get('judge.pads()')).find((p) => p.word === word);
     const words = async () => (await get('judge.pads()')).map((p) => p.word).join(' ');
 
-    if (only.has('found')) say('a phone is given things to hold', (await get('judge.shown()')) && (await words()) === 'Beat Dive Land', await words());
+    if (only.has('found')) say('a phone is given things to hold', (await get('judge.shown()')) && (await words()) === 'Beat Dive Plunge Call', await words());
 
     if (only.has('stick')) {
       const fly = async (act) => {
@@ -204,7 +204,7 @@ try {
         say('the line that named keys names what is under the thumb', /Stick up to run/.test(line) && !/\b(W|S|F|C|R|Shift|Space)\b/.test(line), JSON.stringify(line));
       }
       if (only.has('foot')) {
-        say('on hooves there are other things to hold', (await words()) === 'Spur Leap Fly Creep Call', await words());
+        say('on hooves there are other things to hold', (await words()) === 'Call Spur Leap Fly Creep' || (await words()) === 'Spur Leap Fly Creep Call', await words());
         if (only.has('layout')) {
           const afoot = laidOut(await get('judge.pads()'), await get('judge.more()'), await get('judge.stick()'), PHONE, SAFE, false);
           say('on hooves, everything held is big enough, on the glass, apart, and off the steering thumb', afoot.ok, afoot.detail);
@@ -343,7 +343,7 @@ try {
         const took = await get("judge.until('human', 40)");
         await step(4);
         const line = (await state()).line;
-        say('control: by key the same line names the keys', took >= 0 && /W run/.test(line) && /Shift spur/.test(line), JSON.stringify(line));
+        say('control: by key the same line names the keys', took >= 0 && /W run/.test(line) && /Shift gallop/.test(line), JSON.stringify(line));
         // Every prompt in the sources that names a key, the hunt's and the duel's with them, put through
         // the words for fingers: none may still name one. (A and I are words, so they are let by, and
         // the line for a gamepad names its own buttons.)

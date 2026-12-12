@@ -112,7 +112,7 @@ export function createLiving({ gl, seed, spawn, audio, seafloor, iceDraft, reefA
 
   life.on((e) => {
     if (e.type === 'caught') {
-      if (e.who[1] === 0) onCaught?.(e.sp[0]);
+      if (e.who[1] === 0) onCaught?.(e.sp[0], e.who[0]);
       return;
     }
     if (e.who.length > 1 && e.who[1] === 0 && HUNTING.has(e.type)) onDanger?.(e.sp[0]);

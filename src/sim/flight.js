@@ -275,7 +275,8 @@ export function createFlight(land) {
     const speedWas = s.speed;
     const surface = land.surfaceAt(s.pos[0], s.pos[2]);
     s.agl = s.pos[1] - surface;
-    const k = 1 + FLOW_GAIN * clamp(s.flow || 0);
+    const windward = cmd.assist ? 0 : cmd.highWind || 0;
+    const k = 1 + FLOW_GAIN * clamp(s.flow || 0) + windward * .84;
 
     // Wings.
     const pressed = !!cmd.flap && !cmd.auto;
@@ -310,7 +311,7 @@ export function createFlight(land) {
     if (A) pitchRate *= A.pitch;
     if (cmd.dive && cmd.y <= 0.15) pitchRate += clamp(-0.92 - s.pitch, -1.2, 0) * 1.3;
     // (A nose that is being aimed is held where it is put, and does not level itself.)
-    else if (Math.abs(cmd.y) < 0.08 && !(A && A.hold)) pitchRate += ((cmd.flap ? 0.17 : -0.015) - s.pitch) * (cmd.flap ? 1.5 : 0.85);
+    else if (Math.abs(cmd.y) < 0.08 && !(A && A.hold)) pitchRate += ((cmd.flap ? cmd.climb ?? 0.17 : -0.015) - s.pitch) * (cmd.flap ? 1.5 : 0.85);
     s.pitch += pitchRate * dt;
     if (Math.abs(s.roll) > 0.4) s.pitch += (Math.abs(s.roll) - 0.4) * cmd.y * 0.25 * dt;
     // Something else guiding the approach (setting down from high up).
@@ -436,7 +437,7 @@ export function createFlight(land) {
     s.wall = Math.max(0, s.wall - dt);
     steerClear(dt, cmd);
     // The air thins at 4.3 km, or 1.9 km over the ground where the far lands stand higher than that.
-    const lid = Math.max(4300, Math.max(surfaceAt(s.pos[0], s.pos[2]), surfaceAt(s.pos[0] + f[0] * s.speed * 1.5, s.pos[2] + f[2] * s.speed * 1.5)) + 1900);
+    const lid = Math.max(4300 + 4200 * windward, Math.max(surfaceAt(s.pos[0], s.pos[2]), surfaceAt(s.pos[0] + f[0] * s.speed * 1.5, s.pos[2] + f[2] * s.speed * 1.5)) + 1900);
     if (s.pos[1] > lid) s.pitch -= smoothstep(lid, lid + 900, s.pos[1]) * 1.6 * dt;
     s.pitch = clamp(s.pitch, -1.36, 1.22);
 

@@ -246,14 +246,14 @@ export function createMystery({ land, life, weather, seed, spawn, persist = true
 
   let surveyAt = 0;
   let studying = 0;
-  m.update = (dt, { body, sky, active = true }) => {
+  m.update = (dt, { body, sky, active = true, visiting = true }) => {
     surveyAt -= dt;
     if (surveyAt <= 0) {
       surveyAt = 0.5;
       sites.update(body.x, body.z, 1);
     }
     if (active) {
-      visit(dt, body, sky);
+      if (visiting || m.phase !== 'quiet') visit(dt, body, sky);
       below(dt, body);
     }
     // A figure is understood only from above, and only if you look for a moment.

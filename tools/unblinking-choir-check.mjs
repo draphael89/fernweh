@@ -72,12 +72,10 @@ try {
   await withPage({ width: 960, height: 540 }, async ({ evaluate, send, waitFor, logs }) => {
     await send('Page.navigate', {url: server.url + '?mode=title&seed=42&time=16&quality=1&paused=1'});
     await waitFor("window.__fernweh?.ready && __fernweh.info().mode === 'title'", 'public coast');
-    const point = await evaluate(`window.game=__fernweh;window.d=game.debug;window.heard=[];
+    await evaluate(`window.game=__fernweh;window.d=game.debug;window.heard=[];
       const audio=d.audio.event.bind(d.audio);d.audio.event=(name,data)=>{
         if(name==='abyssalEye')heard.push({...data,tick:game.info().tick});return audio(name,data)};
-      const box=document.getElementById('sea').getBoundingClientRect();({x:box.x+box.width/2,y:box.y+box.height/2})`);
-    for (const type of ['mousePressed','mouseReleased'])
-      await send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+      game.begin(true);true`, { userGesture: true });
     let held = [];
     async function swim(ticks,...keys) {
       for (const code of new Set([...held,...keys])) {

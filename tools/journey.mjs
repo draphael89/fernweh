@@ -221,7 +221,7 @@ const server = await startServer({ quiet: true, root });
 let failed = 0;
 try {
   await withPage({ width, height }, async ({ send, evaluate, waitFor, logs }) => {
-    await send('Page.navigate', { url: `${server.url}index.html?seed=42&paused=1&mode=title&compass=0&quality=1` });
+    await send('Page.navigate', { url: `${server.url}index.html?seed=42&paused=1&roam=1&mode=title&compass=0&quality=1` });
     await waitFor('window.__fernweh && window.__fernweh.ready', 'boot');
     const woke = await evaluate(`(() => {
       const flight = __fernweh.debug.flight, s = flight.state;

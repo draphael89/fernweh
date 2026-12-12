@@ -254,6 +254,54 @@ vec3 moonDisc(vec3 d) {
   return glow + vec3(0.86, 0.9, 1.0) * lit * maria * 0.95 * smoothstep(1.0, 0.9, rr);
 }
 
+// The world hangs over the western shore. Project on a tangent plane so even
+// at the edge of a wide lens the rings stay on their orbit. This is behind
+// the atmosphere, weather and the watching eye, and reflected by the water.
+vec3 neighbour(vec3 d, vec3 sky, bool detail) {
+  vec3 pole = normalize(vec3(-0.645, 0.29, 0.76));
+  float facing = dot(d, pole);
+  if (facing < 0.932 || d.y < 0.015) return sky;
+  vec3 right = normalize(cross(pole, vec3(0.0, 1.0, 0.0)));
+  vec2 uv = vec2(dot(d, right), dot(d, cross(right, pole))) / (0.154 * facing);
+  vec2 q = mat2(0.958, -0.287, 0.287, 0.958) * uv;
+  float r2 = dot(q, q);
+  float orbit = length(vec2(q.x, q.y * 4.85));
+  if (r2 > 1.5 && orbit > 2.26) return sky;
+  float clarity = smoothstep(0.01, 0.29, d.y) * mix(0.68, 1.0, uNight);
+  float light = mix(0.8, 0.096, uNight);
+  vec3 sunrise = vec3(1.0, 0.67, 0.44);
+  vec3 ice = vec3(0.31, 0.69, 1.0);
+  vec3 result = sky;
+  float r = sqrt(r2);
+  float rim = exp(-abs(r - 1.0) * 31.0);
+  if (r2 < 1.025) {
+    float z = sqrt(max(0.0, 1.0 - r2));
+    vec3 n = vec3(q, z);
+    float sun = dot(n, normalize(vec3(0.91, 0.29, -0.28)));
+    float day = smoothstep(-0.14, 0.36, sun);
+    float lat = q.y + 0.206 * z;
+    float stripe = 0.5;
+    if (detail) {
+      float bend = gnoise(vec2(q.x * 4.0 + 0.002 * uTime, lat * 8.0));
+      lat += bend * 0.022;
+      stripe += sin(33.0 * lat) * 0.22 + sin(72.0 * lat) * 0.13
+        + gnoise(vec2(q.x * 6.0, lat * 85.0)) * 0.28 + sin(203.0 * lat) * 0.06;
+    }
+    vec3 body = mix(vec3(0.016, 0.033, 0.074), vec3(0.12, 0.19, 0.29), stripe);
+    body = mix(body, mix(vec3(0.52, 0.27, 0.25), sunrise, stripe) * (0.4 + 1.4 * sun), day);
+    result = mix(result, sky * 0.33 + body * light, clarity * (1.0 - smoothstep(0.992, 1.006, r)));
+  }
+  result += mix(ice, sunrise, smoothstep(-0.5, 0.36, q.x)) * (0.25 + 0.56 * max(0.0, q.x)) * light * rim * clarity;
+  if (orbit > 1.13 && orbit < 2.26 && (q.y < 0.0 || r2 > 1.0)) {
+    float sheet = smoothstep(1.13, 1.55, orbit) * (1.0 - smoothstep(1.81, 2.03, orbit));
+    sheet *= 0.58 + 0.28 * sin(orbit * 54.0) + 0.14 * cos(orbit * 156.0);
+    sheet += 0.55 * exp(-abs(orbit - 2.09) * 81.0) + 0.38 * exp(-abs(orbit - 1.33) * 90.0);
+    float shadow = 0.25 + 0.75 * smoothstep(-1.8, -0.4, q.x - q.y * 2.0);
+    result += mix(ice, sunrise, 0.72) * sheet * shadow * clarity * light;
+  }
+  return result;
+}
+
 // Full sky radiance along a direction. discs: include the sun and moon bodies.
 vec3 skyColor(vec3 d, bool discs) {
   vec3 col = skyRadiance(d) * uSunE;
@@ -271,6 +319,7 @@ vec3 skyColor(vec3 d, bool discs) {
     col += auroraLight(d) * uNight;
     if (discs) col += moonDisc(d) * uNight;
   }
+  col = neighbour(d, col, discs);
   if (discs) col = theEye(d, col);
   if (discs) col = theTall(d, col);
   if (discs) {

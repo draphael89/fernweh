@@ -1018,12 +1018,15 @@ export const TRUNK_RADIUS = [0.4, 0.46, 0.3, 0, 0.9, 0.52, 0.39, 0.6, 0.2];
 // The journey's grove, set by hand: its trees, the undergrowth gathered where the shade is,
 // and roots running down to the edges of the path. Heights are read from the land itself.
 // Returns tree and clutter records ready to join the planted tiles, and the root mesh.
-export function layGrove(land, groveGap) {
+export function layGrove(land, groveGap, story = false) {
   const rng = createRng(0x6720);
   const [sx, sz] = GROVE_STONE;
   const toStone = (x, z) => Math.hypot(x - sx, z - sz);
   const clear = (x, z, path = 1.6) => pathDistance(x, z) > path && toStone(x, z) > 3.4 && !(gapMiss(x, z, groveGap) < 0 && toStone(x, z) < 26);
+  // The Keeper rides down the ridge from the south. Leave that opening
+  // between the trunks before laying their roots and the ferns beneath.
   const trees = GROVE_TREES.filter(([e, s, kind, scale]) =>
+    (!story || s < 0 || Math.abs(e + .136 * s) > 7.2) &&
     gapMiss(sx + e, sz + s, groveGap) > (kind < 2 ? 1.6 * scale : 0)
   ).map(([e, s, kind, scale, hue]) => {
     const col = kind === 0 ? V.lerp([0.018, 0.060, 0.030], [0.060, 0.108, 0.030], hue)

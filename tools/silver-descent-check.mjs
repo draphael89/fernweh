@@ -73,11 +73,8 @@ try {
     await waitFor('window.__fernweh?.ready', 'title');
     const requests = () => evaluate("performance.getEntriesByType('resource').filter(e => new URL(e.name).pathname.endsWith('/hatchetfish.bin')).length");
     assert.equal(await requests(), 0, 'the title flight should not fetch the fish');
-    const button = await evaluate(`window.game = __fernweh; game.setTime(14);
-      const rect = document.getElementById('sea').getBoundingClientRect();
-      ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 })`);
-    for (const type of ['mousePressed', 'mouseReleased'])
-      await send('Input.dispatchMouseEvent', { type, ...button, button: 'left', clickCount: 1 });
+    await evaluate(`window.game = __fernweh; game.setTime(14);
+      game.begin(true);true`, { userGesture: true });
     assert.equal(await evaluate('game.info().form'), 'dolphin');
     await evaluate('game.step(1); Promise.all([game.debug.renderer.undersea.silverDescent.ready, game.debug.renderer.undersea.kelp.ready]).then(() => true)');
     let held = [];

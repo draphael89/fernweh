@@ -69,6 +69,20 @@ export function homeVolcano(seed) {
   return { x, z, reach: 14500 + 2500 * s[2], tall: 7500 + 700 * s[3], breach: Math.atan2(-x, -z) + (s[3] - 0.5) * 0.9 };
 }
 
+// A shelf of basalt on the lip opposite the broken wall. The traveller
+// approaches with the caldera behind them and the sea beyond the dragon.
+// Measure everything from the actual vent, including in other seeds.
+const LIP = { angle: -0.82, radius: 310, height: 0.871 };
+/** @param {number} seed */
+export function redMountain(seed) {
+  const v = homeVolcano(seed), a = v.breach + LIP.angle;
+  const dx = Math.sin(a), dz = Math.cos(a), r = v.reach * .05 + LIP.radius;
+  const x = v.x + r * dx, z = v.z + r * dz, h = v.tall * LIP.height;
+  const heading = Math.PI - a - 1.04;
+  const spot = { x: x - 37 * Math.sin(heading), z: z + 37 * Math.cos(heading), h, heading, form: 'human' };
+  return { name: 'The Red Mountain', kind: 'mountain', pos: [x, h, z], spot };
+}
+
 /**
  * The volcano of one cell of the wider world, or null where the cell has none.
  * @param {number} seed @param {number} i @param {number} j
@@ -95,6 +109,11 @@ export function volcanoNear(seed, x, z) {
 
 // Needs the shared noise (shaders/common.js). No other GLSL.
 export const PROVINCE_GLSL = `
+vec3 fireLip(vec4 vent, float breach) {
+  float a = breach + ${f(LIP.angle)};
+  vec2 p = vent.xy + vec2(sin(a), cos(a)) * (vent.z * .05 + ${f(LIP.radius)});
+  return vec3(p, vent.w * ${f(LIP.height)});
+}
 // How much of the far lands a point has: exactly 0 within ${FAR_FROM} m of the origin.
 float farLands(vec2 p) { return smoothstep(${f(FAR_FROM)}, ${f(FAR_FULL)}, length(p)); }
 
@@ -295,6 +314,20 @@ vec4 land(vec2 p, float texel) {`, 'land()');
   return swap(src, `
   return vec4(h, ridge, clim);`, `
   if (far > 0.0 && h > ${f(LAND_CEILING - 2600)}) h = ${f(LAND_CEILING - 2600)} + (h - ${f(LAND_CEILING - 2600)}) * 0.45;
+  if (far > .5 && length(p) < 35000.) {
+    float breach;
+    vec4 vent = volcanoAt(p, breach);
+    vec3 lip = fireLip(vent, breach);
+    vec2 q = p - lip.xy;
+    if (vent.z > 0. && dot(q,q) < 250.*250.) {
+      float crag = gnoise(p / 33.) + .46 * gnoise(p / 16.);
+      float edge = smoothstep(98.,220.,length(q) + crag * 18.);
+      float slab = lip.z + .24 * gnoise(p / 7.) + .6 * crag - .00016 * dot(q,q);
+      slab += smoothstep(82.,143.,length(q)) * (crag * 21. - 12.);
+      h = mix(slab, h, edge);
+      ridge *= edge;
+    }
+  }
   return vec4(h, ridge, clim);`, "the land's answer");
 }
 
@@ -333,6 +366,7 @@ export function farTerrain(fs) {
   // The far lands' own ground (src/world/provinces.js): how much of a giant stands here, and
   // what part of a volcano. About home there is neither, and none of this is asked.
   float giant = 0.0, lava = 0.0;
+  float lip = 1e6;
   vec3 cone = vec3(0.0);
   float farK = farLands(p);
   if (farK > 0.0) {
@@ -345,6 +379,7 @@ export function farTerrain(fs) {
       cone.x *= farK;
       // Lava lies in the crater and in the bed it has cut down the flank.
       lava = max(smoothstep(0.82, 0.97, cone.y), cone.z);
+      if (length(p) < 35000.) lip = length(p - fireLip(vent, breach).xy);
     }
     giant = max(prov.x, prov.y * 0.4) * (1.0 - smoothstep(0.0, 0.14, cone.x));
   }
@@ -381,6 +416,7 @@ export function farTerrain(fs) {
 `, `  // The far lands' giants carry their snow far higher than home's hills, so that rock stands
   // between their forests and their ice; a volcano keeps a cap of it, and none where it is hot.
   float snowHeight = snowLine(clim.x) + n1 * 150.0 + n2 * 46.0 + ridge * 130.0 + giant * 2300.0 + smoothstep(0.1, 0.45, cone.x) * 3500.0 + lava * 9000.0;
+  snowHeight += (1. - smoothstep(79.,165.,lip + n1*16. + n2*5.)) * 7000.;
 `, 'the snow line');
   src = swap(src, `  rough = mix(rough, 0.11, wetSand);
 `, `  rough = mix(rough, 0.11, wetSand);
@@ -392,6 +428,16 @@ export function farTerrain(fs) {
   }
 
   // Lava: a skin of dark crust, forever cracking, over rock that gives its own light.
+  if (lip < 145. && dist < 1300.) {
+    // Hairline fractures let the caldera's light through the ash. The
+    // cooling rings stop just short of the edge where the stone gives way.
+    float seam = gnoise(p / 9.) + gnoise(p / 3.) * .24 + .043 * gnoise(p/.72);
+    float cool = 1. - smoothstep(61.,141.,lip);
+    float vein = pow(max(0., 1. - abs(seam)*9.), 4.);
+    float ring = 1. - smoothstep(.05,.45,abs(lip - 66. + seam));
+    col *= 1. - .45 * cool;
+    col += vec3(1.,.226,.046) * (vein * (.22 + .17 * sin(p.x*.42 + uTime)) + ring*.31) * cool * (1.-smoothstep(273.,1250.,dist));
+  }
   if (lava > 0.001) {
     float creep = uTime * 0.021;
     float plates = gnoise(p / 37.0 + vec2(creep, -creep * 0.6)) + gnoise(p / 11.0 - vec2(creep * 1.7, creep)) * 0.5;

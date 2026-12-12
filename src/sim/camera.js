@@ -1,7 +1,7 @@
 // The eye that follows: it lags in turns, leans a little, and widens with speed. It never
 // snaps: the ground and standing things move it on springs, and the view only turns so fast.
 // With `calm` set it neither shakes nor lurches.
-import { V, Q, damp, smoothstep, clamp } from '../core/math.js';
+import { V, Q, damp, smoothstep, clamp, wrap } from '../core/math.js';
 import { noise3 } from '../core/rng.js';
 import { forwardOf } from './flight.js';
 import { mantleContact } from '../world/abyssal-eye.js';
@@ -42,7 +42,10 @@ function spring(s, to, rate, dt) {
   s.v = (s.v - rate * k) * e;
 }
 
-export function createCamera(land) {
+export function createCamera(land, { aimedSpells = false } = {}) {
+  // The world-editing spells cast along the camera ray. Preserve their
+  // calibrated height and reach even when widening the journey's framing.
+  const chaseDistance = aimedSpells ? 12.6 : 14.6, chaseLift = aimedSpells ? 3.9 : 3.25;
   const c = {
     mode: 'chase', calm: false,
     pos: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, -1],
@@ -106,6 +109,22 @@ export function createCamera(land) {
     const from = mix.from;
     // The old view travels along with the one it watched, so nothing stops dead.
     mix.rel ||= V.sub(from.pos, subject);
+    if (mix.around) {
+      // The first ride may start a half-turn from the fallen Hart.
+      // Blend in a rotating frame to travel around the horse. Follow
+      // the same arc if steering carries the destination across ±π.
+      const a = mix.rel, b = V.sub(c.pos, subject);
+      const angle = Math.atan2(a[2] * b[0] - a[0] * b[2], a[0] * b[0] + a[2] * b[2]);
+      mix.arc += wrap(angle - mix.arc);
+      const out = Q.axis([0, 1, 0], mix.arc * k);
+      const into = Q.axis([0, 1, 0], mix.arc * (k - 1));
+      const rotate = (x, y) => V.lerp(Q.rotate(out, x), Q.rotate(into, y), k);
+      c.pos = V.add(subject, rotate(a, b));
+      c.pos[1] = Math.max(c.pos[1], land.surfaceAt(c.pos[0], c.pos[2]) + .6);
+      Object.assign(c, level(V.norm(rotate(from.forward, c.forward)), rotate(from.up, c.up)));
+      c.fov = from.fov + (c.fov - from.fov) * k;
+      return;
+    }
     c.pos = V.lerp(V.add(subject, mix.rel), c.pos, k);
     Object.assign(c, level(V.norm(V.lerp(from.forward, c.forward, k)), V.lerp(from.up, c.up, k)), { fov: from.fov + (c.fov - from.fov) * k });
   }
@@ -417,12 +436,12 @@ export function createCamera(land) {
       // Looking partway toward the low sun, with the bird off to the right of the words.
       c.orbit += dt * 0.06;
       const toSun = sunYaw === null ? 0.7 : Math.atan2(Math.sin(sunYaw - pose.yaw), Math.cos(sunYaw - pose.yaw));
-      const a = pose.yaw + clamp(toSun * 0.62, -1.05, 1.05) + Math.sin(c.orbit) * 0.22;
+      const a = pose.yaw + clamp(toSun * 0.32, -0.51, 0.51) + Math.sin(c.orbit) * 0.17;
       const look = forwardOf(a, 0);
       const eye = place(dt, pose.pos, [pose.pos[0] - look[0] * 17, pose.pos[1] + 2.6 + Math.sin(c.orbit * 1.7) * 1.1, pose.pos[2] - look[2] * 17], null, 2);
       c.pos = eye;
       const left = [-Math.cos(a), 0, -Math.sin(a)];
-      aim(eye, [pose.pos[0] + left[0] * 4.6, pose.pos[1] + 2.7, pose.pos[2] + left[2] * 4.6], 0);
+      aim(eye, [pose.pos[0] + left[0] * 4.6, pose.pos[1] + 4.15, pose.pos[2] + left[2] * 4.6], 0);
       c.fov = 0.9;
       unlean();
       return 0;
@@ -442,7 +461,7 @@ export function createCamera(land) {
       unlean();
     } else {
       const wide = c.mode === 'wide';
-      const wantDist = (wide ? 52 : 12.6) + rush * (wide ? 8 : 3.4) - bird.tuck * 1.6;
+      const wantDist = (wide ? 52 : chaseDistance) + rush * (wide ? 8 : 3.4) - bird.tuck * 1.6;
       c.dist = damp(c.dist, wantDist, 2.4, dt);
       let lookYaw = c.look[0], lookPitch = c.look[1], aheadYaw = c.yaw, aheadPitch = c.pitch;
       if (gaze || gazing) {
@@ -457,7 +476,7 @@ export function createCamera(land) {
         aheadPitch = clamp(c.pitch + gazed[1], -1.4, 1.4);
       }
       const dir = forwardOf(c.yaw + lookYaw, clamp(c.pitch + lookPitch, -1.4, 1.4));
-      const lift = (wide ? 11 : 3.9) - rush * 0.7;
+      const lift = (wide ? 11 : chaseLift) - rush * 0.7;
       const baseFov = 0.98 + rush * 0.46 + bird.skim * 0.09;
       const wanted = wide || foe ? 0 : archApproach(pose, bird, arch);
       reveal = wide || c.calm ? 0 : damp(reveal, wanted, wanted > reveal ? 1.8 : 5.5, dt);
@@ -694,8 +713,8 @@ export function createCamera(land) {
   c.swim = swim;
   c.sample = sample;
   // A passage from the view as it is now to whatever comes next: a movement, not a cut.
-  c.blend = (seconds, crossing = false) => {
-    mix = { from: snap(), fromWater: underwater, crossing, rel: null, t: 0, seconds };
+  c.blend = (seconds, crossing = false, around = false) => {
+    mix = { from: snap(), fromWater: underwater, crossing, around: around && c.mode !== 'eyes', arc: 0, rel: null, t: 0, seconds };
     reveal = 0;
     cut = false;
   };

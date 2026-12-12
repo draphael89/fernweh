@@ -6,7 +6,7 @@ import { withPage } from './browser.mjs';
 const server = await startServer({ quiet: true });
 try {
   await withPage({ width: 960, height: 540 }, async ({ send, evaluate, waitFor, logs }) => {
-    await send('Page.navigate', { url: server.url + '?seed=42&mode=title&paused=1' });
+    await send('Page.navigate', { url: server.url + '?seed=42&roam=1&mode=title&paused=1' });
     await waitFor('window.__fernweh?.ready', 'title ready');
     const state = () => evaluate(`(() => {
       const d = __fernweh.debug;

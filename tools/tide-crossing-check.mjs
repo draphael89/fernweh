@@ -1,4 +1,4 @@
-// Start at the real title in two worlds. At 120 Hz, compare the swimmer,
+// Start from free flight in two worlds. At 120 Hz, compare the swimmer,
 // its chase eye, the drawn medium and the sound of each surface crossing.
 import assert from 'node:assert/strict';
 import { withPage } from './browser.mjs';
@@ -87,7 +87,7 @@ try {
     const routes = [{ seed: 42 }, { seed: 913, pad: true }, { seed: 42, assist: true }, { seed: 42, reef: true }];
     let referenceMeshes;
     for (const { seed, pad, assist, reef } of routes) {
-      await send('Page.navigate', { url: server.url + '?mode=title&paused=1&quality=.8&seed=' + seed });
+      await send('Page.navigate', { url: server.url + '?roam=1&mode=title&paused=1&quality=.8&seed=' + seed });
       await waitFor('window.__fernweh?.ready && __fernweh.debug.land.seed===' + seed, 'title');
       await evaluate('(' + observe.toString() + ')()');
       if (assist) {
@@ -112,7 +112,8 @@ try {
           Object.defineProperty(navigator,'getGamepads',{configurable:true,value:()=>[pad]});
           window.press = (i,on) => { pad.buttons[i] = {pressed:on,value:+on}; };
           press(0,true); __fernweh.step(1); press(0,false); __fernweh.step(1); true`);
-      } else await click(reef ? 'sea' : 'begin');
+      } else if (reef) await evaluate('__fernweh.begin(true); true', { userGesture: true });
+      else await click('begin');
       await evaluate('sample()');
       if (reef) {
         assert.equal(await evaluate('__fernweh.debug.traveller.form'), 'dolphin');
@@ -206,7 +207,7 @@ try {
         'with',wing.tick-launch.tick,'ticks above water before taking wing');
     }
     // The audio engine follows the listener only in the live render loop.
-    await send('Page.navigate', { url: server.url + '?mode=title&quality=.8&seed=42' });
+    await send('Page.navigate', { url: server.url + '?roam=1&mode=title&quality=.8&seed=42' });
     await waitFor('window.__fernweh?.ready && __fernweh.info().mode==="title"', 'live title');
     await evaluate('(' + observe.toString() + ')()');
     await click('begin');

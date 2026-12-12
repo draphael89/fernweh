@@ -2,32 +2,51 @@
 
 *noun. An ache for places you have never been.*
 
-A world to fly through, run across and dive into: you are a large pale bird over an endless procedural
-land of fjords, meadows, forests, deserts, stone pillar seas and ice. Set down as a horse and
-the land is alive: herds graze, wolves hunt them, storms start fires, and something looks down from the
-sky. Plunge into the sea and you become a dolphin. In the home bay, swim between banks of giant kelp
-and under the coral arch. Where the last kelp thins out, silver hatchetfish tip over the shelf.
-Bank left and dive with them through the fossil coral of the Ribbed Vault. Beyond its last arch,
-a cloud of minerals hangs over the canyon. Follow it down to the Ember Vents. At night your flukes and the
-passing pods stir blue sea sparkle. Below the vents, a lone amber eye hangs in the midnight water. Beyond the arch the sand falls away into a canyon of lantern jellies
-and volcanic vents. Nothing is lost when
-you are taken; you wake on the wing somewhere else.
+You wake on a headland with three hearts and a human body. Across the grass a great stag
+wears the crown that took your other shapes. Beyond it, something in the sky is listening
+for a calf's voice.
 
-[Swim through the Ribbed Vault to the Ember Vents](docs/ocean/fossil-vault.mp4) · [Follow the silver school from the reef](docs/ocean/silver-descent.mp4) · [Visit the kelp forest by day and night](docs/ocean/kelp-forest.mp4)
+**The Crossing** is the solo journey. Recover the horse, earn your wings, then choose your
+way across a world of fjords, high grass, floating islands, ice and volcanic peaks. The things
+you spare, the places you free and the stars you gather change what you can do. The game
+saves these deeds in this browser for each world.
 
-## Fly
+## Play
 
-**Play it online:** <https://draphael89.github.io/fernweh/> in a browser with WebGL2, on a desk or
-in the hand, then choose **Take wing** or **Enter the sea**. On a controller, choose with the D-pad or left stick and press A or Start.
-
-Or run it yourself:
+The [published game](https://draphael89.github.io/fernweh/) follows the deployed branch.
+To play this checkout, use Node 22 or later and a WebGL2 browser. No install or build is needed.
 
 ```bash
 npm run play
 ```
 
-Then open <http://127.0.0.1:4377>.
-Node 22 or later is the only requirement; there are no packages to install and no build step.
+Open <http://127.0.0.1:4377/>. Choose **Begin** or **Continue**. **H** opens the controls
+you have earned so far. **J** pauses the game and opens your journal, map and choice of route.
+The story begins on foot. You can take your time before approaching the Hart.
+
+| Action | Keyboard and mouse | Controller |
+|---|---|---|
+| Move, run, turn the camera | W A S D, Shift, mouse | Left stick, RT, right stick |
+| Strike on foot | R or left click | X |
+| Dodge, jump | Q or right click, Space | LB, A |
+| Change shape after earning it | F, or 1 bird, 2 horse, 3 human | B, D-pad down for human |
+| Call on hooves or on the wing | R | X |
+| Cast the spell of your current form | G | Y |
+| Use Windstep once learned | Z | D-pad right |
+| Journal, controls | J, H | View, Start |
+
+Tap three times to finish a combination. Hold to charge a heavy strike and release at the blue
+flash. A dodge just before impact opens a counter. Leap over waves. Keep an eye on your enemy’s
+body as well as the marks on the ground. On touchscreens, steer with your left thumb and use the
+named actions on the right.
+
+See [The Crossing](docs/crossing.md) for the full route, rewards, save rules, art and tests.
+It contains spoilers.
+
+## Free flight
+
+Open `?roam=1` to explore with the original bird, horse and dolphin. In the solo journey
+you earn flight on the headland and can explore the sea after the family is reunited.
 
 | Control | Does |
 |---|---|
@@ -59,9 +78,8 @@ screen, the game opens with no browser bars.
 
 ### Hunt
 
-The **Hunt** button on the title screen, or `?hunt` in the address, starts a mode where you eat what you
-kill and wear what you eat (`docs/wear-what-you-eat.md`). It is a rough first build, and **Take wing** is still
-today's game. In it the controls above all work, a catch costs the skin you wear, and these are added:
+Open `?hunt` for the separate game where you wear what you eat
+([Hunt](docs/wear-what-you-eat.md)). A catch costs the skin you wear. These controls extend free flight.
 
 | Verb | Keys | Mouse | Gamepad |
 |---|---|---|---|
@@ -111,8 +129,8 @@ many strokes drawn at random are taken as cuts.
 
 ### Unbound
 
-**Unbound** is a second button on the title, beside Take wing (or `?unbound=1`): the same world with a god's powers in
-it and things that fight back. **1**, **2** and **3** change body at once to the bird, the horse and the wizard on foot,
+**Unbound** appears on the desktop title after the reunion. Open `?unbound=1` to go
+straight to this separate playground with all powers available. **1**, **2** and **3** change body at once to the bird, the horse and the wizard on foot,
 in the air or on the ground. In every body **X** dodges and **Z** is a second move: the bird brakes, the horse bolts, the
 wizard blinks. The **left button** attacks, **G** is the heavy move and **Y** the special: talons, gale or dive-bomb, and
 feather storm for the bird; hooves, charge and rear kick for the horse; bolt (held, an orb), shock nova or meteor slam,
@@ -122,16 +140,18 @@ the dragon and **'** sends it home. Storms cross the world and their bolts are m
 **K** calls one down and **;** shows what is abroad. The blade of `?sandbox` is here too, and the held places are held.
 Press **H** for the full controls or **`** to toggle the card at bottom left. On hooves or on foot, **E** reads a
 nearby stone and **F** takes wing. Unbound keeps its own terrain edits, chart, stories and burn marks for each seed.
-Take wing stays the calm journey. Unbound is for one traveller.
+Unbound is for one traveller. Its powers stay in that mode.
 `npm run check:unbound` drives it with the keys and the mouse (`-- --only <track>` runs one part), `npm run check:far`
 holds the far lands, and `docs/unbound.md` is how it is put together.
 
 ## Things to find
 
+[Swim through the Ribbed Vault to the Ember Vents](docs/ocean/fossil-vault.mp4) · [Follow the silver school from the reef](docs/ocean/silver-descent.mp4) · [Visit the kelp forest by day and night](docs/ocean/kelp-forest.mp4)
+
 Colossal stone arches, world trees, floating islands with waterfalls, beacon towers and a
 singing sky whale; and smaller places between them: wandering lights that lead you on,
 spiralling columns of leaves that lift you, spouts that throw you skyward, rings of singing
-stones. None of it is marked: birds wheel over it, light falls on it, the air itself shows it.
+stones. Away from your chosen bearing, watch for circling birds, shafts of light and currents of air.
 The first time you reach a place a small light leaves it for the next, and a star is set; the
 journal gathers them into figures.
 
@@ -195,7 +215,7 @@ There’s another way through the far ridge. Dive under its eastern lip to about
 
 ## Together
 
-Press **L** in flight and send the link it copies to a friend. They wake in your world, at your
+After earning wings, press **L** in flight outside an encounter. Opening a room switches to free flight for this session and keeps your solo progress. Send the copied link to a friend. They wake in your world, at your
 hour, and when they take wing they arrive beside you. Each of you can fly, run and dive as you
 do alone, and sees the other as a bird (in a paler, golden coat), a horse or a dolphin. A rose
 mark on the compass points to them.
@@ -253,6 +273,8 @@ While a piece plays, everything else that makes notes (rings, discoveries, your 
 its key.
 
 ## Link options
+
+Use `?roam=1` for free flight, `?hunt` for Hunt or `?hunt&duel=1` for its duel. The default is The Crossing.
 
 `?compass=0` find your way by the land · `?seed=7` another world (the default is 42) · `?time=6.3` start hour · `?sandbox` cut the land with the mouse (above) · `?unbound=1` the god's powers and the fighting (above) · `?quality=1` fix the
 picture scale instead of adapting it · `?perf=1` write where each frame's time goes in a corner (frame times and their
@@ -325,7 +347,12 @@ world and the hour itself) · `?server=wss://…` another relay than the usual o
 
 ```bash
 npm run check
+npm run check:crossing
 ```
+
+`npm run check:crossing` runs the combat and save rules, both oaths, both route orders, death and
+recovery, the world tree, the reef, Red Mountain and the opening on simulated controller and touch.
+The browser checks use the Playwright headless shell. See [the testing notes](docs/crossing.md#verification).
 
 ```bash
 npm run bench
@@ -372,9 +399,9 @@ or loses its picture; `node tools/mobile-cost.mjs` measures what a phone-shaped 
 
 ## Known limits
 
-- Phones and tablets: built and judged in a phone-shaped Chromium, not yet on a real phone.
-  `docs/mobile.md` lists what to check on one. By touch the sea has nothing to sound with yet, and
-  the Wizard Duel has Bite and the roll but no Skybolt or Ward.
+- The touch checks use emulated screens. Physical phones and tablets still need a playtest.
+  In the sea, hold **Sound** to hear echoes. The separate Wizard Duel supports Bite and
+  the roll on touchscreens. Skybolt and Ward still require a keyboard or controller.
 - Together: two travellers to a room. Both games must lay out the same land, and that has only been tried with both on
   one machine; two different graphics cards may place a landmark differently, and the console says so if they do. Animals
   kept by different travellers do not notice each other. A companion's animals within 250 m of you are told five times a
@@ -387,7 +414,10 @@ or loses its picture; `node tools/mobile-cost.mjs` measures what a phone-shaped 
   nothing in the simulation that burns. The clouds keep their 1.5 to 3.5 km deck, so the giants stand through it. On a
   graphics card that cannot filter float textures the land is kept in half floats, which step by 4 m above 4.1 km (and
   by 1 to 2 m on the home mountains, as before); the far summits have not been looked at on such a card.
-- Tested in Chromium. Safari and Firefox are untried.
+- The main story and reload have passed scripted runs on macOS with Playwright’s Chromium,
+  WebKit and Firefox builds. Firefox reported the same WebGL performance and texture
+  warnings at startup as the previous build. Safari and physical phones remain untested.
+  Sound, frame pacing and combat difficulty still need a human playtest.
 - Water exists only at sea level, so there are no mountain lakes or rivers.
 - Trees, boulders, the whale and your wingtips do not collide; land, cliffs and the standing
   wonders do.

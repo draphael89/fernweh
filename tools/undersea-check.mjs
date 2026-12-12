@@ -6,7 +6,7 @@ import { withPage } from './browser.mjs';
 const server = await startServer({ quiet: true });
 try {
   await withPage({ width: 960, height: 540 }, async ({ send, evaluate, waitFor, logs }) => {
-    await send('Page.navigate', { url: server.url + '?paused=1&mode=title&calm=1&seed=42' });
+    await send('Page.navigate', { url: server.url + '?roam=1&paused=1&mode=title&calm=1&seed=42' });
     await waitFor('window.__fernweh?.ready', 'title');
     const key = (code, down) => send('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp', code });
     const tap = async (code) => {
@@ -20,17 +20,26 @@ try {
       return { body: b.y - land.heightAt(b.x,b.z), eye: eye[1] - land.heightAt(eye[0],eye[2]),
         eyeDepth: -eye[1], graphics: renderer.gl.getError() };
     })()`);
-    // Activate the same title button a keyboard player can reach with Tab.
-    await evaluate("document.getElementById('sea').focus()");
+    // From free flight, enter the water over the bay with F.
+    await evaluate("document.getElementById('begin').focus()");
     await send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'Enter', key: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 36, text: '\r' });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'Enter', key: 'Enter', windowsVirtualKeyCode: 13 });
+    assert.equal((await step(120)).form, 'bird');
+    await tap('KeyF');
+    assert.equal((await step(520)).form, 'dolphin');
+    console.log('Entered the sea from flight with the keyboard');
+
+    // The fixed reef route still tests its original depth, geometry and audio.
+    await send('Page.reload');
+    await waitFor('window.__fernweh?.ready', 'reef');
+    await evaluate('__fernweh.begin(true)', { userGesture: true });
     let b = await step(3);
     assert.equal(b.form, 'dolphin');
     assert.ok(b.depth >= 5 && b.depth <= 25);
     const entry = await clearance();
     assert.ok(entry.eyeDepth > 0 && entry.eye > 0);
     assert.equal(entry.graphics, 0);
-    console.log('Entered the reef from the title at', b.depth, 'm');
+    console.log('Started the reef route at', b.depth, 'm');
 
     await key('KeyR', true);
     await step(1);

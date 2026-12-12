@@ -22,7 +22,7 @@ function curve(points, x) {
   return points[points.length - 1][1];
 }
 
-export function createClock(startHours = 17.9) {
+export function createClock(startHours = 17.9, { clearStart = false } = {}) {
   const c = {
     hours: startHours,
     elapsed: 0,
@@ -62,7 +62,10 @@ export function createClock(startHours = 17.9) {
     const mist = 0.000028 + dawn * 0.00062 + low * 0.00007 + night * 0.000055
       + L.karst * 0.0002 + L.frost * 0.00004 - L.desert * 0.000025;
     const weather = 0.5 + 0.33 * Math.sin(c.elapsed / 97 + 1.3) + 0.17 * Math.sin(c.elapsed / 41);
-    const coverage = clamp(0.44 + (weather - 0.5) * 0.17 + L.karst * 0.07 + L.frost * 0.05 - L.desert * 0.17);
+    // The first break in the clouds frames the far shore. As the wind comes
+    // in the same weather map builds taller clouds across the route.
+    const front = clearStart ? smoothstep(8, 104, c.elapsed) : 1;
+    const coverage = clamp(0.18 + 0.26 * front + (weather - 0.5) * 0.17 + L.karst * 0.07 + L.frost * 0.05 - L.desert * 0.17);
     // Star sphere turns about the celestial pole.
     const axis = [0, Math.sin(LAT), -Math.cos(LAT)];
     const a = -(c.hours / 24) * TAU;

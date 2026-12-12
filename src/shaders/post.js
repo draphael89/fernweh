@@ -372,7 +372,7 @@ void main() {
   float l = dot(out_, vec3(0.2126, 0.7152, 0.0722));
   float loW = smoothstep(0.01, 0.12, l) * (1.0 - smoothstep(0.12, 0.52, l)) * (1.0 - uNight * 0.5);
   float hiW = smoothstep(0.45, 0.88, l) * (1.0 - smoothstep(0.92, 0.995, l));
-  out_ = clamp(out_ + vec3(-0.012, 0.002, 0.022) * loW + vec3(0.020, 0.008, -0.014) * hiW, 0.0, 1.0);
+  out_ = clamp(out_ + vec3(-0.023, 0.016, 0.033) * loW + vec3(0.036, 0.008, -0.021) * hiW, 0.0, 1.0);
   if (bent) out_ += mix(vec3(1.0, 0.8, 0.5), vec3(0.7, 0.86, 1.0), uHeat) * (lines * (0.1 + 0.45 * uWarp * uWarp) + rim * 0.2) * (1.0 - 0.5 * uNight);
   if (uDread > 0.001) {
     float grey = dot(out_, vec3(0.2126, 0.7152, 0.0722));
