@@ -115,6 +115,17 @@ try {
       await open(oath === 'mercy' ? '&paused=1' : '');
       await tap('Enter');
       await read(`window.advance = (${pilot.toString()})("${oath}"); true`);
+      if (oath === 'thorn') {
+        // Hold through the change of prompt. A player reading the new
+        // instruction should have time to react, even on a slow frame.
+        await read('for (let i = 0; i < 1800 && !C.watch && !C.retry; i++) advance(1)');
+        assert(await read('C.watch > 0 && D.traveller.body().singing'));
+        await read('F.tick(480)');
+        assert(await read('C.watch > 0 && !C.retry && !D.traveller.caught'), 'holding Call after waking the stone must not kill the rider');
+        await read('advance(1)');
+        await until('C.escape', 6);
+        assert(await read('F.tick(1200); !!C.escape && !C.retry && !C.done.stone'), 'waiting for the ride cue is safe');
+      }
       let state, pinned = false;
       for (let i = 0; i < 55; i++) {
         state = await read('advance()');
@@ -309,6 +320,23 @@ try {
     assert.match(await view(), /Pack scattered/);
     assert(await read('C.hero.health === C.hero.max && C.hero.shot.riposte'));
     console.log('pass  The night pack splits after a strike and scatters after a perfect dodge and counter');
+
+    await read('localStorage.setItem("fernweh:42:crossing", JSON.stringify({oath:"mercy",hart:true}))');
+    await open();
+    await tap('Enter');
+    await read(`window.resumeRide = (${pilot.toString()})('mercy'); true`);
+    await read('for (let i = 0; i < 1200 && !C.watch && !C.retry; i++) resumeRide(1)');
+    assert(await read('C.watch > 0 && C.form === "horse"'));
+    assert.match(await view(), /Release R/);
+    await read('F.tick(720); resumeRide(1)');
+    assert.match(await view(), /Stay still/);
+    await until('C.escape', 6);
+    assert.match(await view(), /Ride clear/);
+    await read('for (let i = 0; i < 400 && !C.done.stone && !C.retry; i++) resumeRide(1)');
+    assert(await read('C.done.stone && !C.retry && C.hero.health === 4'));
+    await open();
+    assert(await read('C.done.stone && C.oath === "mercy" && !C.done.gate'));
+    console.log('pass  Continue from the Hart, hold through the eye opening, ride clear and keep flight after reload');
 
     await read('localStorage.setItem("fernweh:42:crossing", JSON.stringify({oath:"invalid",hart:true,gate:true,stone:true,home:true,refuges:["home-isles"]}))');
     await open();
