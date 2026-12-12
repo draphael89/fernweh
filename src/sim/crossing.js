@@ -73,7 +73,7 @@ export function createCrossing({ seed, persist, land, wonders, stones, emit, def
   };
   blessings(c, stars());
   let boon = null, wasCaught = false;
-  let enemy = null, called = false, spinning = false, charging = 0, fail = 0, wait = 0;
+  let enemy = null, called = false, spinning = false, charging = 0, wait = 0;
   let scan = 0, introduced = false, heard = 0, hunting = null, march = 0, still = 0;
   let rival = null, nearby = null, route = '', lastForm = '', quarry = null, running = null, ringing = null;
   let wyrm = null, rig = null;
@@ -266,7 +266,7 @@ export function createCrossing({ seed, persist, land, wonders, stones, emit, def
     c.choice = false;
     enemy = c.fight = c.reply = c.escape = c.moment = null;
     wait = 7;
-    charging = c.listen = c.watch = fail = still = c.offshore = 0;
+    charging = c.listen = c.watch = still = c.offshore = 0;
   }
 
   function taken(b, what) {
@@ -348,23 +348,26 @@ export function createCrossing({ seed, persist, land, wonders, stones, emit, def
       const f = c.escape;
       f.time += dt;
       f.remaining = Math.max(0, ESCAPE - dist(b, f.from));
-      c.tired = smoothstep(1.2, 8, f.time);
-      if (f.time > 8 || b.form !== 'human') taken(b, 'stone');
-      else if (!f.remaining) {
+      f.progress = 1 - f.remaining / ESCAPE;
+      if (!f.remaining) {
         c.escape = null;
         complete('stone', b);
       }
       return;
     }
     if (c.watch > 0) {
-      c.watch += dt;
-      const still = b.form === 'human' && !b.singing && Math.abs(b.speed) < STILL && !b.airborne;
-      if (c.watch > 1.65) fail = still ? Math.max(0, fail - dt * 2) : fail + dt;
-      c.tired = clamp(fail / 1.2);
-      if (fail > 1.2) taken(b, 'stone');
-      else if (c.watch >= VIGIL && still) {
-        c.watch = charging = c.listen = fail = 0;
-        c.escape = { time: 0, from: [...b.pos], remaining: ESCAPE };
+      // The eye opens even if Call is still held. Give the rider time
+      // to read the cue. Leaving the circle breaks the link without a death.
+      if (!c.near) {
+        c.watch = charging = c.listen = 0;
+        return;
+      }
+      const quiet = !b.singing && Math.abs(b.speed) < STILL && !b.airborne;
+      if (quiet || c.watch < 1.65) c.watch += dt;
+      else c.tired = .4;
+      if (c.watch >= VIGIL) {
+        c.watch = charging = c.listen = 0;
+        c.escape = { time: 0, from: [...b.pos], remaining: ESCAPE, progress: 0 };
         emit('flee', { pos: b.pos });
       }
       return;

@@ -305,26 +305,31 @@ test('landing breaks pursuit, and a failed fight wakes on a safe approach exactl
   assert.equal(sim.recover(), null);
 });
 
-test('the stone needs a stop in reach, silence, then a real escape. Holding, waiting or fleeing too soon fails', () => {
-  for (const mode of ['ride', 'hold', 'linger', 'run']) {
-    const { c, tick } = passage();
-    c.done.hart = true;
-    c.form = 'horse';
-    const b = { ...bird(), speed: 0, form: 'human', singing: true };
-    tick({ ...b, x: 28 }, 270);
-    tick({ ...b, speed: -2 }, 270);
-    assert.equal(c.listen, 0);
-    tick(b, 242);
-    assert(c.watch);
-    b.singing = mode === 'hold';
-    if (mode === 'run') b.speed = 12;
-    for (let i = 0; i < 1640 && !c.retry && !c.done.stone; i++) {
-      if (mode === 'ride' && c.escape) b.x += 17 * dt;
-      tick(b, 1);
-    }
-    assert.equal(c.done.stone, mode === 'ride');
-    if (!c.done.stone) assert.equal(c.retry.what, 'stone');
-  }
+test('the stone waits for silence and a 42 m ride without taking a heart or triggering a retry', () => {
+  const { c, tick, events } = passage();
+  c.done.hart = true;
+  c.form = 'horse';
+  c.hero.health = 1;
+  const b = { ...bird(), speed: 0, form: 'human', singing: true };
+  tick({ ...b, x: 28 }, 270);
+  tick({ ...b, speed: -2 }, 270);
+  assert.equal(c.listen, 0);
+  tick(b, 1200);
+  assert(c.watch && !c.escape && !c.retry);
+  b.singing = false;
+  tick({ ...b, speed: 4 }, 720);
+  assert(c.watch && !c.escape);
+  tick({ ...b, x: 22 }, 1);
+  assert(!c.watch && !c.listen && !c.retry && !c.done.stone);
+  tick({ ...b, singing: true }, 250);
+  tick(b, 2400);
+  assert(c.escape && !c.retry && !c.done.stone);
+  tick({ ...b, x: 21 }, 1);
+  assert.equal(c.escape.progress, .5);
+  assert.equal(c.hero.health, 1);
+  tick({ ...b, x: 42 }, 1);
+  assert(c.done.stone && !c.escape && !c.retry);
+  assert.equal(events.filter(([name]) => name === 'taken').length, 0);
 });
 
 test('the reef and the abyss both answer. A single held sound, a shallow bay or leaving the water cannot finish it', () => {

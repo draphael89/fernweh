@@ -225,7 +225,7 @@ export function guide(c, b, input, floor) {
   }
   if (c.reply) return c.reply.open ? `Tap ${call} again   ·   Break its gaze` : 'Wait for the eye to open';
   if (c.escape) return `${hand || pad ? 'Stick forward' : 'W + Shift'}   ·   Ride clear!   ${Math.ceil(c.escape.remaining)} m`;
-  if (c.watch) return c.tired > 0 ? 'It hears you. Be still.' : `Release ${call}   ·   Stay still`;
+  if (c.watch) return b.singing ? `Release ${call}   ·   Stay still` : 'Stay still until the eye blinks';
   if (c.breach) return `Tap ${call}   ·   Catch the wind`;
   if (c.cue === 'wild') return `${call}   ·   Challenge the Hollow`;
   if (c.cue === 'wind') return `${call}   ·   Ride the singer’s wind`;
@@ -241,7 +241,7 @@ function groundPrompt(c, change, call, spell, hand, pad) {
   if (c.pursuit && !c.pursuit.hit) return c.hero.spell ? 'Keep moving!' : `Run clear or cast Sunbreak with ${spell}`;
   if (c.form === 'human') return `${hand ? 'Horse' : change}   ·   Take the shape of the horse`;
   if (c.done.stone) return `${change}   ·   Take wing`;
-  if (c.near) return `Stop and hold ${call}   ·   Wake the stone`;
+  if (c.near) return `Stop   ·   Hold ${call} until the eye opens`;
   if (c.distance < 65) return `${hand || pad ? 'Stick back' : 'S'}   ·   Slow by the stone`;
   return hand ? 'Spur to gallop toward the stone' : `${pad ? 'RT' : 'W + Shift'}   ·   Gallop to the stone`;
 }
@@ -346,7 +346,7 @@ export function createJourneyUI(root) {
     }
     timing.parentElement.hidden = !!h && !red && h.phase !== 'echo';
     const progress = h ? h.timing
-      : c.reply ? c.reply.time / 4.35 : c.watch ? c.watch / 4.6 : c.escape ? 1 - c.escape.time / 8 : c.listen;
+      : c.reply ? c.reply.time / 4.35 : c.watch ? c.watch / 4.6 : c.escape ? c.escape.progress : c.listen;
     timing.style.transform = `scaleX(${clamp(progress)})`;
   }
 

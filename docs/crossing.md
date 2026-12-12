@@ -12,7 +12,7 @@ Use the same place to show the difference a new ability makes.
 | Place | What to watch for | What changes |
 | --- | --- | --- |
 | The Crowned Hart | Its lowered antlers track you until it commits. Dodge across its line. When both front feet lift, wait for the wave and jump. | A choice of oaths, horse form and Sunbreak |
-| The standing stone | Stop on hooves within 18 metres and hold the call. Release when the eye opens. Stay still until it blinks, then ride 42 metres clear. | Bird form and a line of wind rings over the bay |
+| The standing stone | Stop on hooves within 18 metres and hold the call. Release when the eye opens. Stay still until it blinks, then ride 42 metres clear. The eye waits for silence. Leaving early lets you try again. | Bird form and a line of wind rings over the bay |
 | The Wandering Arch | Fly through or call nearby. Aim into the gold heart. Answer a dive by rolling as the wings meet. | Mirrorwind and a choice of two voices to follow |
 | The Turning Herd | Land beside the mare and call on hooves. Hold the gallop, protect her with Sunbreak and jump the waves. Follow her hunter to the high islands. | Windstep from the ride and a freed singer after the Harrier |
 | The Bell of Morrow | Set down on foot. The hands mark the ground before they hit. Jump the tolls, strike the cage when it opens and interrupt a long intake of breath with a heavy blow. | A second singer and Echo, a heal on a perfect aerial roll while wounded, once per fight |
